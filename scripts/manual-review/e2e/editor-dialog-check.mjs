@@ -103,19 +103,38 @@ try {
   await page.evaluate(() => __editorUi.code(false));
   await flush();
   await page.evaluate(() => __editorUi.code(true));
-  await page.getByRole('alert').filter({ hasText: 'Reload the page to try again' }).waitFor();
-  assert.equal((await snapshot()).modelCount, 0);
-  assert.equal(failedBootstrap, 1, 'Chromium retains failed imports in the document module map');
+  // Browser module maps diverge here: some retain the failed import until page
+  // reload, so the reopen shows the explicit reload notice and must not fetch
+  // again; others drop it, and the reopen recovers via one fresh network fetch.
+  // Accept either outcome, strictly checking the observed UI and attempt count.
+  const reopenOutcome = await page.waitForFunction(() => {
+    if ([...document.querySelectorAll('[role="alert"]')].some((element) =>
+      element.textContent.includes('Reload the page to try again'))) return 'retained';
+    if (globalThis.__editorUi.snapshot().modelCount === 1) return 'recovered';
+    return null;
+  }, null, { timeout: 30000 });
+  const retained = (await reopenOutcome.jsonValue()) === 'retained';
+  if (retained) {
+    assert.equal(failedBootstrap, 1, 'a retained module map failure must not fetch the module again');
+    assert.equal((await snapshot()).modelCount, 0);
+  } else {
+    assert.equal(await page.getByRole('alert').filter({ hasText: 'Failed to load editor' }).count(), 0,
+      'a recovered reopen must dismiss the initial failure notice');
+    assert.equal(failedBootstrap, 2, 'a recovered reopen must fetch the rejected module exactly once');
+    assert.equal((await snapshot()).modelCount, 1);
+  }
   await reset();
   await select('server-1', 'retry.json');
   await page.waitForFunction(() => __editorProbe.reads.length === 1);
   await page.evaluate(() => __editorProbe.reads[0].resolve('{}'));
   await page.waitForFunction(() => __editorUi.snapshot().modelCount === 1);
-  assert.equal(failedBootstrap, 2, 'page reload must fetch the rejected module again');
+  assert.equal(failedBootstrap, retained ? 2 : 3, 'page reload must fetch the rejected module again');
   await page.evaluate(() => __editorUi.code(true));
   await page.waitForFunction(() => __editorUi.snapshot().modelCount === 2);
   await page.unroute(bootstrapUrl);
-  results.push('failed bootstrap stays contained on reopen; page reload recovers both consumers');
+  results.push(retained
+    ? 'failed bootstrap stays contained on reopen; page reload recovers both consumers'
+    : 'failed bootstrap recovers on reopen via a fresh module fetch; page reload recovers both consumers');
 
   await reset();
   await page.getByRole('button', { name: 'Open A', exact: true }).click();
