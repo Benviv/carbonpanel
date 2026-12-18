@@ -25,16 +25,24 @@ This guide walks through running Carbon Panel with [Keycloak](https://www.keyclo
 
 ## Docker Compose
 
-Clone the repo and navigate to the `oidc/keycloak/` directory, then start the stack:
+This example uses development credentials and HTTP. Carbon Panel waits for Keycloak's health check before starting.
+
+The sample builds Carbon Panel from source and uses host networking, port `8080`, the container name `carbon-panel` and `/tmp/carbon-panel` for sample data. Use an isolated Linux Docker host without an existing installation.
+
+From the root of a full Carbon Panel checkout, run:
 
 ```bash
 cd oidc/keycloak
-docker compose up -d
+docker compose config --quiet
+docker compose up -d --build
 ```
 
-Keycloak takes 30–60 seconds to start. Carbon Panel waits for it via a health check.
-
 <Code code={composeFile} lang="yaml" title="oidc/keycloak/docker-compose.yaml" />
+
+Open `http://localhost:8080` in the test browser. For a different address, match the callback URL in the Compose file and the provider configuration. Create the first local administrator on a fresh install. If the administrator
+will use SSO, [link that identity to the local account](/guides/oidc/admin-linking/)
+before signing in with it. Verify provider sign-in and keep a working local
+administrator account available.
 
 ### Key environment variables
 
@@ -49,7 +57,9 @@ Keycloak takes 30–60 seconds to start. Carbon Panel waits for it via a health 
 
 ## Realm configuration
 
-The included realm JSON is imported automatically on first start via `--import-realm`. It configures:
+Keycloak imports the included realm JSON on first start. Edit the JSON before starting a fresh deployment. For an existing realm, update the active settings in the Keycloak console. For example, change the callback in **Clients → CARBONPANEL → Valid redirect URIs** and match it in the panel configuration.
+
+The fixture configures:
 
 - **Client** (`CARBONPANEL`): confidential client with standard (authorization code) flow
 - **Roles**: `admin` and `user` realm roles
@@ -73,7 +83,7 @@ The included realm JSON is imported automatically on first start via `--import-r
 The included configuration uses development secrets and has no TLS. Before deploying to production:
 </Aside>
 
-- **Change all secrets**: `CARBONPANEL_AUTH_OIDC_CLIENT_SECRET`, `KC_BOOTSTRAP_ADMIN_PASSWORD`, the client `secret` in realm.json, and the Postgres password
+- **Change the development credentials**: update the administrator and PostgreSQL credentials. Keep `CARBONPANEL_AUTH_OIDC_CLIENT_SECRET` in sync with the secret set in the active Keycloak client. For a new realm, set the client secret in the seed JSON before first start.
 - **Enable TLS**: put Keycloak behind a reverse proxy with a real certificate and update `CARBONPANEL_AUTH_OIDC_ISSUER_URI` to `https://`
-- **Update redirect URIs**: change `localhost` entries in both the compose file and realm.json to your actual domain
+- **Update redirect URIs**: set the exact HTTPS callback in both the Compose file and the active Keycloak client. For a new realm, set it in the seed JSON before first start.
 - **Disable local auth** (optional): set `CARBONPANEL_AUTH_LOCAL_ENABLED=false` if you want OIDC-only login

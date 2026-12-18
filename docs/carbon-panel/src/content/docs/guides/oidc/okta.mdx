@@ -43,7 +43,24 @@ This page is a configuration/profile guide. It does not claim successful interop
 
 ## Docker Compose example
 
+Configure the provider first. Replace the placeholders locally and keep the client secret out of version control.
+
+The sample builds Carbon Panel from source and uses host networking, port `8080`, the container name `carbon-panel` and `/tmp/carbon-panel` for sample data. Use an isolated Linux Docker host without an existing installation.
+
+From the root of a full Carbon Panel checkout, run:
+
+```bash
+cd oidc/okta
+docker compose config --quiet
+docker compose up -d --build
+```
+
 <Code code={composeFile} lang="yaml" title="oidc/okta/docker-compose.yaml" />
+
+Open `http://localhost:8080` in the test browser. For a different address, match the callback URL in the Compose file and the provider configuration. Create the first local administrator on a fresh install. If the administrator
+will use SSO, [link that identity to the local account](/guides/oidc/admin-linking/)
+before signing in with it. Verify provider sign-in and keep a working local
+administrator account available.
 
 ## Key environment variables
 

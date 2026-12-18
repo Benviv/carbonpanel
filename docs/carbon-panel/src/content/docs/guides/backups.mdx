@@ -15,7 +15,9 @@ one at https://mozilla.org/MPL/2.0/.
 
 import { Aside } from '@astrojs/starlight/components';
 
-Carbon Panel has built-in server backups via the **Backup** task type. Backups run on a schedule (or on demand), safely archive your world data while the server is running, and clean up old backups automatically based on the retention rules you set.
+Use a **Backup** task to archive a Minecraft world on demand or on a schedule. Retention settings control when old archives are removed.
+
+Backups cover the server files your task selects. Before a panel upgrade, also [snapshot the controller database](https://github.com/athNdev/carbonpanel/blob/main/docs/runbook-panel-db-restore.md#upgrade-snapshot-named-operator-script).
 
 ## Creating a backup task
 
@@ -29,9 +31,9 @@ Every run is recorded in the task's execution history, including the archive nam
 
 ## What gets backed up
 
-By default (with **Paths to Include** left empty), Carbon Panel backs up the server's **world directory**. On Paper, Spigot, and other Bukkit-based servers, the separate `world_nether` and `world_the_end` dimension folders are included automatically. On vanilla and Forge/Fabric servers, the nether and end already live inside the world folder, so they're covered either way.
+Leave **Paths to Include** empty to back up the server directory, subject to backup exclusions. This includes the world and its dimension files, including separate `world_nether` and `world_the_end` directories when present.
 
-To back up more than the world — or a custom layout — list paths explicitly, comma-separated and relative to the server directory:
+To back up a custom selection, enter comma-separated paths relative to the server directory. This replaces the default selection. Include every world or dimension directory you want to keep:
 
 ```
 world, world_nether, world_the_end, server.properties, config
@@ -48,7 +50,7 @@ If the server is running, Carbon Panel pauses world saving (`save-off`), flushes
 | Option | What it does |
 |---|---|
 | **Backup Name** | Filename prefix for the archives. Defaults to the task name. |
-| **Paths to Include** | Comma-separated paths relative to the server directory. Empty = world directory. |
+| **Paths to Include** | Comma-separated paths relative to the server directory. Empty selects the server directory subject to exclusions. |
 | **Compress Archive** | Compresses archive contents. Disable for faster backups that use more disk. |
 | **Retention (days)** | Backups older than this are deleted after each run. `0` = keep forever. |
 | **Min Backups** | Age-based expiry never reduces the backup count below this. The most recent backup is always kept. |

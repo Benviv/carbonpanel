@@ -32,23 +32,19 @@ keeping a controller-local copy. Fix the node storage first, then stage again.
 
 ## One batch per server
 
-Each server has one open update batch. Staging another change adds it to that
-batch. The server configuration screen reads the open batch so you can review
-everything that will change.
-
-Discard a single item or the whole batch. Discarding does not touch the live
-server.
+1. Edit a supported setting or stage an item from the server tab where you manage it. For settings that require a restart, choose **Schedule changes** or **Schedule for next restart** from the unsaved changes controls.
+2. Pick an available window and confirm. If a batch already exists, use **Add to scheduled batch** where offered. Each server has one open batch.
+3. Open **Scheduled update → Review schedule** above the server tabs. Review the items, change the window, or remove an item. You can cancel the whole batch from the same dialog.
 
 ## Choosing when it applies
 
-Publishing a batch is journaled. Pick one of:
-
-| Window | Behaviour |
+| Window | When it applies |
 | --- | --- |
-| **Next restart** | Applies with the server's next restart. |
-| **UTC timestamp** | Applies when the clock reaches the time you set. |
-| **Idle minutes** | Applies after the server has been idle for that long. A player join clears the idle stretch. |
-| **Apply now** | Applies immediately; a running server restarts. |
+| **Next restart** | With the next server start or restart. |
+| **When empty** | After the server has had no players for the specified number of minutes. A player joining resets the wait. |
+| **Pick a time** | At the date and time you set. |
+
+Available windows depend on the items in the batch. A section that only offers **Next restart** can join a batch with that window. Use **Review schedule** to change the existing window before adding those changes.
 
 A future timestamp, or an idle stretch that has not finished, stays staged if
 the panel restarts in between. The batch is not lost.

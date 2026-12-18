@@ -26,8 +26,8 @@ Carbon Panel manages Minecraft servers as Docker containers, so Docker is requir
 
 ```bash
 # Clone the repo
-git clone https://github.com/athNdev/carbon-panel.git
-cd carbon-panel
+git clone https://github.com/athNdev/carbonpanel.git
+cd carbonpanel
 
 # Install the pinned frontend dependencies used to format generated code
 cd web/carbon-panel && bun install --frozen-lockfile && cd ../..
@@ -48,7 +48,17 @@ using the `GO_IMAGE`, `BUN_IMAGE` and `BUF_IMAGE` Docker build arguments.
 Version tags are not immutable digests; use digest-pinned image references when
 your deployment requires immutable inputs.
 
-## Live Development (Hot Reloading)
+## Run a locally built image with Compose
+
+From the repository root, build the image:
+
+```bash
+docker build -f docker/Dockerfile.carbon-panel -t carbon-panel:local .
+```
+
+In `docker-compose.yml`, set `image: carbon-panel:local`. Review the [network and storage settings](/getting-started/docker-compose/) before starting it with `docker compose up -d --pull never`.
+
+## Live development (hot reloading)
 
 For active development with live reload for both backend and frontend:
 
@@ -79,8 +89,8 @@ process trees owned by that session; a child failure stops its peer.
 # Using default config (./config.yaml if it exists, otherwise defaults)
 ./carbon-panel
 
-# Or point to a specific config file
-./carbon-panel -config /path/to/config.yaml
+# Or point to a directory containing config.yaml
+./carbon-panel -config /path/to/config-directory
 ```
 
 All config options can also be set via environment variables with the `CARBONPANEL_` prefix. For example, `server.port` becomes `CARBONPANEL_SERVER_PORT`. Environment variables take precedence over the config file.

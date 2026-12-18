@@ -30,14 +30,25 @@ Authelia is typically deployed behind a reverse proxy like Traefik. The included
 
 ## Docker Compose
 
-Clone the repo and navigate to the `oidc/authelia/` directory, then start the stack:
+This example uses development credentials and self-signed TLS. Generate the test certificate with OpenSSL. Compose mounts it as a trusted certificate in the panel. Trust it in your test browser before signing in.
+
+The sample builds Carbon Panel from source and uses host networking, port `8080`, the container name `carbon-panel` and `/tmp/carbon-panel` for sample data. Use an isolated Linux Docker host without an existing installation.
+
+From the root of a full Carbon Panel checkout, run:
 
 ```bash
 cd oidc/authelia
-docker compose up -d
+./gen-dev-tls.sh
+docker compose config --quiet
+docker compose up -d --build
 ```
 
 <Code code={composeFile} lang="yaml" title="oidc/authelia/docker-compose.yaml" />
+
+Open `http://localhost:8080` in the test browser. For a different address, match the callback URL in the Compose file and the provider configuration. Create the first local administrator on a fresh install. If the administrator
+will use SSO, [link that identity to the local account](/guides/oidc/admin-linking/)
+before signing in with it. Verify provider sign-in and keep a working local
+administrator account available.
 
 ### Key environment variables
 
@@ -49,7 +60,6 @@ docker compose up -d
 | `CARBONPANEL_AUTH_OIDC_CLIENT_SECRET` | The **plaintext** secret — the hashed version is stored in `configuration.yml` |
 | `CARBONPANEL_AUTH_OIDC_REDIRECT_URL` | The callback URL — update `localhost:8080` to your public domain |
 | `CARBONPANEL_AUTH_OIDC_ROLE_CLAIM` | Set to `groups` to read Authelia group membership as Carbon Panel roles |
-| `CARBONPANEL_AUTH_OIDC_SKIP_TLS_VERIFY` | Set to `true` because the included TLS certs are self-signed — **remove this when using real certs** |
 
 ## Authelia configuration
 
@@ -91,7 +101,7 @@ docker run --rm authelia/authelia:latest \
 The included configuration uses development secrets and self-signed certificates. Before deploying to production:
 </Aside>
 
-- **Use real TLS certificates**: replace `tls.crt` and `tls.key`, then remove `CARBONPANEL_AUTH_OIDC_SKIP_TLS_VERIFY`
+- **Use a trusted TLS certificate**: configure the provider or reverse proxy with a trusted certificate and remove the development certificate mount from the panel service
 - **Change all secrets**: the HMAC secret, session secret, storage encryption key, JWT reset secret, and the OIDC client secret (both the hash in `configuration.yml` and the plaintext in the compose file)
 - **Generate new JWKS keys**: replace the RSA key pair in `configuration.yml`
 - **Update the session domain**: change `traefik.me` to your actual domain

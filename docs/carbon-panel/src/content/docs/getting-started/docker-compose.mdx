@@ -13,97 +13,92 @@ one at https://mozilla.org/MPL/2.0/.
 */}
 
 
-import { Code } from '@astrojs/starlight/components';
+import { Code, Steps } from '@astrojs/starlight/components';
 import dockerCompose from '../../../../../../docker-compose.yml?raw';
 
-## Prerequisites
+<span id="prerequisites" />
 
-Carbon Panel manages Minecraft servers as Docker containers, so Docker is required.
+Run Carbon Panel on a Linux Docker host with [Docker Engine](https://docs.docker.com/engine/install/) and the [Docker Compose plugin](https://docs.docker.com/compose/install/linux/). The example pulls the published Stable image and uses host networking. You can change the paths and networking before starting it.
 
-- [Docker Engine](https://docs.docker.com/engine/install/) with Docker Compose
+## Install and start
 
-## Compose file
+<Steps>
+1. Save the example below as `compose.yaml` in a dedicated directory. Run the Compose commands from that directory.
 
-The recommended way to run Carbon Panel. Create a `docker-compose.yml` or use the one from the repo:
+   <span id="compose-file" />
+   <Code code={dockerCompose} lang="yaml" title="compose.yaml" />
 
-<Code code={dockerCompose} lang="yaml" title="docker-compose.yml" />
+2. Check the host paths under `volumes`. The defaults store server worlds and the panel database in `/opt/carbon-panel/data` and backups in `/opt/carbon-panel/backups`. See [Volume paths](#volume-paths) if you need to change them.
 
-Spin up your service:
+3. Validate the file, start the panel, and check its status.
 
-```bash
-docker compose up -d
+   ```bash
+   docker compose config --quiet
+   docker compose up -d
+   docker compose ps carbon-panel
+   ```
+
+4. Open `http://YOUR-HOST:8080` in a browser, using the Docker host's address, and create the first local administrator. If the panel does not start, run `docker compose logs --tail 100 carbon-panel` and see [Troubleshooting](/troubleshooting/#the-panel-does-not-start).
+</Steps>
+
+The Docker socket gives the panel control of the daemon so it can manage Minecraft containers. Run the panel on a Docker host you trust. Restrict access to a trusted network for first-time setup and serve the admin UI over HTTPS before exposing it externally.
+
+## Choose a network mode
+
+| Mode | Compose settings | When to use it |
+| --- | --- | --- |
+| Host, as shown above | Keep `network_mode: host`. Allow the panel web port and any configured proxy listener through the host firewall as needed. | The default for a Linux Docker host. The panel listens on the host directly. |
+| Bridge | Remove `network_mode: host` and enable `ports:`. Publish the web port and any proxy listener you use. | When you want explicit port mappings or cannot use host networking. |
+
+For a bridge deployment, replace the `network_mode` line on the `carbon-panel` service with this block at the same indent:
+
+```yaml
+ports:
+  - "8080:8080"
+  # Only if the Panel's Minecraft proxy listens on 25565:
+  # - "25565:25565/tcp"
 ```
+
+The panel joins its managed Docker network so it can reach Minecraft containers. It publishes their direct game ports itself. Add a port to the **panel** service only for a listener the panel owns, such as the [hostname proxy](/guides/proxy-routing/).
+
+If port 8080 is already in use, set `CARBONPANEL_SERVER_PORT=8081` to change the listener in host mode. In bridge mode, you can leave the internal listener at 8080 and map `"8081:8080"` instead. The left side is the host port.
 
 ## Volume paths
 
-Carbon Panel creates a Docker bind mount for each managed Minecraft server, and the Docker daemon interprets those paths on the host, not inside the panel's container.
+| Container path | Example host path | What it holds |
+| --- | --- | --- |
+| `/app/data` | `/opt/carbon-panel/data` | Panel database and managed Minecraft server data. Keep this on persistent, writable storage. |
+| `/app/backups` | `/opt/carbon-panel/backups` | Backup output in the shipped configuration. |
+| `/app/tmp` | `/tmp/carbon-panel` | Temporary files. |
 
-There is nothing to configure for this. At startup the panel reads the mount table of its own container and works out the host path behind `/app/data`. Your compose file is the only place that mapping exists:
+Change the **left** side of a bind mount to use a different directory on the Docker host. Keep the container path on the right. For example, with `/srv/minecraft/data:/app/data`, the panel sees `/app/data/servers/x` and requests `/srv/minecraft/data/servers/x` from the Docker daemon.
 
-```yaml
-volumes:
-  - /srv/minecraft/data:/app/data
-```
+The panel normally detects this mapping at startup. It refuses a missing, read-only, tmpfs, or unwritable data mount. `CARBONPANEL_HOST_DATA_PATH` and `CARBONPANEL_DATA_DIR` are legacy fallbacks for deployments where the panel cannot inspect its own mount table. If you are using SELinux, see the [bind-mount labeling guidance](https://docs.docker.com/engine/storage/bind-mounts/#configure-the-selinux-label) before changing labels on dedicated data directories.
 
-With that entry, a server directory the panel sees at `/app/data/servers/x` is requested from the daemon as `/srv/minecraft/data/servers/x`.
+## Configure the panel
 
-Startup validates the mapping before anything writes to it. It stops with a message naming the directory when:
-
-- no volume is mounted at the data directory (worlds would land in the container's own filesystem and disappear on recreate),
-- the volume is mounted read-only,
-- the data directory is a `tmpfs`,
-- the container user cannot write to it (`no write permission on the mount dir`),
-- a `CARBONPANEL_HOST_DATA_PATH` override is set to a relative path (`mount path should be absolute`).
-
-`CARBONPANEL_HOST_DATA_PATH` and `CARBONPANEL_DATA_DIR` are no longer needed. Both are still read for backwards compatibility when the panel cannot read its own mount table (for example behind a Docker socket proxy that forbids container reads), and setting `CARBONPANEL_HOST_DATA_PATH` is reported in the log as deprecated.
-
-:::caution[SELinux]
-On Fedora, RHEL, CentOS, etc., append `:z` to volume mounts:
-```yaml
-- /var/run/docker.sock:/var/run/docker.sock:z
-```
-:::
-
-Once running, open **http://\<your-host\>:8080** and create your admin account.
+Set individual settings under `environment`, or create `config.yaml` and uncomment its read-only bind mount. Environment variables take precedence. See [Configuration](/configuration/) for the file format and [OIDC admin linking](/guides/oidc/admin-linking/) before adding single sign-on to an existing installation.
 
 ## Stopping, upgrades and rollback
 
-`docker compose down` stops and removes the panel container. It does **not**
-delete the host bind mounts (`/opt/carbon-panel/data`, `/opt/carbon-panel/backups`
-in the shipped file). Worlds and the controller SQLite database stay on the
-host. Recreating the container, `docker compose up`, `make test`,
-`scripts/web-build.sh` and `make clean` also leave that data in place.
+Use `docker compose stop carbon-panel` to stop the panel, or `docker compose down` to remove its container. Both leave the host bind mounts in place. Avoid the volume-removal option for ordinary shutdown, since it removes named volumes you may add to the project.
 
-Do not pass `--volumes` / `-v` on routine shutdown. The shipped file uses bind
-mounts, so host world directories still survive `down -v`, but that flag is the
-destructive form for any named volumes you add later.
+### Upgrade the image
 
-Before upgrading the panel image, snapshot the controller database on the host
-(this is a named operator step, not part of compose up):
+Keep a backup of your Compose file. Before pulling, record the running image’s repository digest or exact release tag so you can roll back. Moving aliases such as `stable` can point to a different image after the upgrade. Before upgrading, use the upgrade script from a Carbon Panel repository checkout. If you saved just the Compose example above, pass the path to that file with `--compose`. Pass the **host** source of `/app/data` with `--data-dir`. Install `sqlite3` or Python 3 with SQLite support on the host for an online database snapshot.
+
+The helper expects the database at `<data-dir>/carbon-panel.db`. If you set a custom `database.path`, take an explicit snapshot with `bash scripts/snapshot-panel-db.sh --data-dir <host-data-directory> --db <host-database-path>` using the [database runbook](https://github.com/athNdev/carbonpanel/blob/main/docs/runbook-panel-db-restore.md#upgrade-snapshot-named-operator-script), then follow the target release’s upgrade steps.
 
 ```bash
-scripts/snapshot-panel-db.sh --data-dir /opt/carbon-panel/data
+# From the repository checkout. Change both paths to match your installation.
+bash scripts/compose-upgrade.sh --compose /srv/carbon-panel/compose.yaml --data-dir /opt/carbon-panel/data
+bash scripts/compose-upgrade.sh --compose /srv/carbon-panel/compose.yaml --data-dir /opt/carbon-panel/data --apply
 ```
 
-Then recreate the panel container onto the newer image **without** deleting
-bind mounts:
+The first command previews the steps. The second snapshots the controller database and then pulls the image selected by the Compose file. For an install pinned to a version or digest, update the image reference to the intended release before applying. If a snapshot fails, the script stops before recreating the container.
 
-```bash
-scripts/compose-upgrade.sh --data-dir /opt/carbon-panel/data
-scripts/compose-upgrade.sh --data-dir /opt/carbon-panel/data --apply
-```
+After startup, verify the server list and check that an existing server can still start and load its world. Check [the release notes](https://github.com/athNdev/carbonpanel/releases) for version-specific upgrade requirements.
 
-`--apply` runs the snapshot (if you skip the first command) and
-`docker compose up -d --pull always`. It never deletes named volumes on
-shutdown. Worlds and the controller SQLite file stay on the host bind mounts.
+### Roll back deliberately
 
-The snapshot script writes `carbon-panel-db-<UTC timestamp>.sqlite` beside the
-data directory. Restore by stopping the panel and copying that file back onto
-`carbon-panel.db`, then removing leftover `-wal` / `-shm` sidecars. Do not copy
-over worlds, backups or other bind-mounted files. See
-`docs/runbook-panel-db-restore.md` and `docs/deployment-modes.md`.
-
-Helm and Terraform are not shipped; this is the Compose path only. A live
-create→join after upgrade still needs a disposable host.
-
-For all available configuration options, see [Configuration](/configuration/).
+To revert an image change, set the image to the previous release tag or digest you recorded and follow the applicable release guidance. If database recovery is also needed, stop the panel and follow the [database restore runbook](https://github.com/athNdev/carbonpanel/blob/main/docs/runbook-panel-db-restore.md). The rollback helper previews the copy by default. Review the source snapshot and destination before applying it. Restore the controller database separately from worlds and server backups.

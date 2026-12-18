@@ -17,7 +17,7 @@ This guide covers two paths: a **prepared Debian 13 system CT** that you import 
 ## Prerequisites
 
 - A [Proxmox VE](https://www.proxmox.com/en/proxmox-virtual-environment/overview) host where you can create and manage a guest
-- An existing Debian or Ubuntu LXC/VM (or another compatible Linux guest) with:
+- For the existing-guest installer, a compatible Linux LXC or VM (such as Debian or Ubuntu) with:
   - [Docker Engine](https://docs.docker.com/engine/install/) and Docker Compose v2 (`docker compose`)
   - Network access to pull `atharvnaphade/carbonpanel` images
   - Persistent storage for `/opt/carbon-panel` (or your chosen install directory)

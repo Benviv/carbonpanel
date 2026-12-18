@@ -173,73 +173,33 @@ Quiet surfaces, clear states and a shared set of foundations.
 
 Carbon Panel publishes two image channels from the same source.
 
-- **Stable** — `:stable` follows tested releases. Pin an immutable version tag
+- **Stable** — `:stable` and `:latest` follow tested releases on Docker Hub and GHCR. Pin an exact version tag
   for an exact release; see the [Stable documentation](https://carbonpanel.dev/docs/)
   and [releases](https://github.com/athNdev/carbonpanel/releases).
-- **Nightly** — `:nightly` and `:latest` follow qualified main builds as a
+- **Nightly** — `:nightly` follows qualified main builds as a
   preview and may contain changes ahead of Stable; see the
   [Nightly documentation](https://carbonpanel.dev/docs/nightly/).
 
 The Current Stable shown on the Docker Hub page comes from the verified release
-contract. Docker Hub `latest` follows Nightly, not Stable.
+contract. Prereleases never move `stable` or `latest`.
 
 ## Quick start
 
-For the full walkthrough, see
-[Docker Compose setup](https://carbonpanel.dev/docs/getting-started/docker-compose/).
+Use the published Stable image on a Linux Docker host with Docker Compose.
 
-Prefer a prebuilt download? [GitHub Releases](https://github.com/athNdev/carbonpanel/releases)
-provides versioned archives for Linux, macOS and Windows.
-See [release downloads and checksum verification](docs/releases.md) and the
-[release history and tag migration](docs/release-history.md): product releases
-use `carbonpanel-vMAJOR.MINOR.PATCH` tags, while plain `v*` tags remain the
-separate Go/module domain. [Releases](https://github.com/athNdev/carbonpanel/releases)
-publishes the current Stable version and upgrade notes; check the
-[documentation version](https://carbonpanel.dev/docs/versions/) before following
-a guide. Prereleases never move `stable` or a minor alias. Docker Hub `latest`
-follows Nightly.
+1. Save the example from the [Docker Compose guide](https://carbonpanel.dev/docs/getting-started/docker-compose/) as `compose.yaml`.
+2. Check the host paths for data and backups. The example uses host networking. See the guide for bridge networking, port changes, and optional configuration.
+3. Run these commands from the directory with your Compose file:
 
-### 1. Download the repository and build or pull the image
+   ```bash
+   docker compose config --quiet
+   docker compose up -d
+   docker compose ps carbon-panel
+   ```
 
-Requires Docker with Linux containers and Docker Compose.
+Open `http://YOUR-HOST:8080` using the Docker host's address and create the first local administrator. Keep the data and backup bind mounts when updating the panel. Use the guide's database snapshot and upgrade steps before pulling a newer image. When running the upgrade helper from a repository checkout, pass your standalone file with `--compose` and the host path mounted at `/app/data` with `--data-dir`.
 
-```bash
-git clone https://github.com/athNdev/carbonpanel.git
-cd carbonpanel
-docker build -f docker/Dockerfile.carbon-panel -t carbon-panel:latest .
-```
-
-Or pull the published multi-architecture image from
-[Docker Hub](https://hub.docker.com/r/atharvnaphade/carbonpanel):
-
-```bash
-docker pull atharvnaphade/carbonpanel:stable
-```
-
-### 2. Choose your persistent storage paths
-
-Review [docker-compose.yml](docker-compose.yml) before starting. Set the host
-paths for data and backups to locations you want to keep.
-
-There is no environment variable to keep in sync with those paths: the panel
-reads the volume mapping from its own container at startup. If the data
-directory is not mounted, is read-only, or the container user cannot write to
-it, startup stops with a message naming the directory instead of writing worlds
-into a layer that is discarded with the container.
-
-The included Compose file uses host networking. Review the networking notes in
-that file if your deployment needs bridge networking instead.
-
-### 3. Start the panel
-
-```bash
-docker compose up -d
-```
-
-Open <http://localhost:8080> and create the first administrator account.
-Create a server, wait for it to become ready, and configure the address players
-will use to connect. Keep world data and the panel database when updating or
-recreating containers.
+For another installation method, see [prebuilt binaries](https://carbonpanel.dev/docs/getting-started/prebuilt-binaries/), [Proxmox](https://carbonpanel.dev/docs/getting-started/proxmox/), or [building from source](https://carbonpanel.dev/docs/getting-started/build-from-source/). Product release tags and checksums are listed in [release downloads](docs/releases.md).
 
 ## AI assistant integration (MCP)
 

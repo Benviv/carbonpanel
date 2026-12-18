@@ -9,71 +9,43 @@
 
 services:
   carbon-panel:
+    # Image and lifecycle
     image: atharvnaphade/carbonpanel:stable
     container_name: carbon-panel
     restart: unless-stopped
 
-    # Option 1 (RECOMENDED FOR SIMPLICITY): Use host network mode
+    # Networking
+    # Host networking binds directly to the Docker host. Use network_mode: host
+    # or published ports, never both. For bridge mode, remove network_mode and
+    # uncomment the web port. Add the proxy port only if hostname routing is on.
     network_mode: host
-
-    # Option 2 (MORE COMPLICATED, ONLY USE IF YOU NEEDED): Use bridge mode with port mapping (default)
-    #
-    # NOTE: In bridge mode, Carbon Panel automatically attaches itself to the managed Docker network
-    #       (carbon-panel-network) at startup so it can reach the minecraft server containers it creates.
-    #
-    # NOTE: Only specify minecraft server ports (25565 ... etc) for proxied minecraft servers using a hostname. 
-    #       Carbon Panel will automatically expose ports needed on the managed minecraft server instances. In other
-    #       words, only the carbon-panel web port is needed + proxy port(s).
     # ports:
-    #   - "8080:8080"         # Carbon Panel web interface
-    #   - "25565:25565"       # Minecraft port/proxy-port
-    #   - "25565-25665:25565-25665/tcp" # Additional ports/proxy-ports if needed
-    #   - "25565-25665:25565-25665/udp" # Also map UDP for some Minecraft features
+    #   - "8080:8080"
+    #   - "25565:25565/tcp"
 
-    volumes:
-      # Docker socket for managing containers
-      # NOTE FOR FEDORA/RHEL/CENTOS/ETC.: SE Linux requires :z to be added as a suffix to volume mounts. EX: - /var/run/docker.sock:/var/run/docker.sock:z
-      - /var/run/docker.sock:/var/run/docker.sock
-  
-      # IMPORTANT: This is where your server(s) data will be stored on the host.
-      # Set the left-hand side to any absolute path you want to keep. The panel
-      # reads this mapping from its own container, so there is no matching
-      # environment variable to keep in sync. Startup refuses to run if the data
-      # directory is not mounted or not writable, instead of writing worlds into
-      # the container's own filesystem.
-      #
-      # `docker compose down` (without --volumes) stops and removes the panel
-      # container and leaves these host bind mounts in place. Worlds and the
-      # controller SQLite file stay on the host. Recreating the container does
-      # not delete them. Do not add `down -v` to routine scripts.
-      # Before an image upgrade, snapshot the database with
-      # scripts/snapshot-panel-db.sh --data-dir <host-data-path>; restore by
-      # copying that file back onto carbon-panel.db with the panel stopped.
-      # Recreate onto a newer image with scripts/compose-upgrade.sh (dry-run
-      # by default; --apply snapshots then `docker compose up -d --pull always`).
-      # A failed snapshot stops before compose up. Copy-back rollback is
-      # scripts/compose-upgrade-rollback.sh (not a volume prune).
-      # Helm and Terraform are not shipped in this repository.
-      - /opt/carbon-panel/data:/app/data
-      - /opt/carbon-panel/backups:/app/backups
-      - /tmp/carbon-panel:/app/tmp
-      
-      # Configuration file, uncomment if you are using a config file (optional, see config.example.yaml for all available options).
-      #- ./config.yaml:/app/config.yaml:ro
-    environment:
-      - TZ=UTC
-
-      # ── Authentication ──────────────────────────
-      # Local auth (username/password) is on by default.
-      # You create your first admin account on first login.
-      #
-      # Want to let new users sign up on their own?
-      # - CARBONPANEL_AUTH_LOCAL_ALLOW_REGISTRATION=true
-      #
-      # Want single sign-on (OIDC) with Keycloak, Authelia, etc?
-      # See the oidc/ folder for examples.
-
-    # DONT FORGET THIS
+    # Lets the panel reach the host gateway from a container network.
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
+    # Persistent storage and Docker access
+    # Keep the data bind mount writable. Change the host paths on the left,
+    # and keep the container paths on the right.
+    # docker compose down leaves these host bind mounts in place.
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/carbon-panel/data:/app/data
+      - /opt/carbon-panel/backups:/app/backups
+      - /tmp/carbon-panel:/app/tmp
+      # Optional: create config.yaml before mounting it.
+      # - ./config.yaml:/app/config.yaml:ro
+
+    # Panel settings
+    environment:
+      - TZ=UTC
+      # Optional: change the panel port. In bridge mode, update the port
+      # mapping's container port to match.
+      # - CARBONPANEL_SERVER_PORT=8081
+
+      # Authentication: local login is enabled by default.
+      # - CARBONPANEL_AUTH_LOCAL_ALLOW_REGISTRATION=true
+      # For single sign-on examples, see oidc/ in the repository.

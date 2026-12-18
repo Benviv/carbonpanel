@@ -18,14 +18,14 @@ cause and the details to collect before opening an issue.
 
 ## The panel does not start
 
-Carbon Panel checks its data directory before it serves anything. Startup stops
+From the directory containing your Compose file, run `docker compose ps carbon-panel` and `docker compose logs --tail 100 carbon-panel`. Carbon Panel checks its data directory before opening the web interface. Startup stops
 with a message naming the directory when:
 
 | Message | Cause | Fix |
 | --- | --- | --- |
-| No volume is mounted at the data directory | The container writes worlds into its own filesystem, which disappears on recreate. | Add the data volume to the compose file. |
+| No volume is mounted at the data directory | The container filesystem would be the only destination, so the panel stops before writing worlds. | Add a writable data bind mount to the Compose service. |
 | Volume is mounted read-only | The mount has `:ro`, or the host filesystem is read-only. | Remove the read-only flag and restart. |
-| Data directory is a `tmpfs` | Worlds would be lost on restart. | Use a persistent volume instead. |
+| Data directory is a `tmpfs` | Worlds would be lost on restart. | Bind-mount a persistent host directory. |
 | `no write permission on the mount dir` | The container user cannot write to the host path. | Fix ownership or permissions on the host path. |
 | `mount path should be absolute` | A legacy `CARBONPANEL_HOST_DATA_PATH` override is relative. | Use an absolute path or remove the override. |
 
@@ -40,7 +40,7 @@ Other startup failures:
   user cannot access it. Check the `/var/run/docker.sock` volume and its
   permissions.
 - **Panel starts but the UI is unreachable.** With host networking, confirm the
-  port is not firewalled. With bridge networking, confirm the port mapping.
+  Docker host address and firewall rule. With bridge networking, confirm the host port and the container listener match the intended [port mapping](/getting-started/docker-compose/#choose-a-network-mode).
 
 ## A server will not start
 
@@ -152,7 +152,7 @@ Before opening an issue, gather:
 
 1. Check this page and the [FAQ](/faq/) first.
 2. Try the latest version of Carbon Panel.
-3. Open an issue at [github.com/athNdev/carbon-panel/issues](https://github.com/athNdev/carbon-panel/issues)
+3. Open an issue at [github.com/athNdev/carbonpanel/issues](https://github.com/athNdev/carbonpanel/issues)
    with the details above.
 
 For quicker help, ask in the [Discord](https://discord.gg/6Z9yKTbsrP).
