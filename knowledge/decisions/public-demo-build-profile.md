@@ -49,3 +49,8 @@ refresh actions.
 The fixed demo banner publishes its measured bottom inset. The shared shell reserves
 that band for pointer and keyboard access to actions at the bottom of the page.
 The ordinary profile leaves the inset unset.
+
+The build-only CI contract verifies both build roots on the same disposable
+runner and checks the demo identity and digest again after archive extraction.
+Its retained output records the commit and package digest without qualifying
+that build for deployment.
