@@ -317,6 +317,11 @@ test('the fixed save bar clears the demo banner without changing ordinary anchor
 	assert.match(wrapper, /\bsm:bottom-6\b/);
 	assert.ok(wrapper.includes('mb-[var(--carbon-bottom-inset,0px)]'));
 	assert.ok(wrapper.includes('env(safe-area-inset-bottom)'));
+	assert.match(
+		bar,
+		/if \(root\.style\.getPropertyValue\('--carbon-bottom-inset'\)\) \{[^}]*host\.closest\('#carbon-main'\)[^}]*observer\?\.observe\(scrollport\)/
+	);
+	assert.match(bar, /observer\?\.disconnect\(\)/);
 });
 
 test('the page and every form scrollport reserve the bar only while it is mounted', () => {

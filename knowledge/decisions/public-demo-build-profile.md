@@ -55,7 +55,9 @@ The fixed demo banner publishes its measured bottom inset. The shared shell rese
 that band for pointer and keyboard access to actions at the bottom of the page.
 The fixed save and undo bar also reserves that inset on its outer wrapper.
 Its existing viewport measurement includes the offset for form and toast
-clearance. The ordinary profile leaves the inset unset, so the margin is zero.
+clearance. While an inset is present, the same observer tracks the shell
+scrollport so a wrapping banner can move the bar without resizing it.
+The ordinary profile leaves the inset unset, so the margin is zero.
 
 The build-only CI contract verifies both build roots on the same disposable
 runner and checks the demo identity and digest again after archive extraction.
