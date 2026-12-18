@@ -1,0 +1,370 @@
+﻿[
+    {
+        "Id": "fcb77f0e8679c81cd6b1c431f01818886ab4a64a9cc691b335e4b77434277375",
+        "Created": "2026-12-11T12:17:24.208202687Z",
+        "Path": "/image/scripts/start",
+        "Args": [],
+        "State": {
+            "Status": "running",
+            "Running": true,
+            "Paused": false,
+            "Restarting": false,
+            "OOMKilled": false,
+            "Dead": false,
+            "Pid": 908902,
+            "ExitCode": 0,
+            "Error": "",
+            "StartedAt": "2026-12-11T12:17:42.153313284Z",
+            "FinishedAt": "0001-01-01T00:00:00Z",
+            "Health": {
+                "Status": "healthy",
+                "FailingStreak": 0,
+                "Log": [
+                    {
+                        "Start": "2026-12-11T23:18:12.705699948+11:00",
+                        "End": "2026-12-11T23:18:12.76234253+11:00",
+                        "ExitCode": 1,
+                        "Output": "failed to ping localhost:25565 : could not connect to Minecraft server: dial tcp [::1]:25565: connect: connection refused"
+                    },
+                    {
+                        "Start": "2026-12-11T23:18:17.763133438+11:00",
+                        "End": "2026-12-11T23:18:17.816515183+11:00",
+                        "ExitCode": 1,
+                        "Output": "failed to ping localhost:25565 : could not connect to Minecraft server: dial tcp [::1]:25565: connect: connection refused"
+                    },
+                    {
+                        "Start": "2026-12-11T23:18:22.817757547+11:00",
+                        "End": "2026-12-11T23:18:22.891743984+11:00",
+                        "ExitCode": 1,
+                        "Output": "failed to ping localhost:25565 : could not connect to Minecraft server: dial tcp [::1]:25565: connect: connection refused"
+                    },
+                    {
+                        "Start": "2026-12-11T23:18:27.893068309+11:00",
+                        "End": "2026-12-11T23:18:28.006351741+11:00",
+                        "ExitCode": 0,
+                        "Output": "localhost:25565 : version=1.21.1 online=0 max=20 motd='A Minecraft Server'\n"
+                    },
+                    {
+                        "Start": "2026-12-11T23:18:58.007205015+11:00",
+                        "End": "2026-12-11T23:18:58.069337637+11:00",
+                        "ExitCode": 0,
+                        "Output": "localhost:25565 : version=1.21.1 online=0 max=20 motd='A Minecraft Server'\n"
+                    }
+                ]
+            }
+        },
+        "Image": "sha256:7980dcd2e84eede474074d1d4451ccd280b81d830fc5c5c8f56352f8e89b8cce",
+        "ResolvConfPath": "/var/lib/docker/containers/fcb77f0e8679c81cd6b1c431f01818886ab4a64a9cc691b335e4b77434277375/resolv.conf",
+        "HostnamePath": "/var/lib/docker/containers/fcb77f0e8679c81cd6b1c431f01818886ab4a64a9cc691b335e4b77434277375/hostname",
+        "HostsPath": "/var/lib/docker/containers/fcb77f0e8679c81cd6b1c431f01818886ab4a64a9cc691b335e4b77434277375/hosts",
+        "LogPath": "/var/lib/docker/containers/fcb77f0e8679c81cd6b1c431f01818886ab4a64a9cc691b335e4b77434277375/fcb77f0e8679c81cd6b1c431f01818886ab4a64a9cc691b335e4b77434277375-json.log",
+        "Name": "/carbon-panel-server-a4968aaa-7a18-4a6b-82cf-dcaf7c902325",
+        "RestartCount": 0,
+        "Driver": "overlayfs",
+        "Platform": "linux",
+        "MountLabel": "",
+        "ProcessLabel": "",
+        "AppArmorProfile": "",
+        "ExecIDs": null,
+        "HostConfig": {
+            "Binds": null,
+            "ContainerIDFile": "",
+            "LogConfig": {
+                "Type": "json-file",
+                "Config": {
+                    "max-file": "3",
+                    "max-size": "10m"
+                }
+            },
+            "NetworkMode": "bridge",
+            "PortBindings": {
+                "25565/tcp": [
+                    {
+                        "HostIp": "0.0.0.0",
+                        "HostPort": "25565"
+                    }
+                ],
+                "25575/tcp": [
+                    {
+                        "HostIp": "127.0.0.1",
+                        "HostPort": "25575"
+                    }
+                ]
+            },
+            "RestartPolicy": {
+                "Name": "on-failure",
+                "MaximumRetryCount": 5
+            },
+            "AutoRemove": false,
+            "VolumeDriver": "",
+            "VolumesFrom": null,
+            "ConsoleSize": [
+                0,
+                0
+            ],
+            "CapAdd": [
+                "CAP_CHOWN",
+                "CAP_SETGID",
+                "CAP_SETUID"
+            ],
+            "CapDrop": [
+                "ALL"
+            ],
+            "CgroupnsMode": "private",
+            "Dns": null,
+            "DnsOptions": null,
+            "DnsSearch": null,
+            "ExtraHosts": null,
+            "GroupAdd": null,
+            "IpcMode": "private",
+            "Cgroup": "",
+            "Links": null,
+            "OomScoreAdj": 0,
+            "PidMode": "",
+            "Privileged": false,
+            "PublishAllPorts": false,
+            "ReadonlyRootfs": true,
+            "SecurityOpt": [
+                "no-new-privileges:true"
+            ],
+            "Tmpfs": {
+                "/tmp": "rw,noexec,nosuid,size=64m"
+            },
+            "UTSMode": "",
+            "UsernsMode": "",
+            "ShmSize": 67108864,
+            "Runtime": "runc",
+            "Isolation": "",
+            "CpuShares": 0,
+            "Memory": 2147483648,
+            "NanoCpus": 0,
+            "CgroupParent": "",
+            "BlkioWeight": 0,
+            "BlkioWeightDevice": null,
+            "BlkioDeviceReadBps": null,
+            "BlkioDeviceWriteBps": null,
+            "BlkioDeviceReadIOps": null,
+            "BlkioDeviceWriteIOps": null,
+            "CpuPeriod": 0,
+            "CpuQuota": 0,
+            "CpuRealtimePeriod": 0,
+            "CpuRealtimeRuntime": 0,
+            "CpusetCpus": "",
+            "CpusetMems": "",
+            "Devices": null,
+            "DeviceCgroupRules": null,
+            "DeviceRequests": null,
+            "MemoryReservation": 0,
+            "MemorySwap": 2147483648,
+            "MemorySwappiness": null,
+            "OomKillDisable": null,
+            "PidsLimit": 512,
+            "Ulimits": null,
+            "CpuCount": 0,
+            "CpuPercent": 0,
+            "IOMaximumIOps": 0,
+            "IOMaximumBandwidth": 0,
+            "Mounts": [
+                {
+                    "Type": "bind",
+                    "Source": "/var/lib/docker/volumes/oss303-data/_data/servers/oss-303_kreatopolis_a4968aaa-7a18-4a6b-82cf-dcaf7c902325",
+                    "Target": "/data",
+                    "BindOptions": {
+                        "CreateMountpoint": true
+                    }
+                },
+                {
+                    "Type": "bind",
+                    "Source": "/var/lib/docker/volumes/oss303-data/_data/servers/oss-303_kreatopolis_a4968aaa-7a18-4a6b-82cf-dcaf7c902325/.tmp",
+                    "Target": "/data/.tmp",
+                    "BindOptions": {
+                        "CreateMountpoint": true
+                    }
+                }
+            ],
+            "MaskedPaths": [
+                "/proc/acpi",
+                "/proc/asound",
+                "/proc/interrupts",
+                "/proc/kcore",
+                "/proc/keys",
+                "/proc/latency_stats",
+                "/proc/sched_debug",
+                "/proc/scsi",
+                "/proc/timer_list",
+                "/proc/timer_stats",
+                "/sys/devices/virtual/powercap",
+                "/sys/firmware"
+            ],
+            "ReadonlyPaths": [
+                "/proc/bus",
+                "/proc/fs",
+                "/proc/irq",
+                "/proc/sys",
+                "/proc/sysrq-trigger"
+            ]
+        },
+        "Storage": {
+            "RootFS": {
+                "Snapshot": {
+                    "Name": "overlayfs"
+                }
+            }
+        },
+        "Mounts": [
+            {
+                "Type": "bind",
+                "Source": "/var/lib/docker/volumes/oss303-data/_data/servers/oss-303_kreatopolis_a4968aaa-7a18-4a6b-82cf-dcaf7c902325",
+                "Destination": "/data",
+                "Mode": "",
+                "RW": true,
+                "Propagation": "rslave"
+            },
+            {
+                "Type": "bind",
+                "Source": "/var/lib/docker/volumes/oss303-data/_data/servers/oss-303_kreatopolis_a4968aaa-7a18-4a6b-82cf-dcaf7c902325/.tmp",
+                "Destination": "/data/.tmp",
+                "Mode": "",
+                "RW": true,
+                "Propagation": "rslave"
+            }
+        ],
+        "Config": {
+            "Hostname": "fcb77f0e8679",
+            "Domainname": "",
+            "User": "",
+            "AttachStdin": false,
+            "AttachStdout": true,
+            "AttachStderr": true,
+            "ExposedPorts": {
+                "25565/tcp": {},
+                "25575/tcp": {}
+            },
+            "Tty": true,
+            "OpenStdin": false,
+            "StdinOnce": false,
+            "Env": [
+                "DUMP_SERVER_PROPERTIES=true",
+                "INIT_MEMORY=650M",
+                "MAX_MEMORY=1300M",
+                "TYPE=AUTO_CURSEFORGE",
+                "EULA=TRUE",
+                "VERSION=1.21.1",
+                "DIFFICULTY=easy",
+                "MAX_PLAYERS=20",
+                "MODE=survival",
+                "SERVER_PORT=25565",
+                "SYNC_CHUNK_WRITES=false",
+                "PAUSE_WHEN_EMPTY_SECONDS=60",
+                "ENABLE_RCON=true",
+                "RCON_PASSWORD=bda4f155059db784837880a24f3dd0b84cd89d70de9f2298",
+                "RCON_PORT=25575",
+                "CF_SLUG=manual-375ab38c-8d7e-4d93-99a0-1193e63a0808",
+                "CF_MODPACK_ZIP=/data/modpack.zip",
+                "CF_PARALLEL_DOWNLOADS=4",
+                "SKIP_NSSWITCH_CONF=TRUE",
+                "TMPDIR=/data/.tmp",
+                "JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=/data/.tmp",
+                "PATH=/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "JAVA_HOME=/opt/java/openjdk",
+                "LANG=en_US.UTF-8",
+                "LANGUAGE=en_US:en",
+                "LC_ALL=en_US.UTF-8",
+                "JAVA_VERSION=jdk-21.0.12.1+1",
+                "UID=1000",
+                "GID=1000"
+            ],
+            "Cmd": null,
+            "Healthcheck": {
+                "Test": [
+                    "CMD-SHELL",
+                    "mc-health"
+                ],
+                "Interval": 30000000000,
+                "StartPeriod": 120000000000,
+                "Retries": 2
+            },
+            "Image": "itzg/minecraft-server:java21",
+            "Volumes": {
+                "/data": {}
+            },
+            "WorkingDir": "/data",
+            "Entrypoint": [
+                "/image/scripts/start"
+            ],
+            "Labels": {
+                "autoheal": "false",
+                "carbon-panel.installation": "24e7d760-1339-440a-bcea-375cf21fbc14",
+                "carbon-panel.managed": "true",
+                "carbon-panel.node.id": "a7bc2d64-bf6f-4c50-a1ce-481d43ad72af",
+                "carbon-panel.schema-version": "2",
+                "carbon-panel.server.id": "a4968aaa-7a18-4a6b-82cf-dcaf7c902325",
+                "carbon-panel.server.loader": "auto_curseforge",
+                "carbon-panel.server.name": "OSS-303 Kreatopolis",
+                "carbon-panel.server.version": "1.21.1",
+                "com.centurylinklabs.watchtower.enable": "false",
+                "io.containrrr.watchtower.enable": "false",
+                "org.opencontainers.image.authors": "Geoff Bourne <itzgeoff@gmail.com>",
+                "org.opencontainers.image.created": "2026-10-19T23:17:43.638Z",
+                "org.opencontainers.image.description": "Docker image that provides a Minecraft Server for Java Edition that automatically installs/upgrades versions, modloaders, modpacks and more at startup",
+                "org.opencontainers.image.licenses": "Apache-2.0",
+                "org.opencontainers.image.revision": "057d9c3a7482da8c411c961988d71c0a6e26fc17",
+                "org.opencontainers.image.source": "https://github.com/itzg/docker-minecraft-server",
+                "org.opencontainers.image.title": "docker-minecraft-server",
+                "org.opencontainers.image.url": "https://github.com/itzg/docker-minecraft-server",
+                "org.opencontainers.image.version": "java21",
+                "willfarrell.autoheal": "false"
+            },
+            "StopSignal": "SIGTERM"
+        },
+        "NetworkSettings": {
+            "SandboxID": "08a8073dbe2b9c72388a7133c6618a09ec98ae175d2f0db5b602881a7b59665f",
+            "SandboxKey": "/var/run/docker/netns/08a8073dbe2b",
+            "Ports": {
+                "25565/tcp": [
+                    {
+                        "HostIp": "0.0.0.0",
+                        "HostPort": "25565"
+                    }
+                ],
+                "25575/tcp": [
+                    {
+                        "HostIp": "127.0.0.1",
+                        "HostPort": "25575"
+                    }
+                ]
+            },
+            "Networks": {
+                "carbon-panel-network": {
+                    "IPAMConfig": null,
+                    "Links": null,
+                    "Aliases": null,
+                    "DriverOpts": null,
+                    "GwPriority": 0,
+                    "NetworkID": "1b085d926f344844eaf0d9c73c6b0804f73771aa46ede3969582eb9a6e7d1947",
+                    "EndpointID": "92fbfff97a64068f14e635f66d3873338689bfb0da480256bbf2503f57fa60d4",
+                    "Gateway": "172.18.0.1",
+                    "IPAddress": "172.18.0.8",
+                    "MacAddress": "2e:ea:81:a5:07:11",
+                    "IPPrefixLen": 16,
+                    "IPv6Gateway": "",
+                    "GlobalIPv6Address": "",
+                    "GlobalIPv6PrefixLen": 0,
+                    "DNSNames": [
+                        "carbon-panel-server-a4968aaa-7a18-4a6b-82cf-dcaf7c902325",
+                        "fcb77f0e8679"
+                    ]
+                }
+            }
+        },
+        "ImageManifestDescriptor": {
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "digest": "sha256:c6f2b0f09a0bfee2cf083da62e77c36c7b5c97ab187102bf50ffa095e73cca4e",
+            "size": 5242,
+            "platform": {
+                "architecture": "amd64",
+                "os": "linux"
+            }
+        }
+    }
+]
