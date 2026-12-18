@@ -5,3 +5,5 @@ web/carbon-panel/src/lib/design-system/tokens.css text eol=lf
 # OSS-407: keep the byte-compared generated descriptor LF on every checkout.
 # Windows core.autocrlf=true otherwise converts it and reds TestContentDescriptorArtifact.
 internal/mcp/family_content_descriptors.json text eol=lf
+# The public demo copies this SVG into its byte-attested build output.
+web/carbon-panel/src/lib/public-demo/content/assets/demo-world-map.svg text eol=lf
