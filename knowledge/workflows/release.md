@@ -22,9 +22,10 @@ sources:
     resource: ../../docs/node-runtime/verified-artifacts-install.md
 ---
 
-The registry mirror copies approved manifests by digest. It preserves existing
-version tags, checks public release manifests for new versions, and verifies
-channel aliases against the public version index.
+Panel publication writes the Carbon Mine GHCR package and the legacy Docker Hub
+repository. The mirror copies approved Docker Hub manifests to the organization
+repository by digest. It preserves existing version tags, checks public release
+manifests for new versions, and verifies aliases against the public version index.
 See [Mirroring published images](../../docs/releases.md#mirroring-published-images).
 Release site qualification keeps exact commit pins valid through the approved
 GitHub repository transfer redirect.

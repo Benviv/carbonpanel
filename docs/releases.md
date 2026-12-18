@@ -241,18 +241,17 @@ overwriting the existing configuration. See the
 
 ## Container channels
 
-Publish exact versions and the three channel aliases to both
-`ghcr.io/athndev/carbonpanel` and `atharvnaphade/carbonpanel` on Docker Hub.
+Publish exact versions and channel aliases to
+`ghcr.io/carbon-mine/carbonpanel` and `atharvnaphade/carbonpanel` on Docker Hub.
 The release manifest records the tested multi-architecture image digest.
-The channel aliases reference the verified bytes by digest.
+The channel aliases reference the verified bytes by digest. After successful
+publication, the [mirror workflow](#mirroring-published-images) copies the
+Docker Hub versions and aliases to `carbonmine/carbon-panel`.
 
-The Docker Hub repository name and the GHCR name are normalized in one place:
-`atharvnaphade/carbonpanel` and the lowercased GitHub owner/name,
-`ghcr.io/athndev/carbonpanel`. The tool derives GHCR from `GITHUB_REPOSITORY`;
-the GitHub owner spelling is never treated as a Docker Hub namespace. No
-credential value appears in workflows, docs or fixtures. Docker Hub uses a
-personal access token in repository secrets; GHCR uses the workflow's
-short-lived `GITHUB_TOKEN` with package-write permission.
+The publication tool takes the Docker Hub source namespace explicitly and
+derives the GHCR package from the lowercased `GITHUB_REPOSITORY`. Docker Hub
+uses a personal access token stored in repository secrets. GHCR uses the
+workflow's short-lived `GITHUB_TOKEN` with package-write permission.
 
 | Tag | Registry | Meaning |
 | --- | --- | --- |

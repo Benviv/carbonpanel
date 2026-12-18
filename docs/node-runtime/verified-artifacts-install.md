@@ -11,8 +11,8 @@ describes the guest-side tooling and its verification status.
 * Version domain: `runtime-vMAJOR.MINOR.PATCH` (reserved by
   [ADR 0033](../adr/0033-release-tag-and-publication-policy.md)). Never a `v*`
   application version and never a `mod-*` module version.
-* Owner: the existing project repository `athNdev/carbonpanel` (GHCR namespace
-  `ghcr.io/athndev/carbonpanel`). No new owner or credential is introduced.
+* Owner: the project repository `carbon-mine/carbonpanel`. The publication
+  workflow uses this repository for its signing identity and draft release.
 * Publication boundary: an explicit `workflow_dispatch` with `publish=true`,
   on the trusted `refs/heads/main` ref, with a full 40-hex source SHA whose
   exact commit has green main CI, and an identity assertion bound to that
@@ -95,7 +95,7 @@ cosign verify-blob \
   SHA256SUMS
 
 #    Optional corroboration of the GitHub-specific OIDC claims:
-#      --certificate-github-workflow-repository athNdev/carbonpanel
+#      --certificate-github-workflow-repository carbon-mine/carbonpanel
 #      --certificate-github-workflow-ref refs/heads/main
 
 # 4. Inspect the SBOM and confirm it names the same version and source commit.

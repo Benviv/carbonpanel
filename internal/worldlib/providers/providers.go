@@ -36,7 +36,7 @@ const (
 	// DiscoveryGateD11 is the decision that gates prebuilt-world automation.
 	DiscoveryGateD11 = "D11"
 
-	defaultUserAgent = "CarbonPanel/1.0 (github.com/athNdev/carbon-panel)"
+	defaultUserAgent = "CarbonPanel/1.0 (github.com/carbon-mine/carbonpanel)"
 	maxResults       = 20
 	requestTimeout   = 8 * time.Second
 	maxRetryBackoff  = 2 * time.Second

@@ -74,7 +74,7 @@ CARDS = {
         "title": ["Beautiful.", "Enterprise-grade."],
         "role": "Minecraft server management.",
         "subtitle": ["Self-hosted and open-source."],
-        "url": "github.com/athNdev/carbonpanel",
+        "url": "github.com/carbon-mine/carbonpanel",
         "variant": "home",
         "width": 1280,
         "height": 640,
