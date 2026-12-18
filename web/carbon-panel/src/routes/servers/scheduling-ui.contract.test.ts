@@ -311,6 +311,14 @@ test('server-detail forms reserve the floating bar clearance', () => {
 	);
 });
 
+test('the fixed save bar clears the demo banner without changing ordinary anchoring', () => {
+	const wrapper = bar.match(/\{#if dirtyCount > 0\}\s*<div\s+class="([^"]+)"/)?.[1] ?? '';
+	assert.match(wrapper, /\bbottom-0\b/);
+	assert.match(wrapper, /\bsm:bottom-6\b/);
+	assert.ok(wrapper.includes('mb-[var(--carbon-bottom-inset,0px)]'));
+	assert.ok(wrapper.includes('env(safe-area-inset-bottom)'));
+});
+
 test('the page and every form scrollport reserve the bar only while it is mounted', () => {
 	// The token is the bar's measured footprint from the viewport bottom.
 	assert.match(bar, /Math\.ceil\(window\.innerHeight - host\.getBoundingClientRect\(\)\.top\)/);

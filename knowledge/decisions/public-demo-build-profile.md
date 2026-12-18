@@ -6,6 +6,7 @@ status: draft
 owners: [oss-runtime]
 code_refs:
   - web/carbon-panel/src/lib/public-demo
+  - web/carbon-panel/src/lib/components/carbon/CarbonFloatingActionBar.svelte
   - web/carbon-panel/sveltekit.config.js
   - scripts/web-demo-build.sh
   - scripts/web-build.sh
@@ -52,7 +53,9 @@ refresh actions.
 
 The fixed demo banner publishes its measured bottom inset. The shared shell reserves
 that band for pointer and keyboard access to actions at the bottom of the page.
-The ordinary profile leaves the inset unset.
+The fixed save and undo bar also reserves that inset on its outer wrapper.
+Its existing viewport measurement includes the offset for form and toast
+clearance. The ordinary profile leaves the inset unset, so the margin is zero.
 
 The build-only CI contract verifies both build roots on the same disposable
 runner and checks the demo identity and digest again after archive extraction.
