@@ -3699,13 +3699,19 @@ def verify_stable_release_site(site, commit, digest, version, repository):
         except (ValueError, OSError) as error:
             problems.append(f"{directory}: OpenAPI verification failed: {error}")
     route = (stable.get("route") or "/docs/").strip("/")
-    pin = f"{repository.rstrip('/')}/commit/{commit}"
+    repository = repository.rstrip("/")
+    repositories = [repository]
+    if repository.lower() == "https://github.com/carbon-mine/carbonpanel":
+        # The prior website contract still uses this GitHub transfer redirect.
+        repositories.append("https://github.com/athNdev/carbonpanel")
+    pins = [f"{repo}/commit/{commit}" for repo in repositories]
     for page in ("index.html", "getting-started/proxmox/index.html", "faq/index.html"):
         target = root / route / page
         if not target.is_file():
             problems.append(f"stable canonical page missing: {page}")
             continue
-        if pin not in target.read_text(encoding="utf-8", errors="replace"):
+        page_text = target.read_text(encoding="utf-8", errors="replace")
+        if not any(f'href="{pin}"' in page_text or f"href='{pin}'" in page_text for pin in pins):
             problems.append(f"stable page {page} lacks the exact full-SHA pinned link")
     source = root / route / "source.json"
     if not source.is_file():

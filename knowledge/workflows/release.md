@@ -4,7 +4,7 @@ title: Release
 description: The checks and artifacts required before a tagged Carbon Panel release.
 status: stable
 owners: [oss-runtime]
-code_refs: [.github/workflows, Makefile, CHANGELOG.md, scripts/release.py, scripts/go_mod_download.py, scripts/upgrade_rehearsal_ci.py, .github/workflows/upgrade-rehearsal.yml, internal/buildinfo, docker/Dockerfile.release, docker/Dockerfile.carbon-panel]
+code_refs: [.github/workflows, Makefile, CHANGELOG.md, scripts/release.py, scripts/registry_mirror.py, scripts/test_registry_mirror.py, scripts/go_mod_download.py, scripts/upgrade_rehearsal_ci.py, .github/workflows/upgrade-rehearsal.yml, internal/buildinfo, docker/Dockerfile.release, docker/Dockerfile.carbon-panel]
 sources:
   - title: Continuous integration
     resource: ../../.github/workflows/ci.yml
@@ -21,6 +21,13 @@ sources:
   - title: Verified runtime artifact installation
     resource: ../../docs/node-runtime/verified-artifacts-install.md
 ---
+
+The registry mirror copies approved manifests by digest. It preserves existing
+version tags, checks public release manifests for new versions, and verifies
+channel aliases against the public version index.
+See [Mirroring published images](../../docs/releases.md#mirroring-published-images).
+Release site qualification keeps exact commit pins valid through the approved
+GitHub repository transfer redirect.
 
 # Parts
 

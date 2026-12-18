@@ -35,7 +35,7 @@ jobs:
       - run: python3 -m unittest scripts.test_release scripts.test_docs_publication_gate scripts.test_go_mod_download scripts.test_runtime_artifacts scripts.test_historical_version_proposal scripts.test_acceptance_matrix
       - run: python3 -m unittest scripts.test_validate_mcp_server_json
       # Offline only: this PR test never authenticates or writes Docker Hub.
-      - run: python3 -m unittest scripts.test_dockerhub_description scripts.test_version_bump_channels scripts.test_dockerhub_publication_guard scripts.test_dockerhub_tag_cleanup
+      - run: python3 -m unittest scripts.test_dockerhub_description scripts.test_version_bump_channels scripts.test_dockerhub_publication_guard scripts.test_dockerhub_tag_cleanup scripts.test_registry_mirror
 
   proxmox-installer:
     name: Proxmox installer fixtures

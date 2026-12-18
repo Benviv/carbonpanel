@@ -560,9 +560,11 @@ class ReleaseTests(unittest.TestCase):
     def test_registry_policy_scopes_registries(self):
         # Corrected policy: immutable version tag in both registries; stable/latest
         # are the same approved Stable digest on both; nightly is independent.
-        self.assertEqual(release.immutable_references("v2.1.0"),
-                         {"docker_hub": "atharvnaphade/carbonpanel:2.1.0",
-                          "ghcr": "ghcr.io/athndev/carbonpanel:2.1.0"})
+        for repository in ("athNdev/carbonpanel", "carbon-mine/carbonpanel"):
+            with self.subTest(repository=repository), patch.dict(os.environ, GITHUB_REPOSITORY=repository):
+                self.assertEqual(release.immutable_references("v2.1.0"),
+                                 {"docker_hub": "atharvnaphade/carbonpanel:2.1.0",
+                                  "ghcr": f"ghcr.io/{repository.lower()}:2.1.0"})
         self.assertEqual(release.channel_registries("nightly", alias_name="latest"),
                          ("ghcr", "docker_hub"))
         self.assertEqual(release.channel_registries("nightly", alias_name="nightly"),
@@ -3871,6 +3873,21 @@ class StableReleasePublicationTests(unittest.TestCase):
             json.dumps({"revision": self.COMMIT}), encoding="utf-8")
         return root
 
+    def test_stable_site_accepts_only_the_transferred_legacy_pin(self):
+        root = self.site()
+        organization = "https://github.com/carbon-mine/carbonpanel"
+        ok, problems = release.verify_stable_release_site(
+            root, self.COMMIT, self.DIGEST, self.VERSION, organization)
+        self.assertTrue(ok, problems)
+        page = root / "docs/index.html"
+        for pin in (f"https://github.com/other/carbonpanel/commit/{self.COMMIT}",
+                    f"https://github.com/athNdev/carbonpanel/commit/{self.COMMIT}0"):
+            page.write_text(f'<a href="{pin}">pin</a>', encoding="utf-8")
+            ok, problems = release.verify_stable_release_site(
+                root, self.COMMIT, self.DIGEST, self.VERSION, organization)
+            self.assertFalse(ok)
+            self.assertIn("stable page index.html lacks the exact full-SHA pinned link", problems)
+
     def test_release_workflow_uses_real_prior_bytes_and_qualifies_before_deploy(self):
         source = (release.ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         job = source.split("  stable-channel-transaction:\n", 1)[1].split("\n  publish:\n", 1)[0]
@@ -4371,6 +4388,7 @@ class BrowserCollectorFailClosedTests(unittest.TestCase):
         self.assertIn("HTTP status 404", message)
 
 
+@patch.dict(os.environ, GITHUB_REPOSITORY="carbon-mine/carbonpanel")
 class NightlyAliasMigration(unittest.TestCase):
     OLD_NIGHTLY = "sha256:" + "1" * 64
     NEW_NIGHTLY = "sha256:" + "2" * 64
@@ -4396,9 +4414,9 @@ class NightlyAliasMigration(unittest.TestCase):
         # Corrected policy: nightly alias is independent; latest follows stable.
         states = {
             "atharvnaphade/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
-            "ghcr.io/athndev/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
+            "ghcr.io/carbon-mine/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
             "atharvnaphade/carbonpanel:latest": self._present("sha256:" + "9" * 64),
-            "ghcr.io/athndev/carbonpanel:latest": self._present("sha256:" + "9" * 64),
+            "ghcr.io/carbon-mine/carbonpanel:latest": self._present("sha256:" + "9" * 64),
         }
         calls = []
         observe, run = self._stateful(states, calls)
@@ -4407,16 +4425,16 @@ class NightlyAliasMigration(unittest.TestCase):
             release._apply_channel_alias("nightly", self.NEW_NIGHTLY, previous_digest=self.OLD_NIGHTLY)
         writes = [c[1] for c in calls if c[0] == "write"]
         self.assertEqual(writes, [
-            "ghcr.io/athndev/carbonpanel:nightly",
+            "ghcr.io/carbon-mine/carbonpanel:nightly",
             "atharvnaphade/carbonpanel:nightly",
         ])
         self.assertNotIn("atharvnaphade/carbonpanel:latest", writes)
-        self.assertNotIn("ghcr.io/athndev/carbonpanel:latest", writes)
+        self.assertNotIn("ghcr.io/carbon-mine/carbonpanel:latest", writes)
 
     def test_nightly_refuses_unknown_state_without_writes(self):
         states = {
             "atharvnaphade/carbonpanel:nightly": ("unknown", None),
-            "ghcr.io/athndev/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
+            "ghcr.io/carbon-mine/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
         }
         with patch.object(release, "observe_reference", side_effect=lambda r, strict=False, _s=states: _s[r]), \
              patch.object(release.subprocess, "run") as writer:

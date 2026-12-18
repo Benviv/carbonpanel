@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Mirror published Panel images
+
+on:
+  workflow_dispatch:
+    inputs:
+      backfill:
+        description: 'Copy all existing tags from both legacy registries'
+        type: boolean
+        default: false
+      skip_ghcr_build_tag:
+        description: 'Optional legacy sha- build tag confirmed missing one or more source manifests'
+        type: string
+  workflow_run:
+    workflows: ['Docker Hub CD', 'Carbon Panel Release']
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+# Serialize against the same source-alias and website writers used by CD.
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  docker:
+    name: Mirror Docker Hub
+    if: >-
+      github.repository == 'carbon-mine/carbonpanel' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_PASSWORD || secrets.DOCKERHUB_TOKEN }}
+      - name: Copy verified legacy manifests to Carbon Mine
+        env:
+          BACKFILL: ${{ inputs.backfill }}
+        run: |
+          args=(--registry docker)
+          if [[ "$BACKFILL" == "true" ]]; then
+            args+=(--backfill)
+          fi
+          python3 -m scripts.registry_mirror "${args[@]}"
+
+  ghcr:
+    name: Backfill GHCR
+    if: >-
+      github.repository == 'carbon-mine/carbonpanel' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.backfill
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Copy verified legacy manifests to organization GHCR
+        env:
+          SKIP_BUILD_TAG: ${{ inputs.skip_ghcr_build_tag }}
+        run: |
+          args=(--registry ghcr --backfill)
+          if [[ -n "$SKIP_BUILD_TAG" ]]; then
+            args+=(--skip-ghcr-build-tag "$SKIP_BUILD_TAG")
+          fi
+          python3 -m scripts.registry_mirror "${args[@]}"
