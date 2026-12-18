@@ -40,6 +40,10 @@ demo build binds its source to Git HEAD and resolves one UI version before
 compilation. Repackaging must match the existing stamp. A failed scan stops
 either build before it can report success.
 
+The demo refuses server archive export during preparation and explains the
+limitation in the dialog. It creates no download session and requests no
+archive bytes.
+
 The scheduled-update card listens for synthetic lifecycle invalidations only
 in the demo profile. It reloads the current server when the demo publishes
 its batch. Other servers and batches with later apply windows keep their
