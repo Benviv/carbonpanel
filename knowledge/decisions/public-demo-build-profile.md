@@ -19,7 +19,10 @@ CARBONPANEL_BUILD_PROFILE=demo selects the synthetic RPC transport, session,
 banner, persistence, download and WebSocket adapters through exact module
 aliases. The build emits to demo-build, outside the ordinary embed tree.
 The demo runtime registers local handlers and refuses unimplemented methods
-without forwarding them to a controller.
+without forwarding them to a controller. The demo login route prepares the
+synthetic session before reading callback parameters, then replaces the route
+with the dashboard. Returning after sign-out restores the local operator
+without reinstalling adapters. Ordinary login retains the OIDC exchange.
 
 # Boundary
 

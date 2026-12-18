@@ -7,6 +7,7 @@
 // layout's auth checks, so the real route guards see a signed-in sample operator
 // without accepting or persisting a real credential.
 import { browser } from '$app/env';
+import { get } from 'svelte/store';
 import { authStore } from '$lib/stores/auth';
 import { clearDemoStorage } from './reset';
 import { installPublicDemoNetworkGuard } from './guard';
@@ -31,25 +32,33 @@ export async function preparePanelSession(): Promise<PrepareSessionResult> {
 	if (!browser) return { loadedAdapters: [], guardInstalled: false };
 	const runtime = getPublicDemoRuntime();
 	if (prepared) {
+		// Signing out returns to /login without remounting the layout. Restore
+		// the synthetic operator without re-registering adapters or waiting for
+		// a second layout auth check.
+		if (!get(authStore).isAuthenticated) restoreDemoSession(false);
 		return {
 			loadedAdapters: [],
 			guardInstalled: runtime.properties().guardInstalled
 		};
 	}
-	prepared = true;
 
 	// The demo origin must never inherit a real Panel token or cookie.
 	clearDemoStorage();
 	const guardInstalled = installPublicDemoNetworkGuard(runtime);
 	const loadedAdapters = loadOptionalFleetAdapters();
-	const session = runtime.currentModel.session;
+	restoreDemoSession(true);
+	prepared = true;
+	return { loadedAdapters, guardInstalled };
+}
 
+function restoreDemoSession(isLoading: boolean) {
+	const session = getPublicDemoRuntime().currentModel.session;
 	authStore.restoreState({
 		user: session.user,
 		token: session.token,
 		permissions: session.permissions,
 		isAuthenticated: true,
-		isLoading: true,
+		isLoading,
 		localAuthEnabled: true,
 		oidcEnabled: false,
 		canLinkOidc: false,
@@ -57,6 +66,4 @@ export async function preparePanelSession(): Promise<PrepareSessionResult> {
 		allowRegistration: false,
 		anonymousAccessEnabled: false
 	});
-
-	return { loadedAdapters, guardInstalled };
 }
