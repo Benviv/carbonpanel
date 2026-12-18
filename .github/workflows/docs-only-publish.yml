@@ -216,15 +216,18 @@ jobs:
           LIVE_STATE: ${{ steps.live_state.outputs.state }}
           LIVE_REVISION: ${{ steps.live_state.outputs.revision }}
           LIVE_DIGEST: ${{ steps.live_state.outputs.digest }}
+          NIGHTLY_GHCR: ${{ steps.live_state.outputs.nightly_ghcr }}
           LIVE_RECEIPT: ${{ steps.live_state.outputs.receipt }}
           CARBONPANEL_STABLE_TAG: ${{ steps.live_state.outputs.stable_tag }}
           CARBONPANEL_STABLE_REVISION: ${{ steps.live_state.outputs.stable_revision }}
           CARBONPANEL_STABLE_DIGEST: ${{ steps.live_state.outputs.stable_digest }}
+          CARBONPANEL_STABLE_GHCR: ${{ steps.live_state.outputs.stable_ghcr }}
         run: |
           BUILD_ARGS=()
           if [ "$LIVE_STATE" = "final" ]; then
             BUILD_ARGS+=(--nightly-revision "$LIVE_REVISION"
                          --nightly-digest "$LIVE_DIGEST"
+                         --nightly-ghcr "$NIGHTLY_GHCR"
                          --promotion-state final
                          --promotion-receipt "$LIVE_RECEIPT")
             python3 scripts/build_website.py "${BUILD_ARGS[@]}"

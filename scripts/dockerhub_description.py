@@ -107,6 +107,11 @@ def load_config(path):
             raise DescriptionError("description config key must be a non-empty string: " + key)
     if not HUB_REPO_RE.fullmatch(config["repository"]):
         raise DescriptionError("invalid Docker Hub repository: " + config["repository"])
+    target = os.environ.get("DOCKERHUB_DESCRIPTION_REPOSITORY")
+    if target:
+        if target not in ("atharvnaphade/carbonpanel", "carbonmine/carbon-panel"):
+            raise DescriptionError("unsupported Docker Hub description destination")
+        config["repository"] = target
     if not HUB_REPO_RE.fullmatch(config["github_repository"]):
         raise DescriptionError("invalid GitHub repository: " + config["github_repository"])
     if not config["mcp_guide_url"].startswith("https://"):
@@ -200,7 +205,7 @@ def fetch_live_index(opener=None, url=LIVE_INDEX_URL, timeout=30):
     """Fetch the published version index that reconciles carbonpanel.dev."""
     opener = opener or urllib.request.urlopen
     try:
-        with opener(url, timeout=timeout) as response:
+        with opener(release_contract.public_site_request(url), timeout=timeout) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
         raise DescriptionError("live version index returned HTTP " + str(error.code)
@@ -472,6 +477,10 @@ def build_body(config, readme_text, stable):
     )]
     for name in config["sections"]:
         section = STALE_STABLE_RE.sub(STALE_STABLE_REPLACEMENT, parsed[name])
+        section = re.sub(
+            r"(?<![\w-])(?:atharvnaphade/carbonpanel|carbonmine/carbon-panel)(?![\w-])",
+            config["repository"], section,
+        )
         parts.append(absolute_links(section, config["github_repository"], config["ref"]))
     body = "\n\n".join(parts).strip("\n") + "\n"
     # A promotion must not leave an older hardcoded version in a README section.

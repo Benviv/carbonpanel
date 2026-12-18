@@ -81,7 +81,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2.0.1] - 2026-11-20
 
-- The Carbon Panel 2.x release adds the World Library, player management and World View. Review the [2.0.1 release notes](https://github.com/athNdev/carbonpanel/releases/tag/carbonpanel-v2.0.1) before upgrading from 1.0.40.
+- The Carbon Panel 2.x release adds the World Library, player management and World View. Review the [2.0.1 release notes](https://github.com/carbon-mine/carbonpanel/releases/tag/carbonpanel-v2.0.1) before upgrading from 1.0.40.
 
 ## [3.0.0-alpha.1] - 2026-11-13
 
@@ -181,14 +181,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Web UI with Carbon Design System.
 - Docker-based server isolation.
 
-[Unreleased]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.2.1...HEAD
-[2.2.1]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.2.0...carbonpanel-v2.2.1
-[2.2.0]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.1.0...carbonpanel-v2.2.0
-[2.1.0]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.0.1...carbonpanel-v2.1.0
-[2.0.1]: https://github.com/athNdev/carbonpanel/compare/v1.0.40...carbonpanel-v2.0.1
-[1.0.40]: https://github.com/athNdev/carbonpanel/releases/tag/v1.0.40
-[3.0.0-alpha.1]: https://github.com/athNdev/carbonpanel/commit/5bbc06fefe5fc0c600672ef8401f9bf7e4495a01
-[3.0.0-beta.4]: https://github.com/athNdev/carbonpanel/commit/896ea7a1859c7e96e9f496d3964bcabe100a1049
+[Unreleased]: https://github.com/carbon-mine/carbonpanel/compare/carbonpanel-v2.2.1...HEAD
+[2.2.1]: https://github.com/carbon-mine/carbonpanel/compare/carbonpanel-v2.2.0...carbonpanel-v2.2.1
+[2.2.0]: https://github.com/carbon-mine/carbonpanel/compare/carbonpanel-v2.1.0...carbonpanel-v2.2.0
+[2.1.0]: https://github.com/carbon-mine/carbonpanel/compare/carbonpanel-v2.0.1...carbonpanel-v2.1.0
+[2.0.1]: https://github.com/carbon-mine/carbonpanel/compare/v1.0.40...carbonpanel-v2.0.1
+[1.0.40]: https://github.com/carbon-mine/carbonpanel/releases/tag/v1.0.40
+[3.0.0-alpha.1]: https://github.com/carbon-mine/carbonpanel/commit/5bbc06fefe5fc0c600672ef8401f9bf7e4495a01
+[3.0.0-beta.4]: https://github.com/carbon-mine/carbonpanel/commit/896ea7a1859c7e96e9f496d3964bcabe100a1049
 [3.0.0-beta.3]: https://github.com/discohaus/discopanel/releases/tag/v3.0.0-beta.3
 [2.0.15]: https://github.com/discohaus/discopanel/releases/tag/v2.0.15
-[1.0.38]: https://github.com/athNdev/carbonpanel/commit/fed0ca10b6ca2c78645f3003b6bbe75a313ffd2b
+[1.0.38]: https://github.com/carbon-mine/carbonpanel/commit/fed0ca10b6ca2c78645f3003b6bbe75a313ffd2b

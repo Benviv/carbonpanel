@@ -19,7 +19,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 The panel uses Docker to manage Minecraft servers. Install [Docker Engine](https://docs.docker.com/engine/install/) and make sure the user running the panel can reach it. Linux is the fully supported and tested deployment platform.
 
-1. Open [GitHub Releases](https://github.com/athNdev/carbonpanel/releases) and choose a Carbon Panel release.
+1. Open [GitHub Releases](https://github.com/carbon-mine/carbonpanel/releases) and choose a Carbon Panel release.
 2. Download its `checksums.txt` and the archive for your operating system and CPU.
 
    | Platform | Archive name |
@@ -29,7 +29,7 @@ The panel uses Docker to manage Minecraft servers. Install [Docker Engine](https
    | Windows (x86-64) | `carbon-panel_v<VERSION>_windows_amd64.zip` |
 
    Use `amd64` for x86-64 and Intel, or `arm64` for ARM64 and Apple silicon. Replace `<VERSION>` with the chosen release version.
-3. [Verify the archive checksum](https://github.com/athNdev/carbonpanel/blob/main/docs/releases.md#downloads) before extracting it.
+3. [Verify the archive checksum](https://github.com/carbon-mine/carbonpanel/blob/main/docs/releases.md#downloads) before extracting it.
 
 <span id="running" />
 
@@ -55,6 +55,6 @@ Read the target release's upgrade notes. Obtain the snapshot helper from a Carbo
 bash scripts/snapshot-panel-db.sh --data-dir /absolute/path/to/data --db /absolute/path/to/carbon-panel.db
 ```
 
-Before replacing the executable, [verify the snapshot](https://github.com/athNdev/carbonpanel/blob/main/docs/runbook-panel-db-restore.md#verifying-snapshots-without-restoring) with SQLite or Python 3. Proceed only if the integrity check prints `ok`.
+Before replacing the executable, [verify the snapshot](https://github.com/carbon-mine/carbonpanel/blob/main/docs/runbook-panel-db-restore.md#verifying-snapshots-without-restoring) with SQLite or Python 3. Proceed only if the integrity check prints `ok`.
 
-Stop the panel, replace the executable, then restart from the same working directory with the existing config. Keep the verified snapshot, data and backups. For recovery, see the [database runbook](https://github.com/athNdev/carbonpanel/blob/main/docs/runbook-panel-db-restore.md).
+Stop the panel, replace the executable, then restart from the same working directory with the existing config. Keep the verified snapshot, data and backups. For recovery, see the [database runbook](https://github.com/carbon-mine/carbonpanel/blob/main/docs/runbook-panel-db-restore.md).

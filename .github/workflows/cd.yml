@@ -377,7 +377,7 @@ jobs:
             org.opencontainers.image.url=https://carbonpanel.dev/
             org.opencontainers.image.documentation=https://carbonpanel.dev/docs/
             org.opencontainers.image.licenses=MPL-2.0
-            org.opencontainers.image.source=https://github.com/athNdev/carbonpanel
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ steps.pinned.outputs.sha }}
           flavor: |
             latest=false
@@ -394,7 +394,7 @@ jobs:
           platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
           # Do not create temporary SHA or branch tags in either public registry.
           push: false
-          outputs: ${{ (steps.channel.outputs.publish == 'true' || steps.nightly.outputs.publish == 'true') && github.ref == 'refs/heads/main' && steps.scheduled_prepush.outputs.stable != 'false' && steps.scheduled_prepush.outputs.verified != 'false' && 'type=image,name=ghcr.io/athndev/carbonpanel,push-by-digest=true,name-canonical=true,push=true' || 'type=cacheonly' }}
+          outputs: ${{ (steps.channel.outputs.publish == 'true' || steps.nightly.outputs.publish == 'true') && github.ref == 'refs/heads/main' && steps.scheduled_prepush.outputs.stable != 'false' && steps.scheduled_prepush.outputs.verified != 'false' && format('type=image,name=ghcr.io/{0},push-by-digest=true,name-canonical=true,push=true,annotation-index.org.opencontainers.image.description=Self-hosted Minecraft server and modpack management with Docker.', github.repository) || 'type=cacheonly' }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -626,7 +626,8 @@ jobs:
           CHANNEL_DIGEST: ${{ steps.stage.outputs.digest }}
         run: |
           python3 scripts/build_website.py --nightly-revision "$CHANNEL_COMMIT" \
-            --nightly-digest "$CHANNEL_DIGEST" --promotion-state candidate \
+            --nightly-digest "$CHANNEL_DIGEST" --nightly-ghcr "ghcr.io/${GITHUB_REPOSITORY,,}:nightly" \
+            --promotion-state candidate \
             --promotion-receipt "staged-$CHANNEL_COMMIT"
           python3 scripts/check_website.py --expect-nightly-revision "$CHANNEL_COMMIT" \
             --expect-nightly-digest "$CHANNEL_DIGEST" --expect-promotion-state candidate \
@@ -792,6 +793,7 @@ jobs:
         with:
           name: github-pages-nightly-probe
           path: .website-build/site
+          retention-days: 30
           include-hidden-files: true
       - name: Wait until the probe Pages artifact is visible to the artifacts API
         id: probe_artifact_wait
@@ -935,9 +937,11 @@ jobs:
             export CARBONPANEL_STABLE_TAG="$stable_tag"
             export CARBONPANEL_STABLE_REVISION="$(jq -er .channels.stable.commit "$prior_index")"
             export CARBONPANEL_STABLE_DIGEST="$(jq -er .channels.stable.image.digest "$prior_index")"
+            export CARBONPANEL_STABLE_GHCR="$(jq -er .channels.stable.image.ghcr "$prior_index")"
           fi
           python3 scripts/build_website.py --nightly-revision "$CHANNEL_COMMIT" \
-            --nightly-digest "$CHANNEL_DIGEST" --promotion-state final \
+            --nightly-digest "$CHANNEL_DIGEST" --nightly-ghcr "ghcr.io/${GITHUB_REPOSITORY,,}:nightly" \
+            --promotion-state final \
             --promotion-receipt "final-$CHANNEL_COMMIT"
           # Exact HTML checks: updated canonical guide and preserved Stable routes.
           python3 scripts/release.py verify-channel-docs \
@@ -973,6 +977,7 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: .website-build/site
+          retention-days: 30
           include-hidden-files: true
       - name: Wait until the final canonical artifact is visible to the artifacts API
         id: final_artifact_wait
@@ -1102,6 +1107,7 @@ jobs:
         with:
           name: github-pages-prior
           path: .website-build/prior-site
+          retention-days: 30
           include-hidden-files: true
       - name: Wait until the prior docs artifact is visible to the artifacts API
         id: rollback_artifact_wait

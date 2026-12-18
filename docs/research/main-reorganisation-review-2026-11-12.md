@@ -1,7 +1,7 @@
 # Carbon Panel OSS main reorganisation and implementation plan
 
 **Reviewed:** 12 November 2026  
-**Baseline:** [`b87190df731b8534ff08c12ed8b191f7760df40d`](https://github.com/athNdev/carbon-panel/commit/b87190df731b8534ff08c12ed8b191f7760df40d), latest fetched `origin/main` during review  
+**Baseline:** [`b87190df731b8534ff08c12ed8b191f7760df40d`](https://github.com/carbon-mine/carbonpanel/commit/b87190df731b8534ff08c12ed8b191f7760df40d), latest fetched `origin/main` during review
 **Deliverable:** evidence-backed implementation plan; no production changes applied by this audit
 
 ## Recommended direction
@@ -103,7 +103,7 @@ Estimates are focused engineering days, not delivery commitments. Risk means reg
 
 **Evidence.** The original full native suite generated Windows Firewall Query User block events **2097** for temporary `module.test.exe` / `proxy.test.exe`, followed by user-approved Allow changes **2099**. This identifies a firewall prompt mechanism; it does not independently explain every secure-desktop consent invocation.
 
-Three Manager sites independently format wildcard `:<port>`: [Start at manager.go:229](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/proxy/manager.go#L229), [AddListener at :692](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/proxy/manager.go#L692), [module route at :811](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/proxy/manager.go#L811). Default-suite fixtures reach real wildcard TCP/UDP listeners through these paths. Separately, [UDP backend-session creation](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/proxy/udp.go#L250) passes a nil local address. Restricting only ingress does not constrain that separate socket purpose.
+Three Manager sites independently format wildcard `:<port>`: [Start at manager.go:229](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/proxy/manager.go#L229), [AddListener at :692](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/proxy/manager.go#L692), [module route at :811](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/proxy/manager.go#L811). Default-suite fixtures reach real wildcard TCP/UDP listeners through these paths. Separately, [UDP backend-session creation](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/proxy/udp.go#L250) passes a nil local address. Restricting only ingress does not constrain that separate socket purpose.
 
 The agent launch path was unelevated (the Windows administrator-token check returned false). An external diagnostic overlay changed only those three Manager hosts and the UDP race-test's existing listener wrapper to loopback. The complete native module/proxy tests passed with newly built binaries. Firewall RecordId stayed **87896** throughout: **zero new firewall events**. No firewall/UAC policy was changed. One corrected package run is strong cause evidence, not final repeated acceptance.
 
@@ -114,7 +114,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 - Where a fixture only tests route restoration/selection, use a recording Proxier factory. Retain separate real TCP/UDP forwarding and race-cleanup tests.
 - Inject UDP backend-session socket creation separately, with explicit local address policy. A rejecting test adapter must stop an unintended wildcard bind before the OS sees it.
 - Avoid mutable package-global hooks and avoid hiding collisions by serialising the default suite.
-- Default development explicitly selects loopback for Vite, controller, module/proxy ingress and direct knocks. [Vite wildcard is at line 60](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/vite.config.ts#L60); [controller defaults are public](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/config/config.go#L271). Make LAN/integration exposure a separately named opt-in profile.
+- Default development explicitly selects loopback for Vite, controller, module/proxy ingress and direct knocks. [Vite wildcard is at line 60](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/vite.config.ts#L60); [controller defaults are public](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/config/config.go#L271). Make LAN/integration exposure a separately named opt-in profile.
 - The existing direct-knock test already sets loopback. Do not repeat it as an unresolved root cause.
 
 **Acceptance.**
@@ -131,7 +131,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P1; 1–2 days; medium. Coordinate with W01.
 
-**Evidence.** [Make builds main.go alone](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/Makefile#L42-L55), as do Air and several launchers, although sibling implementations are required. [dev.ts](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/scripts/dev.ts#L71-L113) lacks complete exit supervision; [kill-dev](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/Makefile#L136-L145) matches process names globally.
+**Evidence.** [Make builds main.go alone](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/Makefile#L42-L55), as do Air and several launchers, although sibling implementations are required. [dev.ts](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/scripts/dev.ts#L71-L113) lacks complete exit supervision; [kill-dev](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/Makefile#L136-L145) matches process names globally.
 
 **Change.** Build `./cmd/carbon-panel` consistently. Make `scripts/dev.ts` the cross-platform process owner, with Make/Bash/PowerShell delegating. Derive repository root from the script, resolve tools on PATH before deliberate fallback, and terminate only owned process groups/session IDs. A failed child stops its peer and propagates failure. Pass W01's explicit development bind policy, ports and LAN opt-in through this owner.
 
@@ -145,7 +145,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P1; 0.5–1 day; medium. Independent.
 
-**Evidence.** [Dockerfile.geyser](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/docker/Dockerfile.geyser#L1-L12) copies only main.go, while [the command](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/cmd/geyser/main.go#L10-L27) imports its local pin package and calls platform-specific sibling helpers. Single-file compilation failure was reproduced. Module image CI currently validates tags/manual dispatch rather than every affected PR.
+**Evidence.** [Dockerfile.geyser](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/docker/Dockerfile.geyser#L1-L12) copies only main.go, while [the command](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/cmd/geyser/main.go#L10-L27) imports its local pin package and calls platform-specific sibling helpers. Single-file compilation failure was reproduced. Module image CI currently validates tags/manual dispatch rather than every affected PR.
 
 **Change.** Supply module metadata and the complete command package, then build `./cmd/geyser`. Add reusable build-only PR jobs for Geyser and status image inputs; publication remains a separately credentialed/tag-triggered stage. Preserve pinned download/checksum policy, platform adapters, supported architectures and non-root execution.
 
@@ -155,7 +155,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P1; 1–2 days; low/medium. Independent; coordinate pins with W13.
 
-**Evidence.** [govulncheck CI](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/.github/workflows/ci.yml#L133-L148) discards command failure and searches text for `Fixed in:`. Tool/typecheck/database failure can look successful. Native formatting reports 498 CRLF-related files while `--end-of-line auto` and ESLint pass. Compatible full lint reports 365 findings; incompatible export-data failure is not zero debt.
+**Evidence.** [govulncheck CI](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/.github/workflows/ci.yml#L133-L148) discards command failure and searches text for `Fixed in:`. Tool/typecheck/database failure can look successful. Native formatting reports 498 CRLF-related files while `--end-of-line auto` and ESLint pass. Compatible full lint reports 365 findings; incompatible export-data failure is not zero debt.
 
 **Change.** Use a checked validator runner with structured completion/error states, retaining the current unfixed-finding policy unless separately changed. Keep the established line-ending policy and make the supported Windows invocation explicit (`--end-of-line auto`), or use a platform-aware lint entrypoint. Do not rewrite tracked files or change `.gitattributes` solely to silence a local-only formatter result. Publish full-lint artifacts with revision/toolchain and repair stale counts. Triage significant persistence/I/O/failure-path errors by owning subsystem rather than blanket `_ =` edits.
 
@@ -171,7 +171,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P1; 0.5–1.5 days; medium. Independent.
 
-**Evidence.** [loadFileContent/handleSave](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/files/file-editor-dialog.svelte#L130-L168) do not bind awaited results to current open/server/path identity. [The parent reuses the dialog](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/files/server-files.svelte#L1047-L1057). A probe extracted the actual function bodies: request A, close, open/request B, resolve A while B waits, edit/save. It wrote A content to B's path. Only fake RPC/state were used; browser rendering was not exercised.
+**Evidence.** [loadFileContent/handleSave](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/files/file-editor-dialog.svelte#L130-L168) do not bind awaited results to current open/server/path identity. [The parent reuses the dialog](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/files/server-files.svelte#L1047-L1057). A probe extracted the actual function bodies: request A, close, open/request B, resolve A while B waits, edit/save. It wrote A content to B's path. Only fake RPC/state were used; browser rendering was not exercised.
 
 **Change.** Introduce `lib/features/files/editor-session.ts` owning immutable `{generation, serverId, path}` and loaded/saved content identity. Close/navigation invalidates generation. Guard success, error and finally; stale errors cannot close a new dialog. Snapshot identity/content for save and mark only that saved revision clean. Keep modal restyling/editor replacement out of this correction.
 
@@ -185,7 +185,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P1; 0.5–1 day; medium. Precedes W16.
 
-**Evidence.** [ProcessTransport.Open](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/nodestorage/transport.go#L86-L119) closes its pipe writer immediately after process start. A direct roundtrip failed with EOF; removing that close in an external diagnostic overlay passed. [The named remote roundtrip](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/nodestorage/transport_test.go#L51-L89) creates a locally visible root and selects `*nodestorage.local`; its green result does not cover process transport.
+**Evidence.** [ProcessTransport.Open](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/nodestorage/transport.go#L86-L119) closes its pipe writer immediately after process start. A direct roundtrip failed with EOF; removing that close in an external diagnostic overlay passed. [The named remote roundtrip](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/nodestorage/transport_test.go#L51-L89) creates a locally visible root and selects `*nodestorage.local`; its green result does not cover process transport.
 
 **Change.** Define one lifetime owner per pipe end; keep stdout writable until the pump exits. Cover the direct process adapter, then rename shared-storage tests or assert transport invocation. Clarify whether the adapter is a supported mode or a harness; do not remove it simply to avoid a failure.
 
@@ -199,7 +199,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P1; 0.5–1 day; high. Land before W15.
 
-**Evidence.** [RPC admission](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/rpc/services/server.go#L263-L301) and boot/wake reject overcommit, but [scheduled start](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/scheduler/scheduler.go#L882-L915) starts directly. A 6,144 MiB server on a fake 4 GiB daemon succeeded through this path. The existing guard in a diagnostic overlay made rejection pass. Scheduled restart is a similar statically inspected path requiring its own executed case.
+**Evidence.** [RPC admission](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/rpc/services/server.go#L263-L301) and boot/wake reject overcommit, but [scheduled start](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/scheduler/scheduler.go#L882-L915) starts directly. A 6,144 MiB server on a fake 4 GiB daemon succeeded through this path. The existing guard in a diagnostic overlay made rejection pass. Scheduled restart is a similar statically inspected path requiring its own executed case.
 
 **Change.** Land a small parity correction and coverage before structural extraction. Characterise restart accounting carefully: restarting an already allocated server and starting a stopped server need intentional treatment. Per-server transition locks do not establish atomic capacity reservations across several servers on one node.
 
@@ -209,7 +209,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P1; 0.5–1 day; medium. Land before W17.
 
-**Evidence.** [Backup enumeration](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/worldstore/accessor.go#L34-L83) lists/hashes before applying skip; [listing reads bodies](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/worldstore/accessor.go#L198-L245). A counting adapter observed one read of an excluded temporary file and two of a retained world file. An unreadable excluded file can therefore fail backup by visible error propagation; that failure was not separately injected.
+**Evidence.** [Backup enumeration](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/worldstore/accessor.go#L34-L83) lists/hashes before applying skip; [listing reads bodies](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/worldstore/accessor.go#L198-L245). A counting adapter observed one read of an excluded temporary file and two of a retained world file. An unreadable excluded file can therefore fail backup by visible error propagation; that failure was not separately injected.
 
 **Change.** List metadata, prune excluded paths before body reads, and hash retained files while emitting archive entries. Preserve deterministic manifests/content. Keep bounded protocol redesign separate in W17.
 
@@ -223,7 +223,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P1; 0.5–1 day; medium. Reconcile existing Jira work.
 
-**Evidence.** [Module manager resolves assigned nodes](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/module/manager.go#L116-L132), but [hook execution calls local Docker directly](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/module/hooks.go#L208-L215). The gap is already present in historical knowledge; duplicate work should be avoided.
+**Evidence.** [Module manager resolves assigned nodes](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/module/manager.go#L116-L132), but [hook execution calls local Docker directly](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/module/hooks.go#L208-L215). The gap is already present in historical knowledge; duplicate work should be avoided.
 
 **Change.** Resolve hook execution through the existing Docker Locator/manager seam with operation context. Classify remaining direct local client uses by actual action ownership. Avoid adding another generic module for a one-call correction or repeating neighboring stale gap claims without checking current source.
 
@@ -235,7 +235,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P2; 0.5–1.5 days; low/medium. W04 is helpful, not a prerequisite for starting.
 
-**Evidence.** Static frontend closure found 192 unreachable files across 24 legacy UI groups. [Unused cache](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/cache/cache.go#L8-L84) has only implementation-local tests. [Plugin database provisioning](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/plugindb/provision.go#L1-L25) is an uncalled placeholder, not an operational feature.
+**Evidence.** Static frontend closure found 192 unreachable files across 24 legacy UI groups. [Unused cache](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/cache/cache.go#L8-L84) has only implementation-local tests. [Plugin database provisioning](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/plugindb/provision.go#L1-L25) is an uncalled placeholder, not an operational feature.
 
 **Change.** Separate mechanical Go-scaffold removal from UI/dependency removal. Recheck build tags, generated scripts, registries, tests and documented interfaces. Remove only dependencies supported exclusively by removed code, then regenerate the lockfile normally. Keep future provisioning requirements in Jira instead of success-shaped executable placeholders.
 
@@ -245,7 +245,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P2; 0.5–1 day; medium. Independent.
 
-**Evidence.** [.gitignore](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/.gitignore#L10) and [.dockerignore](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/.dockerignore#L10) contain inherited templates with differing local-state exclusions. [Builder COPY](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/docker/Dockerfile.carbon-panel#L51) means inputs depend unnecessarily on checkout clutter. `node_modules/` is already excluded; do not report it missing.
+**Evidence.** [.gitignore](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/.gitignore#L10) and [.dockerignore](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/.dockerignore#L10) contain inherited templates with differing local-state exclusions. [Builder COPY](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/docker/Dockerfile.carbon-panel#L51) means inputs depend unnecessarily on checkout clutter. `node_modules/` is already excluded; do not report it missing.
 
 **Change.** Write short grouped Git policy and separate Docker-context policy or explicit COPY inventory. Cover user data, local config, keys/certificates, local MCP overrides, caches, worktrees and generated output. Preserve source exceptions, including backupcrypt, plus worker/proto/web inputs. Do not delete local directories or run `git clean` as part of replacing policy.
 
@@ -259,7 +259,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P1 sanitisation / P2 organisation; 0.5–1 day; medium. Reconcile current Jira.
 
-**Evidence.** [docs/agents README](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/docs/agents/README.md#L8-L10) describes private operational context although tracked in OSS. [state.md](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/docs/agents/state.md#L1-L14) records workstation/task state and claims contradicted by current worker/image wiring. The nine tracked files under `docs/agents` total roughly 105 KB and require individual review.
+**Evidence.** [docs/agents README](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/docs/agents/README.md#L8-L10) describes private operational context although tracked in OSS. [state.md](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/docs/agents/state.md#L1-L14) records workstation/task state and claims contradicted by current worker/image wiring. The nine tracked files under `docs/agents` total roughly 105 KB and require individual review.
 
 **Change.** Remove current ephemeral state after extracting still-valid decisions into governing ADR/knowledge concepts. Keep sanitised historical rationale only where useful and label it historical. Add a compact map: Starlight source for user guides, runbooks for operations, ADR/knowledge for durable design, Jira for work/status. Preserve deliberate commit-pinned website inputs and snapshot isolation.
 
@@ -269,7 +269,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P2; 1–2 days; medium. Coordinate W03/W04.
 
-**Evidence.** [Make uses floating Buf](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/Makefile#L15), while CI/docs/frontend metadata name different versions. Docker Go/Bun tags are broad; remote generator versions already have explicit pins. [Generation cleans before running](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/Makefile#L212-L223), so generator failure can leave tracked output deleted. Normal deps mixes installation and deliberate updates.
+**Evidence.** [Make uses floating Buf](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/Makefile#L15), while CI/docs/frontend metadata name different versions. Docker Go/Bun tags are broad; remote generator versions already have explicit pins. [Generation cleans before running](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/Makefile#L212-L223), so generator failure can leave tracked output deleted. Normal deps mixes installation and deliberate updates.
 
 **Change.** Declare a tested policy consumed by Make/Docker/CI/release with explicit operator overrides. Pin image/tool versions with an update procedure; do not require generator/runtime equality without compatibility evidence. Generate in a temporary tree, apply established formatting/licensing, compare owned outputs, then replace only on success. Separate frozen install from named update commands.
 
@@ -283,7 +283,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P2; 2–3 days; medium. Depends on W02/W11.
 
-**Evidence.** `scripts/manual-review` and `scripts/review` have useful but different dual-installation/seeded profiles, with duplicated session/RPC/browser/setup behavior. [Journey tool lookup](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/scripts/review/journey.mjs#L41-L70) depends on home-directory state. [Cleanup removes a configurable directory](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/scripts/review/devstack.sh#L181-L184).
+**Evidence.** `scripts/manual-review` and `scripts/review` have useful but different dual-installation/seeded profiles, with duplicated session/RPC/browser/setup behavior. [Journey tool lookup](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/scripts/review/journey.mjs#L41-L70) depends on home-directory state. [Cleanup removes a configurable directory](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/scripts/review/devstack.sh#L181-L184).
 
 **Change.** One `scripts/review` toolkit owns locked driver/browser setup, helpers and report schema. Retain `single-seeded` / `dual-ownership` profiles with isolated namespaces and ownership manifests. `down` preserves data; named reset resolves its path, verifies owned root/marker and refuses unrelated resources. Critical fixture setup failure must fail the journey instead of yielding success-shaped screenshots.
 
@@ -299,7 +299,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P2; 4–7 days across several PRs; high. Depends on W07.
 
-**Evidence.** [Server RPC lifecycle](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/rpc/services/server.go#L2232-L2509), [config recreation](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/rpc/services/config.go#L363-L430), [scheduler staging](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/scheduler/scheduler.go#L1029-L1158) and reconciler paths repeat admission, inheritance, staged apply/undo, replacement-ID persistence, status/events and rollback. W07 is a demonstrated policy divergence.
+**Evidence.** [Server RPC lifecycle](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/rpc/services/server.go#L2232-L2509), [config recreation](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/rpc/services/config.go#L363-L430), [scheduler staging](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/scheduler/scheduler.go#L1029-L1158) and reconciler paths repeat admission, inheritance, staged apply/undo, replacement-ID persistence, status/events and rollback. W07 is a demonstrated policy divergence.
 
 **Change.** Build focused `internal/serverruntime` behind a small intent-based start/restart/stop/reconfigure interface. Extract in-package first if necessary to avoid cycles, then move once ownership is clear. Accept owned transitions and actual Docker/SQLite seams; own admission, staged application and outcome persistence. RPC retains Connect decoding/error translation, scheduler retains cron/retries, reconciler retains observation. Design same-node capacity reservations explicitly if concurrent starts need atomic accounting.
 
@@ -316,7 +316,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P2; 2–3 days; high. Depends on W06.
 
-**Evidence.** [Transport is process-global](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/nodestorage/transport.go#L26-L44); [ForNode opens with Background](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/nodestorage/accessor.go#L319-L334). [Worker request and Close share a mutex](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/storageworker/client.go#L49-L98), so blocked decode can obstruct cleanup. A live Docker hang was not reproduced.
+**Evidence.** [Transport is process-global](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/nodestorage/transport.go#L26-L44); [ForNode opens with Background](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/nodestorage/accessor.go#L319-L334). [Worker request and Close share a mutex](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/storageworker/client.go#L49-L98), so blocked decode can obstruct cleanup. A live Docker hang was not reproduced.
 
 **Change.** Composition root owns `ForNode(ctx, node, dataRoot)` resolver with injected transport/capabilities. Carry operation context through startup/handshake. Cancellation closes underlying transport without waiting behind blocked request mutex. Migrate through a compatibility wrapper if needed, then remove global SetTransport. Preserve fail-closed selection; unreachable remote nodes never become local storage.
 
@@ -326,7 +326,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P2; 4–7 days across staged PRs; high. Depends on W08/W16.
 
-**Evidence.** [Accessor uses whole-file slices](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/nodestorage/accessor.go#L38-L51); [CreateZip buffers output](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/nodestorage/createzip.go#L22-L46). [Worldstore allows 4 GiB/file and 64 GiB total](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/worldstore/stream.go#L26-L30), but [worker requests have an approximately 129 MiB encoded-line cap](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/storageworker/serve.go#L16-L40), including base64 expansion. Increasing that buffer does not bound whole-file/archive allocations.
+**Evidence.** [Accessor uses whole-file slices](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/nodestorage/accessor.go#L38-L51); [CreateZip buffers output](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/nodestorage/createzip.go#L22-L46). [Worldstore allows 4 GiB/file and 64 GiB total](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/worldstore/stream.go#L26-L30), but [worker requests have an approximately 129 MiB encoded-line cap](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/storageworker/serve.go#L16-L40), including base64 expansion. Increasing that buffer does not bound whole-file/archive allocations.
 
 **Change.** Version the worker protocol and add bounded streaming/chunks at the existing Accessor seam: fixed frames, backpressure, checksums, cancellation and temporary-file/atomic commit. Retain small text convenience operations with explicit limits. Migrate backup/restore/archive output before higher-level UI operations; metadata listing never fetches bodies.
 
@@ -341,7 +341,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P2; 3–5 days across incremental migrations; high. Depends on W13; coordinate W19/W22.
 
-**Evidence.** [RPC server mounts product JSON handlers](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/rpc/server.go#L263-L288) for search/studio/staging and other control operations despite the proto-first knowledge contract. [Studio actively consumes them](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/routes/modpacks/studio/+page.svelte#L158-L183); they are not dead routes.
+**Evidence.** [RPC server mounts product JSON handlers](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/rpc/server.go#L263-L288) for search/studio/staging and other control operations despite the proto-first knowledge contract. [Studio actively consumes them](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/routes/modpacks/studio/+page.svelte#L158-L183); they are not dead routes.
 
 **Change.** Inventory consumers and record an ADR choosing administrative/product transport policy. Recommended: generated proto for control JSON, thin compatibility HTTP adapters through a stated deprecation window. Binary streaming/content delivery, OIDC callbacks and health remain justified HTTP. Shared application behavior and authorization mapping precede switching clients; avoid parallel policy implementations.
 
@@ -351,7 +351,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P2; 2–3 days; medium. Independent; migrate before W18 client changes.
 
-**Evidence.** [Existing HTTP client](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/indexers/httpclient.go#L19-L63) owns headers/timeouts/errors, while [mod search](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/rpc/handlers/mod_search.go#L286-L320) and [Packwiz update checks](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/packwiz/content.go#L624-L661) reconstruct requests and hide failures as empty/no-update results.
+**Evidence.** [Existing HTTP client](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/indexers/httpclient.go#L19-L63) owns headers/timeouts/errors, while [mod search](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/rpc/handlers/mod_search.go#L286-L320) and [Packwiz update checks](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/internal/packwiz/content.go#L624-L661) reconstruct requests and hide failures as empty/no-update results.
 
 **Change.** Extend existing concrete provider adapters; share a small search/versions/resolve interface across browse/authoring. Inject endpoint/client through construction. Centralise fallback, auth and timeout while preserving loader/side/pinning/hash differences. Review explicit degraded/failure results as a behavioral change after mechanical consolidation.
 
@@ -361,7 +361,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P2; 2–4 days; medium. W05's deferred-call tests provide a useful pattern.
 
-**Evidence.** [Servers store](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/stores/servers.ts#L17-L47) unconditionally commits responses. Layout/list/dashboard/detail overlap as writers with incomplete request sequencing. [Mutation/delete workflows](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/routes/servers/+page.svelte#L108-L197) and status switches repeat across views. A summary response can overwrite a richer object; field-level consequences require contract-specific coverage.
+**Evidence.** [Servers store](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/stores/servers.ts#L17-L47) unconditionally commits responses. Layout/list/dashboard/detail overlap as writers with incomplete request sequencing. [Mutation/delete workflows](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/routes/servers/+page.svelte#L108-L197) and status switches repeat across views. A summary response can overwrite a richer object; field-level consequences require contract-specific coverage.
 
 **Change.** `features/servers/inventory.svelte.ts` owns hydration/errors, generations, in-flight deduplication, explicit summary/detail merges and refresh subscriptions. Land stale guards before timer consolidation. `actions.ts` owns request IDs/payloads and returns outcomes; `presentation.ts` owns status label/tone. Views keep confirmation/navigation and genuinely specific copy. Use existing generated rpcClient, not a second transport layer.
 
@@ -376,7 +376,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P1/P2; 1–2 days; medium. Independent.
 
-**Evidence.** [Callbacks reference mutable socket state](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/stores/websocket.svelte.ts#L94-L133); [reconnect replaces it immediately](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/stores/websocket.svelte.ts#L152-L181). A late A close/error can clean up or close B. Subscription state loses tail options; [resubscribe hardcodes 500](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/stores/websocket.svelte.ts#L398-L408). Browser timing was not reproduced.
+**Evidence.** [Callbacks reference mutable socket state](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/stores/websocket.svelte.ts#L94-L133); [reconnect replaces it immediately](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/stores/websocket.svelte.ts#L152-L181). A late A close/error can clean up or close B. Subscription state loses tail options; [resubscribe hardcodes 500](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/stores/websocket.svelte.ts#L398-L408). Browser timing was not reproduced.
 
 **Change.** Retain singleton-facing interface behind a factory accepting socket/timer/token access. Capture socket/generation in callbacks; stale events cannot affect current state. Timers belong to generations and subscription options survive reconnect. Preserve batching/backoff, fallback and subscriber isolation.
 
@@ -386,7 +386,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P2; 3–5 days, staged; medium. Depends on W19; coordinate W18.
 
-**Evidence.** [Module codecs](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/server/ModuleDialog.svelte#L139-L181) and [template codecs](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/server/ModuleTemplateCreateDialog.svelte#L125-L146) encode the same formats independently. Studio detail combines metadata/content/dependency/migration/file workflows. Repeated invariants and unrelated change paths, rather than a file-length threshold, justify extraction.
+**Evidence.** [Module codecs](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/server/ModuleDialog.svelte#L139-L181) and [template codecs](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/server/ModuleTemplateCreateDialog.svelte#L125-L146) encode the same formats independently. Studio detail combines metadata/content/dependency/migration/file workflows. Repeated invariants and unrelated change paths, rather than a file-length threshold, justify extraction.
 
 **Change.** First share pure `features/modules/form-codecs.ts`. Keep template defaults, instance overrides and staged scalar/topology updates distinct. Preserve parse behavior during mechanical extraction; later validation changes should report malformed persisted JSON explicitly. Move one cohesive studio workflow at a time into `features/modpacks/studio/`; stable route entries become composition shells. Avoid a generic form engine.
 
@@ -396,7 +396,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P2; 2–4 days foundation/initial migrations; medium. Independent.
 
-**Evidence.** [Preferences dialog](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/PreferencesDialog.svelte#L25-L62) and [shell](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/carbon/CarbonShell.svelte#L118-L138) hydrate/apply Carbon attributes separately; [toast reads ModeWatcher](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/ui/sonner/sonner.svelte#L1-L13). Editors hardcode dark. There are 2,490 six-digit hex occurrences in 73 Svelte files, including legitimate colors; a token edit alone is not full propagation.
+**Evidence.** [Preferences dialog](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/PreferencesDialog.svelte#L25-L62) and [shell](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/carbon/CarbonShell.svelte#L118-L138) hydrate/apply Carbon attributes separately; [toast reads ModeWatcher](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/ui/sonner/sonner.svelte#L1-L13). Editors hardcode dark. There are 2,490 six-digit hex occurrences in 73 Svelte files, including legitimate colors; a token edit alone is not full propagation.
 
 **Change.** One `lib/display-preferences.svelte.ts` owns defaults, validation, storage, current values and document attributes. Shell/dialog/toast/editor selection consume it. Preserve storage keys, dark default, motion/density and `:where(:root)` specificity. Migrate surface/text/border tokens by feature with a narrow new-debt ratchet. Follow the design-system contract rules for token changes.
 
@@ -406,7 +406,7 @@ The agent launch path was unelevated (the Windows administrator-token check retu
 
 **Priority / effort / risk:** P2; 1–2 days; medium. Depends on W05; coordinate W23.
 
-**Evidence.** [Code editor](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/ui/code-editor.svelte#L13-L40) and [file editor](https://github.com/athNdev/carbon-panel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/files/file-editor-dialog.svelte#L27-L54) eagerly import Monaco/workers and configure global bootstrap independently; the former also registers JSON-template language. Byte savings are unmeasured.
+**Evidence.** [Code editor](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/ui/code-editor.svelte#L13-L40) and [file editor](https://github.com/carbon-mine/carbonpanel/blob/b87190df731b8534ff08c12ed8b191f7760df40d/web/carbon-panel/src/lib/components/files/file-editor-dialog.svelte#L27-L54) eagerly import Monaco/workers and configure global bootstrap independently; the former also registers JSON-template language. Byte savings are unmeasured.
 
 **Change.** `features/editor/runtime.ts` exposes cached `loadEditorRuntime()` owning worker setup and one-time language registration. Views retain model/dirty/disposal. First-use load has explicit loading/error state and respects W05 session invalidation/W23 theme. Preserve large-file options and offline worker/CSP compatibility.
 

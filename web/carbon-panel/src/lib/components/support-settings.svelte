@@ -545,7 +545,7 @@ one at https://mozilla.org/MPL/2.0/.
 					</div>
 
 					<a
-						href="https://github.com/athNdev/carbon-panel"
+						href="https://github.com/carbon-mine/carbonpanel"
 						target="_blank"
 						rel="noopener noreferrer"
 						class="focus-ring inline-flex items-center gap-1 font-sans text-xs text-accent-text hover:text-accent-text hover:underline"

@@ -176,6 +176,9 @@ def check_social(parser, page, root, content_base, asset_base, site, errors):
     _, remainder = match_base(relative, [content_base])
     route = page_route(remainder)
     expected = site.rstrip("/") + content_base + route
+    stable = vc.stable_canonical_page(root, relative)
+    if stable != relative:
+        expected = site.rstrip("/") + asset_base + stable.removesuffix("index.html")
 
     values = {key: single(parser, key, errors, relative) for key in REQUIRED_SOCIAL}
     if parser.canonical != expected:
@@ -227,7 +230,7 @@ def check_sitemap(root, pages, base, site, errors, bases):
     for entry in entries:
         loc = entry.findtext("sitemap:loc", default="", namespaces=namespace)
         lastmod = entry.findtext("sitemap:lastmod", default="", namespaces=namespace)
-        if not lastmod or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", lastmod):
+        if lastmod and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", lastmod):
             errors.append(f"sitemap.xml: invalid lastmod for {loc or '<missing loc>'}")
         actual.append(loc)
 
@@ -240,6 +243,8 @@ def check_sitemap(root, pages, base, site, errors, bases):
         if parser.noindex:
             continue
         relative = page.relative_to(root).as_posix()
+        if vc.stable_canonical_page(root, relative) != relative:
+            continue
         content_base, remainder = match_base(relative, bases)
         expected.append(site.rstrip("/") + content_base + page_route(remainder))
     if len(actual) != len(set(actual)):

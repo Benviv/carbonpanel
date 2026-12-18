@@ -28,6 +28,9 @@ channel aliases against the public version index.
 See [Mirroring published images](../../docs/releases.md#mirroring-published-images).
 Release site qualification keeps exact commit pins valid through the approved
 GitHub repository transfer redirect.
+Nightly digest staging and new published Nightly docs use the organization
+GHCR package. Site-only builds retain the recorded package and image digest.
+Both Docker Hub overview pages follow the same verified Stable release.
 
 # Parts
 

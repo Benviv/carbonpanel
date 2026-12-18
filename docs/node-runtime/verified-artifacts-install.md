@@ -86,7 +86,7 @@ sha256sum -c SHA256SUMS
 # 3. Verify the keyless signature. The certificate identity is the GitHub
 #    Actions WORKFLOW REF, not any operator label. For this repository it is
 #    the exact value below (derived from trusted repo + trusted main ref):
-CERT_IDENTITY="https://github.com/athndev/carbonpanel/.github/workflows/runtime-artifacts.yml@refs/heads/main"
+CERT_IDENTITY="https://github.com/carbon-mine/carbonpanel/.github/workflows/runtime-artifacts.yml@refs/heads/main"
 OIDC_ISSUER="https://token.actions.githubusercontent.com"
 cosign verify-blob \
   --bundle signature.bundle \

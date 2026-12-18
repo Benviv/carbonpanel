@@ -780,11 +780,12 @@ class ReleaseTests(unittest.TestCase):
             self.assertNotIn("pages: write", block)
             self.assertNotIn("id-token: write", block)
 
-    def test_indexnow_deferral_is_documented(self):
+    def test_indexnow_uses_the_previous_deployment(self):
         landing = (release.ROOT / ".github/workflows/landing.yml").read_text(encoding="utf-8")
-        self.assertIn("Deliberate deferral: indexable-changes", landing)
+        self.assertIn("needs: [build, deploy]", landing)
+        self.assertIn("needs.build.outputs.previous_deployment", landing)
         docs = (release.ROOT / "docs/releases.md").read_text(encoding="utf-8")
-        self.assertIn("IndexNow notification is deliberately deferred", docs)
+        self.assertIn("IndexNow compares the previous deployed Pages commit", docs)
 
     def test_staged_tag_scope_is_documented_honestly(self):
         source = (release.ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
@@ -858,8 +859,8 @@ class ReleaseTests(unittest.TestCase):
                 seen.add(command)
         self.assertIn("module-version", seen)
 
-    def test_indexnow_deferral_dry_run_cli(self):
-        # Dispatch deploy: no push diff, therefore no URLs and no notification.
+    def test_indexnow_requires_a_previous_deployment(self):
+        # A bootstrap deployment has no previous commit to compare.
         out = io.StringIO()
         with patch("sys.argv", ["release.py", "indexable-urls",
                                 "--event", "workflow_dispatch",
@@ -869,10 +870,10 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue()), [])
         landing = (release.ROOT / ".github/workflows/landing.yml").read_text(encoding="utf-8")
         self.assertIn("needs.indexable-changes.outputs.urls != '[]'", landing)
-        # A real push diff still produces URLs through the same shared helper.
+        # A verified previous deployment enables a dispatch diff.
         out = io.StringIO()
         with patch("sys.argv", ["release.py", "indexable-urls",
-                                "--event", "push", "--before", "a" * 40,
+                                "--event", "workflow_dispatch", "--before", "a" * 40,
                                 "--paths", "docs/carbon-panel/src/content/docs/index.mdx"]), \
              redirect_stdout(out):
             release.main()
@@ -4308,13 +4309,14 @@ class BrowserCollectorFailClosedTests(unittest.TestCase):
             "versions": [],
         }
 
-    def run_check(self, mutate):
+    def run_check(self, mutate, *, sitemap="<urlset/>"):
         with tempfile.TemporaryDirectory() as root:
             site = Path(root)
             index = self.sample_index()
             (site / "version-index.json").write_text(json.dumps(index), encoding="utf-8")
             (site / "channel-marker.json").write_text(
                 json.dumps(vc.channel_marker(index)), encoding="utf-8")
+            (site / "sitemap.xml").write_text(sitemap, encoding="utf-8")
 
             def collector(origin, paths):
                 snapshot = {}
@@ -4386,6 +4388,16 @@ class BrowserCollectorFailClosedTests(unittest.TestCase):
             "/docs/nightly/|1440": {"html": "<html>ok</html>", "status": 404,
                                     "url": "http://127.0.0.1:1/docs/nightly/"}}))
         self.assertIn("HTTP status 404", message)
+
+    def test_published_sitemap_rejects_duplicate_edition_roots(self):
+        sitemap = "<urlset>" + "".join(
+            f"<url><loc>{bvc.BASE}{route}</loc></url>"
+            for route in ("/docs/", "/docs/nightly/", "/docs/versions/1.0.40/")
+        ) + "</urlset>"
+        message = self.run_check(lambda _: None, sitemap=sitemap)
+        self.assertIn("sitemap.xml: duplicate route /docs/nightly/ is listed", message)
+        self.assertIn("sitemap.xml: duplicate route /docs/versions/1.0.40/ is listed", message)
+        self.assertNotIn("sitemap.xml: missing /docs/", message)
 
 
 @patch.dict(os.environ, GITHUB_REPOSITORY="carbon-mine/carbonpanel")

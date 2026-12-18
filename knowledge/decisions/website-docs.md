@@ -25,3 +25,11 @@ revision so older release targets cannot remove or revert them.
 
 The maintained Proxmox guide links to the released controller CT archive,
 checksum and package receipt, and identifies the matching public GHCR artifact.
+
+Nightly and immutable docs with a matching Stable route use that route as their
+search canonical. The browser publication check verifies that both editions
+remain accessible and that their duplicate roots stay out of the sitemap.
+The website build rewrites legacy project URLs to the transferred repository
+when it renders pinned documentation, preserving the linked commit or tag.
+Release probes identify themselves as Carbon Panel publication clients when
+fetching public Pages artifacts through Cloudflare.

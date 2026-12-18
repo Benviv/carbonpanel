@@ -190,7 +190,7 @@ future artifact; no workflow or registry destination exists for it today.
 
 ## Downloads
 
-Download an archive from [GitHub Releases](https://github.com/athNdev/carbonpanel/releases).
+Download an archive from [GitHub Releases](https://github.com/carbon-mine/carbonpanel/releases).
 The five targets are Linux amd64/arm64, macOS Intel/Apple Silicon, and Windows
 amd64. The [Stable documentation](https://carbonpanel.dev/docs/) shows the
 published channel version. Archive names follow the SemVer field (for example
@@ -458,12 +458,12 @@ moving `:edge`/Pages destinations, and routine builds cannot cancel an
 in-flight publication. The workflows are not disabled — they still build and
 validate on their normal triggers.
 
-IndexNow notification is deliberately deferred under that model:
-`indexable-changes` derives URLs only from a push diff, while deployment now
-occurs only on a dispatch, so a dispatch deploy produces no URLs and sends no
-notification. This is a documented deferral, not a failed notification; a dry-run
-fixture covers it. These scoped gates still need release-auditor review before
-held product merges are unblocked; until that review, product merges stay held.
+IndexNow compares the previous deployed Pages commit with the new publication.
+It submits changed public URLs after a successful site deployment. A build
+without a verified previous deployment skips the notification. See
+[Website discoverability](website-discoverability.md) for the public crawl contract.
+These scoped gates still need release-auditor review before held product merges
+are unblocked; until that review, product merges stay held.
 
 ## Historical tags and migration
 

@@ -10,8 +10,10 @@ sources:
     resource: ../../docs/releases.md
 ---
 
-The Docker Hub `full_description` for `atharvnaphade/carbonpanel` is owned by
-`.github/workflows/dockerhub-description.yml`, never by image publication.
+`.github/workflows/dockerhub-description.yml` owns the Docker Hub
+`full_description` for `carbonmine/carbon-panel` and `atharvnaphade/carbonpanel`.
+Stable release verification checks that both listings point to the current
+GitHub repository's releases.
 The Stable section links the exact release and shows a copyable install command.
 Full commit and digest proof remains in the generated Markdown comment.
 

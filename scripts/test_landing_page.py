@@ -74,7 +74,7 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(parser.copy_targets, ["install-cmd"])
         self.assertEqual(
             "".join(parser.command_parts).strip(),
-            "git clone https://github.com/athNdev/carbonpanel\ncd carbonpanel\ndocker compose up -d",
+            "git clone https://github.com/carbon-mine/carbonpanel\ncd carbonpanel\ndocker compose up -d",
         )
 
     def test_social_previews_have_no_em_dash_and_share_a_real_image(self):
