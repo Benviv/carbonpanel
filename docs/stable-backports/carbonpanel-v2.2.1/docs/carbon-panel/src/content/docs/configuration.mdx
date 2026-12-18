@@ -1,0 +1,59 @@
+---
+title: Configuration
+description: Carbon Panel settings, config files, and environment variables.
+---
+{/*
+SPDX-License-Identifier: MIT AND MPL-2.0
+This file includes DiscoPanel material under the MIT License,
+Copyright (c) 2025 Nicholas W. Heyer. The MIT license text is in LICENSE
+and still applies to that inherited material.
+Maintainer changes are licensed under the Mozilla Public License, v. 2.0.
+If a copy of the MPL was not distributed with this file, You can obtain
+one at https://mozilla.org/MPL/2.0/.
+*/}
+
+
+import { Code } from '@astrojs/starlight/components';
+import configExample from '../../../../../config.example.yaml?raw';
+
+## Choose how to configure the panel
+
+Use defaults for an initial install. For a few overrides, set environment variables under `environment` in the Compose file. For settings you want to manage together, create a `config.yaml` and mount it read-only as shown in the [Docker Compose guide](/getting-started/docker-compose/#configure-the-panel). Environment variables override values from the file.
+
+For Minecraft-specific settings such as server properties, JVM flags and loader options, see the [itzg Minecraft server image documentation](https://docker-minecraft-server.readthedocs.io/).
+
+## Config file
+
+Carbon Panel checks these locations for `config.yaml` in order:
+
+1. The directory passed with `-config`.
+2. The working directory.
+3. The `config/` subdirectory in the working directory.
+4. `/etc/carbon-panel/`.
+
+The Compose example mounts the file at `/app/config.yaml` in the panel container. Create the host file before uncommenting that mount. If no file is found, the panel uses its defaults.
+
+## Environment variables
+
+Use the `CARBONPANEL_` prefix and join nested keys with underscores. For example, `server.port` becomes `CARBONPANEL_SERVER_PORT`. These snippets both set the panel listener to port 8081:
+
+**In `config.yaml`**
+
+```yaml
+server:
+  port: "8081"
+```
+
+**In the Compose service**
+
+```yaml
+environment:
+  - TZ=UTC
+  - CARBONPANEL_SERVER_PORT=8081
+```
+
+Add the override to your existing list of environment values. In bridge mode, align the container side of the published port with the listener. See [Choose a network mode](/getting-started/docker-compose/#choose-a-network-mode) for the difference between changing the listener and changing only the host port.
+
+## All options
+
+<Code code={configExample} lang="yaml" title="config.example.yaml" />

@@ -19,7 +19,7 @@ from html.parser import HTMLParser
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
-from scripts import changelog_page, maintained_guides, openapi_version, version_contract
+from scripts import changelog_page, docs_backports, maintained_guides, openapi_version, version_contract
 
 ROOT = _ROOT
 SCHEMA_CACHE = ROOT / ".website-build/schema-cache"
@@ -476,6 +476,7 @@ def build(root, base, site, promotion=None):
             snapshot = work / f"v{position}"
             snapshot.mkdir()
             export_snapshot(root, version["commit"], snapshot)
+            docs_backports.apply(root, snapshot, version)
             version_base = staging_route if candidate else base + route.lstrip("/")
             project_base = staging_route if candidate else base
             dist = prepare_project(snapshot, shell, index, version, route,
