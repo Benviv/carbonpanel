@@ -41,3 +41,7 @@ in the demo profile. It reloads the current server when the demo publishes
 its batch. Other servers and batches with later apply windows keep their
 current card. The ordinary profile keeps its existing loads and explicit
 refresh actions.
+
+The fixed demo banner publishes its measured bottom inset. The shared shell reserves
+that band for pointer and keyboard access to actions at the bottom of the page.
+The ordinary profile leaves the inset unset.
