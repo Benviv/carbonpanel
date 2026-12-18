@@ -24,6 +24,10 @@ synthetic session before reading callback parameters, then replaces the route
 with the dashboard. Returning after sign-out restores the local operator
 without reinstalling adapters. Ordinary login retains the OIDC exchange.
 
+The public demo never reads or persists a browser session token. Startup
+and reset remove stale auth entries and keys prefixed with `carbon-public-demo:`
+from both browser stores. Unrelated keys survive.
+
 # Boundary
 
 The ordinary build refuses an inherited demo profile, ignores the retired

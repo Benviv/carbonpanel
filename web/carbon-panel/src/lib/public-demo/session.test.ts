@@ -7,13 +7,18 @@ import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
 import '../../../test/dom-setup.mjs';
 
-mock.module('$app/env', () => ({ browser: false }));
+mock.module('$app/env', () => ({ browser: true }));
+mock.module('$app/navigation', () => ({ goto: async () => {} }));
+mock.module('$app/paths', () => ({ resolve: (path: string) => path }));
+mock.module('$lib/api/rpc-client', () => ({ rpcClient: {} }));
+const demoPersistence = await import('./session-persistence');
+mock.module('$lib/api/session-persistence', () => demoPersistence);
 
 const { Code, ConnectError } = await import('@connectrpc/connect');
 const { persistBrowserSession, syncSessionCookie } = await import('$lib/api/auth-persistence');
 const { demoDownloadPayload, resolveStreamDownloadUrl } = await import('./download-url');
 const { clearDemoStorage, resetPublicDemo } = await import('./reset');
-const { PERSIST_BROWSER_SESSION } = await import('./session-persistence');
+const { PERSIST_BROWSER_SESSION } = demoPersistence;
 
 function clearCredentialShapes(): void {
 	localStorage.removeItem('auth_token');
@@ -23,19 +28,39 @@ function clearCredentialShapes(): void {
 afterEach(() => {
 	clearCredentialShapes();
 	localStorage.clear();
+	sessionStorage.clear();
+});
+
+test('demo never reads inherited browser credentials at startup or from auth fallbacks', async () => {
+	const reads: string[] = [];
+	const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+	assert.ok(original);
+	Object.defineProperty(globalThis, 'localStorage', {
+		configurable: true,
+		value: {
+			getItem(key: string) {
+				reads.push(key);
+				return null;
+			}
+		}
+	});
+	try {
+		const { authStore } = await import('$lib/stores/auth');
+		assert.deepEqual(authStore.getHeaders(), {});
+		assert.equal(authStore.getToken(), null);
+		assert.deepEqual(reads, []);
+	} finally {
+		Object.defineProperty(globalThis, 'localStorage', original);
+	}
 });
 
 test('demo login refresh and token persistence never write browser credentials', () => {
 	assert.equal(PERSIST_BROWSER_SESSION, false);
 	clearCredentialShapes();
 
-	// The post-login renewal and token-setter paths pass the build-selected
-	// constant; with browser behaviour enabled these calls must still no-op.
-	syncSessionCookie('demo-session-login', PERSIST_BROWSER_SESSION);
-	persistBrowserSession('demo-session-login', {
-		enabled: PERSIST_BROWSER_SESSION,
-		isBrowser: true
-	});
+	// Use the same build-selected defaults as the auth store.
+	syncSessionCookie('demo-session-login');
+	persistBrowserSession('demo-session-login');
 
 	assert.equal(localStorage.getItem('auth_token'), null);
 	assert.equal(document.cookie.includes('cp_session='), false);
@@ -72,12 +97,20 @@ test('demo reset clears a leftover credential cookie', () => {
 	assert.equal(document.cookie.includes('cp_session='), false);
 });
 
-test('direct clear removes only demo credential state', () => {
-	localStorage.setItem('auth_token', 'stale');
-	localStorage.setItem('unrelated', 'keep');
+test('cleanup removes credential and demo keys but preserves unrelated browser state', () => {
+	for (const storage of [localStorage, sessionStorage]) {
+		storage.setItem('auth_token', '');
+		storage.setItem('unrelated', 'keep');
+		storage.setItem('carbon-public-demo:state', 'drop');
+		storage.setItem('carbon-public-demo:second', 'drop');
+	}
 	document.cookie = 'cp_session=stale; Path=/; SameSite=Strict';
 	clearDemoStorage();
-	assert.equal(localStorage.getItem('auth_token'), null);
-	assert.equal(localStorage.getItem('unrelated'), 'keep');
+	for (const storage of [localStorage, sessionStorage]) {
+		assert.equal(storage.getItem('auth_token'), null);
+		assert.equal(storage.getItem('unrelated'), 'keep');
+		assert.equal(storage.getItem('carbon-public-demo:state'), null);
+		assert.equal(storage.getItem('carbon-public-demo:second'), null);
+	}
 	assert.equal(document.cookie.includes('cp_session='), false);
 });
