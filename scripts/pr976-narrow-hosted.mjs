@@ -151,6 +151,10 @@ try {
         assert.ok(await save.isEnabled(), 'Settled Save Settings must be enabled');
         evidence.settled = {};
         await checkpoint(studio, save, image('studio-settled'), evidence.settled, 'Settled Save Settings');
+        const { rect } = evidence.settled.geometry;
+        await studio.mouse.click(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        await studio.getByText(/Saved for this demo session/).waitFor({ state: 'visible' });
+        evidence.settled.pointerSave = 'Saved for this demo session';
       } finally {
         await studio.close();
       }
