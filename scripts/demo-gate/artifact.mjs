@@ -144,10 +144,8 @@ function readIdentityJson(root, name) {
 
 /**
  * Bind the build stamp `demo.json` to the other identity surfaces. The manifest
- * records the commit and profile of the compiled bytes; demo.json is read by
- * the running app, so a stamp that disagrees with the manifest, the supplied
- * head or version.json would let the app publish an identity the gate never
- * verified. Every issue names the offending value so the failure is actionable.
+ * records the commit and profile of the compiled bytes. Require agreement
+ * with the supplied head and version.json before accepting that identity.
  */
 export function readDemoStamp(root, { manifest = null, head = null } = {}) {
   const stampRead = readIdentityJson(root, DEMO_STAMP_FILE);
@@ -160,7 +158,7 @@ export function readDemoStamp(root, { manifest = null, head = null } = {}) {
   const version = versionRead.value;
   if (stamp) {
     const revision = stamp.sourceRevision ?? '';
-    if (!COMMIT.test(revision)) {
+    if (typeof revision !== 'string' || !COMMIT.test(revision)) {
       issues.push(
         `demo.json.sourceRevision ${JSON.stringify(revision)} is not a 40-character lowercase git SHA`,
       );
@@ -170,6 +168,11 @@ export function readDemoStamp(root, { manifest = null, head = null } = {}) {
       );
     } else if (revision !== head) {
       issues.push(`demo.json.sourceRevision ${revision} does not match --head ${head}`);
+    }
+    if (manifest?.sourceCommit !== revision) {
+      issues.push(
+        `demo.json.sourceRevision ${revision} does not match demo-manifest.json sourceCommit ${manifest?.sourceCommit}`,
+      );
     }
 
     const profile = stamp.profile ?? '';
@@ -241,11 +244,13 @@ function isNonEmptyString(value) {
  * Validate the fields the gate needs. It intentionally ignores extra fields a
  * publishing workflow may add to the manifest.
  */
-export function validateManifest({ manifest, digest, buildProfiles }) {
+export function validateManifest({ manifest, digest, buildProfiles, head }) {
   const issues = [];
   if (!manifest || typeof manifest !== 'object') return ['manifest is missing or not an object'];
-  if (!COMMIT.test(manifest.sourceCommit ?? '')) {
+  if (typeof manifest.sourceCommit !== 'string' || !COMMIT.test(manifest.sourceCommit)) {
     issues.push('sourceCommit must be a 40-character lowercase git SHA');
+  } else if (head !== undefined && manifest.sourceCommit !== head) {
+    issues.push(`sourceCommit ${manifest.sourceCommit} does not match --head ${head}`);
   }
   if (!buildProfiles.includes(manifest.buildProfile)) {
     issues.push(`buildProfile must be one of ${buildProfiles.join(', ')}`);

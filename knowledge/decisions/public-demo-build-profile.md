@@ -9,6 +9,8 @@ code_refs:
   - web/carbon-panel/sveltekit.config.js
   - scripts/web-demo-build.sh
   - scripts/web-build.sh
+  - scripts/demo-gate/artifact.mjs
+  - scripts/demo-gate/write-manifest.mjs
 ---
 
 # Choice
@@ -26,4 +28,7 @@ selector and checks that the normal output contains no demo markers. Its
 transport, auth persistence and socket dependencies remain production adapters.
 The demo profile preserves the shared Panel routes and does not change normal
 support error copy or establish a normal Players redirect. Demo assets carry
-an exact source stamp and manifest for downstream byte verification.
+an exact source stamp and manifest for downstream byte verification. The
+demo build binds its source to Git HEAD and resolves one UI version before
+compilation. Repackaging must match the existing stamp. A failed scan stops
+either build before it can report success.
