@@ -35,3 +35,9 @@ an exact source stamp and manifest for downstream byte verification. The
 demo build binds its source to Git HEAD and resolves one UI version before
 compilation. Repackaging must match the existing stamp. A failed scan stops
 either build before it can report success.
+
+The scheduled-update card listens for synthetic lifecycle invalidations only
+in the demo profile. It reloads the current server when the demo publishes
+its batch. Other servers and batches with later apply windows keep their
+current card. The ordinary profile keeps its existing loads and explicit
+refresh actions.
