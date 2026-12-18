@@ -61,11 +61,12 @@
       .copy {
         position: absolute;
         left: 55px;
-        top: 125px;
+        top: 102px;
         z-index: 2;
+        max-width: 660px;
       }
       .eyebrow {
-        margin: 0 0 20px;
+        margin: 0 0 16px;
         color: #b8b7b0;
         font:
           10px "IBM Plex Mono",
@@ -78,47 +79,38 @@
       }
       h1 {
         font-weight: 400;
-        font-size: 76px;
+        font-size: 62px;
         line-height: 1.04;
         letter-spacing: -0.055em;
         margin: 0;
+        color: #ffffff;
+        text-shadow: 0 2px 20px rgba(10, 10, 10, 0.72);
       }
-      h1 span {
-        color: #a9a8a1;
+      h1 .role {
+        display: block;
+        margin-top: 10px;
+        font-size: 28px;
+        line-height: 1.22;
+        letter-spacing: -0.032em;
+        color: #f1f0ea;
       }
       .footnote {
-        margin: 25px 0 0;
-        color: #b8b7b0;
-        font-size: 21px;
+        margin: 8px 0 0;
+        color: #c5c3ba;
+        font-size: 18px;
       }
       .world {
         position: absolute;
-        width: 1480px;
-        aspect-ratio: 3 / 2;
-        right: -230px;
-        top: -262px;
+        inset: 0;
         z-index: -1;
       }
       .world img {
         display: block;
         width: 100%;
-        height: auto;
-      }
-      .entrance {
-        position: absolute;
-        left: 67.8%;
-        top: 43.5%;
-        width: 4.5%;
-        height: 11.7%;
-        clip-path: polygon(0 0, 100% 4%, 100% 100%, 0 94%);
-        background: radial-gradient(
-          ellipse at 5% 40%,
-          #f2c27a,
-          #a76c30 12%,
-          #5b371e 36%,
-          #19120b 85%
-        );
-        opacity: 0.94;
+        height: 100%;
+        object-fit: cover;
+        object-position: 68% 52%;
+        filter: saturate(1.06) brightness(0.9);
       }
       .veil {
         position: absolute;
@@ -126,16 +118,16 @@
         z-index: -1;
         background: linear-gradient(
           90deg,
-          #141414 8%,
-          #141414f5 33%,
-          #141414a8 44%,
-          transparent 66%
+          #141414 0%,
+          #141414eb 35%,
+          rgba(20, 20, 20, 0.72) 56%,
+          rgba(20, 20, 20, 0.22) 100%
         );
       }
     </style>
   </head>
   <body>
-    <main class="banner" aria-label="Carbon Panel. Your worlds. Yours to run.">
+    <main class="banner" aria-label="Carbon Panel. Beautiful, enterprise-grade Minecraft server management.">
       <div class="rails"></div>
       <div class="grid"></div>
       <img
@@ -145,14 +137,13 @@
       />
       <div class="copy">
         <p class="eyebrow">
-          <span>+</span> SELF-HOSTED. OPEN SOURCE. MINECRAFT.
+          <span>+</span> DOCKER-NATIVE · MPL-2.0 · SELF-HOSTED
         </p>
-        <h1>Your worlds.<br /><span>Yours to run.</span></h1>
-        <p class="footnote">Build a world worth keeping.</p>
+        <h1>Beautiful.<br />Enterprise-grade.<span class="role">Minecraft server management.</span></h1>
+        <p class="footnote">Self-hosted and open-source.</p>
       </div>
       <div class="world" aria-hidden="true">
-        <img src="../../landing/assets/graphite-world.webp" alt="" />
-        <div class="entrance"></div>
+        <img src="../../landing/assets/worlds/cherry-plaza.webp" alt="" />
       </div>
       <div class="veil" aria-hidden="true"></div>
     </main>

@@ -42,9 +42,11 @@ async function hydrateFragment(host: HTMLElement) {
 		host.dataset.state = 'error';
 		const figure = host.closest('figure');
 		const note = figure?.querySelector<HTMLElement>('[data-fragment-note]');
-		if (note)
+		if (note) {
 			note.textContent =
-				'The interactive example could not load. You can still explore the interface and documentation.';
+				'The interactive preview could not load. You can still explore the documentation.';
+			note.hidden = false;
+		}
 		const recovery = figure?.querySelector<HTMLElement>('[data-fragment-recovery]');
 		if (recovery) recovery.hidden = false;
 	}
@@ -68,6 +70,29 @@ for (const host of document.querySelectorAll<HTMLElement>('[data-fragment]')) {
 	if (host.dataset.fragment === 'server' || !observer) void activate(host);
 	else observer.observe(host);
 }
+
+// Eagerly hydrate target previews before smooth scrolling arrives via anchor links.
+const hashTargets: Record<string, string> = {
+	'#features': 'studio',
+	'#modpack-studio': 'studio',
+	'#signature': 'studio',
+	'#updates': 'staging'
+};
+const activateNamed = (name: string | undefined) => {
+	if (!name) return;
+	const host = document.querySelector<HTMLElement>(`[data-fragment="${name}"]`);
+	if (host) void activate(host);
+};
+activateNamed(hashTargets[window.location.hash]);
+for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')) {
+	const name = hashTargets[link.getAttribute('href') ?? ''];
+	if (!name) continue;
+	const warm = () => activateNamed(name);
+	link.addEventListener('pointerenter', warm, { once: true });
+	link.addEventListener('focus', warm, { once: true });
+	link.addEventListener('click', warm);
+}
+
 document
 	.querySelector<HTMLAnchorElement>('[data-try-controls]')
 	?.addEventListener('click', async (event) => {

@@ -28,6 +28,7 @@
 	let mods = $state(initialMods());
 	let selectedSlugs = $state<string[]>([]);
 	let query = $state('');
+	let sideFilter = $state<'all' | 'both' | 'server' | 'client' | 'pinned'>('all');
 	let catalogQuery = $state('');
 	let category = $state('All');
 	let page = $state(0);
@@ -42,9 +43,15 @@
 	let built = $state<{ revision: string; recipe: ReturnType<typeof buildExportRecipe> }>();
 	let revision = $derived(JSON.stringify({ mods, format, includeClient, includeOverrides }));
 	let filtered = $derived(
-		mods.filter((item) =>
-			`${item.name} ${item.version} ${item.side}`.toLowerCase().includes(query.toLowerCase())
-		)
+		mods.filter((item) => {
+			const matchesText = `${item.name} ${item.version} ${item.side}`
+				.toLowerCase()
+				.includes(query.toLowerCase());
+			if (!matchesText) return false;
+			if (sideFilter === 'pinned') return !!item.pinned;
+			if (sideFilter !== 'all') return item.side === sideFilter;
+			return true;
+		})
 	);
 	let catalog = $derived(
 		sampleCatalog.filter(
@@ -97,6 +104,7 @@
 		mods = initialMods();
 		selectedSlugs = [];
 		query = '';
+		sideFilter = 'all';
 		catalogQuery = '';
 		category = 'All';
 		page = 0;
@@ -179,14 +187,20 @@
 
 <div class="fragment-root studio-demo" data-carbon-theme="dark" bind:this={root}>
 	<fieldset disabled={!ready}>
-		<header class="demo-heading">
+		<header class="demo-heading studio-heading">
 			<div class="demo-identity">
 				<span class="demo-eyebrow">MODPACK STUDIO</span>
-				<h3>A little more adventure</h3>
-				<p>Fabric · Minecraft 1.21.1</p>
+				<div class="studio-title-row">
+					<h3>A little more adventure</h3>
+					<CarbonTag type="blue" size="sm">FABRIC</CarbonTag>
+					<CarbonTag type="gray" size="sm">MC 1.21.1</CarbonTag>
+				</div>
+				<p>Packwiz Studio Project · v1.4.0 · {mods.length} {mods.length === 1 ? 'mod' : 'mods'}</p>
 			</div>
 			<div class="demo-heading-actions">
-				<CarbonTag type="gray">{mods.length} {mods.length === 1 ? 'mod' : 'mods'}</CarbonTag><button
+				<CarbonButton kind="tertiary" size="sm" onclick={() => (activeTab = 'export')}>
+					<Download size={14} aria-hidden="true" />Export
+				</CarbonButton><button
 					class="demo-reset"
 					onclick={reset}
 					aria-label="Reset example"
@@ -196,7 +210,7 @@
 				</button>
 			</div>
 		</header>
-		<CarbonTabs {tabs} bind:selectedTab={activeTab} idPrefix="studio-demo" wrap />
+		<CarbonTabs {tabs} bind:selectedTab={activeTab} idPrefix="studio-demo" class="studio-tabs" />
 		<CarbonInactiveTabPanels {tabs} selectedTab={activeTab} idPrefix="studio-demo" />
 		<div
 			class="studio-stage"
@@ -307,6 +321,15 @@
 					/><CarbonButton size="sm" kind="secondary" onclick={checkUpdates}>
 						Check updates
 					</CarbonButton>
+				</div>
+				<div class="studio-filters studio-side-filters" role="group" aria-label="Filter by side">
+					{#each [['all', 'All'], ['both', 'Both'], ['server', 'Server'], ['client', 'Client'], ['pinned', 'Pinned']] as const as [value, label] (value)}<button
+							class:active={sideFilter === value}
+							aria-pressed={sideFilter === value}
+							onclick={() => (sideFilter = value)}
+						>
+							{label}
+						</button>{/each}
 				</div>
 				{#if checkedUpdates}<div class="studio-update-notice" aria-label="Available updates">
 						<div>

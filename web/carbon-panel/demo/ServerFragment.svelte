@@ -80,8 +80,12 @@
 		<header class="demo-heading">
 			<div class="demo-identity">
 				<span class="demo-eyebrow">MINECRAFT SERVER</span>
-				<h3>The Overworld</h3>
-				<p>Paper · Minecraft 1.21.1</p>
+				<div class="server-title-row">
+					<h3>The Overworld</h3>
+					<span class="engine-pill engine-pill-teal">Paper</span>
+					<span class="engine-pill">MC 1.21.1</span>
+				</div>
+				<p>Local Docker node · JDK 21</p>
 			</div>
 			<div class="demo-heading-actions">
 				<CarbonTag type={getStatusTagType(status)}>{getStatusDisplayName(status)}</CarbonTag><button
@@ -94,22 +98,56 @@
 				</button>
 			</div>
 		</header>
-		<dl class="demo-metrics server-resources" aria-label="Sample server resources">
-			<div>
-				<dt>Players</dt>
-				<dd>{status === ServerStatus.RUNNING ? '3' : '0'}<small>/ 20</small></dd>
+		<div class="server-telemetry" aria-label="Sample server resources">
+			<div class="telemetry-bars">
+				<div class="telemetry-bar-item">
+					<div class="telemetry-bar-head">
+						<span>RAM</span>
+						<strong>
+							{status === ServerStatus.RUNNING ? '1.8' : busy ? '—' : '0.0'} / 4.0 GiB
+						</strong>
+					</div>
+					<div class="telemetry-track" aria-hidden="true">
+						<span
+							class="telemetry-fill telemetry-fill-ram"
+							style={`width:${status === ServerStatus.RUNNING ? 45 : busy ? 18 : 0}%`}
+						></span>
+					</div>
+				</div>
+				<div class="telemetry-bar-item">
+					<div class="telemetry-bar-head">
+						<span>CPU</span>
+						<strong class="telemetry-accent">
+							{status === ServerStatus.RUNNING ? '14.2%' : busy ? '28.0%' : '0.0%'}
+						</strong>
+					</div>
+					<div class="telemetry-track" aria-hidden="true">
+						<span
+							class="telemetry-fill telemetry-fill-cpu"
+							style={`width:${status === ServerStatus.RUNNING ? 14 : busy ? 28 : 0}%`}
+						></span>
+					</div>
+				</div>
 			</div>
-			<div>
-				<dt>Memory</dt>
-				<dd>{status === ServerStatus.RUNNING ? '1.8' : busy ? '—' : '0'}<small>/ 4 GiB</small></dd>
-			</div>
-		</dl>
-		<dl class="server-address">
-			<div>
-				<dt>Player address</dt>
-				<dd><code>overworld.example.com</code></dd>
-			</div>
-		</dl>
+			<dl class="telemetry-inline">
+				<div>
+					<dt>TPS</dt>
+					<dd class:is-healthy={status === ServerStatus.RUNNING}>
+						{status === ServerStatus.RUNNING ? '20.0' : '—'}
+					</dd>
+				</div>
+				<div>
+					<dt>Players</dt>
+					<dd class:is-healthy={status === ServerStatus.RUNNING}>
+						{status === ServerStatus.RUNNING ? '3 / 20' : '0 / 20'}
+					</dd>
+				</div>
+				<div class="telemetry-address">
+					<dt>Address</dt>
+					<dd><code>overworld.example.com</code></dd>
+				</div>
+			</dl>
+		</div>
 		<div class="server-controls">
 			<ServerLifecycleActions {status} actionLoading={busy} onaction={act} />
 		</div>

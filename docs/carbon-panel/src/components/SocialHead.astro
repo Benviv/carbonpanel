@@ -11,25 +11,25 @@ import Default from '@astrojs/starlight/components/Head.astro';
 
 const ORIGIN = process.env.WEBSITE_ORIGIN || 'https://carbonpanel.dev';
 const SITE_BASE = process.env.WEBSITE_BASE_PATH || '/';
-const DEFAULT_CARD = 'assets/og.png?v=20261118';
+const DEFAULT_CARD = 'assets/og.png?v=20261219';
 const DEFAULT_ALT =
-	'Carbon Panel. Your worlds. Yours to run. Your Minecraft servers. Fully equipped.';
+	'Carbon Panel. Beautiful, enterprise-grade Minecraft server management. Self-hosted and open-source.';
 
 const PAGE_CARDS: Record<string, { file: string; alt: string }> = {
 	docs: {
-		file: 'assets/og-docs.png?v=20261118',
+		file: 'assets/og-docs.png?v=20261219',
 		alt: 'Carbon Panel documentation. Install, configure, and run the panel.'
 	},
 	introduction: {
-		file: 'assets/og-introduction.png?v=20261118',
+		file: 'assets/og-introduction.png?v=20261219',
 		alt: 'Introduction to Carbon Panel.'
 	},
 	'getting-started/docker-compose': {
-		file: 'assets/og-docker-compose.png?v=20261118',
+		file: 'assets/og-docker-compose.png?v=20261219',
 		alt: 'Getting started with Docker Compose for Carbon Panel.'
 	},
 	api: {
-		file: 'assets/og-api.png?v=20261118',
+		file: 'assets/og-api.png?v=20261219',
 		alt: 'Carbon Panel API reference generated from the protobuf definitions.'
 	}
 };

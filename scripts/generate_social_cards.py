@@ -32,9 +32,10 @@ TEMPLATE = BRAND / "social-preview.html"
 
 CARDS = {
     "og": {
-        "eyebrow": "SELF-HOSTED. OPEN SOURCE. MINECRAFT.",
-        "title": ["Your worlds.", "Yours to run."],
-        "subtitle": ["Your Minecraft servers. Fully equipped."],
+        "eyebrow": "DOCKER-NATIVE · MPL-2.0 · SELF-HOSTED",
+        "title": ["Beautiful.", "Enterprise-grade."],
+        "role": "Minecraft server management.",
+        "subtitle": ["Self-hosted and open-source."],
         "url": "carbonpanel.dev",
         "variant": "home",
     },
@@ -69,9 +70,10 @@ CARDS = {
         "url": "carbonpanel.dev/design-system/",
     },
     "github-social-preview": {
-        "eyebrow": "SELF-HOSTED. OPEN SOURCE. MINECRAFT.",
-        "title": ["Your worlds.", "Yours to run."],
-        "subtitle": ["Your Minecraft servers. Fully equipped."],
+        "eyebrow": "DOCKER-NATIVE · MPL-2.0 · SELF-HOSTED",
+        "title": ["Beautiful.", "Enterprise-grade."],
+        "role": "Minecraft server management.",
+        "subtitle": ["Self-hosted and open-source."],
         "url": "github.com/athNdev/carbonpanel",
         "variant": "home",
         "width": 1280,
@@ -98,15 +100,16 @@ def card_html(card):
     def data_uri(path, mime):
         return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
 
+    role_html = f'<span class="role">{escape(card["role"])}</span>' if card.get("role") else ""
     return Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
         page_title=escape("Carbon Panel · " + " ".join(card["title"])),
         font_faces=page_style(),
         width=card.get("width", 1200), height=card.get("height", 630),
         variant=card.get("variant", "document"),
         logo=data_uri(BRAND / "horizontal-light.svg", "image/svg+xml"),
-        world=data_uri(ASSETS / "graphite-world.webp", "image/webp"),
+        world=data_uri(ASSETS / "worlds/cherry-plaza.webp", "image/webp"),
         eyebrow=escape(card["eyebrow"]),
-        title="".join(f"<span>{escape(line)}</span>" for line in card["title"]),
+        title="".join(f"<span>{escape(line)}</span>" for line in card["title"]) + role_html,
         subtitle="<br />".join(escape(line) for line in card["subtitle"]),
         url=escape(card["url"]),
         footer_label="MINECRAFT SERVER MANAGEMENT" if card.get("variant") == "home" else "CARBON PANEL / OPEN SOURCE",

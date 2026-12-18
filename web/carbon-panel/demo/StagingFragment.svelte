@@ -65,6 +65,7 @@
 	let settingSelect = $state<HTMLSelectElement | null>(null);
 	let scheduledHeading = $state<HTMLElement | null>(null);
 	let appliedHeading = $state<HTMLElement | null>(null);
+	let dialogLayer = $state<HTMLDialogElement | null>(null);
 	let dialogCard = $state<HTMLElement | null>(null);
 	let dialogHeading = $state<HTMLElement | null>(null);
 	let dialogError = $state<HTMLElement | null>(null);
@@ -93,6 +94,20 @@
 	onDestroy(() => cancelTimers());
 	$effect(() => {
 		if (ready) publishDemoState(root, 'staging', phase);
+	});
+	$effect(() => {
+		if (!dialog || !dialogLayer) return;
+		if (typeof dialogLayer.showModal === 'function' && !dialogLayer.open) {
+			dialogLayer.showModal();
+		}
+		const previousOverflow = document.documentElement.style.overflow;
+		document.documentElement.style.overflow = 'hidden';
+		return () => {
+			document.documentElement.style.overflow = previousOverflow;
+			if (dialogLayer?.open && typeof dialogLayer.close === 'function') {
+				dialogLayer.close();
+			}
+		};
 	});
 
 	function cancelTimers() {
@@ -337,8 +352,12 @@
 		<header class="demo-heading">
 			<div class="demo-identity">
 				<span class="demo-eyebrow">SERVER SETTINGS</span>
-				<h3>Weekend survival</h3>
-				<p>Paper · Minecraft 1.21.1</p>
+				<div class="server-title-row">
+					<h3>Weekend survival</h3>
+					<span class="engine-pill engine-pill-teal">Paper</span>
+					<span class="engine-pill">MC 1.21.1</span>
+				</div>
+				<p>Local Docker node · 20.0 TPS</p>
 			</div>
 			<div class="demo-heading-actions">
 				<CarbonTag type={applying ? 'blue' : 'green'}>
@@ -404,9 +423,6 @@
 						Server Configuration
 					</h4>
 				</div>
-				<p class="settings-status">
-					<span class="status-dot" aria-hidden="true"></span>Sample · no live connection
-				</p>
 			</div>
 			<div class="setting-row">
 				<div class="setting-copy">
@@ -456,7 +472,7 @@
 				</div>
 				<div class="unsaved-actions" role="group" aria-label="Unsaved changes actions">
 					<button
-						class="bar-button"
+						class="bar-button schedule-cta"
 						type="button"
 						aria-haspopup="dialog"
 						title="Stage these changes and choose when they apply"
@@ -521,7 +537,6 @@
 							</li>
 						{/each}
 					</ol>
-					<p class="apply-note">Simulated publish. The sample does not contact a server.</p>
 				</div>
 			</CarbonTile>
 		{:else if applied}
@@ -572,22 +587,28 @@
 		<dl class="runtime-strip" aria-label="Runtime metrics (sample)">
 			<div>
 				<dt>Players</dt>
-				<dd>2<small>/ 20</small></dd>
+				<dd class="is-healthy">2<small>/ 20</small></dd>
 			</div>
 			<div>
 				<dt>CPU</dt>
 				<dd>14<small>%</small></dd>
+				<div class="telemetry-track telemetry-track-sm" aria-hidden="true">
+					<span class="telemetry-fill telemetry-fill-cpu" style="width:14%"></span>
+				</div>
 			</div>
 			<div>
 				<dt>Memory</dt>
 				<dd>3.2<small>/ 6 GiB</small></dd>
+				<div class="telemetry-track telemetry-track-sm" aria-hidden="true">
+					<span class="telemetry-fill telemetry-fill-ram" style="width:53%"></span>
+				</div>
 			</div>
 		</dl>
 
 		{#if staged && !applying}
 			<section class="demo-controls" aria-label="Simulated apply window">
 				<div>
-					<span class="demo-eyebrow">DEMO CONTROL · SAMPLE ONLY</span>
+					<span class="demo-eyebrow">PREVIEW CONTROL</span>
 					<p>
 						{#if staged.window.choice === 'next_restart'}
 							Commit the batch with a simulated next restart.
@@ -616,9 +637,13 @@
 		{/if}
 
 		{#if dialog}
-			<div
+			<dialog
 				class="dialog-layer"
-				role="presentation"
+				bind:this={dialogLayer}
+				oncancel={(event) => {
+					event.preventDefault();
+					closeDialog();
+				}}
 				onclick={(event) => {
 					if (event.target === event.currentTarget) closeDialog();
 				}}
@@ -811,7 +836,7 @@
 						{/if}
 					</footer>
 				</div>
-			</div>
+			</dialog>
 		{/if}
 
 		<div class="sr-only" role="status">{announcement}</div>

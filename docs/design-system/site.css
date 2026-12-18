@@ -591,7 +591,7 @@ h1 span {
 /* Type --------------------------------------------------------------------- */
 .type-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1px;
   border: 1px solid var(--border);
   background: var(--border);
@@ -662,6 +662,16 @@ h1 span {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted-foreground);
+}
+.kicker-demo {
+  margin: 1.5rem 0 0.75rem;
+  font-family: var(--carbon-font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  font-feature-settings: "cv05" 1, "ss01" 1;
+  color: var(--foreground);
 }
 .spec-grid {
   display: grid;
@@ -1827,9 +1837,6 @@ footer a {
   .type-grid {
     grid-template-columns: 1fr 1fr;
   }
-  .type-grid > .type-specimen:last-child {
-    grid-column: 1 / -1;
-  }
   .spec-grid,
   .rule-grid,
   .principle-grid {
@@ -1949,9 +1956,6 @@ footer a {
   .access-grid,
   .chart-ramp {
     grid-template-columns: 1fr;
-  }
-  .type-grid > .type-specimen:last-child {
-    grid-column: auto;
   }
   .control-scale > div {
     grid-template-columns: 20px 1fr;
