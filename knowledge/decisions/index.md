@@ -72,6 +72,7 @@
 - [Policy and schedule adapter boundaries](policy-schedule-adapter-boundaries.md) — Task definitions, backup policies and player access actions stay on their own surfaces until a typed planner has a durable destination, domain grant, concurrency key and inverse.
 - [Product integration gate re-baseline (OSS-365)](product-integration-gate.md) — The three product epics are accepted against current main, with merged-vs-qualified evidence kept distinct and unmeasurable renderer claims recorded as blockers rather than promotions.
 - [Provider HTTP credentials](provider-http-policy.md) — Provider credentials stay with the configured origin and never accompany keyless fallback or cross-origin redirects.
+- [Public demo build profile](public-demo-build-profile.md) — The shared Panel app selects synthetic demo adapters only in a separate compile-time build.
 - [Public runtime profile contract](public-runtime-profile.md) — Effective Docker runtime and storage checks are a public package so callers share one implementation.
 - [Publication gates run from the trusted dispatch revision](publication-gate-provenance.md) — Privileged release gates use trusted code with explicit candidate paths, and registry platform evidence has one strict validator.
 - [README artwork and product captures](product-readme.md) — Separate the README's decorative brand artwork from accurate, focused captures of the current application.

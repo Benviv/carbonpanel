@@ -26,6 +26,8 @@ one at https://mozilla.org/MPL/2.0/.
 	import * as Tooltip from '$lib/components/ui/tooltip/index.js';
 	import { prefersReducedMotion } from '$lib/motion';
 	import { settleViewTransition } from '$lib/view-transition';
+	import { preparePanelSession } from '$lib/api/panel-session';
+	import PublicDemoBanner from '$lib/api/panel-demo-banner.svelte';
 
 	let { children } = $props();
 
@@ -61,6 +63,9 @@ one at https://mozilla.org/MPL/2.0/.
 
 	async function initialize() {
 		try {
+			// Build-selected: production resolves immediately; the demo seeds a
+			// synthetic session and local network guard before any auth guard runs.
+			await preparePanelSession();
 			const authStatus = await authStore.checkAuthStatus();
 			loading = false;
 
@@ -150,6 +155,7 @@ one at https://mozilla.org/MPL/2.0/.
 <Tooltip.Provider>
 	<Toaster />
 	<GlobalLoading />
+	<PublicDemoBanner />
 
 	{#if page.url.pathname === '/login'}
 		{@render children?.()}

@@ -9,6 +9,7 @@ declare global {
 		// interface Platform {}
 	}
 	const __APP_VERSION__: string;
+	const __DEMO_SOURCE_REVISION__: string;
 }
 
 export {};

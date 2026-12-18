@@ -6,6 +6,7 @@
 	"scripts": {
 		"dev": "vite dev",
 		"build": "bash ../../scripts/web-build.sh",
+		"build:demo": "bash ../../scripts/web-demo-build.sh",
 		"preview": "vite preview",
 		"build:homepage": "node demo/build.mjs",
 		"prepare": "svelte-kit sync || echo ''",

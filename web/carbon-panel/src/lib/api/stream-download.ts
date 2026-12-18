@@ -1,4 +1,5 @@
 import { authStore } from '$lib/stores/auth';
+import { resolveStreamDownloadUrl } from '$lib/api/download-url';
 
 export function streamDownloadUrl(sessionId: string) {
 	return `/api/v1/download/${sessionId}`;
@@ -31,7 +32,7 @@ export async function verifyStreamDownload(sessionId: string): Promise<number> {
 
 export function triggerStreamDownload(sessionId: string, filename: string) {
 	authStore.refreshBrowserSessionCookie();
-	const url = streamDownloadUrl(sessionId);
+	const url = resolveStreamDownloadUrl(streamDownloadUrl(sessionId));
 	const anchor = document.createElement('a');
 	anchor.href = url;
 	anchor.download = filename;

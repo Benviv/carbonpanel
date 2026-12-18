@@ -12,6 +12,7 @@ import { resolve } from '$app/paths';
 import { browser } from '$app/env';
 import { create } from '@bufbuild/protobuf';
 import { rpcClient } from '$lib/api/rpc-client';
+import { persistBrowserSession, syncSessionCookie } from '$lib/api/auth-persistence';
 import type { User, Permission } from '$lib/proto/carbonpanel/v1/common_pb';
 import {
 	LoginRequestSchema,
@@ -48,21 +49,6 @@ function checkPermission(
 			(p.action === '*' || p.action === action) &&
 			(p.objectId === '*' || !objectId || p.objectId === objectId)
 	);
-}
-
-function syncSessionCookie(token: string | null) {
-	// Same-origin browser resources, including maps and WebSockets, cannot set
-	// Bearer headers. Synchronize before exposing the authenticated session.
-	const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-	const expiry = token ? '' : '; Max-Age=0';
-	document.cookie = `cp_session=${encodeURIComponent(token ?? '')}; Path=/; SameSite=Strict${secure}${expiry}`;
-}
-
-function persistBrowserSession(token: string | null) {
-	if (!browser) return;
-	if (token) localStorage.setItem('auth_token', token);
-	else localStorage.removeItem('auth_token');
-	syncSessionCookie(token);
 }
 
 function createAuthStore() {

@@ -1,0 +1,449 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// OSS-520 Studio adapter. Packwiz Studio talks to `/api/v1/packwiz/...` rather
+// than Connect, so the demo guard needs explicit local REST routes. Every
+// mutation is stored in the per-runtime demo model and read back through the
+// same list/get routes; nothing here contacts Modrinth, CurseForge or a real
+// archive host. The generated ModpackService gets a deterministic disabled
+// indexer/sync so `/modpacks` does not leak a transport refusal on load.
+import { create } from '@bufbuild/protobuf';
+import { Code, ConnectError } from '@connectrpc/connect';
+import {
+	GetIndexerStatusResponseSchema,
+	GetModpackFilesResponseSchema,
+	ModpackFileSchema,
+	ModpackService,
+	type GetModpackFilesRequest
+} from '$lib/proto/carbonpanel/v1/modpack_pb';
+import { UploadService } from '$lib/proto/carbonpanel/v1/upload_pb';
+import { DEMO_MODPACK_ID } from '../fleet/minecraft';
+import type { PublicDemoRuntime } from '../runtime';
+import type { DemoStudioPack } from './fixtures';
+import { DemoStudioStore } from './store';
+
+const stores = new WeakMap<PublicDemoRuntime, DemoStudioStore>();
+const registered = new WeakSet<PublicDemoRuntime>();
+
+const LOADER_VERSIONS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+	fabric: ['0.16.10', '0.16.9', 'latest'],
+	neoforge: ['21.4.121', '21.1.84', 'latest'],
+	forge: ['50.1.0', 'latest'],
+	quilt: ['0.27.0', 'latest']
+});
+
+function json(body: unknown, status = 200): Response {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: {
+			'content-type': 'application/json; charset=utf-8',
+			'x-carbon-public-demo': 'local'
+		}
+	});
+}
+
+function demoError(status: number, message: string): Response {
+	return json({ error: { code: 'public_demo_unavailable', message } }, status);
+}
+
+/**
+ * Studio mutations that need a provider, a remote archive or a real Minecraft
+ * server cannot be simulated honestly. They are refused before any model or
+ * provider call so the UI never hears a generic transport 501 or a success.
+ */
+function demoActionRefusal(message: string): Response {
+	return demoError(400, message);
+}
+
+function text(body: string, status = 200): Response {
+	return new Response(body, {
+		status,
+		headers: {
+			'content-type': 'text/plain; charset=utf-8',
+			'x-carbon-public-demo': 'local'
+		}
+	});
+}
+
+function packOr404(
+	store: DemoStudioStore,
+	id: string
+): { pack: DemoStudioPack } | { response: Response } {
+	const pack = store.get(id);
+	return pack
+		? { pack }
+		: { response: demoError(404, 'This modpack is not available in the public demo.') };
+}
+
+async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
+	try {
+		const value = (await request.json()) as unknown;
+		if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+		return value as Record<string, unknown>;
+	} catch {
+		return null;
+	}
+}
+
+function stringField(body: Record<string, unknown>, key: string): string {
+	const value = body[key];
+	return typeof value === 'string' ? value : '';
+}
+
+function readBack(store: DemoStudioStore, id: string, status = 200): Response {
+	const pack = store.get(id);
+	if (!pack) return demoError(500, 'The demo could not read back the saved modpack.');
+	return json(pack, status);
+}
+
+export function getDemoStudioStore(runtime: PublicDemoRuntime): DemoStudioStore {
+	let store = stores.get(runtime);
+	if (!store) {
+		store = new DemoStudioStore();
+		stores.set(runtime, store);
+	}
+	return store;
+}
+
+export function registerPublicDemoStudio(runtime: PublicDemoRuntime): void {
+	const store = getDemoStudioStore(runtime);
+
+	runtime.registerRestHandler(
+		'GET',
+		'/api/v1/packwiz/loaders/:loader/versions',
+		({ params, request }) => {
+			const loader = params.loader.toLowerCase();
+			const gameVersion = new URL(request.url).searchParams.get('game_version') ?? '';
+			return json({
+				loader,
+				game_version: gameVersion,
+				versions: [...(LOADER_VERSIONS[loader] ?? ['latest'])]
+			});
+		}
+	);
+
+	runtime.registerRestHandler('GET', '/api/v1/packwiz/packs', () => {
+		return json({ packs: store.list() });
+	});
+
+	runtime.registerRestHandler('POST', '/api/v1/packwiz/packs', async ({ request }) => {
+		const body = await readJsonObject(request);
+		if (!body) return demoError(400, 'Enter a modpack name to create a demo project.');
+		const name = stringField(body, 'name').trim();
+		if (!name) return demoError(400, 'Enter a modpack name to create a demo project.');
+
+		const created = store.create({
+			name,
+			author: stringField(body, 'author'),
+			version: stringField(body, 'version'),
+			mc_version: stringField(body, 'mc_version'),
+			mod_loader: stringField(body, 'mod_loader'),
+			loader_version: stringField(body, 'loader_version')
+		});
+		return readBack(store, created.id, 201);
+	});
+
+	runtime.registerRestHandler('POST', '/api/v1/packwiz/packs/import', async ({ request }) => {
+		const contentType = request.headers.get('content-type') ?? '';
+		if (!contentType.toLowerCase().includes('multipart/form-data')) {
+			return demoError(400, 'Choose a modpack archive to import in the public demo.');
+		}
+		let form: FormData;
+		try {
+			form = await request.formData();
+		} catch {
+			return demoError(400, 'Choose a modpack archive to import in the public demo.');
+		}
+		const upload = form.get('file');
+		const fileName =
+			upload && typeof upload === 'object' && 'name' in upload ? String(upload.name) : '';
+		if (!fileName) {
+			return demoError(400, 'Choose a modpack archive to import in the public demo.');
+		}
+		const override = form.get('name');
+		const imported = store.importPack(typeof override === 'string' ? override : '', fileName);
+		return json(store.get(imported.id) ?? imported, 201);
+	});
+
+	runtime.registerRestHandler('GET', '/api/v1/packwiz/packs/:id', ({ params }) => {
+		const result = packOr404(store, params.id);
+		return 'response' in result ? result.response : json(result.pack);
+	});
+
+	runtime.registerRestHandler('PUT', '/api/v1/packwiz/packs/:id', async ({ params, request }) => {
+		if (!store.has(params.id)) {
+			return demoError(404, 'This modpack is not available in the public demo.');
+		}
+		const body = await readJsonObject(request);
+		if (!body) return demoError(400, 'The demo could not read the modpack settings.');
+		const updated = store.update(params.id, body as Partial<DemoStudioPack>);
+		if (!updated) return demoError(404, 'This modpack is not available in the public demo.');
+		// Read-back is the success condition; only then acknowledge the save.
+		if (!store.get(params.id)) {
+			return demoError(500, 'The demo could not read back the saved modpack.');
+		}
+		return json({ success: true });
+	});
+
+	runtime.registerRestHandler('DELETE', '/api/v1/packwiz/packs/:id', ({ params }) => {
+		if (!store.remove(params.id)) {
+			return demoError(404, 'This modpack is not available in the public demo.');
+		}
+		return json({ success: true });
+	});
+
+	runtime.registerRestHandler(
+		'POST',
+		'/api/v1/packwiz/packs/:id/clone',
+		async ({ params, request }) => {
+			if (!store.has(params.id)) {
+				return demoError(404, 'This modpack is not available in the public demo.');
+			}
+			const body = (await readJsonObject(request)) ?? {};
+			const name = stringField(body, 'name');
+			const cloned = store.clonePack(params.id, name || undefined);
+			if (!cloned) return demoError(404, 'This modpack is not available in the public demo.');
+			return json(store.get(cloned.id) ?? cloned, 201);
+		}
+	);
+
+	runtime.registerRestHandler('GET', '/api/v1/packwiz/packs/:id/files', ({ params }) => {
+		const result = packOr404(store, params.id);
+		if ('response' in result) return result.response;
+		return json({ files: store.files(params.id) });
+	});
+
+	runtime.registerRestHandler(
+		'POST',
+		'/api/v1/packwiz/packs/:id/files',
+		async ({ params, request }) => {
+			if (!store.has(params.id)) {
+				return demoError(404, 'This modpack is not available in the public demo.');
+			}
+			const body = await readJsonObject(request);
+			const path = body ? stringField(body, 'path').trim() : '';
+			if (!body || !path) return demoError(400, 'Enter a file path to save an override.');
+			const content = stringField(body, 'content');
+			const saved = store.saveFile(params.id, path, content);
+			if (!saved) return demoError(404, 'This modpack is not available in the public demo.');
+			if (!store.files(params.id).some((file) => file.path === path)) {
+				return demoError(500, 'The demo could not read back the saved override.');
+			}
+			return json({ success: true });
+		}
+	);
+
+	runtime.registerRestHandler(
+		'DELETE',
+		'/api/v1/packwiz/packs/:id/files',
+		({ params, request }) => {
+			if (!store.has(params.id)) {
+				return demoError(404, 'This modpack is not available in the public demo.');
+			}
+			const path = new URL(request.url).searchParams.get('path')?.trim() ?? '';
+			if (!path) return demoError(400, 'Choose an override file to delete.');
+			// Read-back is the success condition: a missing path must not be
+			// acknowledged as a delete that never happened.
+			if (!store.deleteFile(params.id, path)) {
+				return demoError(404, 'That override file is not available in the public demo.');
+			}
+			return json({ success: true });
+		}
+	);
+
+	runtime.registerRestHandler('GET', '/api/v1/packwiz/packs/:id/updates', ({ params }) => {
+		const result = packOr404(store, params.id);
+		if ('response' in result) return result.response;
+		return json({ updates: [] });
+	});
+
+	runtime.registerRestHandler('POST', '/api/v1/packwiz/packs/:id/refresh', ({ params }) => {
+		if (!store.update(params.id, {})) {
+			return demoError(404, 'This modpack is not available in the public demo.');
+		}
+		return readBack(store, params.id);
+	});
+
+	runtime.registerRestHandler(
+		'POST',
+		'/api/v1/packwiz/packs/:id/migrate',
+		async ({ params, request }) => {
+			const result = packOr404(store, params.id);
+			if ('response' in result) return result.response;
+			const body = (await readJsonObject(request)) ?? {};
+			const targetMc = stringField(body, 'target_mc') || result.pack.mc_version;
+			const targetLoader = stringField(body, 'target_loader') || result.pack.mod_loader;
+			const apply = body.apply === true;
+			let committed = result.pack;
+			if (apply) {
+				store.update(params.id, {
+					mc_version: targetMc,
+					mod_loader: targetLoader,
+					loader_version: 'latest'
+				});
+				// The applied response must describe what the store now holds, not
+				// the pre-update snapshot it was computed from.
+				const stored = store.get(params.id);
+				if (!stored) return demoError(500, 'The demo could not read back the migrated modpack.');
+				committed = stored;
+			}
+			const report = {
+				pack_id: committed.id,
+				current_mc: committed.mc_version,
+				current_loader: committed.mod_loader,
+				target_mc: targetMc,
+				target_loader: targetLoader,
+				total_mods: committed.mods.length,
+				compatible_count: committed.mods.length,
+				incompatible_count: 0,
+				mods: committed.mods.map((mod) => ({
+					slug: mod.slug,
+					name: mod.name,
+					platform: mod.platform,
+					current_version_id: mod.version_id,
+					compatible: true
+				}))
+			};
+			return json(report);
+		}
+	);
+
+	runtime.registerRestHandler('GET', '/api/v1/packwiz/:id/pack.toml', ({ params }) => {
+		const toml = store.rawToml(params.id);
+		return toml === undefined
+			? demoError(404, 'This modpack is not available in the public demo.')
+			: text(toml);
+	});
+
+	// Explicit refusals for Studio actions that cannot run honestly in a
+	// browser-only demo. They use the dialog's own message shape so a visitor
+	// sees one sentence instead of a transport status.
+	runtime.registerRestHandler('GET', '/api/v1/packwiz/packs/:id/export/:format', () => {
+		return text('Pack exports are not available in the public demo.', 400);
+	});
+
+	runtime.registerRestHandler('POST', '/api/v1/packwiz/packs/:id/deploy', () => {
+		return json(
+			{
+				success: false,
+				message: 'Deploying a modpack to a server is not available in the public demo.'
+			},
+			400
+		);
+	});
+
+	// Interactive Studio mod and datapack mutations need a real provider,
+	// archive host or server. Refuse each UI-called path with one sentence and
+	// leave the stored pack untouched; none of these may report success.
+	const modRefusal = () =>
+		demoActionRefusal('Changing mods in a Studio pack is not available in the public demo.');
+	const addModRefusal = () =>
+		demoActionRefusal('Adding mods to a Studio pack is not available in the public demo.');
+	const contentRefusal = () =>
+		demoActionRefusal(
+			'Adding or changing datapacks, resource packs and shaders is not available in the public demo.'
+		);
+	const updateRefusal = () =>
+		demoActionRefusal('Applying content updates is not available in the public demo.');
+	for (const [method, path] of [
+		['POST', '/api/v1/packwiz/packs/:id/mods'],
+		['POST', '/api/v1/packwiz/packs/:id/mods/url']
+	] as const) {
+		runtime.registerRestHandler(method, path, addModRefusal);
+	}
+	for (const [method, path] of [
+		['POST', '/api/v1/packwiz/packs/:id/mods/batch'],
+		['PATCH', '/api/v1/packwiz/packs/:id/mods/:slug'],
+		['DELETE', '/api/v1/packwiz/packs/:id/mods/:slug']
+	] as const) {
+		runtime.registerRestHandler(method, path, modRefusal);
+	}
+	for (const [method, path] of [
+		['POST', '/api/v1/packwiz/packs/:id/datapacks'],
+		['POST', '/api/v1/packwiz/packs/:id/datapacks/upload'],
+		['POST', '/api/v1/packwiz/packs/:id/content'],
+		['POST', '/api/v1/packwiz/packs/:id/content/url'],
+		['POST', '/api/v1/packwiz/packs/:id/content/upload'],
+		['PATCH', '/api/v1/packwiz/packs/:id/content/:kind/:slug'],
+		['DELETE', '/api/v1/packwiz/packs/:id/content/:kind/:slug'],
+		['PUT', '/api/v1/packwiz/packs/:id/datapack-folder']
+	] as const) {
+		runtime.registerRestHandler(method, path, contentRefusal);
+	}
+	runtime.registerRestHandler('POST', '/api/v1/packwiz/packs/:id/updates', updateRefusal);
+	for (const path of [
+		'/api/v1/packwiz/packs/:id/content/search',
+		'/api/v1/packwiz/packs/:id/content/versions'
+	] as const) {
+		runtime.registerRestHandler('GET', path, () =>
+			demoActionRefusal('Searching external content providers is not available in the public demo.')
+		);
+	}
+
+	// The Studio upload pre-step is a Connect call (`UploadService.InitUpload`)
+	// that runs before any archive bytes are sent. Leaving it unregistered made
+	// Connect answer with a raw `[unimplemented]` sentence. Refuse it here, at
+	// the first call, so the client shows one demo sentence and never starts the
+	// XHR transfer or reaches a provider/import path.
+	const uploadRefusal = () => {
+		throw new ConnectError(
+			'Uploading archives is not available in the public demo.',
+			Code.FailedPrecondition
+		);
+	};
+	runtime.registerService(UploadService, {
+		initUpload: uploadRefusal,
+		getUploadStatus: uploadRefusal,
+		uploadChunk: uploadRefusal,
+		cancelUpload: uploadRefusal
+	});
+
+	runtime.registerService(ModpackService, {
+		getIndexerStatus() {
+			return create(GetIndexerStatusResponseSchema, {
+				// The demo serves its own synthetic local library. External indexers
+				// stay visibly unconfigured, so the single pack is deliberately not
+				// attributed to any of them.
+				indexersAvailable: { modrinth: false, fuego: false },
+				totalModpacks: 1,
+				modpacksByIndexer: {}
+			});
+		},
+		getModpackFiles(request: GetModpackFilesRequest) {
+			// `ModpackDetails` loads this on every open. The demo library is local
+			// and has no downloaded archives, so the synthetic preset answers with
+			// an empty list instead of letting Connect report the method missing.
+			// Studio override files saved in this tab are mapped as real entries.
+			const files = store.files(request.id).map((file, sortIndex) =>
+				create(ModpackFileSchema, {
+					id: `${request.id}:${file.path}`,
+					modpackId: request.id,
+					displayName: file.path,
+					fileName: file.path.split('/').pop() || file.path,
+					fileLength: BigInt(file.size),
+					gameVersions: [],
+					sortIndex,
+					sha256: ''
+				})
+			);
+			if (store.has(request.id) || request.id === DEMO_MODPACK_ID) {
+				return create(GetModpackFilesResponseSchema, { files });
+			}
+			throw new ConnectError('This modpack is not available in the public demo.', Code.NotFound);
+		},
+		syncModpacks() {
+			// No provider is contacted and the synthetic library does not change,
+			// so this cannot report a successful sync.
+			throw new ConnectError(
+				'External catalog sync is disabled in the public demo.',
+				Code.FailedPrecondition
+			);
+		}
+	});
+
+	if (registered.has(runtime)) return;
+	registered.add(runtime);
+	runtime.onReset(() => getDemoStudioStore(runtime).reset());
+}
