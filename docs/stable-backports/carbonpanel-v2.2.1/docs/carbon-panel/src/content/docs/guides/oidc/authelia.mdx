@@ -13,7 +13,8 @@ one at https://mozilla.org/MPL/2.0/.
 */}
 
 
-import { Code, Aside } from '@astrojs/starlight/components';
+import { Aside } from '@astrojs/starlight/components';
+import YamlExample from '../../../../components/YamlExample.astro';
 import composeFile from '../../../../../../../oidc/authelia/docker-compose.yaml?raw';
 import configYml from '../../../../../../../oidc/authelia/config/configuration.yml?raw';
 import usersYml from '../../../../../../../oidc/authelia/config/users_database.yml?raw';
@@ -43,7 +44,7 @@ docker compose config --quiet
 docker compose up -d --build
 ```
 
-<Code code={composeFile} lang="yaml" title="oidc/authelia/docker-compose.yaml" />
+<YamlExample code={composeFile} title="oidc/authelia/docker-compose.yaml" />
 
 Open `http://localhost:8080` in the test browser. For a different address, match the callback URL in the Compose file and the provider configuration. Create the first local administrator on a fresh install. If the administrator
 will use SSO, [link that identity to the local account](/guides/oidc/admin-linking/)
@@ -64,7 +65,7 @@ administrator account available.
 
 ## Authelia configuration
 
-<Code code={configYml} lang="yaml" title="oidc/authelia/config/configuration.yml" />
+<YamlExample code={configYml} title="oidc/authelia/config/configuration.yml" />
 
 ### Notable sections
 
@@ -75,9 +76,9 @@ administrator account available.
 
 ## User database
 
-Authelia stores users in a YAML file. The default config includes a single admin user.
+Authelia stores users in `config/users_database.yml`. Each key under `users` is a username. The development example contains one administrator. Replace the sample password hash before production use.
 
-<Code code={usersYml} lang="yaml" title="oidc/authelia/config/users_database.yml" />
+<YamlExample code={usersYml} title="oidc/authelia/config/users_database.yml" />
 
 ### Generating password hashes
 

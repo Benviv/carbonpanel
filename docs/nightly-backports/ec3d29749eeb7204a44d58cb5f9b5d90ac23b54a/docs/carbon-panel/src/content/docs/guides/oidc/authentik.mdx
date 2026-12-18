@@ -1,0 +1,106 @@
+﻿---
+title: authentik (OIDC)
+description: Configure Carbon Panel with authentik as an OpenID Connect identity provider.
+---
+{/*
+SPDX-License-Identifier: MIT AND MPL-2.0
+This file includes DiscoPanel material under the MIT License,
+Copyright (c) 2025 Nicholas W. Heyer. The MIT license text is in LICENSE
+and still applies to that inherited material.
+Maintainer changes are licensed under the Mozilla Public License, v. 2.0.
+If a copy of the MPL was not distributed with this file, You can obtain
+one at https://mozilla.org/MPL/2.0/.
+*/}
+
+import { Aside, Steps } from '@astrojs/starlight/components';
+import YamlExample from '../../../../components/YamlExample.astro';
+import composeFile from '../../../../../../../oidc/authentik/docker-compose.yaml?raw';
+
+This guide shows a tenant-independent Carbon Panel configuration profile for [authentik](https://goauthentik.io/docs/providers/oauth2/) using standard OpenID Connect Authorization Code with a confidential client.
+
+<Aside>
+This page is a configuration/profile guide. It does not claim successful interoperability with every authentik provider/application configuration. Validate sign-in, callback, issuer/audience, claims, signing behavior and role mapping in your own authentik environment before relying on it in production.
+</Aside>
+
+## Prerequisites
+
+- Docker and Docker Compose (or another Carbon Panel deployment method)
+- An authentik OAuth2/OpenID Provider and Application you control
+- The exact issuer URL from the provider discovery metadata
+
+## authentik provider/application settings
+
+<Steps>
+1. Create an **OAuth2/OpenID Provider** and attach it to an **Application** in authentik.
+2. Configure the Carbon Panel callback URL as a redirect URI:
+   - Local example: `http://localhost:8080/api/v1/auth/oidc/callback`
+   - Production: `https://your-panel.example.com/api/v1/auth/oidc/callback`
+3. Copy the provider **Client ID** and **Client Secret** into Carbon Panel config.
+4. Set `issuer_uri` to the exact issuer URL authentik advertises (commonly an application/provider path such as `https://auth.example.com/application/o/<slug>/`).
+5. Ensure the provider issues the scopes/claims Carbon Panel needs (`openid`, `profile`, `email`, and any group claim you map).
+</Steps>
+
+## Docker Compose example
+
+Configure the provider first. Replace the placeholders locally and keep the client secret out of version control.
+
+The sample builds Carbon Panel from source and uses host networking, port `8080`, the container name `carbon-panel` and `/tmp/carbon-panel` for sample data. Use an isolated Linux Docker host without an existing installation.
+
+From the root of a full Carbon Panel checkout, run:
+
+```bash
+cd oidc/authentik
+docker compose config --quiet
+docker compose up -d --build
+```
+
+<YamlExample code={composeFile} title="oidc/authentik/docker-compose.yaml" />
+
+Open `http://localhost:8080` in the test browser. For a different address, match the callback URL in the Compose file and the provider configuration. Create the first local administrator on a fresh install. If the administrator
+will use SSO, [link that identity to the local account](/guides/oidc/admin-linking/)
+before signing in with it. Verify provider sign-in and keep a working local
+administrator account available.
+
+## Key environment variables
+
+| Variable | Purpose |
+|---|---|
+| `CARBONPANEL_AUTH_OIDC_ENABLED` | Enables OIDC authentication |
+| `CARBONPANEL_AUTH_OIDC_ISSUER_URI` | **Exact** authentik issuer URL. Must match the token `iss` claim and discovery issuer. |
+| `CARBONPANEL_AUTH_OIDC_CLIENT_ID` | authentik provider client ID |
+| `CARBONPANEL_AUTH_OIDC_CLIENT_SECRET` | authentik provider client secret |
+| `CARBONPANEL_AUTH_OIDC_REDIRECT_URL` | Must exactly match a redirect URI registered in authentik and Carbon Panel's callback endpoint |
+| `CARBONPANEL_AUTH_OIDC_SCOPES` | Include `openid`; typically `openid,profile,email` |
+| `CARBONPANEL_AUTH_OIDC_ALLOWED_SIGNING_ALGS` | Local allowlist for ID token signatures (`RS256,ES256` by default). `HS256` requires explicit operator opt-in. |
+| `CARBONPANEL_AUTH_OIDC_ROLE_CLAIM` | Claim containing groups/roles to map (optional) |
+| `CARBONPANEL_AUTH_OIDC_ROLE_MAPPING` | Maps IdP group/role values to Carbon Panel roles (case-insensitive key match) |
+
+<Aside type="note">
+Carbon Panel currently validates ID tokens through provider discovery and JWKS-backed verification. Some authentik signing configurations (notably client-secret-signed/HS256 setups without JWKS-backed verification semantics) may require additional implementation evidence beyond this profile. Treat HS256 as operator-configured only where the full verification path is proven in your environment.
+</Aside>
+
+## Callback and security semantics
+
+- Carbon Panel starts sign-in at `/api/v1/auth/oidc/login` and receives the IdP redirect at `/api/v1/auth/oidc/callback`.
+- The callback validates state (single-use, cookie-bound), exchanges the authorization code with PKCE S256, verifies the ID token (`iss`, `aud`, signature, expiry, nonce), then issues a **one-time exchange code**.
+- The browser redeems the session token via `POST /api/v1/auth/oidc/exchange`; the session token is never placed in a URL.
+- Set `CARBONPANEL_AUTH_OIDC_COOKIE_SECURE=true` when Carbon Panel is behind a TLS-terminating proxy. Forwarded headers are not treated as proof of TLS for this cookie.
+
+## Claims and non-escalation
+
+- `role_claim` values may be a string, string array, or JSON-encoded string array. With `role_mapping`, keys are matched case-insensitively.
+- Mapped roles come only from explicit mapping entries. Raw claim values are not treated as Carbon Panel roles unless `allow_raw_claim_roles=true`.
+- Privileged role names (`admin`, `owner`, `root`, `superadmin`, `system`) are never granted from raw claim values; grant privileged access only through explicit reviewed mapping and compatible provenance.
+- If the role claim is absent/unmapped, `absent_claim_policy=deny` revokes OIDC-sourced roles (fail-closed). `defaults_only` applies configured `default_roles` instead.
+- Extra-claims enrichment is fill-only and cannot overwrite protected identity/role claims.
+
+## Production notes
+
+<Aside type="caution">
+Before production use:
+</Aside>
+
+- Use HTTPS for Carbon Panel and register the exact HTTPS callback URI in authentik.
+- Keep `issuer_uri` exactly equal to the issuer emitted by authentik; trailing-slash/path differences can cause verification failure.
+- Prefer RS256/ES256 signing configurations that publish JWKS and match Carbon Panel's verification model unless you have separately verified another path.
+- Test login, replay refusal, denied/invalid callbacks, role mapping, and role revocation on your authentik deployment.

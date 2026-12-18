@@ -6,6 +6,7 @@ on:
       - 'landing/**'
       - 'docs/carbon-panel/**'
       - 'docs/stable-backports/**'
+      - 'docs/nightly-backports/**'
       - 'scripts/docs_backports.py'
       - 'docs/design-system/**'
       - 'web/carbon-panel/src/lib/**'

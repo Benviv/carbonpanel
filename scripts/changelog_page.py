@@ -126,12 +126,17 @@ def presentation_fingerprint(root=ROOT):
         "generator_sha256": _sha256(Path(__file__).read_bytes()),
         "banner_sha256": _sha256(banner.read_bytes()),
     }
-    backports = docs_backports.fingerprint(root)
-    if backports:
-        payload["stable_docs_backports"] = backports
-        payload["stable_docs_backport_engine_sha256"] = _sha256(
+    for channel in ("stable", "nightly"):
+        backports = docs_backports.fingerprint(root, channel=channel)
+        if backports:
+            payload[f"{channel}_docs_backports"] = backports
+    if "stable_docs_backports" in payload or "nightly_docs_backports" in payload:
+        payload["docs_backport_engine_sha256"] = _sha256(
             _stable_bytes(Path(docs_backports.__file__).read_bytes())
         )
+    yaml_example = root / "docs/carbon-panel/src/components/YamlExample.astro"
+    if yaml_example.is_file():
+        payload["yaml_example_sha256"] = _sha256(_stable_bytes(yaml_example.read_bytes()))
     return {"fingerprint": _sha256(json.dumps(payload, sort_keys=True).encode("utf-8")),
             "schema_version": 1, "inputs": payload}
 

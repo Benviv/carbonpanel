@@ -24,9 +24,10 @@ Stable publication checks that these public files match the trusted dispatch
 revision so older release targets cannot remove or revert them.
 
 Release-specific docs corrections can replace authored pages and examples
-from `docs/stable-backports/<tag>/` in the matching Stable website snapshot.
-Their contents are part of the docs-only presentation fingerprint. The pinned
-application, schema and image identity come from the published release.
+from `docs/stable-backports/<tag>/` or `docs/nightly-backports/<commit>/` in
+the matching website snapshot. Their contents are part of the docs-only
+presentation fingerprint. The pinned application, schema and image identity
+come from the qualified product build.
 
 The maintained Proxmox guide links to the released controller CT archive,
 checksum and package receipt, and identifies the matching public GHCR artifact.

@@ -77,6 +77,27 @@ class WebsiteTests(unittest.TestCase):
             presentation = changelog_page.presentation_fingerprint()["inputs"]
             self.assertIn("docker-compose.yml", presentation["stable_docs_backports"][stable_tag])
 
+    def test_nightly_docs_backport_only_applies_to_matching_commit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pin = "a" * 40
+            page = docs_backports.CONTENT / "configuration.mdx"
+            target = root / "snapshot" / page
+            target.parent.mkdir(parents=True)
+            target.write_text("original", encoding="utf-8")
+            overlay = root / docs_backports.NIGHTLY_DIRECTORY / pin / page
+            overlay.parent.mkdir(parents=True)
+            overlay.write_text("copyable example", encoding="utf-8")
+
+            for context in ({"channel": "stable", "commit": pin},
+                            {"channel": "nightly", "commit": "b" * 40}):
+                docs_backports.apply(root, root / "snapshot", context)
+                self.assertEqual(target.read_text(encoding="utf-8"), "original")
+
+            docs_backports.apply(root, root / "snapshot", {"channel": "nightly", "commit": pin})
+            self.assertEqual(target.read_text(encoding="utf-8"), "copyable example")
+            self.assertIn(page.as_posix(), docs_backports.fingerprint(root, channel="nightly")[pin])
+
     def test_stable_docs_backport_engine_changes_presentation_fingerprint(self):
         original = changelog_page.presentation_fingerprint()
         with tempfile.TemporaryDirectory() as temporary:
@@ -613,7 +634,8 @@ class ChannelChangelogTests(unittest.TestCase):
         payload = changelog_page.presentation_fingerprint()["inputs"]
         self.assertEqual(set(payload), {"declaration", "notes", "generator_sha256",
                                         "banner_sha256", "stable_docs_backports",
-                                        "stable_docs_backport_engine_sha256"})
+                                        "nightly_docs_backports", "docs_backport_engine_sha256",
+                                        "yaml_example_sha256"})
         self.assertNotIn("index", payload)
         self.assertNotIn("version", payload)
 

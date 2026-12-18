@@ -98,11 +98,11 @@ All config options can also be set via environment variables with the `CARBONPAN
 :::tip[Host path mapping]
 When running the binary directly on a host (not in a Docker container), no path translation is needed: the Docker daemon sees the same filesystem the panel does, and the directories are used as-is. `CARBONPANEL_DATA_DIR` and `CARBONPANEL_HOST_DATA_PATH` are legacy overrides and are not required.
 
-To change where Carbon Panel stores its database and server data, set `CARBONPANEL_STORAGE_DATA_DIR` or configure it in your config file:
+The default data directory is `./data` relative to the working directory. To change it, set `CARBONPANEL_STORAGE_DATA_DIR` or add this setting to `config.yaml`:
 
 ```yaml
 storage:
-  data_dir: /your/path  # Default: ./data (relative to working directory)
+  data_dir: /your/path
 ```
 :::
 

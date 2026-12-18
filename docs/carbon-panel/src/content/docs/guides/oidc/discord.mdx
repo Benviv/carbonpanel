@@ -13,7 +13,8 @@ one at https://mozilla.org/MPL/2.0/.
 */}
 
 
-import { Code, Aside, Steps } from '@astrojs/starlight/components';
+import { Aside, Steps } from '@astrojs/starlight/components';
+import YamlExample from '../../../../components/YamlExample.astro';
 import composeFile from '../../../../../../../oidc/discord/docker-compose.yaml?raw';
 
 This guide walks through running Carbon Panel with [Discord](https://discord.com/developers/docs/topics/oauth2) as an OIDC identity provider. Discord supports OpenID Connect natively — no IdP container is needed.
@@ -56,7 +57,7 @@ docker compose config --quiet
 docker compose up -d --build
 ```
 
-<Code code={composeFile} lang="yaml" title="oidc/discord/docker-compose.yaml" />
+<YamlExample code={composeFile} title="oidc/discord/docker-compose.yaml" />
 
 Open `http://localhost:8080` in the test browser. For a different address, match the callback URL in the Compose file and the provider configuration. Create the first local administrator on a fresh install. If the administrator
 will use SSO, [link that identity to the local account](/guides/oidc/admin-linking/)
