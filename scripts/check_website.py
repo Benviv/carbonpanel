@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MPL-2.0
 """Reject broken routes, missing assets, social previews and version drift."""
 import argparse
-import copy
 from html.parser import HTMLParser
 import json
 from pathlib import Path
@@ -320,26 +319,15 @@ def check_channels(index, errors, expect=None):
         errors.append("published index must contain exactly stable and nightly channels")
         return
     source, _ = vc.load(vc.ROOT)
-    source_channels = vc.release_build_contract(source)["channels"]
+    source = vc.release_build_contract(source)
+    if expect and expect.get("revision"):
+        source = vc.apply_promotion(source, expect)
+        if expect.get("state") == "candidate":
+            source["channels"]["nightly"]["route"] = vc.candidate_route(expect["revision"])
+    source_channels = source["channels"]
     for name in vc.CHANNEL_NAMES:
         channel = channels[name]
         expected = source_channels.get(name, {})
-        qualified = expect and expect.get("revision") and name == "nightly"
-        if qualified:
-            expected = copy.deepcopy(expected)
-            if expect.get("state") == "candidate":
-                expected["route"] = vc.candidate_route(expect["revision"])
-            expected["commit"] = expect["revision"]
-            expected["image"] = dict(expected["image"],
-                                     revision=expect["revision"],
-                                     digest=expect.get("digest", expected["image"]["digest"]))
-            expected["image"].pop("bootstrap", None)
-            expected["image"].pop("bootstrap_note", None)
-            expected["promotion"] = {
-                "state": expect.get("state", "candidate"),
-                "promoted": True,
-                "receipt": expect.get("receipt", ""),
-            }
         if channel.get("commit") != expected.get("commit"):
             errors.append(f"stale {name} revision in the published index")
         if channel != expected:
@@ -422,9 +410,8 @@ def check_marker(root, index, expect=None):
             nightly.get("revision") != vc.BOOTSTRAP_BASELINE["commit"]:
         errors.append("nightly marker relabels the stale baseline digest")
     if expect:
-        for key, field in (("revision", "revision"), ("digest", "digest"),
-                           ("state", "state"), ("receipt", "receipt")):
-            wanted = expect.get(key)
+        for field in ("revision", "digest", "state", "receipt", "ghcr"):
+            wanted = expect.get(field)
             if wanted and nightly.get(field) != wanted:
                 errors.append(f"nightly marker {field} is not the qualified {wanted}")
         if expect.get("revision") and expect["revision"] != vc.BOOTSTRAP_BASELINE["commit"] and \
@@ -589,19 +576,21 @@ if __name__ == "__main__":
     parser.add_argument("--site", default="https://carbonpanel.dev")
     parser.add_argument("--expect-nightly-revision", help="exact qualified nightly commit to verify")
     parser.add_argument("--expect-nightly-digest", help="exact sha256 digest to verify in the marker")
+    parser.add_argument("--expect-nightly-ghcr", help="exact GHCR Nightly reference to verify")
     parser.add_argument("--expect-promotion-state", choices=vc.PROMOTION_STATES)
     parser.add_argument("--expect-promotion-receipt")
     parser.add_argument("--expect-marker", type=Path,
-                        help="promotion receipt JSON with revision/digest/state/receipt")
+                        help="promotion receipt JSON with revision/digest/state/receipt and optional ghcr")
     args = parser.parse_args()
     expect = {}
     if args.expect_marker:
         record = json.loads(args.expect_marker.read_text(encoding="utf-8"))
-        for key in ("revision", "digest", "state", "receipt"):
+        for key in ("revision", "digest", "state", "receipt", "ghcr"):
             if key in record:
                 expect[key] = record[key]
     for key, value in (("revision", args.expect_nightly_revision),
                        ("digest", args.expect_nightly_digest),
+                       ("ghcr", args.expect_nightly_ghcr),
                        ("state", args.expect_promotion_state),
                        ("receipt", args.expect_promotion_receipt)):
         if value:

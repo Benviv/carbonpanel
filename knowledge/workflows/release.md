@@ -31,6 +31,8 @@ GitHub repository transfer redirect.
 Nightly digest staging and new published Nightly docs use the organization
 GHCR package. Site-only builds retain the recorded package and image digest.
 Both Docker Hub overview pages follow the same verified Stable release.
+Nightly verifies the first-party Proxmox installer link in the staged, final,
+and served docs using the repository that owns the publication workflow.
 
 # Parts
 

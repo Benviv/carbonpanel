@@ -470,6 +470,7 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     env:
       DOCKER_HUB_IMAGE: atharvnaphade/carbonpanel
+      PROXMOX_INSTALLER_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/proxmox/install-carbon-panel.sh
     outputs:
       stage_action: ${{ steps.stage_decision.outputs.action }}
       action: ${{ steps.commit_decision.outputs.action }}
@@ -625,18 +626,20 @@ jobs:
           CHANNEL_COMMIT: ${{ steps.pinned.outputs.sha }}
           CHANNEL_DIGEST: ${{ steps.stage.outputs.digest }}
         run: |
+          NIGHTLY_GHCR="ghcr.io/${GITHUB_REPOSITORY,,}:nightly"
           python3 scripts/build_website.py --nightly-revision "$CHANNEL_COMMIT" \
-            --nightly-digest "$CHANNEL_DIGEST" --nightly-ghcr "ghcr.io/${GITHUB_REPOSITORY,,}:nightly" \
+            --nightly-digest "$CHANNEL_DIGEST" --nightly-ghcr "$NIGHTLY_GHCR" \
             --promotion-state candidate \
             --promotion-receipt "staged-$CHANNEL_COMMIT"
           python3 scripts/check_website.py --expect-nightly-revision "$CHANNEL_COMMIT" \
-            --expect-nightly-digest "$CHANNEL_DIGEST" --expect-promotion-state candidate \
+            --expect-nightly-digest "$CHANNEL_DIGEST" --expect-nightly-ghcr "$NIGHTLY_GHCR" \
+            --expect-promotion-state candidate \
             --expect-promotion-receipt "staged-$CHANNEL_COMMIT"
           mkdir -p .website-build/candidate-probe
           cp -a ".website-build/site/docs/candidate/$CHANNEL_COMMIT/." .website-build/candidate-probe/
           PAGE=".website-build/candidate-probe/getting-started/proxmox/index.html"
           test -s "$PAGE"
-          grep -q "raw.githubusercontent.com/athNdev/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh" "$PAGE"
+          grep -Fq "$PROXMOX_INSTALLER_URL" "$PAGE"
 
       - name: Sign in to Docker Hub
         if: steps.pinned.outputs.stable == 'true'
@@ -657,7 +660,7 @@ jobs:
         run: |
           INDEX=$(curl -fsSL https://carbonpanel.dev/version-index.json)
           if ! jq -e '.channels.stable.image | .tag == "stable" and (.docker_hub | endswith(":stable")) and (.ghcr | endswith(":stable"))' <<< "$INDEX" >/dev/null; then
-            echo "::error::the public Stable install links must use :stable before Nightly takes over :latest"
+            echo "::error::the public Stable install links must use :stable before Nightly promotion"
             exit 1
           fi
           LIVE=$(jq -c '.channels.nightly' <<< "$INDEX")
@@ -948,7 +951,7 @@ jobs:
             --site .website-build/site --channel nightly \
             --commit "$CHANNEL_COMMIT" --digest "$CHANNEL_DIGEST" \
             --page getting-started/proxmox \
-            --contains "raw.githubusercontent.com/athNdev/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh" \
+            --contains "$PROXMOX_INSTALLER_URL" \
             --stable-source .website-build/prior-site/version-index.json
           test -s .website-build/site/docs/index.html
           test -s .website-build/site/docs/getting-started/proxmox/index.html
@@ -1053,7 +1056,8 @@ jobs:
           curl -fsSL https://carbonpanel.dev/docs/ -o /dev/null
           curl -fsSL https://carbonpanel.dev/docs/getting-started/proxmox/ -o /dev/null
           curl -fsSL https://carbonpanel.dev/docs/nightly/getting-started/proxmox/ \
-            | grep -q "raw.githubusercontent.com/athNdev/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh"
+            -o "$RUNNER_TEMP/nightly-proxmox.html"
+          grep -Fq "$PROXMOX_INSTALLER_URL" "$RUNNER_TEMP/nightly-proxmox.html"
 
           # The stage only observes GHCR. Record both registries from the final
           # alias checks, with the hash of the marker that was actually served.

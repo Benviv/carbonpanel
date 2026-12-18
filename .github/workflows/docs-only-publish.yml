@@ -234,6 +234,7 @@ jobs:
             python3 scripts/check_website.py \
               --expect-nightly-revision "$LIVE_REVISION" \
               --expect-nightly-digest "$LIVE_DIGEST" \
+              --expect-nightly-ghcr "$NIGHTLY_GHCR" \
               --expect-promotion-state final \
               --expect-promotion-receipt "$LIVE_RECEIPT"
           elif [ "$LIVE_STATE" = "baseline" ]; then

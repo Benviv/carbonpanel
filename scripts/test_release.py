@@ -2573,6 +2573,9 @@ class ChannelPromotionTests(unittest.TestCase):
         self.assertIn("steps.compose_stage.outputs.hash", steps["stage_decision"]["env"]["DOCS_HASH"])
         self.assertIn("--expect-promotion-state candidate", steps["docs"]["run"])
         self.assertIn("--expect-nightly-revision", steps["docs"]["run"])
+        self.assertIn('--expect-nightly-ghcr "$NIGHTLY_GHCR"', steps["docs"]["run"])
+        for step in ("docs", "final_artifact", "final_verify"):
+            self.assertIn('$PROXMOX_INSTALLER_URL', steps[step]["run"])
         for step in ("stage_decision", "markers"):
             self.assertIn("--stable-commit", steps[step]["run"])
             self.assertIn("--stable-digest", steps[step]["run"])

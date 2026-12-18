@@ -33,3 +33,5 @@ The website build rewrites legacy project URLs to the transferred repository
 when it renders pinned documentation, preserving the linked commit or tag.
 Release probes identify themselves as Carbon Panel publication clients when
 fetching public Pages artifacts through Cloudflare.
+Artifact qualification checks the exact Nightly GHCR reference alongside the
+commit and digest, including when a site-only build preserves a live receipt.

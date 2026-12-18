@@ -780,6 +780,7 @@ jobs:
           PRIOR=.website-build/prior-site/version-index.json
           NIGHTLY_COMMIT=$(jq -er '.channels.nightly.commit' "$PRIOR")
           NIGHTLY_DIGEST=$(jq -er '.channels.nightly.image.digest' "$PRIOR")
+          NIGHTLY_GHCR=$(jq -er '.channels.nightly.image.ghcr' "$PRIOR")
           NIGHTLY=$(python3 .trusted-release/scripts/release.py channel-observe --reference nightly | jq -ce .observations)
           python3 .trusted-release/scripts/release.py verify-channel-parity --observations "$NIGHTLY" \
             --commit "$NIGHTLY_COMMIT" --digest "$NIGHTLY_DIGEST"
@@ -787,10 +788,11 @@ jobs:
             final)
               RECEIPT=$(jq -er '.channels.nightly.promotion.receipt | strings | select(length > 0)' "$PRIOR")
               python3 scripts/build_website.py --nightly-revision "$NIGHTLY_COMMIT" \
-                --nightly-digest "$NIGHTLY_DIGEST" --nightly-ghcr "$(jq -er .channels.nightly.image.ghcr "$PRIOR")" \
+                --nightly-digest "$NIGHTLY_DIGEST" --nightly-ghcr "$NIGHTLY_GHCR" \
                 --promotion-state final --promotion-receipt "$RECEIPT"
               python3 scripts/check_website.py --expect-nightly-revision "$NIGHTLY_COMMIT" \
-                --expect-nightly-digest "$NIGHTLY_DIGEST" --expect-promotion-state final \
+                --expect-nightly-digest "$NIGHTLY_DIGEST" --expect-nightly-ghcr "$NIGHTLY_GHCR" \
+                --expect-promotion-state final \
                 --expect-promotion-receipt "$RECEIPT" ;;
             baseline)
               python3 scripts/build_website.py

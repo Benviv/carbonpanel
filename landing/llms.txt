@@ -36,7 +36,7 @@ the infrastructure, worlds, configuration, and database.
 - Docker Hub: https://hub.docker.com/r/carbonmine/carbon-panel
 - GitHub Container Registry: https://github.com/orgs/carbon-mine/packages/container/package/carbonpanel
 - Related projects: https://carbonmine.dev/
-- License: https://github.com/carbon-mine/carbonpanel/blob/main/LICENSE
+- Licensing terms for MPL-2.0 project code and inherited MIT material: https://github.com/carbon-mine/carbonpanel/blob/main/LICENSING.md
 
 ## Scope
 

@@ -143,7 +143,8 @@ jobs:
               --nightly-digest "$LIVE_DIGEST" --nightly-ghcr "$NIGHTLY_GHCR" --promotion-state final \
               --promotion-receipt "$LIVE_RECEIPT"
             python3 scripts/check_website.py --expect-nightly-revision "$LIVE_REVISION" \
-              --expect-nightly-digest "$LIVE_DIGEST" --expect-promotion-state final \
+              --expect-nightly-digest "$LIVE_DIGEST" --expect-nightly-ghcr "$NIGHTLY_GHCR" \
+              --expect-promotion-state final \
               --expect-promotion-receipt "$LIVE_RECEIPT"
           else
             python3 scripts/build_website.py
