@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { hashArtifact } from './artifact.mjs';
+import { DEMO_MANIFEST_SCHEMA, hashArtifact } from './artifact.mjs';
 import { verifyBuildContract } from './build-contract.mjs';
 
 const head = 'a'.repeat(40);
@@ -24,7 +25,7 @@ function fixture(t) {
   writeJson(join(demo, 'demo.json'), { sourceRevision: head, profile: 'public-demo', version });
   for (const output of [demo, ordinary]) writeJson(join(output, 'version.json'), { version });
   writeJson(join(demo, 'demo-manifest.json'), {
-    schema: 'carbon-panel-demo-gate/v1',
+    schema: DEMO_MANIFEST_SCHEMA,
     sourceCommit: head,
     buildProfile: 'public-demo',
     assetDigest: hashArtifact(demo)
@@ -35,12 +36,34 @@ function fixture(t) {
 test('reports the exact public-demo build revision, version and digest', (t) => {
   const input = fixture(t);
   assert.deepEqual(verifyBuildContract(input), {
-    schema: 'carbon-panel-public-demo-build-contract/v1',
+    schema: 'carbon-panel-public-demo-build-contract/v2',
     sourceCommit: head,
     buildProfile: 'public-demo',
     version,
     assetDigest: hashArtifact(input.demo)
   });
+});
+
+test('hashes length and content digest under the declared binary asset schema', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'carbon-demo-digest-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bytes = Buffer.from([0, 1, 255, 0, 2]);
+  writeFileSync(join(root, 'binary.dat'), bytes);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const record = JSON.stringify(['binary.dat', bytes.length, digest]);
+  const expected = createHash('sha256').update(DEMO_MANIFEST_SCHEMA + '\n' + record + '\n').digest('hex');
+  assert.equal(hashArtifact(root), expected);
+});
+
+test('rejects the old manifest schema as a current build identity', (t) => {
+  const input = fixture(t);
+  writeJson(join(input.demo, 'demo-manifest.json'), {
+    schema: 'carbon-panel-demo-gate/v1',
+    sourceCommit: head,
+    buildProfile: 'public-demo',
+    assetDigest: hashArtifact(input.demo)
+  });
+  assert.throws(() => verifyBuildContract(input), /manifest schema must be carbon-panel-demo-gate\/v2/);
 });
 
 test('rejects a different expected commit and changed demo bytes', (t) => {
@@ -64,7 +87,7 @@ test('rejects mismatched version stamps even after recomputing the digest', (t) 
   const input = fixture(t);
   writeJson(join(input.demo, 'version.json'), { version: 'different-version' });
   writeJson(join(input.demo, 'demo-manifest.json'), {
-    schema: 'carbon-panel-demo-gate/v1',
+    schema: DEMO_MANIFEST_SCHEMA,
     sourceCommit: head,
     buildProfile: 'public-demo',
     assetDigest: hashArtifact(input.demo)

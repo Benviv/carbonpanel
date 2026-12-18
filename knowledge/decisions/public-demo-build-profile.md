@@ -29,7 +29,8 @@ selector and checks that the normal output contains no demo markers. Its
 transport, auth persistence and socket dependencies remain production adapters.
 The demo profile preserves the shared Panel routes and does not change normal
 support error copy or establish a normal Players redirect. Demo assets carry
-an exact source stamp and manifest for downstream byte verification. The
+an exact source stamp and manifest for downstream byte verification. The v2
+manifest binds sorted file paths, lengths and content hashes. The
 demo build binds its source to Git HEAD and resolves one UI version before
 compilation. Repackaging must match the existing stamp. A failed scan stops
 either build before it can report success.

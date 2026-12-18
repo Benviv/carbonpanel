@@ -43,14 +43,13 @@ export function verifyBuildContract({ demo, ordinary, head }) {
 
   const { manifest, error } = readArtifactManifest(demo);
   assert.equal(error, null);
-  assert.equal(manifest?.schema, 'carbon-panel-demo-gate/v1');
   const assetDigest = hashArtifact(demo);
   const issues = validateManifest({ manifest, digest: assetDigest, buildProfiles: [demoProfile], head });
   const { stamp, issues: stampIssues } = readDemoStamp(demo, { manifest, head });
   assert.deepEqual([...issues, ...stampIssues], [], 'Demo build identity or bytes do not match');
   assert.ok(existsSync(join(ordinary, DEMO_VERSION_FILE)), 'Ordinary version stamp is missing');
   return {
-    schema: 'carbon-panel-public-demo-build-contract/v1',
+    schema: 'carbon-panel-public-demo-build-contract/v2',
     sourceCommit: head,
     buildProfile: demoProfile,
     version: stamp.version,

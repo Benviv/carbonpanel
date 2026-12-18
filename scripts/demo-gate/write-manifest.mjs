@@ -4,7 +4,7 @@
 // write the file after every other asset is final.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { hashArtifact, readDemoStamp } from './artifact.mjs';
+import { DEMO_MANIFEST_SCHEMA, hashArtifact, readDemoStamp } from './artifact.mjs';
 
 const [artifact, sourceCommit, buildProfile = 'public-demo', mode] = process.argv.slice(2);
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -31,7 +31,7 @@ if (mode === '--stamp') {
 }
 
 const manifest = {
-  schema: 'carbon-panel-demo-gate/v1',
+  schema: DEMO_MANIFEST_SCHEMA,
   sourceCommit,
   buildProfile,
   assetDigest: hashArtifact(artifact),

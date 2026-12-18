@@ -14,6 +14,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 export const DEMO_MANIFEST_FILE = 'demo-manifest.json';
+export const DEMO_MANIFEST_SCHEMA = 'carbon-panel-demo-gate/v2';
 export const PUBLICATION_MANIFEST_FILE = 'public-demo-manifest.json';
 export const DEMO_STAMP_FILE = 'demo.json';
 export const DEMO_VERSION_FILE = 'version.json';
@@ -90,7 +91,7 @@ export function artifactFiles(root) {
 }
 
 /**
- * SHA-256 over sorted `path NUL bytes` records.
+ * SHA-256 over the schema and sorted JSON records of path, size and file SHA-256.
  *
  * Hashing excludes the explicit `manifestFiles` metadata list plus
  * `manifestFile`. The list is never inferred and never matches arbitrary JSON:
@@ -104,13 +105,12 @@ export function hashArtifact(
 ) {
   const excluded = new Set(manifestFiles);
   excluded.add(manifestFile);
-  const hash = createHash('sha256');
+  const hash = createHash('sha256').update(DEMO_MANIFEST_SCHEMA + '\n');
   for (const file of artifactFiles(root)) {
     if (excluded.has(file.relative)) continue;
-    hash.update(file.relative);
-    hash.update('\0');
-    hash.update(readFileSync(file.absolute));
-    hash.update('\0');
+    const bytes = readFileSync(file.absolute);
+    const fileDigest = createHash('sha256').update(bytes).digest('hex');
+    hash.update(JSON.stringify([file.relative, bytes.length, fileDigest]) + '\n');
   }
   return hash.digest('hex');
 }
@@ -247,6 +247,9 @@ function isNonEmptyString(value) {
 export function validateManifest({ manifest, digest, buildProfiles, head }) {
   const issues = [];
   if (!manifest || typeof manifest !== 'object') return ['manifest is missing or not an object'];
+  if (manifest.schema !== DEMO_MANIFEST_SCHEMA) {
+    issues.push(`manifest schema must be ${DEMO_MANIFEST_SCHEMA}`);
+  }
   if (typeof manifest.sourceCommit !== 'string' || !COMMIT.test(manifest.sourceCommit)) {
     issues.push('sourceCommit must be a 40-character lowercase git SHA');
   } else if (head !== undefined && manifest.sourceCommit !== head) {
