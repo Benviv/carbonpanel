@@ -43,3 +43,5 @@ Its existing viewport measurement includes the offset for form and toast
 clearance. While an inset is present, the same observer tracks the shell
 scrollport so a wrapping banner can move the bar without resizing it.
 The ordinary profile leaves the inset unset, so the margin is zero.
+After the save bar closes, the demo banner keeps notifications above its
+reset control. While the bar is visible, its existing clearance owns that gap.

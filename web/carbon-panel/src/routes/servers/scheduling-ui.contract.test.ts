@@ -311,6 +311,15 @@ test('server-detail forms reserve the floating bar clearance', () => {
 	);
 });
 
+test('only the demo adds banner clearance to notifications once the save bar closes', () => {
+	const banner = read('../../lib/public-demo/DemoBanner.svelte');
+	assert.ok(banner.includes('html:not([data-carbon-floating-bar-visible]) .carbon-toaster'));
+	for (const name of ['--offset-bottom', '--mobile-offset-bottom']) {
+		assert.match(banner, new RegExp(name + ': calc\\(\\s*var\\(--carbon-bottom-inset, 0px\\)'));
+	}
+	assert.doesNotMatch(toaster, /--carbon-bottom-inset/);
+});
+
 test('the fixed save bar clears the demo banner without changing ordinary anchoring', () => {
 	const wrapper = bar.match(/\{#if dirtyCount > 0\}\s*<div\s+class="([^"]+)"/)?.[1] ?? '';
 	assert.match(wrapper, /\bbottom-0\b/);
