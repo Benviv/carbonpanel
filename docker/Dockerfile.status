@@ -7,7 +7,7 @@
 # one at https://mozilla.org/MPL/2.0/.
 
 
-ARG GO_IMAGE=golang:1.26.11-alpine
+ARG GO_IMAGE=golang:1.26.12-alpine
 FROM ${GO_IMAGE} AS builder
 ENV GOTOOLCHAIN=local
 

@@ -1,0 +1,61 @@
+﻿[
+    {
+        "Id": "sha256:cb79d1481e573202327c34718b168d3db009bc5722813051be7d916c81683e60",
+        "RepoTags": [
+            "oss303-panel:7b6758b9"
+        ],
+        "RepoDigests": [
+            "oss303-panel@sha256:cb79d1481e573202327c34718b168d3db009bc5722813051be7d916c81683e60"
+        ],
+        "Comment": "buildkit.dockerfile.v0",
+        "Created": "2026-12-11T23:13:46.064274172+11:00",
+        "Config": {
+            "ExposedPorts": {
+                "8080/tcp": {}
+            },
+            "Env": [
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "APP_VERSION=review"
+            ],
+            "Cmd": [
+                "./carbon-panel"
+            ],
+            "WorkingDir": "/app",
+            "ArgsEscaped": true
+        },
+        "Architecture": "amd64",
+        "Os": "linux",
+        "Size": 48784536,
+        "RootFS": {
+            "Type": "layers",
+            "Layers": [
+                "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064",
+                "sha256:766f845d5a9dad1b8aea12a14ea0ed24d1777f0297ddfe5c3af9ac87da6c3725",
+                "sha256:c595406b590fc08a366321dac911d887bb44ca7c56c0aaeeac2c760824707c44",
+                "sha256:7ed1f52df23791d35443f63cf92b9d914096ad95c449dc8b0727216bef7b5f15",
+                "sha256:549388f7c1accfea0ad6b87ff58fd973e36d9f90bcb08280fb5a9b1b400b4260",
+                "sha256:1fbf9efad7c67d0e194e9416e0391ed44a4e96f23e7b79d72592f5ff33723add",
+                "sha256:f90a12fa49c33ec06df459cec6663b6e68e83b09abec5f26b1c66ef2a7594546",
+                "sha256:ba3c9b5a4ad9d2a09dead212b534a30004145e7e5cdf52a32a2b17da65484c00",
+                "sha256:4a77857bae3d4e8059ca723c8d64a4b287700edadf427a3f203d8c086dd28669",
+                "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+            ]
+        },
+        "Metadata": {
+            "LastTagTime": "2026-12-11T12:13:47.926098501Z"
+        },
+        "Descriptor": {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "digest": "sha256:cb79d1481e573202327c34718b168d3db009bc5722813051be7d916c81683e60",
+            "size": 856
+        },
+        "Identity": {
+            "Build": [
+                {
+                    "Ref": "rfqzr3817yahhseaor5tvsqa9",
+                    "CreatedAt": "2026-12-11T23:13:48.208574993+11:00"
+                }
+            ]
+        }
+    }
+]
