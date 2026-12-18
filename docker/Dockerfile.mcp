@@ -11,7 +11,7 @@
 # 7e6b1216 (version, commit, buildDate), verified from source; the binary's
 # -version flag prints them. The same values are also OCI labels below.
 
-ARG GO_IMAGE=golang:1.26.11-alpine
+ARG GO_IMAGE=golang:1.26.12-alpine
 ARG ALPINE_IMAGE=alpine:3.24.4
 ARG MCP_ARTIFACT_VERSION=v0.1.0
 ARG MCP_ARTIFACT_COMMIT=unknown
