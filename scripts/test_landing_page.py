@@ -155,6 +155,17 @@ class LandingPageTests(unittest.TestCase):
             r'class="hero-controls"[\s\S]*?href="#server-example"[\s\S]*?data-try-controls',
         )
 
+    def test_hero_carousel_shares_one_duration_between_timer_and_css(self):
+        root = Path(__file__).resolve().parent.parent
+        script = (root / "landing/assets/script.js").read_text(encoding="utf-8")
+        styles = (root / "landing/assets/styles.css").read_text(encoding="utf-8")
+        self.assertIn('setProperty("--hero-slide-duration", `${slideDuration}ms`)', script)
+        self.assertIn(
+            "setTimeout(() => void setSlide(activeIndex + 1, true), slideDuration)", script
+        )
+        self.assertIn("transform var(--hero-slide-duration, 0s) linear", styles)
+        self.assertIn("animation: hero-line-progress var(--hero-slide-duration) linear", styles)
+
     def test_narrow_compatibility_label_keeps_word_spacing(self):
         root = Path(__file__).resolve().parent.parent
         page = (root / "landing/index.html").read_text(encoding="utf-8")

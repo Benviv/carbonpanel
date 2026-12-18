@@ -424,7 +424,7 @@ dl {
 h1 {
   font-size: clamp(2.5rem, 1.65rem + 2.4vw, 4.25rem);
   line-height: 1.05;
-  font-weight: 400;
+  font-weight: 600;
   letter-spacing: -0.055em;
   color: #ffffff;
   margin: 0 0 20px;
@@ -447,7 +447,7 @@ h1 .hero-subline {
   line-height: 1.38;
   font-weight: 400;
   letter-spacing: -0.015em;
-  color: #c5c3ba;
+  color: #e0ddd5;
 }
 
 h2 {
@@ -492,7 +492,7 @@ h2 {
   transform: scale(1.035);
   transition:
     opacity 850ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 9s linear;
+    transform var(--hero-slide-duration, 0s) linear;
   pointer-events: none;
 }
 
@@ -552,7 +552,7 @@ h2 {
   font-size: 15px;
   line-height: 1.65;
   max-width: 44ch;
-  color: #d8d6ce;
+  color: #e8e4db;
 }
 
 .hero-actions {
@@ -566,7 +566,7 @@ h2 {
 .hero-footnote {
   font-size: 12px;
   margin-top: 20px;
-  color: var(--text-secondary);
+  color: #e0ddd5;
   line-height: 1.7;
 }
 
@@ -667,7 +667,7 @@ h2 {
   .hero[data-carousel-auto="running"]
     .hero-line-btn[aria-pressed="true"]
     .hero-line-fill {
-    animation: hero-line-progress 9s linear forwards;
+    animation: hero-line-progress var(--hero-slide-duration) linear forwards;
   }
 }
 
@@ -2611,6 +2611,23 @@ h2 {
     padding-block: clamp(44px, 8svh, 88px) clamp(28px, 5svh, 48px);
   }
 
+  /* Tie the extra tint to the copy so the scene stays visible around the preview. */
+  .hero-copy::before {
+    content: "";
+    position: absolute;
+    inset: -36px calc(-1 * var(--gutter) - 24px) -32px calc(-1 * var(--gutter));
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(
+      to bottom,
+      transparent,
+      rgba(16, 16, 15, 0.5) 14%,
+      rgba(16, 16, 15, 0.5) 86%,
+      transparent
+    );
+    mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+  }
+
   .hero-object {
     margin-top: 8px;
   }
@@ -2814,6 +2831,7 @@ h2 {
   .structural-grid::after,
   .hero-backdrop,
   .hero-scrim,
+  .hero-copy::before,
   .closing-backdrop,
   .closing-scrim,
   .scroll-progress {

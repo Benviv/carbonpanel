@@ -37,7 +37,7 @@ CARDS = {
         "role": "Minecraft server management.",
         "subtitle": ["Self-hosted and open-source."],
         "url": "carbonpanel.dev",
-        "variant": "home",
+        "variant": "website-home",
     },
     "og-docs": {
         "eyebrow": "DOCUMENTATION",

@@ -21,6 +21,8 @@ if (heroCarousel) {
   const buttons = Array.from(heroCarousel.querySelectorAll("[data-hero-slide]"));
   const creditEl = heroCarousel.querySelector("[data-hero-credit]");
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const slideDuration = 12_000;
+  heroCarousel.style.setProperty("--hero-slide-duration", `${slideDuration}ms`);
   let activeIndex = 0;
   let timer = 0;
   let barHovered = false;
@@ -83,7 +85,7 @@ if (heroCarousel) {
       return;
     }
     heroCarousel.dataset.carouselAuto = "running";
-    timer = setTimeout(() => void setSlide(activeIndex + 1, true), 9000);
+    timer = setTimeout(() => void setSlide(activeIndex + 1, true), slideDuration);
   };
 
   buttons.forEach((btn) => {
