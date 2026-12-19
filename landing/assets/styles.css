@@ -2611,7 +2611,7 @@ h2 {
     padding-block: clamp(44px, 8svh, 88px) clamp(28px, 5svh, 48px);
   }
 
-  /* Tie the extra tint to the copy so the scene stays visible around the preview. */
+  /* Keep the copy dark, then fade the tint across the remaining width. */
   .hero-copy::before {
     content: "";
     position: absolute;
@@ -2625,7 +2625,7 @@ h2 {
       rgba(16, 16, 15, 0.5) 86%,
       transparent
     );
-    mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+    mask-image: linear-gradient(to right, #000 min(26rem, 100%), transparent 100%);
   }
 
   .hero-object {
