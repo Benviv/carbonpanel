@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -92,7 +93,9 @@ func TestLoadExplicitDirectoryWithoutConfigFailsClosed(t *testing.T) {
 	if err == nil {
 		t.Fatalf("Load(%q) = server port %s, want an error (fell back to another config)", empty, cfg.Server.Port)
 	}
-	if !strings.Contains(err.Error(), empty) || !strings.Contains(err.Error(), "config.yaml") {
+	// The message quotes the path with %q, which escapes Windows backslashes,
+	// so look for the quoted form rather than the raw path.
+	if !strings.Contains(err.Error(), strconv.Quote(empty)) || !strings.Contains(err.Error(), "config.yaml") {
 		t.Fatalf("error %q should name the directory and config.yaml", err)
 	}
 }
