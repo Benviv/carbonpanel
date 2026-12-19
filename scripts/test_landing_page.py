@@ -154,7 +154,7 @@ class LandingPageTests(unittest.TestCase):
                         actions.group(1).index("Install Carbon Panel"))
         title = re.search(r'<h1 id="hero-title">(.*?)</h1>', page, re.S)
         self.assertIsNotNone(title)
-        self.assertTrue(homepage_text(title.group(1)).startswith("Beautiful. Enterprise-grade."))
+        self.assertTrue(homepage_text(title.group(1)).startswith("Beautiful. Production-grade."))
         self.assertRegex(page, r'<button[^>]*data-hero-pause hidden>\s*Pause scenery')
         self.assertNotIn("Try the controls", actions.group(1))
         self.assertRegex(

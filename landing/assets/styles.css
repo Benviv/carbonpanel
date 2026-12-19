@@ -2814,6 +2814,10 @@ h2 {
     --gutter: 16px;
   }
 
+  h1 {
+    font-size: clamp(2.125rem, 11.1vw, 2.5rem);
+  }
+
   .brand img {
     width: 118px;
   }
