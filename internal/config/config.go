@@ -10,7 +10,9 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -42,7 +44,16 @@ type Config struct {
 	// only this endpoint. The value may contain proxy credentials and is never
 	// logged; it is validated without echoing it.
 	ProviderEgressProxyURL string `mapstructure:"provider_egress_proxy_url" json:"provider_egress_proxy_url"`
+
+	// source is the absolute path of the configuration file Load read, or
+	// empty when it ran on defaults and environment variables only.
+	source string
 }
+
+// Source returns the absolute path of the configuration file that was
+// loaded, or "" when no file was found and only defaults and CARBONPANEL_*
+// environment variables apply.
+func (c *Config) Source() string { return c.source }
 
 // SecurityConfig holds explicit operator opt-ins for outbound policy. Archive
 // egress defaults to fail-closed: a user-supplied remote archive URL cannot
@@ -289,20 +300,51 @@ type UploadConfig struct {
 	MaxUploadSize    int64 `mapstructure:"max_upload_size" json:"max_upload_size"`       // Bytes, default 0 (unlimited)
 }
 
+// DefaultSearchPaths are the directories searched for config.yaml when no
+// configuration path is given. Packaged images run without -config and rely
+// on this search.
+var DefaultSearchPaths = []string{".", "./config", "/etc/carbon-panel"}
+
+// Load reads the configuration, then applies CARBONPANEL_* environment
+// overrides.
+//
+// An empty configPath searches DefaultSearchPaths for config.yaml; when none
+// is found the panel runs on defaults and environment variables.
+//
+// A non-empty configPath is an explicit operator choice and fails closed: a
+// directory must contain config.yaml (no other directory is searched), and
+// any other path must name a readable configuration file. Falling back to
+// defaults here would silently bind all interfaces and the default Docker
+// socket while the operator believes their file is in effect.
 func Load(configPath string) (*Config, error) {
+	return loadFrom(configPath, DefaultSearchPaths)
+}
+
+// loadFrom is Load with an injectable search list, so tests of the no-path
+// mode do not depend on the host's working directory or /etc.
+func loadFrom(configPath string, searchPaths []string) (*Config, error) {
 	v := viper.New()
 
 	// Set config name and type
 	v.SetConfigName("config")
 	v.SetConfigType("yaml")
 
-	// Add config paths
-	if configPath != "" {
-		v.AddConfigPath(configPath)
+	explicit := configPath != ""
+	if explicit {
+		info, err := os.Stat(configPath)
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("config path %q: %w", configPath, err)
+		case info.IsDir():
+			v.AddConfigPath(configPath)
+		default:
+			v.SetConfigFile(configPath)
+		}
+	} else {
+		for _, p := range searchPaths {
+			v.AddConfigPath(p)
+		}
 	}
-	v.AddConfigPath(".")
-	v.AddConfigPath("./config")
-	v.AddConfigPath("/etc/carbon-panel")
 
 	// Set defaults
 	setDefaults(v)
@@ -314,10 +356,14 @@ func Load(configPath string) (*Config, error) {
 
 	// Read config file
 	if err := v.ReadInConfig(); err != nil {
-		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
+		var notFound viper.ConfigFileNotFoundError
+		if !errors.As(err, &notFound) {
 			return nil, fmt.Errorf("error reading config file: %w", err)
 		}
-		// Config file not found; use defaults and environment
+		if explicit {
+			return nil, fmt.Errorf("config directory %q does not contain a config.yaml", configPath)
+		}
+		// No path given and none found: use defaults and environment.
 	}
 
 	// Flatten nested maps like docker.labels into map[string]string
@@ -338,6 +384,13 @@ func Load(configPath string) (*Config, error) {
 	// Validate and expand paths
 	if err := validateConfig(&cfg); err != nil {
 		return nil, fmt.Errorf("config validation error: %w", err)
+	}
+
+	if used := v.ConfigFileUsed(); used != "" {
+		if abs, err := filepath.Abs(used); err == nil {
+			used = abs
+		}
+		cfg.source = used
 	}
 
 	return &cfg, nil

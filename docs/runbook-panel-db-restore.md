@@ -146,8 +146,10 @@ rollback when you only have the snapshot file.
    ```
 
    The integrity check must print `ok` before you restore. `-config` takes the
-   **directory** that contains `config.yaml` (here `/opt/carbon-panel`), not the
-   file itself; use `-config .` when `config.yaml` is in the current directory.
+   panel's configuration file or the directory that contains `config.yaml`
+   (here `/opt/carbon-panel`). If nothing is found at that path the command
+   stops with an error, so a mistyped path cannot restore into the default
+   `database.path`.
    Run the restore with the same working directory and environment as the
    panel, so relative paths and `CARBONPANEL_*` overrides resolve to the same
    `database.path`. When the panel runs in Docker, the configured path is the

@@ -45,7 +45,7 @@ func TestLoadServerScopedPlayerEndpoint(t *testing.T) {
 }
 
 func TestLoad_DefaultsWithoutFile(t *testing.T) {
-	cfg, err := Load(t.TempDir())
+	cfg, err := loadFrom("", []string{t.TempDir()})
 	if err != nil {
 		t.Fatalf("load without file failed: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestLoad_AcceptsTransfersFalse(t *testing.T) {
 }
 
 func TestLoadProxyBindHost(t *testing.T) {
-	cfg, err := Load(t.TempDir())
+	cfg, err := loadFrom("", []string{t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func writeConfig(t *testing.T, body string) string {
 }
 
 func TestLoadDefaults(t *testing.T) {
-	cfg, err := Load(t.TempDir()) // empty dir: no config file, pure defaults
+	cfg, err := loadFrom("", []string{t.TempDir()}) // empty dir: no config file, pure defaults
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -259,7 +259,7 @@ func TestLoadWorldQuotaMB(t *testing.T) {
 }
 
 func TestValidateRejectsNegativeWorldQuota(t *testing.T) {
-	cfg, err := Load(t.TempDir())
+	cfg, err := loadFrom("", []string{t.TempDir()})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -318,7 +318,7 @@ func TestJsonStringToMapHook(t *testing.T) {
 }
 
 func TestConfigValidateMethod(t *testing.T) {
-	cfg, err := Load(t.TempDir())
+	cfg, err := loadFrom("", []string{t.TempDir()})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -417,7 +417,7 @@ func TestLoadLoginRateLimitZero(t *testing.T) {
 
 func TestProviderEgressProxyURLDefaultsEmpty(t *testing.T) {
 	t.Setenv("CARBONPANEL_PROVIDER_EGRESS_PROXY_URL", "")
-	cfg, err := Load(t.TempDir())
+	cfg, err := loadFrom("", []string{t.TempDir()})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -448,7 +448,7 @@ func TestProviderEgressProxyURLAcceptsHTTPAndHTTPS(t *testing.T) {
 
 func TestProviderEgressProxyURLFromEnvironment(t *testing.T) {
 	t.Setenv("CARBONPANEL_PROVIDER_EGRESS_PROXY_URL", "http://env-proxy.example:3128")
-	cfg, err := Load(t.TempDir())
+	cfg, err := loadFrom("", []string{t.TempDir()})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}

@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - A failed local sign-in now takes the same time whether or not the username exists, so response timing no longer reveals which accounts are registered. Previously an unknown username was refused almost instantly while an existing one took a password check. The error message is unchanged.
+- `-config` now accepts the path to a configuration file as well as a directory containing `config.yaml`. Previously a file path was treated as a directory to search, so the panel could not find the file and silently started on its defaults, listening on every interface and using the default Docker socket. When `-config` is given and nothing is found at that path, the panel now stops with an error instead of starting on defaults. Without `-config`, the panel still searches the working directory, `./config` and `/etc/carbon-panel`, and the startup log names the file it loaded.
 
 ## [2.2.1] - 2026-12-05
 
