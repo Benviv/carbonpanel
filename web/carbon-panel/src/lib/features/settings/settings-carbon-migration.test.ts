@@ -27,7 +27,7 @@ const MIGRATED_FILES = [
 	'logs-settings.svelte',
 	'api-keys-settings.svelte',
 	'routing-settings.svelte',
-	'server-configuration.svelte'
+	'../../components/server-configuration.svelte'
 ];
 
 const componentsDir = path.resolve(import.meta.dirname);
@@ -45,7 +45,7 @@ for (const file of MIGRATED_FILES) {
 }
 
 test('servers/new modpack dialog does not import shadcn Dialog', () => {
-	const pagePath = path.resolve(import.meta.dirname, '../../routes/servers/new/+page.svelte');
+	const pagePath = path.resolve(import.meta.dirname, '../../../routes/servers/new/+page.svelte');
 	const content = fs.readFileSync(pagePath, 'utf-8');
 	assert.ok(
 		!content.includes('$lib/components/ui/dialog'),

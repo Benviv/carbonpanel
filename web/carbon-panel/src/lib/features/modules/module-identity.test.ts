@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { ModuleStatus } from './proto/carbonpanel/v1/module_pb';
+import { ModuleStatus } from '../../proto/carbonpanel/v1/module_pb';
 import { moduleIdentityFromRecord, moduleStatusLabel, shortContainerId } from './module-identity';
 
 test('the Modules tab identity comes from the reconciled record, not a stale inspect helper', () => {
@@ -31,8 +31,8 @@ test('the Modules tab identity comes from the reconciled record, not a stale ins
 
 test('ActiveModules and ServerModules render identity from the listModules record', () => {
 	const files = [
-		path.resolve(import.meta.dirname, '../routes/modules/ActiveModules.svelte'),
-		path.resolve(import.meta.dirname, './components/server-ui/ServerModules.svelte')
+		path.resolve(import.meta.dirname, '../../../routes/modules/ActiveModules.svelte'),
+		path.resolve(import.meta.dirname, '../../components/server-ui/ServerModules.svelte')
 	];
 	for (const file of files) {
 		const src = fs.readFileSync(file, 'utf-8');

@@ -7,7 +7,7 @@ import test, { after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
-import '../../../test/dom-setup.mjs';
+import '../../../../test/dom-setup.mjs';
 
 const errorToasts: string[] = [];
 const successToasts: string[] = [];

@@ -6,7 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import '../../../test/dom-setup.mjs';
+import '../../../../test/dom-setup.mjs';
 
 // `dom-setup` registers the DOM and the .svelte compiler plugin before this
 // dynamic import resolves; the card imports CarbonTile/CarbonTag/CarbonButton.

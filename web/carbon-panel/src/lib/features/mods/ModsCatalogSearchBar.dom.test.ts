@@ -5,7 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import '../../../test/dom-setup.mjs';
+import '../../../../test/dom-setup.mjs';
 
 const { mount, unmount } = await import('svelte');
 const { default: SearchBar } = await import('./ModsCatalogSearchBar.svelte');

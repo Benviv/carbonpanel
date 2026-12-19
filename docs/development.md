@@ -15,6 +15,17 @@ For a failed queued change, open the **Merge Queue Gate** log to see which
 required job failed. Fix the change and re-enter the queue after checks pass.
 A queue run does not publish artifacts to a registry or deploy the site.
 
+## Frontend source layout
+
+- `web/carbon-panel/src/routes/` contains SvelteKit pages, layouts, and route-local views.
+- `src/lib/features/` keeps feature-owned views, state helpers, and their tests
+  together. Settings, Files, Players, and Mods use this layout.
+- `src/lib/components/` contains shared UI, including Carbon primitives and
+  components used across feature areas. The design tokens live in
+  `src/lib/design-system/`.
+- `src/lib/api/` and `src/lib/stores/` own application and RPC adapters.
+  `src/lib/proto/` is generated from the repository's protobuf definitions.
+
 ## Git and container build inputs
 
 Local data, databases, generated output, keys, and local integration settings

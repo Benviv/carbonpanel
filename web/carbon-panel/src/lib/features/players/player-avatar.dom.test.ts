@@ -5,7 +5,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
-import '../../../test/dom-setup.mjs';
+import '../../../../test/dom-setup.mjs';
 import { PORTRAIT_HEIGHT, PORTRAIT_WIDTH } from './skin-portrait';
 
 mock.module('$app/navigation', () => ({
