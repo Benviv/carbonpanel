@@ -18,9 +18,15 @@ on:
 
 permissions: {}
 
-# Serialize against the same source-alias and website writers used by CD.
+# Only eligible writers join the shared publication queue. Followers of
+# failed upstream runs have no work and use a run-specific group.
 concurrency:
-  group: pages-deploy
+  group: >-
+    ${{ github.repository == 'carbon-mine/carbonpanel' &&
+    ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+    (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+    github.event.workflow_run.head_repository.full_name == github.repository)) &&
+    'pages-deploy' || format('registry-mirror-skip-{0}', github.run_id) }}
   cancel-in-progress: false
   queue: max
 
