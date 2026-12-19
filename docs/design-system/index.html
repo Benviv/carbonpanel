@@ -14,7 +14,7 @@
 		<meta property="og:title" content="Carbon design system | Carbon Panel" />
 		<meta property="og:description" content="The design language for Carbon Panel: color, type, spacing, elevation, motion, components and patterns." />
 		<meta property="og:url" content="https://carbonpanel.dev/design-system/" />
-		<meta property="og:image" content="https://carbonpanel.dev/assets/og-design-system.png?v=20261201" />
+		<meta property="og:image" content="https://carbonpanel.dev/assets/og-design-system.png?v=20261219" />
 		<meta property="og:image:type" content="image/png" />
 		<meta property="og:image:width" content="1200" />
 		<meta property="og:image:height" content="630" />
@@ -22,7 +22,7 @@
 		<meta name="twitter:card" content="summary_large_image" />
 		<meta name="twitter:title" content="Carbon design system | Carbon Panel" />
 		<meta name="twitter:description" content="The design language for Carbon Panel: color, type, spacing, elevation, motion, components and patterns." />
-		<meta name="twitter:image" content="https://carbonpanel.dev/assets/og-design-system.png?v=20261201" />
+		<meta name="twitter:image" content="https://carbonpanel.dev/assets/og-design-system.png?v=20261219" />
 		<meta name="twitter:image:alt" content="Carbon Design System. Foundations, components and patterns for the self-hosted Carbon Panel." />
 		<script type="application/ld+json">
 			{
@@ -35,7 +35,7 @@
 				"inLanguage": "en",
 				"primaryImageOfPage": {
 					"@type": "ImageObject",
-					"url": "https://carbonpanel.dev/assets/og-design-system.png?v=20261201",
+					"url": "https://carbonpanel.dev/assets/og-design-system.png?v=20261219",
 					"width": 1200,
 					"height": 630
 				}
@@ -50,7 +50,7 @@
 		<a class="skip-link" href="#main">Skip to content</a>
 		<header class="topbar">
 			<a class="wordmark" href="../../landing/index.html" aria-label="Carbon Panel home"><img src="../../landing/assets/brand-horizontal-light.svg" width="156" height="30" alt="Carbon Panel" /></a>
-			<nav class="website-nav" aria-label="Website"><a href="../../landing/index.html">Home</a><a href="../carbon-panel/src/content/docs/index.mdx">Docs</a><a href="https://github.com/athNdev/carbonpanel" class="source-link">GitHub <svg class="arrow-up-right" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M3 13 13 3M3 3h10v10" /></svg></a><a class="website-install" href="../carbon-panel/src/content/docs/getting-started/docker-compose.mdx">Install <svg class="arrow-up-right" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M3 13 13 3M3 3h10v10" /></svg></a></nav>
+			<nav class="website-nav" aria-label="Website"><a href="../../landing/index.html">Home</a><a href="../carbon-panel/src/content/docs/index.mdx">Docs</a><a href="https://github.com/carbon-mine/carbonpanel" class="source-link">GitHub <svg class="arrow-up-right" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M3 13 13 3M3 3h10v10" /></svg></a><a class="website-install" href="../carbon-panel/src/content/docs/getting-started/docker-compose.mdx">Install <svg class="arrow-up-right" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M3 13 13 3M3 3h10v10" /></svg></a></nav>
 		</header>
 		<div class="guide-bar"><nav aria-label="Breadcrumb"><a href="../../landing/index.html">Carbon Panel</a><span aria-hidden="true">/</span><a href="#overview" aria-current="page">Design system</a></nav><button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch to light preview">Light preview <span aria-hidden="true">◐</span></button></div>
 		<details class="mobile-nav">
@@ -742,8 +742,9 @@
               <h2 id="type-title">Typography</h2>
             </div>
             <p>
-              Two self-hosted variable faces, a five-step product scale, and one
-              uppercase monospace label contract.
+              Two self-hosted variable faces, a five-step product scale, one
+              uppercase monospace label contract, and sentence-case section
+              kickers.
             </p>
           </div>
           <div class="type-grid">
@@ -847,6 +848,40 @@
               <p class="annotation">
                 The only sanctioned use of all caps. Section labels, tile
                 labels, table group labels. Never sentences.
+              </p>
+            </div>
+            <div class="type-specimen">
+              <span class="spec-label">KICKERS / SECTION EYEBROW</span>
+              <p class="kicker-demo">Supports all major mod loaders</p>
+              <dl class="spec-list">
+                <div>
+                  <dt>face</dt>
+                  <dd><code>font-sans</code> (Inter Variable)</dd>
+                </div>
+                <div>
+                  <dt>size</dt>
+                  <dd>13 px / 1.4 line-height</dd>
+                </div>
+                <div>
+                  <dt>tracking</dt>
+                  <dd><code>-0.01em</code> · <code>cv05</code>, <code>ss01</code></dd>
+                </div>
+                <div>
+                  <dt>weight</dt>
+                  <dd>
+                    600 (<code>.section-kicker</code>), 500
+                    (<code>.section-kicker-muted</code>)
+                  </dd>
+                </div>
+                <div>
+                  <dt>case</dt>
+                  <dd>Sentence case</dd>
+                </div>
+              </dl>
+              <p class="annotation">
+                For editorial eyebrows, strip headings, and multi-word kickers
+                across the app shell and landing page where all-caps monospace
+                feels cramped.
               </p>
             </div>
           </div>
@@ -3770,7 +3805,7 @@
           </div>
           <h3 class="table-title">Mods management patterns</h3>
           <p class="annotation">
-            The shared mods components under <code>src/lib/mods/</code> are
+            The shared mods components under <code>src/lib/features/mods/</code> are
             app-internal, not part of the Carbon export surface; the conventions
             below are their contract with the design system.
           </p>
@@ -3932,7 +3967,7 @@
 					</div>
 					<div class="hero-actions"><a class="button primary" href="./README.md">Read the contract <span aria-hidden="true">→</span></a><a class="button secondary" href="../../web/carbon-panel/src/lib/design-system/tokens.css">Open tokens.css <svg class="arrow-up-right" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M3 13 13 3M3 3h10v10" /></svg></a></div>
 				</section>
-				<footer><span>CARBON / DESIGN SYSTEM</span><nav aria-label="More from Carbon"><a href="../../landing/index.html">Back to Carbon Panel</a><a href="../carbon-panel/src/content/docs/index.mdx">Documentation</a><a href="https://github.com/athNdev/carbonpanel">GitHub <svg class="arrow-up-right" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M3 13 13 3M3 3h10v10" /></svg></a></nav><span>Carbon Panel · 21 components · 2 themes</span></footer>
+				<footer><span>CARBON / DESIGN SYSTEM</span><nav aria-label="More from Carbon"><a href="../../landing/index.html">Back to Carbon Panel</a><a href="../carbon-panel/src/content/docs/index.mdx">Documentation</a><a href="https://github.com/carbon-mine/carbonpanel">GitHub <svg class="arrow-up-right" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M3 13 13 3M3 3h10v10" /></svg></a></nav><span>Carbon Panel · 21 components · 2 themes</span></footer>
 			</main>
 		</div>
 	</body>

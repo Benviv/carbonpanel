@@ -365,8 +365,11 @@ def check_routes(site, prefix, schema, *, guide_source=False):
         else:
             require(b"<html" in data.lower(), f"Expected rendered HTML at {route}")
     if guide_source:
-        require(b"raw.githubusercontent.com/athNdev/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh"
-                in read(site, prefix + GUIDE + "index.html"), "Nightly Proxmox guide lacks install source")
+        rendered = read(site, prefix + GUIDE + "index.html")
+        require(any(
+            f"raw.githubusercontent.com/{repository}/main/scripts/proxmox/install-carbon-panel.sh".encode()
+            in rendered for repository in ("carbon-mine/carbonpanel", "athNdev/carbonpanel")
+        ), "Nightly Proxmox guide lacks install source")
 
 
 def site_probes(site, commit):

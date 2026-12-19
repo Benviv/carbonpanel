@@ -47,6 +47,15 @@ ID and project-level `server_side` declaration. If the project declares
 a server. This completes the negative case. Individual files can be shared,
 optional or client-only even when the project supports dedicated servers.
 
+## Recorded fixture result
+
+In the 11 December 2026 OSS-303 rehearsal at revision `7b6758b9`, the
+Kreatopolis upload archive was
+rejected because it lacked a manifest. A separate manifest-bearing NeoForge
+1.21.1 fixture reached running in about 57 seconds, reported 20 TPS after
+warmup, and stopped cleanly. A status-protocol probe reached the server. The
+original archive and a full player join still needed separate verification.
+
 ## Procedure per pack
 
 1. Open `Modpacks`, select the pack, and deploy it with the recommended loader

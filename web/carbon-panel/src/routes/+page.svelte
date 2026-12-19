@@ -48,7 +48,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { summarizeNodes } from '$lib/utils/node-status';
 	import { formatTimestamp } from '$lib/utils/format-time';
 	import { summarizeDashboardTelemetry } from '$lib/features/servers/dashboard-telemetry';
-	import { joinIsPlayable, joinKindLabel } from '$lib/server-join';
+	import { joinIsPlayable, joinKindLabel } from '$lib/features/servers/server-join';
 	import {
 		CarbonButton,
 		CarbonTag,

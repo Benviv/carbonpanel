@@ -12,52 +12,49 @@ If a copy of the MPL was not distributed with this file, You can obtain
 one at https://mozilla.org/MPL/2.0/.
 */}
 
+<span id="prerequisites" />
+<span id="download" />
 
-## Prerequisites
+## Choose and verify a download
 
-Carbon Panel manages Minecraft servers as Docker containers, so Docker is required.
+The panel uses Docker to manage Minecraft servers. Install [Docker Engine](https://docs.docker.com/engine/install/) and make sure the user running the panel can reach it. Linux is the fully supported and tested deployment platform.
 
-- [Docker Engine](https://docs.docker.com/engine/install/)
+1. Open [GitHub Releases](https://github.com/carbon-mine/carbonpanel/releases) and choose a Carbon Panel release.
+2. Download its `checksums.txt` and the archive for your operating system and CPU.
 
-## Download
+   | Platform | Archive name |
+   | --- | --- |
+   | Linux (x86-64 or ARM64) | `carbon-panel_v<VERSION>_linux_<ARCH>.tar.gz` |
+   | macOS (Intel or Apple silicon) | `carbon-panel_v<VERSION>_darwin_<ARCH>.tar.gz` |
+   | Windows (x86-64) | `carbon-panel_v<VERSION>_windows_amd64.zip` |
 
-Grab a release from the [releases page](https://github.com/athNdev/carbon-panel/releases). Packages are available for each platform:
+   Use `amd64` for x86-64 and Intel, or `arm64` for ARM64 and Apple silicon. Replace `<VERSION>` with the chosen release version.
+3. [Verify the archive checksum](https://github.com/carbon-mine/carbonpanel/blob/main/docs/releases.md#downloads) before extracting it.
 
-```
-carbon-panel-darwin-amd64.tar.gz
-carbon-panel-darwin-arm64.tar.gz
-carbon-panel-linux-amd64.tar.gz
-carbon-panel-linux-arm64.tar.gz
-carbon-panel-windows-amd64.exe.zip
-```
+<span id="running" />
 
-:::note
-Darwin is the platform name for macOS. Only Linux is fully supported and tested — Windows installations may have issues.
-:::
+## Start the panel
 
-Extract the archive and run it:
-
-## Running
+Run the executable from the extracted directory. Use the same working directory on subsequent starts so the panel can find existing data.
 
 ```bash
-# Using default config (./config.yaml if it exists, otherwise defaults)
 ./carbon-panel
-
-# Or point to a specific config file
-./carbon-panel -config /path/to/config.yaml
 ```
 
-All config options can also be set via environment variables with the `CARBONPANEL_` prefix. For example, `server.port` becomes `CARBONPANEL_SERVER_PORT`. Environment variables take precedence over the config file.
+On Windows, run `.\carbon-panel.exe` from PowerShell. Open `http://localhost:8080` on the host and create the first administrator.
 
-:::tip[Host path mapping]
-When running the binary directly on a host (not in a Docker container), no path translation is needed: the Docker daemon sees the same filesystem the panel does, and the directories are used as-is. `CARBONPANEL_DATA_DIR` and `CARBONPANEL_HOST_DATA_PATH` are legacy overrides and are not required.
+The panel reads `./config.yaml` when present. You can point the panel at a directory containing `config.yaml` with `-config /path/to/config-directory`. See [Configuration](/configuration/) for environment overrides.
 
-To change where Carbon Panel stores its database and server data, set `CARBONPANEL_STORAGE_DATA_DIR` or configure it in your config file:
+## Keep your data during upgrades
 
-```yaml
-storage:
-  data_dir: /your/path  # Default: ./data (relative to working directory)
+The server data directory (`storage.data_dir`) defaults to `./data`. The controller database has a separate setting, `database.path`, which defaults to `./data/carbon-panel.db`. Resolve relative paths from the panel's working directory and check both settings before upgrading.
+
+Read the target release's upgrade notes. Obtain the snapshot helper from a Carbon Panel checkout at the installed version. On the install host, run it with Bash and SQLite or Python 3 with SQLite support. Pass the real data directory and database file as absolute paths:
+
+```bash
+bash scripts/snapshot-panel-db.sh --data-dir /absolute/path/to/data --db /absolute/path/to/carbon-panel.db
 ```
-:::
 
-For all available configuration options, see [Configuration](/configuration/).
+Before replacing the executable, [verify the snapshot](https://github.com/carbon-mine/carbonpanel/blob/main/docs/runbook-panel-db-restore.md#verifying-snapshots-without-restoring) with SQLite or Python 3. Proceed only if the integrity check prints `ok`.
+
+Stop the panel, replace the executable, then restart from the same working directory with the existing config. Keep the verified snapshot, data and backups. For recovery, see the [database runbook](https://github.com/carbon-mine/carbonpanel/blob/main/docs/runbook-panel-db-restore.md).
