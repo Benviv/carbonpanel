@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "repository": "atharvnaphade/carbonpanel",
+  "repository": "carbonmine/carbon-panel",
   "github_repository": "carbon-mine/carbonpanel",
   "ref": "main",
   "showcase_ref": "showcase-assets",
@@ -8,11 +8,11 @@
   "short_description": "Self-hosted Minecraft server and modpack management with Docker.",
   "mcp_guide_url": "https://github.com/carbon-mine/carbonpanel/blob/main/docs/carbon-panel/src/content/docs/guides/mcp-server.mdx",
   "sections": [
+    "Quick start",
+    "Release channels",
     "Modpack Studio. Modpacks, made simple.",
     "Look after what you build.",
     "Features",
-    "Release channels",
-    "Quick start",
     "Documentation and help",
     "License"
   ],

@@ -14,7 +14,7 @@ sources:
 `full_description` for `carbonmine/carbon-panel` and `atharvnaphade/carbonpanel`.
 Stable release verification checks that both listings point to the current
 GitHub repository's releases.
-The Stable section links the exact release and shows a copyable install command.
+The Stable section links the exact release and shows a copyable command for the Carbon Mine Docker Hub image. Both listings use the same README quick start and registry references.
 Full commit and digest proof remains in the generated Markdown comment.
 
 - **Choice:** derive a deterministic, Docker-focused body from selected README
