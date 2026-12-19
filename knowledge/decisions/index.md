@@ -81,8 +81,8 @@
 - [Public demo Studio REST](public-demo-studio-rest.md) — Studio serves deterministic local packwiz records and refuses unsupported provider actions instead of faking success.
 - [Public runtime profile contract](public-runtime-profile.md) — Effective Docker runtime and storage checks are a public package so callers share one implementation.
 - [Publication gates run from the trusted dispatch revision](publication-gate-provenance.md) — Privileged release gates use trusted code with explicit candidate paths, and registry platform evidence has one strict validator.
-- [Read-only public demo artifact](public-demo-artifact.md) — Exact-main, host-neutral demo packaging with an immutable manifest, live Nightly recheck and retained last-good rollback.
 - [Pull request CI scope and publication queues](ci-scope-and-publication-queues.md) — Use exact merge-tree evidence to scope platform fixtures and reserve the shared deployment queue for eligible writers.
+- [Read-only public demo artifact](public-demo-artifact.md) — Exact-main, host-neutral demo packaging with an immutable manifest, live Nightly recheck and retained last-good rollback.
 - [README artwork and product captures](product-readme.md) — Separate the README's decorative brand artwork from accurate, focused captures of the current application.
 - [Release qualification uses the retained OCI archive](release-staging-artifact-contract.md) — The Compose upgrade matrix uses the original verified OCI digest from a trusted Stable staging run and supports older raw build contexts.
 - [Request and session limits](request-session-limits.md) — Upload sessions bind to their authenticated owner, the panel listener pins a header bound, and one command sender enforces length and rate limits.

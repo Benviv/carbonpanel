@@ -238,7 +238,8 @@ test(
 	'routing is a settled read-only demo limitation, not an enable path',
 	{ timeout: 20_000 },
 	async () => {
-		const { default: RoutingSettings } = await import('$lib/features/settings/routing-settings.svelte');
+		const { default: RoutingSettings } =
+			await import('$lib/features/settings/routing-settings.svelte');
 		const target = await mountUi(RoutingSettings);
 
 		await waitFor(
@@ -443,7 +444,8 @@ test(
 
 test('credential fields that cannot work are absent in the demo', { timeout: 20_000 }, async () => {
 	errorToasts.length = 0;
-	const { default: ApiKeysSettings } = await import('$lib/features/settings/api-keys-settings.svelte');
+	const { default: ApiKeysSettings } =
+		await import('$lib/features/settings/api-keys-settings.svelte');
 	const target = await mountUi(ApiKeysSettings);
 	await waitFor(
 		() => (target.textContent ?? '').includes('credentials is unavailable'),
@@ -459,7 +461,8 @@ test('credential fields that cannot work are absent in the demo', { timeout: 20_
 });
 
 test('the ordinary API-key form keeps its credential inputs', { timeout: 20_000 }, async () => {
-	const { default: ApiKeysSettings } = await import('$lib/features/settings/api-keys-settings.svelte');
+	const { default: ApiKeysSettings } =
+		await import('$lib/features/settings/api-keys-settings.svelte');
 	const target = await mountUi(ApiKeysSettings, { demoMode: false });
 	await waitFor(() => target.querySelector('#cf-api-key') !== null, 'credential input renders');
 	assert.ok(target.querySelector('#modrinth-token'));
