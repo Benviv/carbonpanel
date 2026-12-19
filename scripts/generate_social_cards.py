@@ -33,7 +33,7 @@ TEMPLATE = BRAND / "social-preview.html"
 CARDS = {
     "og": {
         "eyebrow": "DOCKER-NATIVE · MPL-2.0 · SELF-HOSTED",
-        "title": ["Beautiful.", "Enterprise-grade."],
+        "title": ["Beautiful.", "Production-grade."],
         "role": "Minecraft server management.",
         "subtitle": ["Self-hosted and open-source."],
         "url": "carbonpanel.dev",
@@ -71,7 +71,7 @@ CARDS = {
     },
     "github-social-preview": {
         "eyebrow": "DOCKER-NATIVE · MPL-2.0 · SELF-HOSTED",
-        "title": ["Beautiful.", "Enterprise-grade."],
+        "title": ["Beautiful.", "Production-grade."],
         "role": "Minecraft server management.",
         "subtitle": ["Self-hosted and open-source."],
         "url": "github.com/carbon-mine/carbonpanel",
