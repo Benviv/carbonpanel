@@ -88,8 +88,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	} from '$lib/features/modpacks/studio/pack-metadata';
 	import { uploadFile } from '$lib/utils/chunked-upload';
 	import { createRequestSequence } from '$lib/utils/request-sequence';
-	import ModsCatalogSearchBar from '$lib/mods/ModsCatalogSearchBar.svelte';
-	import ModsCatalogResultCard from '$lib/mods/ModsCatalogResultCard.svelte';
+	import ModsCatalogSearchBar from '$lib/features/mods/ModsCatalogSearchBar.svelte';
+	import ModsCatalogResultCard from '$lib/features/mods/ModsCatalogResultCard.svelte';
 	import ModpackDeployDialog from '$lib/components/modpack-deploy-dialog.svelte';
 	import ManifestInspectorDialog from '$lib/components/manifest-inspector-dialog.svelte';
 	import DatapackBrowserDialog from '$lib/components/datapack-browser-dialog.svelte';

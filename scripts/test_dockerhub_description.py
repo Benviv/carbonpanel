@@ -114,7 +114,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
             self.assertIn("## Current Stable", text)
             self.assertIn("[" + stable["version"] + "](https://github.com/carbon-mine/carbonpanel/releases/tag/"
                           + stable["tag"] + ")", text)
-            self.assertIn("```sh\ndocker pull atharvnaphade/carbonpanel:stable\n```", text)
+            self.assertIn("```sh\ndocker pull carbonmine/carbon-panel:stable\n```", text)
             self.assertIn("`latest` follows Stable.", text)
             self.assertIn("Use a version tag such as `" + stable["version"] + "` to pin an exact release.", text)
             # Machine-readable proof metadata remains in the body.
@@ -137,12 +137,12 @@ class DockerHubDescriptionTests(unittest.TestCase):
             self.assertIn("https://carbonpanel.dev/docs/nightly/", body)
             self.assertIn("https://github.com/carbon-mine/carbonpanel/releases", body)
             self.assertIn("https://github.com/carbon-mine/carbonpanel/blob/main/docs/carbon-panel/src/content/docs/guides/mcp-server.mdx", body)
-            self.assertIn("https://hub.docker.com/r/atharvnaphade/carbonpanel", body)
+            self.assertIn("https://hub.docker.com/r/carbonmine/carbon-panel", body)
             self.assertIn("https://github.com/carbon-mine/carbonpanel/blob/main/docs/releases.md", body)
             self.assertIn("## Release channels", body)
             self.assertIn("`:stable` and `:latest` follow tested releases", body)
             self.assertIn("`:nightly` follows qualified main builds", body)
-            self.assertIn("contain changes ahead of Stable", body)
+            self.assertIn("contain changes ahead of Stable", " ".join(body.split()))
             self.assertNotIn("there is no `:stable` tag", body)
             self.assertNotIn("## AI assistant integration (MCP)", body)
             self.assertNotIn("The verified stable is", body)
@@ -185,6 +185,27 @@ class DockerHubDescriptionTests(unittest.TestCase):
             result = generate_to(body, readme=without_section, check=False)
             self.assertEqual(result.returncode, 2)
             self.assertIn("Release channels", result.stderr)
+
+    def test_both_overviews_share_the_public_quick_start(self):
+        readme = README.read_text(encoding="utf-8")
+        source = description.split_sections(readme)["Quick start"]
+        for destination in ("atharvnaphade/carbonpanel", "carbonmine/carbon-panel"):
+            with self.subTest(destination=destination), patch.dict(
+                os.environ, {"DOCKERHUB_DESCRIPTION_REPOSITORY": destination}
+            ):
+                config = description.load_config(CONFIG)
+                body = description.build_body(config, readme, description.resolve_stable(VERSION_INDEX))
+                overview = description.split_sections(body)
+                self.assertEqual(overview["Quick start"], description.absolute_links(
+                    source, "carbon-mine/carbonpanel", "main"
+                ))
+                self.assertLess(body.index("## Quick start"), body.index("## Modpack Studio"))
+                for reference in ("carbonmine/carbon-panel:stable", "carbonmine/carbon-panel:nightly",
+                                  "ghcr.io/carbon-mine/carbonpanel:stable", "ghcr.io/carbon-mine/carbonpanel:nightly"):
+                    self.assertIn(reference, overview["Quick start"])
+                self.assertNotIn("controller-ct-v0.1.0", body)
+                self.assertIn("docker pull carbonmine/carbon-panel:stable", overview["Current Stable"])
+                self.assertNotIn("docker pull atharvnaphade/carbonpanel", body)
 
     def test_relative_links_become_absolute_and_images_use_raw_host(self):
         text = """\
@@ -277,7 +298,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
             self.assertEqual(summary["stable_commit"], "1" * 40)
             self.assertIn("## Current Stable", text)
             self.assertIn("[2.0.1](https://github.com/carbon-mine/carbonpanel/releases/tag/carbonpanel-v2.0.1)", text)
-            self.assertIn("```sh\ndocker pull atharvnaphade/carbonpanel:stable\n```", text)
+            self.assertIn("```sh\ndocker pull carbonmine/carbon-panel:stable\n```", text)
             self.assertIn("latest` follows Stable", text)
             # Machine-readable proof metadata stays present for the promoted identity.
             self.assertIn("<!-- stable-proof version=2.0.1 tag=carbonpanel-v2.0.1 commit=" + "1" * 40

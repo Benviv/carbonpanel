@@ -22,7 +22,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		CarbonSelect,
 		CarbonTag
 	} from '$lib/components/carbon';
-	import PlayerAvatar from '$lib/components/player-avatar.svelte';
+	import PlayerAvatar from '$lib/features/players/player-avatar.svelte';
 	import { rpcClient } from '$lib/api/rpc-client';
 	import { formatTimestamp } from '$lib/utils/format-time';
 	import type { PlayerSummary } from '$lib/proto/carbonpanel/v1/player_pb';

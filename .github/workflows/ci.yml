@@ -14,6 +14,11 @@ on:
   # not only main, and they still need CI. Filtering to main meant those PRs
   # ran no checks at all.
   pull_request:
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -103,6 +108,7 @@ jobs:
         run: python3 scripts/test_mcp_real_binary.py --binary "$RUNNER_TEMP/carbonpanel-mcp" --evidence validation/mcp/mcp-real-binary-smoke.json
 
   test-windows-compile:
+    if: github.event_name != 'merge_group'
     name: Windows Compile Test
     runs-on: ubuntu-latest
 
@@ -125,6 +131,7 @@ jobs:
           CGO_ENABLED: '0'
 
   test-windows-files:
+    if: github.event_name != 'merge_group'
     name: Windows Runtime Tests
     runs-on: windows-latest
 
@@ -190,6 +197,14 @@ jobs:
           only-new-issues: 'false'
           args: --new-from-rev=${{ github.event.pull_request.base.sha }}
 
+      - name: golangci-lint (changed lines vs queued base)
+        if: github.event_name == 'merge_group'
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: v2.13.2
+          only-new-issues: 'false'
+          args: --new-from-rev=${{ github.event.merge_group.base_sha }}
+
       # A push has no pull_request base. github.event.before is the previous
       # tip of main, so gate only commits introduced by this push.
       - name: golangci-lint (changed lines since previous main commit)
@@ -200,11 +215,10 @@ jobs:
           only-new-issues: 'false'
           args: --new-from-rev=${{ github.event.before }}
 
-      # New branches, tags and non-push/non-PR events have no usable base
-      # commit. Preserve the current behavior instead of passing an empty or
-      # all-zero revision to --new-from-rev.
+      # A first push may have no usable prior commit. Preserve the existing
+      # fallback without passing an empty or all-zero revision.
       - name: golangci-lint (changed lines only, no usable base)
-        if: github.event_name != 'pull_request' && (github.event.before == '' || github.event.before == '0000000000000000000000000000000000000000')
+        if: github.event_name == 'push' && (github.event.before == '' || github.event.before == '0000000000000000000000000000000000000000')
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.13.2
@@ -271,6 +285,7 @@ jobs:
   # internal/rpc/... is included because the async remote-download/extraction
   # progress trackers live there and raced undetected until MINE-149.
   test-race:
+    if: github.event_name != 'merge_group'
     name: Go Race Detector
     runs-on: ubuntu-latest
     # internal/rpc/services is the long pole under -race: green runs measured
@@ -330,6 +345,7 @@ jobs:
           fetch-depth: 0
 
       - name: Fetch base branch for Buf
+        if: github.event_name != 'merge_group'
         run: git fetch origin main
 
       - name: Set up buf
@@ -339,7 +355,14 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: buf breaking
+        if: github.event_name != 'merge_group'
         run: buf breaking --against '.git#branch=origin/main'
+
+      - name: buf breaking against queued base
+        if: github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: buf breaking --against ".git#ref=$BASE_SHA"
 
   test-frontend:
     name: Frontend Quality & Build Gate
@@ -380,6 +403,7 @@ jobs:
   # uses the repository's existing owned review-browser harness and an owned
   # runner-temp browser cache (no global install or GC).
   test-frontend-a11y:
+    if: github.event_name != 'merge_group'
     name: Frontend Accessibility Journey (Chromium)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -452,6 +476,7 @@ jobs:
   # with the locked review driver and an owned runner-temp browser cache. This
   # is a smoke check, not a claim of full cross-engine coverage.
   test-frontend-a11y-cross-engine:
+    if: github.event_name != 'merge_group'
     name: Frontend Route Accessibility Smoke (Firefox/WebKit)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -534,3 +559,55 @@ jobs:
       # use remains an interactive, human-owned verification step.
       - name: MCP stdio capability smoke
         run: node scripts/mcp-smoke.mjs
+
+  # Require this single, unfiltered check on main. Recheck the combined source
+  # tree on the queue while keeping platform, race and browser depth on the PR.
+  merge-queue-gate:
+    name: Merge Queue Gate
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    needs:
+      - release-tools
+      - proxmox-installer
+      - test-backend
+      - mcp-coverage
+      - test-windows-compile
+      - test-windows-files
+      - lint-backend
+      - govulncheck
+      - test-race
+      - lint-proto
+      - proto-breaking
+      - test-frontend
+      - test-frontend-a11y
+      - test-frontend-a11y-cross-engine
+      - test-landing
+      - knowledge
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every applicable CI result
+        env:
+          CI_RESULTS: ${{ toJSON(needs) }}
+          CI_EVENT: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          results = json.loads(os.environ["CI_RESULTS"])
+          allowed_skips = {
+              "test-windows-compile",
+              "test-windows-files",
+              "test-race",
+              "test-frontend-a11y",
+              "test-frontend-a11y-cross-engine",
+          } if os.environ["CI_EVENT"] == "merge_group" else set()
+          failed = {
+              job: status["result"]
+              for job, status in results.items()
+              if status["result"] != "success"
+              and not (job in allowed_skips and status["result"] == "skipped")
+          }
+          if not results or failed:
+              raise SystemExit(f"Unsuccessful or missing CI results: {failed}")
+          PY

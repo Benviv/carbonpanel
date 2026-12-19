@@ -43,10 +43,10 @@ final-version candidate before moving Stable.
 
 ### Mirroring published images
 
-During the Docker Hub namespace transition, existing installations can continue
-pulling from `docker.io/atharvnaphade/carbonpanel`. The mirror workflow copies
-qualified published digests to `docker.io/carbonmine/carbon-panel` after the
-source publication succeeds. It verifies the public version index before
+Install from `docker.io/carbonmine/carbon-panel` or
+`ghcr.io/carbon-mine/carbonpanel`. Existing Docker Hub installations can still pull
+from `docker.io/atharvnaphade/carbonpanel`. The mirror workflow copies the
+same qualified digests to the Carbon Mine Docker Hub project. It verifies the public version index before
 copying channel aliases. It requires a matching public release manifest before
 adding a new version tag and refuses to replace a conflicting version tag.
 Run **Mirror published Panel images** on `main` with `backfill=true` to copy
@@ -241,12 +241,11 @@ overwriting the existing configuration. See the
 
 ## Container channels
 
-Publish exact versions and channel aliases to
-`ghcr.io/carbon-mine/carbonpanel` and `atharvnaphade/carbonpanel` on Docker Hub.
-The release manifest records the tested multi-architecture image digest.
-The channel aliases reference the verified bytes by digest. After successful
-publication, the [mirror workflow](#mirroring-published-images) copies the
-Docker Hub versions and aliases to `carbonmine/carbon-panel`.
+Pull released images from [Docker Hub](https://hub.docker.com/r/carbonmine/carbon-panel)
+or [GitHub Container Registry](https://github.com/orgs/carbon-mine/packages/container/package/carbonpanel).
+The release manifest records the tested multi-architecture digest. The
+[mirror workflow](#mirroring-published-images) propagates the version and
+channel tags to the Carbon Mine Docker Hub project.
 
 The publication tool takes the Docker Hub source namespace explicitly and
 derives the GHCR package from the lowercased `GITHUB_REPOSITORY`. Docker Hub

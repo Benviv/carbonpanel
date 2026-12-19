@@ -9,7 +9,7 @@ one at https://mozilla.org/MPL/2.0/.
 -->
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/carbon-mine/carbonpanel/main/assets/readme/hero.png?v=20261219" alt="Carbon Panel. Beautiful, enterprise-grade Minecraft server management. Self-hosted and open-source." width="100%" />
+  <img src="https://raw.githubusercontent.com/carbon-mine/carbonpanel/main/assets/readme/hero.png?v=20261220" alt="Carbon Panel. Beautiful, production-grade Minecraft server management. Self-hosted and open-source." width="100%" />
 
   <p><strong>A home for the worlds you make.</strong></p>
   <p>Build your modpacks, look after your servers, and keep every block on your own terms.<br />
@@ -171,25 +171,25 @@ Quiet surfaces, clear states and a shared set of foundations.
 
 ## Release channels
 
-Carbon Panel publishes two image channels from the same source.
-
-- **Stable** — `:stable` and `:latest` follow tested releases on Docker Hub and GHCR. Pin an exact version tag
-  for an exact release; see the [Stable documentation](https://carbonpanel.dev/docs/)
+- **Stable** — `:stable` and `:latest` follow tested releases. Pin an exact release
+  tag or digest for repeatable installs. See [Stable documentation](https://carbonpanel.dev/docs/)
   and [releases](https://github.com/carbon-mine/carbonpanel/releases).
-- **Nightly** — `:nightly` follows qualified main builds as a
-  preview and may contain changes ahead of Stable; see the
-  [Nightly documentation](https://carbonpanel.dev/docs/nightly/).
+- **Nightly** — `:nightly` follows qualified main builds and can contain changes
+  ahead of Stable. See the [Nightly documentation](https://carbonpanel.dev/docs/nightly/).
 
-The Current Stable shown on the Docker Hub page comes from the verified release
-contract. Prereleases never move `stable` or `latest`.
+Prereleases never move `stable` or `latest`.
 
 ## Quick start
 
-Use the published Stable image on a Linux Docker host with Docker Compose.
+Use a Linux Docker host with Docker Engine and the Compose plugin.
 
-1. Save the example from the [Docker Compose guide](https://carbonpanel.dev/docs/getting-started/docker-compose/) as `compose.yaml`.
-2. Check the host paths for data and backups. The example uses host networking. See the guide for bridge networking, port changes, and optional configuration.
-3. Run these commands from the directory with your Compose file:
+1. Save the [Compose example](https://carbonpanel.dev/docs/getting-started/docker-compose/#compose-file) as `compose.yaml`. Review the [network mode](https://carbonpanel.dev/docs/getting-started/docker-compose/#choose-a-network-mode) and [storage paths](https://carbonpanel.dev/docs/getting-started/docker-compose/#volume-paths) before starting.
+2. The example uses [Docker Hub](https://hub.docker.com/r/carbonmine/carbon-panel). Set `image` to your preferred channel and registry if you want to change it.
+
+   - **Docker Hub** - Stable `carbonmine/carbon-panel:stable` - Nightly `carbonmine/carbon-panel:nightly`
+   - **GHCR** - Stable `ghcr.io/carbon-mine/carbonpanel:stable` - Nightly `ghcr.io/carbon-mine/carbonpanel:nightly`
+
+3. Run these commands from the directory containing `compose.yaml`.
 
    ```bash
    docker compose config --quiet
@@ -197,11 +197,14 @@ Use the published Stable image on a Linux Docker host with Docker Compose.
    docker compose ps carbon-panel
    ```
 
-Open `http://YOUR-HOST:8080` using the Docker host's address and create the first local administrator. Keep the data and backup bind mounts when updating the panel. Use the guide's database snapshot and upgrade steps before pulling a newer image. When running the upgrade helper from a repository checkout, pass your standalone file with `--compose` and the host path mounted at `/app/data` with `--data-dir`.
+4. Open `http://YOUR-HOST:8080` and create the first administrator.
 
-For another installation method, see [prebuilt binaries](https://carbonpanel.dev/docs/getting-started/prebuilt-binaries/), [Proxmox](https://carbonpanel.dev/docs/getting-started/proxmox/), or [building from source](https://carbonpanel.dev/docs/getting-started/build-from-source/). Product release tags and checksums are listed in [release downloads](docs/releases.md).
-
-Stable images are available on [Docker Hub](https://hub.docker.com/r/carbonmine/carbon-panel) and [GitHub Container Registry](https://github.com/orgs/carbon-mine/packages/container/package/carbonpanel).
+See the Compose guide for [bridge networking](https://carbonpanel.dev/docs/getting-started/docker-compose/#choose-a-network-mode)
+and [database snapshots, upgrades and rollback](https://carbonpanel.dev/docs/getting-started/docker-compose/#stopping-upgrades-and-rollback).
+Other install paths include [prebuilt binaries](https://carbonpanel.dev/docs/getting-started/prebuilt-binaries/),
+[Proxmox](https://carbonpanel.dev/docs/getting-started/proxmox/), and
+[building from source](https://carbonpanel.dev/docs/getting-started/build-from-source/).
+See [release downloads](docs/releases.md) for release tags and checksums.
 
 ## AI assistant integration (MCP)
 
@@ -258,7 +261,7 @@ official Carbon Panel MCP image.
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Understand the panel         | [Introduction](https://carbonpanel.dev/docs/introduction/)                                                       |
 | Install it                   | [Docker Compose](https://carbonpanel.dev/docs/getting-started/docker-compose/)                                   |
-| Install on Proxmox           | [Proxmox guide (prepared CT preview / existing guest)](docs/carbon-panel/src/content/docs/getting-started/proxmox.mdx) and [CT archive preview](https://github.com/carbon-mine/carbonpanel/releases/download/controller-ct-v0.1.0/carbonpanel-controller-ct.tar.zst) |
+| Install on Proxmox | [Proxmox guide and prepared CT preview](https://carbonpanel.dev/docs/getting-started/proxmox/#prepared-debian-13-system-ct-controller-ct) |
 | Connect an AI assistant      | [MCP server guide](docs/carbon-panel/src/content/docs/guides/mcp-server.mdx) (build-bound tool compatibility)     |
 | Configure it                 | [Configuration](https://carbonpanel.dev/docs/configuration/) and [config.example.yaml](config.example.yaml)      |
 | Back up a server             | [Server backups](https://carbonpanel.dev/docs/guides/backups/)                                                   |

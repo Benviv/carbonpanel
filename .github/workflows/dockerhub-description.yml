@@ -14,6 +14,7 @@ on:
       - docs/dockerhub-description.json
       - docs/version-index.json
       - scripts/dockerhub_description.py
+      - scripts/registry_mirror.py
       - scripts/test_dockerhub_description.py
       - .github/workflows/dockerhub-description.yml
   # A trusted successful Stable release is an immediate refresh signal. The

@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from scripts import release as release_contract
+from scripts.registry_mirror import DOCKER_TARGET
 
 LIVE_INDEX_URL = "https://carbonpanel.dev/version-index.json"
 
@@ -62,9 +63,6 @@ docker pull {repository}:stable
 `latest` follows Stable. Use a version tag such as `{version}` to pin an exact release.
 
 [Full README](https://github.com/{github_repository}/blob/{ref}/README.md) · [Showcase captures](https://github.com/{github_repository}/tree/{showcase_ref}/assets/showcase) · [Documentation](https://carbonpanel.dev/docs/) · [MCP guide]({mcp_guide_url}) · [Docker image](https://hub.docker.com/r/{repository})
-
-> Condensed Docker-focused view. The full README carries the complete feature,
-> MCP and development detail.
 """
 
 REQUIRED_KEYS = (
@@ -469,7 +467,7 @@ def build_body(config, readme_text, stable):
         tag=stable["tag"],
         commit=stable["commit"],
         digest=stable["digest"],
-        repository=config["repository"],
+        repository=DOCKER_TARGET.removeprefix("docker.io/"),
         github_repository=config["github_repository"],
         ref=config["ref"],
         showcase_ref=config["showcase_ref"],
@@ -477,10 +475,6 @@ def build_body(config, readme_text, stable):
     )]
     for name in config["sections"]:
         section = STALE_STABLE_RE.sub(STALE_STABLE_REPLACEMENT, parsed[name])
-        section = re.sub(
-            r"(?<![\w-])(?:atharvnaphade/carbonpanel|carbonmine/carbon-panel)(?![\w-])",
-            config["repository"], section,
-        )
         parts.append(absolute_links(section, config["github_repository"], config["ref"]))
     body = "\n\n".join(parts).strip("\n") + "\n"
     # A promotion must not leave an older hardcoded version in a README section.

@@ -58,6 +58,9 @@ config.yaml
 !.vscode/extensions.json
 !.vscode/*.code-snippets
 
+# Local review receipts and runtime captures.
+/review/
+
 # Build output, dependencies, and local caches.
 .carbonpanel-local/
 /build/
