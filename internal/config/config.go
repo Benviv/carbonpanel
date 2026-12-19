@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -320,6 +321,34 @@ func Load(configPath string) (*Config, error) {
 	return loadFrom(configPath, DefaultSearchPaths)
 }
 
+// resolveExplicitConfigFile maps an explicit -config value to the single file
+// to read. A directory means exactly <dir>/config.yaml: viper's extension
+// search (config.json, config.toml, an extensionless config, ...) is not used,
+// so the documented contract holds. The target must be a regular file, after
+// following symlinks: a FIFO, device or socket is refused before it is opened,
+// because reading one can block startup indefinitely.
+func resolveExplicitConfigFile(configPath string) (string, error) {
+	info, err := os.Stat(configPath)
+	if err != nil {
+		return "", fmt.Errorf("config path %q: %w", configPath, err)
+	}
+	file := configPath
+	if info.IsDir() {
+		file = filepath.Join(configPath, "config.yaml")
+		info, err = os.Stat(file)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("config directory %q does not contain a config.yaml", configPath)
+		}
+		if err != nil {
+			return "", fmt.Errorf("config path %q: %w", file, err)
+		}
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("config path %q is not a regular file (%s)", file, info.Mode().Type())
+	}
+	return file, nil
+}
+
 // loadFrom is Load with an injectable search list, so tests of the no-path
 // mode do not depend on the host's working directory or /etc.
 func loadFrom(configPath string, searchPaths []string) (*Config, error) {
@@ -331,15 +360,11 @@ func loadFrom(configPath string, searchPaths []string) (*Config, error) {
 
 	explicit := configPath != ""
 	if explicit {
-		info, err := os.Stat(configPath)
-		switch {
-		case err != nil:
-			return nil, fmt.Errorf("config path %q: %w", configPath, err)
-		case info.IsDir():
-			v.AddConfigPath(configPath)
-		default:
-			v.SetConfigFile(configPath)
+		file, err := resolveExplicitConfigFile(configPath)
+		if err != nil {
+			return nil, err
 		}
+		v.SetConfigFile(file)
 	} else {
 		for _, p := range searchPaths {
 			v.AddConfigPath(p)
@@ -356,12 +381,11 @@ func loadFrom(configPath string, searchPaths []string) (*Config, error) {
 
 	// Read config file
 	if err := v.ReadInConfig(); err != nil {
+		// An explicit path is resolved to one existing regular file above, so
+		// only the default search can report "not found" here.
 		var notFound viper.ConfigFileNotFoundError
-		if !errors.As(err, &notFound) {
+		if explicit || !errors.As(err, &notFound) {
 			return nil, fmt.Errorf("error reading config file: %w", err)
-		}
-		if explicit {
-			return nil, fmt.Errorf("config directory %q does not contain a config.yaml", configPath)
 		}
 		// No path given and none found: use defaults and environment.
 	}

@@ -18,8 +18,10 @@ sources:
 # Choice
 
 `config.Load` treats a non-empty path as an explicit operator choice. A
-directory is searched for `config.yaml` alone, and any other path is read as
-the configuration file. When nothing is found there, startup and every offline
+directory means exactly `<dir>/config.yaml` (viper's `config.<ext>` search is
+not used), and any other path is read as the configuration file. The target
+must be a regular file after following symlinks; a FIFO, device or socket is
+refused before it is opened. When nothing is found there, startup and every offline
 mode (`-restore-panel-backup`, `-operations`) stop with an error that names
 the path. Only an omitted `-config` searches `config.DefaultSearchPaths`
 (`.`, `./config`, `/etc/carbon-panel`) and may run on defaults plus

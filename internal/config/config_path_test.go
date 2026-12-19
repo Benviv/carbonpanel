@@ -100,6 +100,44 @@ func TestLoadExplicitDirectoryWithoutConfigFailsClosed(t *testing.T) {
 	}
 }
 
+// An explicit directory means exactly <dir>/config.yaml. Viper's extension
+// search would otherwise accept config.json, config.yml, config.toml or an
+// extensionless config there, contradicting the documented contract.
+func TestLoadExplicitDirectoryIgnoresOtherConfigNames(t *testing.T) {
+	for _, name := range []string{"config.json", "config.yml", "config.toml", "config"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			// Valid YAML (and JSON) so a lenient reader would load it.
+			writeFile(t, dir, name, "{\"server\": {\"port\": \"17778\"}}\n")
+
+			cfg, err := Load(dir)
+			if err == nil {
+				t.Fatalf("Load(%q) with only %s = server port %s, want an error", dir, name, cfg.Server.Port)
+			}
+			if !strings.Contains(err.Error(), "does not contain a config.yaml") {
+				t.Fatalf("error %q should say the directory has no config.yaml", err)
+			}
+		})
+	}
+}
+
+// The selected entry must be a regular file. A directory named config.yaml
+// is the portable case; FIFOs are covered in config_path_unix_test.go.
+func TestLoadExplicitDirectoryConfigMustBeRegularFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "config.yaml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(dir)
+	if err == nil {
+		t.Fatalf("Load(%q) with a config.yaml directory = server port %s, want an error", dir, cfg.Server.Port)
+	}
+	if !strings.Contains(err.Error(), "is not a regular file") {
+		t.Fatalf("error %q should say the entry is not a regular file", err)
+	}
+}
+
 func TestLoadExplicitMissingFileFailsClosed(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "does-not-exist.yaml")
 
