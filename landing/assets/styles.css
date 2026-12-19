@@ -2986,6 +2986,7 @@ h2 {
 }
 
 .operations-band .eyebrow {
+  margin-block: 0 14px;
   color: #494740;
 }
 
