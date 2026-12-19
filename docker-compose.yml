@@ -10,7 +10,7 @@
 services:
   carbon-panel:
     # Image and lifecycle
-    image: atharvnaphade/carbonpanel:stable
+    image: carbonmine/carbon-panel:stable
     container_name: carbon-panel
     restart: unless-stopped
 

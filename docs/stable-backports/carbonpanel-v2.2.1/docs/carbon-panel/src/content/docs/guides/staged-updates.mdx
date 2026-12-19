@@ -5,12 +5,7 @@ description: Prepare configuration, mod, datapack and module changes and apply t
 {/* SPDX-License-Identifier: MPL-2.0 */}
 import { Aside } from '@astrojs/starlight/components';
 
-A staged update is a change you prepare now and apply later. Staging leaves the
-running server untouched: no restart, no container call, and no write to the
-live configuration, mods, datapacks or world.
-
-Use it when a change should land together with others, or when you do not want
-to interrupt players right away.
+Stage related changes as one batch and apply them in a scheduled window. The running server is untouched until the batch applies.
 
 ## What can be staged
 
@@ -78,11 +73,4 @@ apply again.
 
 ## Modpacks and modules
 
-A modpack task can join the same batch. Its fetched tree is copied into the
-staging directory and the live pack stays as it is until the window. The same
-window commits the pack together with any staged configuration, mods and
-datapacks.
-
-A module configuration or container-spec change can join the batch too. The
-live module stays as it is until the window, which recreates the module
-container when its spec changed. A deep-sleeping server is still not started.
+A staged modpack task copies the fetched pack into the staging directory. When the batch applies, a changed module container spec triggers recreation of that module's container.

@@ -56,8 +56,6 @@ For a running server, Carbon Panel attempts to pause and flush world saves befor
 | **Min Backups** | Age-based expiry never reduces the backup count below this. The most recent backup is always kept. |
 | **Max Backups** | Hard cap on the number of backups, oldest deleted first. `0` = unlimited. Takes precedence over Min Backups. |
 
-The retention rules combine like this: **Retention (days)** expires old backups, **Min Backups** stops that expiry from leaving you with too few (useful for servers that back up rarely or sit idle), and **Max Backups** is an absolute ceiling on disk usage.
-
 Retention is scoped to the task's backup name, so multiple backup tasks for the same server (e.g. an hourly world backup and a weekly full backup) never prune each other's archives.
 
 ## Where backups are stored

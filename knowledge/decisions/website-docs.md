@@ -25,8 +25,10 @@ revision so older release targets cannot remove or revert them.
 
 Release-specific docs corrections can replace authored pages and examples
 from `docs/stable-backports/<tag>/` or `docs/nightly-backports/<commit>/` in
-the matching website snapshot. Their contents are part of the docs-only
-presentation fingerprint. The pinned application, schema and image identity
+the matching website snapshot. When two verified Nightly revisions need the
+same effective docs, `docs/nightly-backports/aliases.json` can point both to
+one backport after comparing the rendered inputs for both pins. The backports
+and aliases are part of the docs-only presentation fingerprint. The pinned application, schema and image identity
 come from the qualified product build.
 
 The maintained Proxmox guide links to the released controller CT archive,

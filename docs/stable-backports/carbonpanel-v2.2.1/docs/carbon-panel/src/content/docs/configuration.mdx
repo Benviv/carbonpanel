@@ -31,7 +31,7 @@ Carbon Panel checks these locations for `config.yaml` in order:
 3. The `config/` subdirectory in the working directory.
 4. `/etc/carbon-panel/`.
 
-If you add the optional Compose bind mount, create the host file first. The panel reads it at `/app/config.yaml` inside the container. If no file is found, the panel uses its defaults.
+In Compose, [mount the file at `/app/config.yaml`](/getting-started/docker-compose/#configure-the-panel). Without a config file, the panel uses its defaults.
 
 ## Environment variables
 

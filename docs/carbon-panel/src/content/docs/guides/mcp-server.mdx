@@ -77,7 +77,7 @@ Use a Docker runtime that can launch Linux containers from your MCP client.
 
 Use a controller URL reachable from the MCP container. This example starts
 the official image on a shared Compose bridge network. Replace the network,
-image and token placeholders with your own values.
+token placeholders with your own values. Set `<VERIFIED_MCP_OCI_REFERENCE>` to the digest-pinned package listed in the MCP Registry after you verify an anonymous pull.
 
 ```json
 {
@@ -89,7 +89,7 @@ image and token placeholders with your own values.
         "--network", "<COMPOSE_NETWORK>",
         "-e", "CARBONPANEL_URL",
         "-e", "CARBONPANEL_TOKEN",
-        "ghcr.io/athndev/carbonpanel-mcp:<STABLE_VERSION>@sha256:<64_HEX_DIGEST>"
+        "<VERIFIED_MCP_OCI_REFERENCE>"
       ],
       "env": {
         "CARBONPANEL_URL": "http://carbon-panel:8080",

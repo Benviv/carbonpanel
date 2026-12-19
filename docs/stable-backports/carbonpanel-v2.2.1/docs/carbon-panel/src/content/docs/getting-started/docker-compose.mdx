@@ -44,14 +44,22 @@ Save the example as `compose.yaml` in a dedicated directory. Run the Compose com
 
 The Docker socket gives the panel control of the daemon so it can manage Minecraft containers. Run the panel on a Docker host you trust. Restrict access to a trusted network for first-time setup and serve the admin UI over HTTPS before exposing it externally.
 
+## Choose an image
+
+The example uses Docker Hub. To use GHCR, replace the `image` value with the matching reference.
+
+- **Docker Hub**
+  Stable `carbonmine/carbon-panel:2.2.1`
+  Nightly `carbonmine/carbon-panel:nightly`
+- **GitHub Container Registry**
+  Stable `ghcr.io/carbon-mine/carbonpanel:2.2.1`
+  Nightly `ghcr.io/carbon-mine/carbonpanel:nightly`
+
+Use an exact release tag or digest to keep a deployment on one build. The [release guide](https://github.com/carbon-mine/carbonpanel/blob/main/docs/releases.md#container-channels) explains moving aliases.
+
 ## Choose a network mode
 
-| Mode | Compose settings | When to use it |
-| --- | --- | --- |
-| Host, as shown above | Keep `network_mode: host`. Allow the panel web port and any configured proxy listener through the host firewall as needed. | The default for a Linux Docker host. The panel listens on the host directly. |
-| Bridge | Replace `network_mode: host` with the `ports` block below. Publish the web port and any proxy listener you use. | When you want explicit port mappings or cannot use host networking. |
-
-For a bridge deployment, replace the `network_mode` line on the `carbon-panel` service with this block at the same indent:
+Host mode binds directly to the Docker host. For bridge mode, replace `network_mode: host` on the `carbon-panel` service with this block at the same indent.
 
 ```yaml
 ports:
@@ -60,7 +68,7 @@ ports:
 
 The panel joins its managed Docker network so it can reach Minecraft containers. It publishes their direct game ports itself. If the [hostname proxy](/guides/proxy-routing/) listens on TCP 25565 in the panel, add `"25565:25565/tcp"` to the `ports` list. Publish the port your proxy actually listens on.
 
-If port 8080 is already in use, set `CARBONPANEL_SERVER_PORT=8081` to change the listener in host mode. In bridge mode, you can leave the internal listener at 8080 and map `"8081:8080"` instead. The left side is the host port.
+If host port 8080 is in use, set `CARBONPANEL_SERVER_PORT=8081` in host mode. In bridge mode, publish `"8081:8080"` to change the host port and keep the panel listener at 8080.
 
 ## Volume paths
 

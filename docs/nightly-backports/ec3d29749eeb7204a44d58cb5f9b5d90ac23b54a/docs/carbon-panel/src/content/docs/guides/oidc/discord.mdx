@@ -59,10 +59,7 @@ docker compose up -d --build
 
 <YamlExample code={composeFile} title="oidc/discord/docker-compose.yaml" />
 
-Open `http://localhost:8080` in the test browser. For a different address, match the callback URL in the Compose file and the provider configuration. Create the first local administrator on a fresh install. If the administrator
-will use SSO, [link that identity to the local account](/guides/oidc/admin-linking/)
-before signing in with it. Verify provider sign-in and keep a working local
-administrator account available.
+Open `http://localhost:8080` and create the first local administrator if needed. [Link your local administrator to SSO](/guides/oidc/admin-linking/) before using that account with the provider. When changing hosts, update the callback URL in Compose and at the provider.
 
 ### Key environment variables
 
@@ -121,17 +118,9 @@ Non-members are also rejected — Discord's API returns a 403 for users who aren
 
 To find role IDs: go to Server Settings → Roles, right-click a role, and select **Copy Role ID** (requires Developer Mode).
 
-## Default credentials
-
-| Service | URL | Login |
-|---|---|---|
-| Carbon Panel | [http://localhost:8080](http://localhost:8080) | Log in via Discord |
+<span id="default-credentials" />
 
 ## Production notes
-
-<Aside type="caution">
-Before deploying to production:
-</Aside>
 
 - **Update the redirect URI**: change `localhost:8080` to your public domain in both the compose file and the Discord Developer Portal
 - **HTTPS**: Discord allows `http://localhost` for development, but production deployments should use HTTPS

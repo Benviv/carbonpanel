@@ -122,9 +122,7 @@ node's storage, then deploy again.
   server. If the panel runs in Docker, mount it as a volume.
 - Retention is scoped to the task's backup name. Two tasks with different names
   do not prune each other's archives.
-- A restore is not a panel button: stop the server, replace the world folders
-  from the archive, then start it. See
-  [Restoring a backup](/guides/backups/#restoring-a-backup).
+- Use **Backups → Restore** to recover an archive. [Unbind active World Library entries before restoring](/guides/backups/#restoring-a-backup).
 
 ## Single sign-on
 

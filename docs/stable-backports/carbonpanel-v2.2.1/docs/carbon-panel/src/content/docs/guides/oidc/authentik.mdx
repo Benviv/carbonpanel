@@ -18,10 +18,6 @@ import composeFile from '../../../../../../../oidc/authentik/docker-compose.yaml
 
 This guide shows a tenant-independent Carbon Panel configuration profile for [authentik](https://goauthentik.io/docs/providers/oauth2/) using standard OpenID Connect Authorization Code with a confidential client.
 
-<Aside>
-This page is a configuration/profile guide. It does not claim successful interoperability with every authentik provider/application configuration. Validate sign-in, callback, issuer/audience, claims, signing behavior and role mapping in your own authentik environment before relying on it in production.
-</Aside>
-
 ## Prerequisites
 
 - Docker and Docker Compose (or another Carbon Panel deployment method)
@@ -56,10 +52,7 @@ docker compose up -d --build
 
 <YamlExample code={composeFile} title="oidc/authentik/docker-compose.yaml" />
 
-Open `http://localhost:8080` in the test browser. For a different address, match the callback URL in the Compose file and the provider configuration. Create the first local administrator on a fresh install. If the administrator
-will use SSO, [link that identity to the local account](/guides/oidc/admin-linking/)
-before signing in with it. Verify provider sign-in and keep a working local
-administrator account available.
+Open `http://localhost:8080` and create the first local administrator if needed. [Link your local administrator to SSO](/guides/oidc/admin-linking/) before using that account with the provider. When changing hosts, update the callback URL in Compose and at the provider.
 
 ## Key environment variables
 

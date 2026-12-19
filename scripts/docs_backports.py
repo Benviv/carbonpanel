@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: MPL-2.0
 """Website-only prose and examples reviewed for a pinned product source."""
 import hashlib
+import json
 from pathlib import Path
 import re
 
 
 DIRECTORY = Path("docs/stable-backports")
 NIGHTLY_DIRECTORY = Path("docs/nightly-backports")
+NIGHTLY_ALIASES = "aliases.json"
 TAG = re.compile(r"carbonpanel-v[0-9]+\.[0-9]+\.[0-9]+")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 CONTENT = Path("docs/carbon-panel/src/content/docs")
@@ -31,18 +33,39 @@ def _contents(directory):
         yield relative, path.read_bytes().replace(b"\r\n", b"\n")
 
 
+def _nightly_aliases(folder):
+    manifest = folder / NIGHTLY_ALIASES
+    if manifest.is_symlink():
+        raise ValueError("Nightly docs alias manifest cannot be a symlink")
+    if not manifest.is_file():
+        return {}
+    aliases = json.loads(manifest.read_text(encoding="utf-8"))
+    if not isinstance(aliases, dict):
+        raise ValueError("Nightly docs aliases must map exact commits to backport directories")
+    for revision, source in aliases.items():
+        if not COMMIT.fullmatch(revision) or not isinstance(source, str) or not COMMIT.fullmatch(source):
+            raise ValueError("Nightly docs aliases must use full commit IDs")
+        if (folder / revision).exists() or not (folder / source).is_dir() or (folder / source).is_symlink():
+            raise ValueError(f"Nightly docs alias must refer directly to an existing backport: {revision}")
+    return aliases
+
+
 def fingerprint(root, channel="stable"):
     """Include backport changes in the existing docs-only publication decision."""
     folder = Path(root) / (DIRECTORY if channel == "stable" else NIGHTLY_DIRECTORY)
     pattern = TAG if channel == "stable" else COMMIT
     releases = {}
+    aliases = _nightly_aliases(folder) if channel == "nightly" else {}
     for directory in sorted(folder.iterdir()) if folder.is_dir() else ():
+        if channel == "nightly" and directory.name == NIGHTLY_ALIASES:
+            continue
         if not directory.is_dir() or directory.is_symlink() or not pattern.fullmatch(directory.name):
             raise ValueError(f"Invalid {channel} docs backport pin: {directory}")
         releases[directory.name] = {
             path.as_posix(): hashlib.sha256(data).hexdigest()
             for path, data in _contents(directory)
         }
+    releases.update({revision: {"shares_backport_with": source} for revision, source in aliases.items()})
     return releases
 
 
@@ -57,7 +80,8 @@ def apply(root, snapshot, current):
         pin = current.get("commit") or ""
         if not COMMIT.fullmatch(pin):
             return
-        directory = Path(root) / NIGHTLY_DIRECTORY / pin
+        folder = Path(root) / NIGHTLY_DIRECTORY
+        directory = folder / _nightly_aliases(folder).get(pin, pin)
     else:
         return
     if not directory.is_dir():
