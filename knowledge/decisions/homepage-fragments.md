@@ -12,7 +12,9 @@ sources:
 
 The homepage hero links to the full browser-local demo at
 `https://demo.carbonpanel.dev/` on its own origin. The in-page controls still
-open the embedded server example.
+open the embedded server example. Captions identify controls users can try.
+Lifecycle actions update the activity summary in place. The log opens only
+when a visitor expands it.
 
 # Parts
 
