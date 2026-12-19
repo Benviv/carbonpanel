@@ -1,5 +1,20 @@
 # Development commands
 
+## Merging to main
+
+Wait for **Merge Queue Gate** and any review or change-specific checks to pass.
+Choose **Merge when ready** on the pull request, or use
+`gh pr merge <number> --match-head-commit <reviewed-sha>` from this repository.
+GitHub tests the combined commit with the latest main and any changes ahead in
+the queue, so routine base updates are automatic. Linux backend
+tests, lint, frontend build and tests, protobuf, installer, release contracts,
+MCP and documentation checks run on that combined commit. The Windows, Go race
+and browser suites still run on ordinary pull requests and main.
+
+For a failed queued change, open the **Merge Queue Gate** log to see which
+required job failed. Fix the change and re-enter the queue after checks pass.
+A queue run does not publish artifacts to a registry or deploy the site.
+
 ## Git and container build inputs
 
 Local data, databases, generated output, keys, and local integration settings
