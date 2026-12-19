@@ -66,6 +66,9 @@ class Links(HTMLParser):
     def __init__(self, not_found=False):
         super().__init__()
         self.urls = []
+        self.page_ids = []
+        self.in_template = 0
+        self.page_anchors = []
         self.not_found = not_found
         self.metas = {}
         self.canonical = None
@@ -89,9 +92,19 @@ class Links(HTMLParser):
             if self.not_found:
                 return
             self.canonical = attrs.get("href")
+        if tag == "template":
+            self.in_template += 1
+        if not self.in_template and attrs.get("id"):
+            self.page_ids.append(attrs["id"])
+        if not self.in_template and tag == "a" and attrs.get("href", "").startswith("#"):
+            self.page_anchors.append(attrs["href"])
         for name in ("href", "src"):
             if attrs.get(name):
                 self.urls.append(attrs[name])
+
+    def handle_endtag(self, tag):
+        if tag == "template" and self.in_template:
+            self.in_template -= 1
 
 
 REQUIRED_SOCIAL = (
@@ -527,10 +540,20 @@ def check(root, base="/", site="https://carbonpanel.dev", expect=None):
     for page in pages:
         parser = Links(not_found=page.name == "404.html")
         parser.feed(page.read_text(encoding="utf-8"))
-        page_url = site + base + page.relative_to(root).as_posix()
+        relative = page.relative_to(root).as_posix()
+        page_url = site + base + relative
+        if relative == "index.html":
+            seen = set()
+            for page_id in parser.page_ids:
+                if page_id in seen:
+                    errors.append(f"index.html: duplicate id {page_id!r}")
+                seen.add(page_id)
+            for anchor in parser.page_anchors:
+                if anchor != "#" and unquote(anchor[1:]) not in seen:
+                    errors.append(f"index.html: missing in-page target {anchor}")
         for link in parser.urls:
             if link.startswith("#"):
-                continue  # in-page anchor, not a version route
+                continue
             target = urlsplit(urljoin(page_url, link))
             if target.netloc != urlsplit(site).netloc or target.scheme not in ("http", "https"):
                 continue

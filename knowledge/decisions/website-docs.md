@@ -43,3 +43,8 @@ Release probes identify themselves as Carbon Panel publication clients when
 fetching public Pages artifacts through Cloudflare.
 Artifact qualification checks the exact Nightly GHCR reference alongside the
 commit and digest, including when a site-only build preserves a live receipt.
+
+The Pages artifact owns the homepage resource CSP and referrer metadata.
+Cloudflare owns HTTP response policy for the website host. Keep the demo
+origin and anonymous static artifact consumers outside website session policy.
+The website CI validates generated OpenAPI documents and local link targets.

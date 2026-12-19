@@ -149,6 +149,13 @@ class LandingPageTests(unittest.TestCase):
         self.assertIsNotNone(actions)
         self.assertIn('href="./docs/getting-started/docker-compose/"', actions.group(1))
         self.assertIn('href="https://demo.carbonpanel.dev/"', actions.group(1))
+        self.assertIn('class="button" href="https://demo.carbonpanel.dev/"', actions.group(1))
+        self.assertLess(actions.group(1).index("Try the live demo"),
+                        actions.group(1).index("Install Carbon Panel"))
+        title = re.search(r'<h1 id="hero-title">(.*?)</h1>', page, re.S)
+        self.assertIsNotNone(title)
+        self.assertTrue(homepage_text(title.group(1)).startswith("Beautiful. Enterprise-grade."))
+        self.assertRegex(page, r'<button[^>]*data-hero-pause hidden>\s*Pause scenery')
         self.assertNotIn("Try the controls", actions.group(1))
         self.assertRegex(
             page,
@@ -161,10 +168,21 @@ class LandingPageTests(unittest.TestCase):
         styles = (root / "landing/assets/styles.css").read_text(encoding="utf-8")
         self.assertIn('setProperty("--hero-slide-duration", `${slideDuration}ms`)', script)
         self.assertIn(
-            "setTimeout(() => void setSlide(activeIndex + 1, true), slideDuration)", script
+            "setTimeout(() => void setSlide(activeIndex + 1, { automatic: true }), slideDuration)", script
         )
         self.assertIn("transform var(--hero-slide-duration, 0s) linear", styles)
         self.assertIn("animation: hero-line-progress var(--hero-slide-duration) linear", styles)
+
+    def test_homepage_resource_policy_matches_the_edge_policy(self):
+        root = Path(__file__).resolve().parent.parent
+        page = (root / "landing/index.html").read_text(encoding="utf-8")
+        rule_file = root / "packaging/website/cloudflare-response-rules.json"
+        rules = json.loads(rule_file.read_text(encoding="utf-8"))["rules"]
+        edge_policy = rules[1]["action_parameters"]["headers"]["content-security-policy"]["value"]
+        meta = re.search(r'http-equiv="Content-Security-Policy"\s+content="([^"]+)"', page)
+        self.assertIsNotNone(meta)
+        self.assertEqual(edge_policy, meta.group(1) + "; frame-ancestors 'self'")
+        self.assertIn('http.host eq "carbonpanel.dev"', rules[0]["expression"])
 
     def test_narrow_compatibility_label_keeps_word_spacing(self):
         root = Path(__file__).resolve().parent.parent

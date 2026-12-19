@@ -54,4 +54,8 @@ test('the sample status tag follows the production label and tone for a stop tra
 
 	assert.equal(statusTag().textContent?.trim(), 'STOPPING');
 	assert.match(statusTag().className, /tag-warm-gray-bg/);
+	const activity = target.querySelector('details');
+	assert.ok(activity);
+	assert.equal(activity.open, false);
+	assert.match(activity.querySelector('summary')?.textContent ?? '', /Stopping server/);
 });

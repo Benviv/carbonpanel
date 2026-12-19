@@ -23,7 +23,7 @@
 
   --text: #f1f0ea;
   --text-secondary: #c5c3ba;
-  --text-muted: #9c9a92;
+  --text-muted: #b6b3aa;
 
   --border: rgba(241, 240, 234, 0.09);
   --border-strong: rgba(241, 240, 234, 0.18);
@@ -610,8 +610,7 @@ h2 {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px 24px;
+  gap: 4px 12px;
   padding-bottom: 22px;
 }
 
@@ -619,6 +618,21 @@ h2 {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+}
+
+.hero-pause {
+  min-block-size: 44px;
+  padding-inline: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.hero-pause:hover {
+  color: var(--text);
+  border-color: var(--border);
 }
 
 .hero-line-btn {
@@ -681,6 +695,7 @@ h2 {
 }
 
 .hero-credit {
+  margin-inline-start: auto;
   background: transparent;
   border: 0;
   padding: 8px 0;
@@ -854,6 +869,7 @@ h2 {
 
 .caption-label {
   color: var(--text-muted);
+  text-align: end;
 }
 
 .fragment-surface {
@@ -1365,7 +1381,7 @@ h2 {
 .sleep-log {
   font: 13px/1.5 var(--ui-sans);
   color: #c6c6c6;
-  min-height: 1.5em;
+  min-block-size: 3lh;
 }
 
 .sleep-sim-actions {
@@ -2947,5 +2963,59 @@ h2 {
         animation-range: entry 0% entry 20%;
       }
     }
+  }
+}
+
+/* One light surface between the staged update and sleep examples. */
+.operations-band {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(24px, 5vw, 72px);
+  padding: clamp(24px, 5vw, 64px);
+  background: #e8e4db;
+  color: #181817;
+}
+
+.operations-band a:focus-visible {
+  outline-color: #0053bb;
+}
+
+.operations-band .eyebrow {
+  color: #494740;
+}
+
+.operations-band h2 {
+  max-inline-size: 19ch;
+  margin: 0;
+  font-size: clamp(27px, 3.4vw, 46px);
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+}
+
+.operations-links {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.operations-links a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.operations-links a:hover {
+  text-decoration-thickness: 2px;
+}
+
+@media (max-width: 640px) {
+  .operations-band {
+    grid-template-columns: 1fr;
   }
 }

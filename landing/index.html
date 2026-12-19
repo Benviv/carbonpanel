@@ -8,6 +8,11 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Carbon Panel | Self-hosted Minecraft server management</title>
     <meta
@@ -352,8 +357,8 @@
               isolated Minecraft containers on hardware you control.
             </p>
             <div class="hero-actions">
-              <a class="button" href="./docs/getting-started/docker-compose/"
-                >Install Carbon Panel
+              <a class="button" href="https://demo.carbonpanel.dev/"
+                >Try the live demo
                 <svg
                   class="arrow-up-right"
                   width="15"
@@ -367,8 +372,8 @@
                 >
                   <path d="M3 13 13 3M3 3h10v10" /></svg
               ></a>
-              <a class="text-link" href="https://demo.carbonpanel.dev/"
-                >Try the live demo
+              <a class="text-link" href="./docs/getting-started/docker-compose/"
+                >Install Carbon Panel
                 <svg
                   class="arrow-up-right"
                   width="15"
@@ -390,7 +395,7 @@
                 class="hero-controls"
                 href="#server-example"
                 data-try-controls
-                >Try the interactive preview <span aria-hidden="true">↓</span></a
+                >Try the server controls <span aria-hidden="true">↓</span></a
               >
             </p>
           </div>
@@ -401,7 +406,7 @@
                 <span class="caption-status"
                   ><i aria-hidden="true"></i> Interactive preview</span
                 >
-                <span class="caption-label">Server controls</span>
+                <span class="caption-label">Try Stop or Restart</span>
               </figcaption>
               <div class="fragment-surface"><!-- fragment:server --></div>
               <p class="fragment-note" hidden data-fragment-note></p>
@@ -469,6 +474,9 @@
               ></span>
             </button>
           </div>
+          <button class="hero-pause" type="button" data-hero-pause hidden>
+            Pause scenery
+          </button>
           <button
             type="button"
             class="hero-credit"
@@ -613,7 +621,7 @@
               <span class="caption-status"
                 ><i aria-hidden="true"></i> Interactive preview</span
               >
-              <span class="caption-label">Modpack Studio</span>
+              <span class="caption-label">Try adding a mod</span>
             </figcaption>
             <div class="fragment-surface"><!-- fragment:studio --></div>
             <p class="fragment-note" hidden data-fragment-note></p>
@@ -642,7 +650,7 @@
               <span class="caption-status"
                 ><i aria-hidden="true"></i> Interactive preview</span
               >
-              <span class="caption-label">Staged updates</span>
+              <span class="caption-label">Try scheduling a change</span>
             </figcaption>
             <div class="fragment-surface"><!-- fragment:staging --></div>
             <p class="fragment-note" hidden data-fragment-note></p>
@@ -692,6 +700,20 @@
                 <path d="M3 13 13 3M3 3h10v10" /></svg
             ></a>
           </div>
+        </div>
+      </section>
+
+      <section class="frame" aria-labelledby="operations-title">
+        <div class="operations-band">
+          <div>
+            <p class="eyebrow">Operations</p>
+            <h2 id="operations-title">Plan the restart. Rehearse the restore.</h2>
+          </div>
+          <ul class="operations-links">
+            <li><a href="./docs/guides/staged-updates/">Review the staged update workflow</a></li>
+            <li><a href="./docs/guides/backups/">Read the backup and restore guide</a></li>
+            <li><a href="https://github.com/carbon-mine/carbonpanel/actions/workflows/ci.yml">Inspect the public CI runs</a></li>
+          </ul>
         </div>
       </section>
 

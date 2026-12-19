@@ -16,6 +16,8 @@ on:
       - 'web/carbon-panel/src/routes/servers/**'
       - 'web/carbon-panel/src/routes/modpacks/studio/**'
       - 'docs/website-source.json'
+      - 'docs/website-publishing.md'
+      - 'packaging/website/**'
       - 'docs/maintained-guides.json'
       - 'docs/changelog-source.json'
       - 'docs/release-notes/**'
@@ -46,10 +48,23 @@ on:
       - '.github/workflows/docs.yml'
       - '.github/workflows/landing.yml'
   workflow_dispatch:
+    inputs:
+      verify_live_headers:
+        description: Verify the deployed site's response headers
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
+  live-headers:
+    name: Public response headers
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_live_headers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 scripts/check_website_headers.py
   website:
+    if: github.event_name != 'workflow_dispatch' || inputs.verify_live_headers != true
     name: Website Build and Links
     runs-on: ubuntu-latest
     steps:
@@ -78,6 +93,14 @@ jobs:
         run: python3 scripts/build_website.py
       - name: Check every local route, asset and version route
         run: python3 scripts/check_website.py
+      - name: Validate generated OpenAPI documents
+        run: |
+          python3 -m venv "$RUNNER_TEMP/openapi-validator"
+          validator="$RUNNER_TEMP/openapi-validator/bin"
+          "$validator/pip" install 'openapi-spec-validator==0.9.0'
+          mapfile -d '' schemas < <(find .website-build/site -name schemav1.yaml -type f -print0)
+          test "${#schemas[@]}" -gt 0
+          "$validator/openapi-spec-validator" "${schemas[@]}"
       - name: Validate rendered and packaged outputs with the atomic check
         run: python3 scripts/version_bump.py prepare --check --site .website-build/site
       # The switcher/banner regression is a real-browser gate on the SAME exact

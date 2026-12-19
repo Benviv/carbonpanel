@@ -423,3 +423,45 @@ channel and docs moves share ONE non-cancelling `pages-deploy` lock with no
 nested group or self-dispatch. The Nightly revision lives in the published
 artifact, marker and receipt — never in a tracked main file updated per build.
 See ADR 0052 and [release operations](releases.md).
+
+
+## Public website response policy
+
+GitHub Pages serves the website behind Cloudflare. Apply the two rules in
+[the response policy](../packaging/website/cloudflare-response-rules.json)
+to the zone's response header transform phase. Use a scoped credential with
+Zone Transform Rules write access. Add or update the rules by their references
+and retain the existing rules in the phase. The expressions cover
+`carbonpanel.dev` over HTTPS and leave the standalone demo origin outside
+this policy.
+
+The baseline starts HSTS at one day on this host. The homepage also embeds
+a resource CSP in its HTML and uses same-origin scripts, fonts and images.
+The HTTP policy adds the framing directive because browsers ignore
+`frame-ancestors` in a meta policy. Docs pages have their own generated
+scripts. Inventory and browser-test those scripts against a report-only
+policy before extending the enforcing homepage CSP to those pages.
+
+The website and documentation are public static content. Preserve anonymous
+cross-origin reads of public artifacts such as the OpenAPI documents. The
+site policy expects zero cookies and no credentialed CORS on public HTML.
+An authenticated endpoint would need a separately scoped origin allowlist
+and its own session policy.
+
+After applying the rules, run:
+
+```sh
+python3 scripts/check_website_headers.py
+```
+
+The same probe is available in the Website Checks workflow using the
+`verify_live_headers` dispatch input. The probe performs fresh HTTPS requests to the homepage and both default
+documentation channels from a foreign test origin. It verifies single header
+values along with the credential and cookie policy. Inspect the page in a
+browser for CSP violations and exercise the interactive previews. If rollback
+is needed, disable these two rules by reference and verify the previous
+response behavior. An advertised HSTS lifetime can remain cached until expiry.
+
+The Website Checks workflow also validates the generated OpenAPI documents
+using a pinned OpenAPI validator. The generated-site checker verifies local
+routes and homepage anchor targets before Pages deployment.
