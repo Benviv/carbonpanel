@@ -5,10 +5,10 @@ description: Opening the mods browser uses the same loader, Minecraft version an
 status: stable
 owners: [oss-runtime]
 code_refs:
-  - web/carbon-panel/src/lib/mods/mods-browser-store.svelte.ts
+  - web/carbon-panel/src/lib/features/mods/mods-browser-store.svelte.ts
   - web/carbon-panel/src/lib/components/mod-browser-dialog.svelte
   - web/carbon-panel/src/lib/components/mod-browser-dialog.dom.test.ts
-  - web/carbon-panel/src/lib/mods/mods-browser-store.test.ts
+  - web/carbon-panel/src/lib/features/mods/mods-browser-store.test.ts
   - internal/rpc/handlers/mod_search.go
   - scripts/review/wizard-datapack-upload-check.mjs
 sources:

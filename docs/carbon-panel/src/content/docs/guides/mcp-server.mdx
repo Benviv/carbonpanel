@@ -17,7 +17,7 @@ name `io.github.athNdev/carbon-panel`.
 
 Carbon Panel includes a read-first Model Context Protocol (MCP) stdio gateway.
 The gateway's OCI package has its own version and release workflow.
-[Distribution decision](https://github.com/athNdev/carbonpanel/blob/main/docs/adr/0034-mcp-server-distribution.md)
+[Distribution decision](https://github.com/carbon-mine/carbonpanel/blob/main/docs/adr/0034-mcp-server-distribution.md)
 
 The gateway mounts the generated **218-tool combined catalogue**. The
 controller has 257 declared RPCs across 28 proto services and
@@ -77,7 +77,7 @@ Use a Docker runtime that can launch Linux containers from your MCP client.
 
 Use a controller URL reachable from the MCP container. This example starts
 the official image on a shared Compose bridge network. Replace the network,
-image and token placeholders with your own values.
+token placeholders with your own values. Set `<VERIFIED_MCP_OCI_REFERENCE>` to the digest-pinned package listed in the MCP Registry after you verify an anonymous pull.
 
 ```json
 {
@@ -89,7 +89,7 @@ image and token placeholders with your own values.
         "--network", "<COMPOSE_NETWORK>",
         "-e", "CARBONPANEL_URL",
         "-e", "CARBONPANEL_TOKEN",
-        "ghcr.io/athndev/carbonpanel-mcp:<STABLE_VERSION>@sha256:<64_HEX_DIGEST>"
+        "<VERIFIED_MCP_OCI_REFERENCE>"
       ],
       "env": {
         "CARBONPANEL_URL": "http://carbon-panel:8080",
@@ -155,7 +155,7 @@ missing-procedure response. Hosted CI also drives the compiled binary through
 authentication, `tools/list` and `list_servers` against an isolated mock
 controller. See the runbook for the additional evidence required to qualify a
 public digest and a specific controller build.
-[Binary smoke run](https://github.com/athNdev/carbonpanel/actions/runs/44689211233/job/136130719518) · [Distribution smoke runbook](https://github.com/athNdev/carbonpanel/blob/main/docs/runbook-mcp-smoke.md)
+[Binary smoke run](https://github.com/carbon-mine/carbonpanel/actions/runs/44689211233/job/136130719518) · [Distribution smoke runbook](https://github.com/carbon-mine/carbonpanel/blob/main/docs/runbook-mcp-smoke.md)
 
 ## Packwiz Studio inventory
 

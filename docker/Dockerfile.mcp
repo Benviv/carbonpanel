@@ -11,7 +11,7 @@
 # 7e6b1216 (version, commit, buildDate), verified from source; the binary's
 # -version flag prints them. The same values are also OCI labels below.
 
-ARG GO_IMAGE=golang:1.26.11-alpine
+ARG GO_IMAGE=golang:1.26.12-alpine
 ARG ALPINE_IMAGE=alpine:3.24.4
 ARG MCP_ARTIFACT_VERSION=v0.1.0
 ARG MCP_ARTIFACT_COMMIT=unknown
@@ -69,7 +69,7 @@ LABEL io.modelcontextprotocol.server.name="io.github.athNdev/carbon-panel" \
       org.opencontainers.image.version="${MCP_ARTIFACT_VERSION}" \
       org.opencontainers.image.revision="${MCP_ARTIFACT_COMMIT}" \
       org.opencontainers.image.created="${MCP_ARTIFACT_BUILDDATE}" \
-      org.opencontainers.image.source="https://github.com/athNdev/carbonpanel" \
+      org.opencontainers.image.source="https://github.com/carbon-mine/carbonpanel" \
       org.opencontainers.image.documentation="https://carbonpanel.dev/docs/guides/mcp-server/" \
       org.opencontainers.image.licenses="MPL-2.0"
 

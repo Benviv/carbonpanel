@@ -54,7 +54,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-RELEASE_BASE = "https://github.com/athNdev/carbonpanel/releases/download/{tag}"
+RELEASE_BASE = "https://github.com/carbon-mine/carbonpanel/releases/download/{tag}"
 
 # Legacy table counts use the project's historical convention (every table,
 # including sqlite_sequence and casbin_rule): v1.0.40 seeds exactly 35 tables.

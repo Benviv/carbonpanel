@@ -9,7 +9,7 @@ one at https://mozilla.org/MPL/2.0/.
 -->
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/athNdev/carbonpanel/main/assets/readme/hero.png?v=20261118" alt="Carbon Panel. Your worlds. Yours to run." width="100%" />
+  <img src="https://raw.githubusercontent.com/carbon-mine/carbonpanel/main/assets/readme/hero.png?v=20261219" alt="Carbon Panel. Beautiful, enterprise-grade Minecraft server management. Self-hosted and open-source." width="100%" />
 
   <p><strong>A home for the worlds you make.</strong></p>
   <p>Build your modpacks, look after your servers, and keep every block on your own terms.<br />
@@ -19,21 +19,21 @@ one at https://mozilla.org/MPL/2.0/.
     <a href="#quick-start"><strong>Get started ↗</strong></a> &nbsp; · &nbsp;
     <a href="https://carbonpanel.dev/">Explore the website</a> &nbsp; · &nbsp;
     <a href="https://carbonpanel.dev/docs/">Documentation</a> &nbsp; · &nbsp;
-    <a href="https://github.com/athNdev/carbonpanel/releases">Releases</a> &nbsp; · &nbsp;
-    <a href="https://hub.docker.com/r/atharvnaphade/carbonpanel">Docker image</a>
+    <a href="https://github.com/carbon-mine/carbonpanel/releases">Releases</a> &nbsp; · &nbsp;
+    <a href="https://hub.docker.com/r/carbonmine/carbon-panel">Docker image</a>
   </p>
 
   <p>
-    <a href="https://github.com/athNdev/carbonpanel/actions/workflows/ci.yml"><img src="https://github.com/athNdev/carbonpanel/actions/workflows/ci.yml/badge.svg" alt="Continuous Integration" /></a>
-    <a href="https://github.com/athNdev/carbonpanel/releases"><img src="https://img.shields.io/github/v/release/athNdev/carbonpanel?include_prereleases&label=release&color=555555" alt="Latest release" /></a>
+    <a href="https://github.com/carbon-mine/carbonpanel/actions/workflows/ci.yml"><img src="https://github.com/carbon-mine/carbonpanel/actions/workflows/ci.yml/badge.svg" alt="Continuous Integration" /></a>
+    <a href="https://github.com/carbon-mine/carbonpanel/releases"><img src="https://img.shields.io/github/v/release/carbon-mine/carbonpanel?include_prereleases&label=release&color=555555" alt="Latest release" /></a>
     <a href="LICENSE.MPL-2.0"><img src="https://img.shields.io/badge/license-MPL--2.0-555555" alt="License: MPL-2.0" /></a>
   </p>
 
 </div>
 
-[![Full Carbon Panel dashboard in dark mode with navigation, host resources and named Minecraft servers](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-dashboard-full.png)](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-dashboard-full.png)
+[![Full Carbon Panel dashboard in dark mode with navigation, host resources and named Minecraft servers](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-dashboard-full.png)](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-dashboard-full.png)
 
-[Open the full-resolution dashboard ↗](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-dashboard-full.png) · [View it in light mode ↗](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-dashboard.png)
+[Open the full-resolution dashboard ↗](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-dashboard-full.png) · [View it in light mode ↗](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-dashboard.png)
 
 ## Modpack Studio. Modpacks, made simple.
 
@@ -47,7 +47,7 @@ with your players. **Modpack Studio** keeps the workflow in one place.
 - **Take it with you.** Export `.mrpack`, CurseForge or packwiz formats, share
   with friends, or deploy to a server.
 
-[![Modpack Studio with installed mods, version and side settings, and export controls](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-studio.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-studio.png)
+[![Modpack Studio with installed mods, version and side settings, and export controls](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-studio.png)](https://github.com/carbon-mine/carbonpanel/blob/showcase-assets/assets/showcase/showcase-studio.png)
 
 [Explore Modpack Studio ↗](https://carbonpanel.dev/docs/guides/modpack-studio/)
 
@@ -57,49 +57,49 @@ Give each server its own Docker container. Keep the console, live logs, files,
 backups and settings within reach. Run on a machine at home, a dedicated host,
 or compatible remote Docker nodes, all through one panel.
 
-[![Server overview in dark mode with the running status, rendered World View, resource telemetry and server tabs](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-worlds-list.png)](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-worlds-list.png)
+[![Server overview in dark mode with the running status, rendered World View, resource telemetry and server tabs](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-worlds-list.png)](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-worlds-list.png)
 
-[![Live server console with filtered startup logs and command controls](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-server-detail.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-detail.png)
+[![Live server console with filtered startup logs and command controls](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-server-detail.png)](https://github.com/carbon-mine/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-detail.png)
 
 Export a stopped server as a portable ZIP or tar.gz archive, with the prepared filename, size and credential disclosure shown before you download.
 
-[![Export server archive dialog in dark mode for the stopped review-creative server, with ZIP and tar.gz format choices, stopped-server consistency, the prepared archive filename and size, and the credential disclosure](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-server-archive.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-archive.png)
+[![Export server archive dialog in dark mode for the stopped review-creative server, with ZIP and tar.gz format choices, stopped-server consistency, the prepared archive filename and size, and the credential disclosure](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-server-archive.png)](https://github.com/carbon-mine/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-archive.png)
 
 ### Worlds, kept as revisions.
 
 Keep a world snapshot as an immutable library revision, then review its
 provenance before binding it to a server.
 
-[![World Library list with a seeded real revision entry](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-library.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-library.png)
+[![World Library list with a seeded real revision entry](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-library.png)](https://github.com/carbon-mine/carbonpanel/blob/showcase-assets/assets/showcase/showcase-library.png)
 
-[![Immutable world revision with version, size and provenance](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-library-revisions.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-library-revisions.png)
+[![Immutable world revision with version, size and provenance](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-library-revisions.png)](https://github.com/carbon-mine/carbonpanel/blob/showcase-assets/assets/showcase/showcase-library-revisions.png)
 
 ### Look inside a world.
 
 Open a rendered map of a world in the panel, with real terrain tiles and the renderer's own pan and zoom controls.
 
-[![In-app World View with real rendered BlueMap terrain and renderer controls](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-world-view.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-world-view.png)
+[![In-app World View with real rendered BlueMap terrain and renderer controls](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-world-view.png)](https://github.com/carbon-mine/carbonpanel/blob/showcase-assets/assets/showcase/showcase-world-view.png)
 
-[View the full-resolution World View capture ↗](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-world-view.png)
+[View the full-resolution World View capture ↗](https://github.com/carbon-mine/carbonpanel/blob/showcase-assets/assets/showcase/showcase-world-view.png)
 
 ### Decide who connects.
 
 Review the players a server has observed and manage access from its Players tab.
 
-[![Server Players tab showing the observed ReviewGuest fixture and player access controls](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-server-players.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-players.png)
+[![Server Players tab showing the observed ReviewGuest fixture and player access controls](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-server-players.png)](https://github.com/carbon-mine/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-players.png)
 
 Look up an exact Minecraft username or UUID from the panel-wide Players page.
 
-[![Player lookup showing Notch's public Minecraft username, UUID, and skin](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-player-lookup.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-player-lookup.png)
+[![Player lookup showing Notch's public Minecraft username, UUID, and skin](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-player-lookup.png)](https://github.com/carbon-mine/carbonpanel/blob/showcase-assets/assets/showcase/showcase-player-lookup.png)
 
 Open a player's profile for identity details, presence, and server-scoped moderation history.
 
-[![Notch's server-scoped player profile showing his 3D skin, identity, and presence](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-server-player-profile.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-player-profile.png)
+[![Notch's server-scoped player profile showing his 3D skin, identity, and presence](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-server-player-profile.png)](https://github.com/carbon-mine/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-player-profile.png)
 
 Add a player to a server's allowlist before they have joined, with a typed,
 auditable action.
 
-[![Add player to allowlist dialog with a username or UUID field](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-player-allowlist.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-player-allowlist.png)
+[![Add player to allowlist dialog with a username or UUID field](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-player-allowlist.png)](https://github.com/carbon-mine/carbonpanel/blob/showcase-assets/assets/showcase/showcase-player-allowlist.png)
 
 ### The next update. When you're ready.
 
@@ -107,7 +107,7 @@ Prepare compatible configuration and content changes in one batch. Review
 them together, then choose the next restart, a scheduled time or an idle window.
 Staging leaves the live files alone; applying to a running server includes a restart.
 
-[![Server Configuration in dark mode with a staged MOTD edit and the shared Schedule changes dialog offering Next restart, When empty and Pick a time, with the unchanged live-server statement](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-schedule-dialog.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-schedule-dialog.png)
+[![Server Configuration in dark mode with a staged MOTD edit and the shared Schedule changes dialog offering Next restart, When empty and Pick a time, with the unchanged live-server statement](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-schedule-dialog.png)](https://github.com/carbon-mine/carbonpanel/blob/showcase-assets/assets/showcase/showcase-schedule-dialog.png)
 
 [Read the update guide ↗](https://carbonpanel.dev/docs/guides/staged-updates/)
 
@@ -140,11 +140,11 @@ depend on the server version, host and idle-mode configuration.
 
 ### Dashboard in light mode
 
-![Full Carbon Panel dashboard in light mode with navigation, server state and host resources](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-dashboard.png)
+![Full Carbon Panel dashboard in light mode with navigation, server state and host resources](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-dashboard.png)
 
 ### A home for your packs
 
-![Modpack browser with provider filters and real catalog results](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-modpacks.png)
+![Modpack browser with provider filters and real catalog results](https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/showcase-modpacks.png)
 
 </details>
 
@@ -171,75 +171,40 @@ Quiet surfaces, clear states and a shared set of foundations.
 
 ## Release channels
 
-Carbon Panel publishes two image channels from the same source.
+- **Stable** — `:stable` and `:latest` follow tested releases. Pin an exact release
+  tag or digest for repeatable installs. See [Stable documentation](https://carbonpanel.dev/docs/)
+  and [releases](https://github.com/carbon-mine/carbonpanel/releases).
+- **Nightly** — `:nightly` follows qualified main builds and can contain changes
+  ahead of Stable. See the [Nightly documentation](https://carbonpanel.dev/docs/nightly/).
 
-- **Stable** — `:stable` follows tested releases. Pin an immutable version tag
-  for an exact release; see the [Stable documentation](https://carbonpanel.dev/docs/)
-  and [releases](https://github.com/athNdev/carbonpanel/releases).
-- **Nightly** — `:nightly` and `:latest` follow qualified main builds as a
-  preview and may contain changes ahead of Stable; see the
-  [Nightly documentation](https://carbonpanel.dev/docs/nightly/).
-
-The Current Stable shown on the Docker Hub page comes from the verified release
-contract. Docker Hub `latest` follows Nightly, not Stable.
+Prereleases never move `stable` or `latest`.
 
 ## Quick start
 
-For the full walkthrough, see
-[Docker Compose setup](https://carbonpanel.dev/docs/getting-started/docker-compose/).
+Use a Linux Docker host with Docker Engine and the Compose plugin.
 
-Prefer a prebuilt download? [GitHub Releases](https://github.com/athNdev/carbonpanel/releases)
-provides versioned archives for Linux, macOS and Windows.
-See [release downloads and checksum verification](docs/releases.md) and the
-[release history and tag migration](docs/release-history.md): product releases
-use `carbonpanel-vMAJOR.MINOR.PATCH` tags, while plain `v*` tags remain the
-separate Go/module domain. [Releases](https://github.com/athNdev/carbonpanel/releases)
-publishes the current Stable version and upgrade notes; check the
-[documentation version](https://carbonpanel.dev/docs/versions/) before following
-a guide. Prereleases never move `stable` or a minor alias. Docker Hub `latest`
-follows Nightly.
+1. Save the [Compose example](https://carbonpanel.dev/docs/getting-started/docker-compose/#compose-file) as `compose.yaml`. Review the [network mode](https://carbonpanel.dev/docs/getting-started/docker-compose/#choose-a-network-mode) and [storage paths](https://carbonpanel.dev/docs/getting-started/docker-compose/#volume-paths) before starting.
+2. The example uses [Docker Hub](https://hub.docker.com/r/carbonmine/carbon-panel). Set `image` to your preferred channel and registry if you want to change it.
 
-### 1. Download the repository and build or pull the image
+   - **Docker Hub** - Stable `carbonmine/carbon-panel:stable` - Nightly `carbonmine/carbon-panel:nightly`
+   - **GHCR** - Stable `ghcr.io/carbon-mine/carbonpanel:stable` - Nightly `ghcr.io/carbon-mine/carbonpanel:nightly`
 
-Requires Docker with Linux containers and Docker Compose.
+3. Run these commands from the directory containing `compose.yaml`.
 
-```bash
-git clone https://github.com/athNdev/carbonpanel.git
-cd carbonpanel
-docker build -f docker/Dockerfile.carbon-panel -t carbon-panel:latest .
-```
+   ```bash
+   docker compose config --quiet
+   docker compose up -d
+   docker compose ps carbon-panel
+   ```
 
-Or pull the published multi-architecture image from
-[Docker Hub](https://hub.docker.com/r/atharvnaphade/carbonpanel):
+4. Open `http://YOUR-HOST:8080` and create the first administrator.
 
-```bash
-docker pull atharvnaphade/carbonpanel:stable
-```
-
-### 2. Choose your persistent storage paths
-
-Review [docker-compose.yml](docker-compose.yml) before starting. Set the host
-paths for data and backups to locations you want to keep.
-
-There is no environment variable to keep in sync with those paths: the panel
-reads the volume mapping from its own container at startup. If the data
-directory is not mounted, is read-only, or the container user cannot write to
-it, startup stops with a message naming the directory instead of writing worlds
-into a layer that is discarded with the container.
-
-The included Compose file uses host networking. Review the networking notes in
-that file if your deployment needs bridge networking instead.
-
-### 3. Start the panel
-
-```bash
-docker compose up -d
-```
-
-Open <http://localhost:8080> and create the first administrator account.
-Create a server, wait for it to become ready, and configure the address players
-will use to connect. Keep world data and the panel database when updating or
-recreating containers.
+See the Compose guide for [bridge networking](https://carbonpanel.dev/docs/getting-started/docker-compose/#choose-a-network-mode)
+and [database snapshots, upgrades and rollback](https://carbonpanel.dev/docs/getting-started/docker-compose/#stopping-upgrades-and-rollback).
+Other install paths include [prebuilt binaries](https://carbonpanel.dev/docs/getting-started/prebuilt-binaries/),
+[Proxmox](https://carbonpanel.dev/docs/getting-started/proxmox/), and
+[building from source](https://carbonpanel.dev/docs/getting-started/build-from-source/).
+See [release downloads](docs/releases.md) for release tags and checksums.
 
 ## AI assistant integration (MCP)
 
@@ -296,7 +261,7 @@ official Carbon Panel MCP image.
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Understand the panel         | [Introduction](https://carbonpanel.dev/docs/introduction/)                                                       |
 | Install it                   | [Docker Compose](https://carbonpanel.dev/docs/getting-started/docker-compose/)                                   |
-| Install on Proxmox           | [Proxmox guide (prepared CT preview / existing guest)](docs/carbon-panel/src/content/docs/getting-started/proxmox.mdx) and [CT archive preview](https://github.com/athNdev/carbonpanel/releases/download/controller-ct-v0.1.0/carbonpanel-controller-ct.tar.zst) |
+| Install on Proxmox | [Proxmox guide and prepared CT preview](https://carbonpanel.dev/docs/getting-started/proxmox/#prepared-debian-13-system-ct-controller-ct) |
 | Connect an AI assistant      | [MCP server guide](docs/carbon-panel/src/content/docs/guides/mcp-server.mdx) (build-bound tool compatibility)     |
 | Configure it                 | [Configuration](https://carbonpanel.dev/docs/configuration/) and [config.example.yaml](config.example.yaml)      |
 | Back up a server             | [Server backups](https://carbonpanel.dev/docs/guides/backups/)                                                   |
@@ -312,7 +277,7 @@ Operator references in this repository include
 
 For help or a bug report, include the application commit/version, relevant
 configuration and redacted logs in an
-[issue](https://github.com/athNdev/carbonpanel/issues). Keep tokens, private
+[issue](https://github.com/carbon-mine/carbonpanel/issues). Keep tokens, private
 addresses and world data out of public reports.
 
 ## Development

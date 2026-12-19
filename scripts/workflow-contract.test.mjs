@@ -4,6 +4,7 @@
 // env / run). See the "Context availability" table in the Actions docs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -251,7 +252,7 @@ test('backend lint gate compares against a git base instead of the PR diff API',
     .filter((part) => part.includes('golangci/golangci-lint-action'));
   const ifLine = (step) => (step.match(/^        if:\s*(.+)$/m) ?? [])[1] ?? '';
 
-  assert.equal(steps.length, 3, 'expected event-specific lint gate steps');
+  assert.equal(steps.length, 4, 'expected event-specific lint gate steps');
   for (const step of steps) assert.match(step, /version: v2\.13\.2/);
 
   // Pull requests use the exact base commit, not the action's diff API (which
@@ -262,6 +263,14 @@ test('backend lint gate compares against a git base instead of the PR diff API',
   assert.match(
     pr,
     /^\s+args:\s*--new-from-rev=\$\{\{\s*github\.event\.pull_request\.base\.sha\s*\}\}\s*$/m
+  );
+
+  const mergeGroup = steps.find((step) => ifLine(step) === "github.event_name == 'merge_group'");
+  assert.ok(mergeGroup, 'queued lint step is missing');
+  assert.match(mergeGroup, /only-new-issues:\s*'false'/);
+  assert.match(
+    mergeGroup,
+    /^\s+args:\s*--new-from-rev=\$\{\{\s*github\.event\.merge_group\.base_sha\s*\}\}\s*$/m
   );
 
   // Pushes gate the commits introduced by this push via the previous tip.
@@ -277,8 +286,9 @@ test('backend lint gate compares against a git base instead of the PR diff API',
 
   // No usable base falls back to the previous behavior rather than an empty or
   // all-zero revision.
-  const fallback = steps.find((step) => /github\.event_name != 'pull_request'/.test(ifLine(step)));
+  const fallback = steps.find((step) => ifLine(step).includes("github.event.before == ''"));
   assert.ok(fallback, 'fallback lint step is missing');
+  assert.match(ifLine(fallback), /^github\.event_name == 'push' &&/);
   assert.match(fallback, /only-new-issues:\s*'true'/);
   assert.doesNotMatch(fallback, /--new-from-rev=/);
 
@@ -375,5 +385,80 @@ test('server archive UI path filters cover the frontend surfaces the job builds'
     if (!filter.includes('*')) {
       assert.ok(existsSync(join(root, filter)), `path filter does not exist: ${filter}`);
     }
+  }
+});
+
+test('merge groups run the unfiltered CI gate on the exact combined commit', () => {
+  const source = read('ci.yml');
+  const jobs = source.slice(source.indexOf('\njobs:\n'));
+  const entries = [...jobs.matchAll(/^  ([a-z][a-z0-9-]*):\n([\s\S]*?)(?=^  [a-z][a-z0-9-]*:|$(?![\s\S]))/gm)];
+  const byId = new Map(entries.map(([, id, block]) => [id, block]));
+  const gate = byId.get('merge-queue-gate');
+  assert.ok(gate);
+  assert.match(source, /on:\n  push:\n    branches:\n      - main\n[\s\S]*?^  pull_request:\n  merge_group:\n    types: \[checks_requested\]\n\npermissions:\n  contents: read\n\nconcurrency:/m);
+  assert.match(gate, /^    name: Merge Queue Gate$/m);
+  assert.match(gate, /^    if: always\(\) && \(github\.event_name == 'pull_request' \|\| github\.event_name == 'merge_group'\)$/m);
+  assert.match(gate, /^    permissions: \{\}$/m);
+  const dependencies = [...gate.matchAll(/^      - ([a-z][a-z0-9-]*)$/gm)].map(([, id]) => id);
+  assert.deepEqual(dependencies.sort(), [...byId.keys()].filter((id) => id !== 'merge-queue-gate').sort());
+
+  const prAndMainOnly = [];
+  for (const [id, block] of byId) {
+    if (id === 'merge-queue-gate') continue;
+    const jobCondition = block.match(/^    if: (.+)$/m)?.[1];
+    if (!jobCondition) continue;
+    assert.equal(jobCondition, "github.event_name != 'merge_group'");
+    prAndMainOnly.push(id);
+  }
+  const allowlistedSkips = [...gate.matchAll(/^ +"([a-z][a-z0-9-]*)",$/gm)].map(([, id]) => id);
+  assert.deepEqual(allowlistedSkips.sort(), prAndMainOnly.sort());
+  assert.ok(!prAndMainOnly.includes('test-backend'));
+  assert.ok(!prAndMainOnly.includes('test-frontend'));
+
+  assert.match(byId.get('proto-breaking'), /BASE_SHA: \$\{\{ github\.event\.merge_group\.base_sha \}\}\n        run: buf breaking --against "\.git#ref=\$BASE_SHA"/);
+});
+
+test('the CI gate refuses failed, cancelled, or unexpectedly skipped checks', () => {
+  const gate = jobSection(read('ci.yml'), 'merge-queue-gate');
+  const source = gate.match(/python3 - <<'PY'\n([\s\S]*?)^ {10}PY$/m)?.[1];
+  assert.ok(source, 'gate evaluator is missing');
+  const script = source.replace(/^ {10}/gm, '');
+  const python = process.platform === 'win32' ? 'python' : 'python3';
+  const evaluate = (event, outcomes) => {
+    const results = Object.fromEntries(
+      Object.entries(outcomes).map(([job, result]) => [job, { result }])
+    );
+    const result = spawnSync(python, ['-'], {
+      input: script,
+      encoding: 'utf8',
+      env: { ...process.env, CI_EVENT: event, CI_RESULTS: JSON.stringify(results) }
+    });
+    assert.ifError(result.error);
+    return result;
+  };
+
+  const passing = { 'test-backend': 'success', 'test-race': 'success' };
+  const scheduledSkips = { ...passing, 'test-race': 'skipped' };
+  assert.equal(evaluate('pull_request', passing).status, 0);
+  assert.equal(evaluate('merge_group', scheduledSkips).status, 0);
+  assert.match(evaluate('pull_request', scheduledSkips).stderr, /'test-race': 'skipped'/);
+  for (const result of ['failure', 'cancelled', 'skipped']) {
+    const failed = evaluate('merge_group', { ...scheduledSkips, 'test-backend': result });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, new RegExp(`'test-backend': '${result}'`));
+  }
+  assert.equal(evaluate('merge_group', { ...passing, 'test-race': 'cancelled' }).status, 1);
+  assert.equal(evaluate('merge_group', {}).status, 1);
+});
+
+test('merge-group CI cannot qualify as a main publication trigger', () => {
+  for (const workflow of ['cd.yml', 'docs-only-publish.yml']) {
+    const source = read(workflow);
+    assert.match(source, /workflow_run:\n    workflows: \["Continuous Integration"\]/);
+    assert.match(
+      source,
+      /github\.event\.workflow_run\.event == 'push'[\s\S]{0,250}github\.event\.workflow_run\.head_branch == 'main'/
+    );
+    assert.doesNotMatch(source, /^  merge_group:/m);
   }
 });

@@ -350,7 +350,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("server.read_timeout", 15)
 	v.SetDefault("server.write_timeout", 15)
 	v.SetDefault("server.idle_timeout", 60)
-	v.SetDefault("server.user_agent", "CarbonPanel/1.0 (github.com/athNdev/carbon-panel)")
+	v.SetDefault("server.user_agent", "CarbonPanel/1.0 (github.com/carbon-mine/carbonpanel)")
 	v.SetDefault("server.trust_proxy", false)
 	v.SetDefault("server.allowed_origins", []string{})
 

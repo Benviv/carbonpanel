@@ -283,7 +283,7 @@ pin and generated API schema.
 ## Interactive homepage fragments
 
 The homepage build compiles three focused Svelte islands from
-`web/carbon-panel/demo/`. The server and Studio examples share their lifecycle
+`web/carbon-panel/homepage-fragments/`. The server and Studio examples share their lifecycle
 actions and mod table with the installed panel. The scheduling example shares
 the panel’s apply-window model and uses a dialog contained in its shadow root.
 Each island has independent sample state and a reset.

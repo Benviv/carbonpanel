@@ -13,39 +13,73 @@ one at https://mozilla.org/MPL/2.0/.
 */}
 
 
-import { Code } from '@astrojs/starlight/components';
+import YamlExample from '../../components/YamlExample.astro';
 import configExample from '../../../../../config.example.yaml?raw';
 
-Carbon Panel can be configured via a YAML config file, environment variables, or both. Environment variables take precedence over the config file.
+## Choose how to configure the panel
 
-For Minecraft server-specific configuration (server.properties, JVM flags, mod loader settings, etc.), see the [itzg/minecraft-server docs](https://docker-minecraft-server.readthedocs.io/).
+Use defaults for an initial install. For a few overrides, set environment variables under `environment` in the Compose file. For settings you want to manage together, create a `config.yaml` and mount it read-only as shown in the [Docker Compose guide](/getting-started/docker-compose/#configure-the-panel). Environment variables override values from the file.
+
+For Minecraft-specific settings such as server properties, JVM flags and loader options, see the [itzg Minecraft server image documentation](https://docker-minecraft-server.readthedocs.io/).
 
 ## Config file
 
-Carbon Panel looks for `config.yaml` in these locations (in order):
+Carbon Panel checks these locations for `config.yaml` in order:
 
-1. Path passed via `-config` flag
-2. Current working directory (`./`)
-3. `./config/`
-4. `/etc/carbon-panel/`
+1. The directory passed with `-config`.
+2. The working directory.
+3. The `config/` subdirectory in the working directory.
+4. `/etc/carbon-panel/`.
 
-If no config file is found, defaults are used.
+In Compose, [mount the file at `/app/config.yaml`](/getting-started/docker-compose/#configure-the-panel). Without a config file, the panel uses its defaults.
 
 ## Environment variables
 
-Every config option can be set via an environment variable with the `CARBONPANEL_` prefix. Nested keys are separated by underscores:
+Use the `CARBONPANEL_` prefix and join nested keys with underscores. For example, `server.port` becomes `CARBONPANEL_SERVER_PORT`. These snippets both set the panel listener to port 8081:
+
+**In `config.yaml`**
 
 ```yaml
 server:
-  port: "8080"
+  port: "8081"
 ```
 
-is equivalent to:
+**In the Compose service**
 
-```bash
-CARBONPANEL_SERVER_PORT="8080"
+```yaml
+environment:
+  - TZ=UTC
+  - CARBONPANEL_SERVER_PORT=8081
 ```
+
+Add the override to your existing list of environment values. In bridge mode, align the container side of the published port with the listener. See [Choose a network mode](/getting-started/docker-compose/#choose-a-network-mode) for the difference between changing the listener and changing only the host port.
+
+## Settings to review before changing defaults
+
+| Setting | When to change it |
+| --- | --- |
+| `server.trust_proxy`, `server.allowed_origins`, `server.require_ws_origin` | Trust forwarded host headers only behind a reverse proxy you control. Add explicit browser origins when needed. Keep the Origin header optional for CLI and native clients. |
+| `database.panel_backup` | The daily job writes a checked, crash-consistent SQLite snapshot under `storage.data_dir/backups`. Use `off` to disable it. Follow the [database restore runbook](https://github.com/carbon-mine/carbonpanel/blob/main/docs/runbook-panel-db-restore.md) to restore a snapshot with the panel stopped. |
+| `docker.sync_interval`, `docker.labels` | The state-sync interval is in seconds. Supply labels as a key-value map in YAML or a JSON object in the environment variable. |
+| `docker.reconcile_purge_orphans`, `docker.require_pinned_digests` | Enable orphan removal only if you want this installation to delete its untracked containers at startup. Enable digest enforcement if every Minecraft image should be pinned. |
+| `storage.container_writable_mb`, `storage.world_quota_mb` | The first limits the writable container layer. The second blocks server start or creation at the measured world size threshold. Values are in MiB. Set either value to `0` to disable its limit. World files remain on their bind mount. |
+| `storage.s3` | Set an endpoint for a compatible service such as MinIO and enable `force_path_style` if the service requires it. An empty endpoint uses AWS. Supply credentials through `CARBONPANEL_STORAGE_S3_ACCESS_KEY` and `CARBONPANEL_STORAGE_S3_SECRET_KEY`. Enable `delete_local_copy` only if you want successful uploads to remove local backups. |
+| `auth.session_timeout`, `upload.session_ttl` | Session timeout is in seconds. Upload session TTL is in minutes. Upload sizes are in bytes. |
+| `security.allow_private_archive_egress` | Enable only for a trusted LAN archive host and a destination on a configured node. Loopback and link-local targets stay blocked. |
+| `provider_egress_proxy_url` | Routes Modrinth, Hangar and CurseForge requests handled by the provider clients through an explicit proxy. See the [provider proxy decision](https://github.com/carbon-mine/carbonpanel/blob/main/docs/adr/0043-egress-policy-enforcement.md#addendum--explicit-proxy-egress-oss-493) for its scope. |
+| `minecraft.reset_global` | Listed Minecraft defaults apply when the global settings are created. Set this only if you intend to replace existing global defaults. |
+
+For world renderer settings, see the [renderer configuration boundary](https://github.com/carbon-mine/carbonpanel/blob/main/docs/adr/0015-world-viewing-renderer-proxy.md). Keep the renderer on the node or loopback and publish the panel URL.
+
+For sign-in, start with [OIDC administrator linking](/guides/oidc/admin-linking/) and the provider-specific guides. Use [Proxy routing](/guides/proxy-routing/) for hostname setup, DNS and trusted load balancers.
 
 ## All options
 
-<Code code={configExample} lang="yaml" title="config.example.yaml" />
+The reference file includes settings for several deployment modes. Copy the keys you need and keep the defaults for the rest.
+
+<details>
+<summary>Show the full configuration example</summary>
+
+<YamlExample code={configExample} title="config.example.yaml" />
+
+</details>

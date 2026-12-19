@@ -560,9 +560,11 @@ class ReleaseTests(unittest.TestCase):
     def test_registry_policy_scopes_registries(self):
         # Corrected policy: immutable version tag in both registries; stable/latest
         # are the same approved Stable digest on both; nightly is independent.
-        self.assertEqual(release.immutable_references("v2.1.0"),
-                         {"docker_hub": "atharvnaphade/carbonpanel:2.1.0",
-                          "ghcr": "ghcr.io/athndev/carbonpanel:2.1.0"})
+        for repository in ("athNdev/carbonpanel", "carbon-mine/carbonpanel"):
+            with self.subTest(repository=repository), patch.dict(os.environ, GITHUB_REPOSITORY=repository):
+                self.assertEqual(release.immutable_references("v2.1.0"),
+                                 {"docker_hub": "atharvnaphade/carbonpanel:2.1.0",
+                                  "ghcr": f"ghcr.io/{repository.lower()}:2.1.0"})
         self.assertEqual(release.channel_registries("nightly", alias_name="latest"),
                          ("ghcr", "docker_hub"))
         self.assertEqual(release.channel_registries("nightly", alias_name="nightly"),
@@ -778,11 +780,12 @@ class ReleaseTests(unittest.TestCase):
             self.assertNotIn("pages: write", block)
             self.assertNotIn("id-token: write", block)
 
-    def test_indexnow_deferral_is_documented(self):
+    def test_indexnow_uses_the_previous_deployment(self):
         landing = (release.ROOT / ".github/workflows/landing.yml").read_text(encoding="utf-8")
-        self.assertIn("Deliberate deferral: indexable-changes", landing)
+        self.assertIn("needs: [build, deploy]", landing)
+        self.assertIn("needs.build.outputs.previous_deployment", landing)
         docs = (release.ROOT / "docs/releases.md").read_text(encoding="utf-8")
-        self.assertIn("IndexNow notification is deliberately deferred", docs)
+        self.assertIn("IndexNow compares the previous deployed Pages commit", docs)
 
     def test_staged_tag_scope_is_documented_honestly(self):
         source = (release.ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
@@ -856,8 +859,8 @@ class ReleaseTests(unittest.TestCase):
                 seen.add(command)
         self.assertIn("module-version", seen)
 
-    def test_indexnow_deferral_dry_run_cli(self):
-        # Dispatch deploy: no push diff, therefore no URLs and no notification.
+    def test_indexnow_requires_a_previous_deployment(self):
+        # A bootstrap deployment has no previous commit to compare.
         out = io.StringIO()
         with patch("sys.argv", ["release.py", "indexable-urls",
                                 "--event", "workflow_dispatch",
@@ -867,10 +870,10 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue()), [])
         landing = (release.ROOT / ".github/workflows/landing.yml").read_text(encoding="utf-8")
         self.assertIn("needs.indexable-changes.outputs.urls != '[]'", landing)
-        # A real push diff still produces URLs through the same shared helper.
+        # A verified previous deployment enables a dispatch diff.
         out = io.StringIO()
         with patch("sys.argv", ["release.py", "indexable-urls",
-                                "--event", "push", "--before", "a" * 40,
+                                "--event", "workflow_dispatch", "--before", "a" * 40,
                                 "--paths", "docs/carbon-panel/src/content/docs/index.mdx"]), \
              redirect_stdout(out):
             release.main()
@@ -2570,6 +2573,9 @@ class ChannelPromotionTests(unittest.TestCase):
         self.assertIn("steps.compose_stage.outputs.hash", steps["stage_decision"]["env"]["DOCS_HASH"])
         self.assertIn("--expect-promotion-state candidate", steps["docs"]["run"])
         self.assertIn("--expect-nightly-revision", steps["docs"]["run"])
+        self.assertIn('--expect-nightly-ghcr "$NIGHTLY_GHCR"', steps["docs"]["run"])
+        for step in ("docs", "final_artifact", "final_verify"):
+            self.assertIn('$PROXMOX_INSTALLER_URL', steps[step]["run"])
         for step in ("stage_decision", "markers"):
             self.assertIn("--stable-commit", steps[step]["run"])
             self.assertIn("--stable-digest", steps[step]["run"])
@@ -3871,6 +3877,21 @@ class StableReleasePublicationTests(unittest.TestCase):
             json.dumps({"revision": self.COMMIT}), encoding="utf-8")
         return root
 
+    def test_stable_site_accepts_only_the_transferred_legacy_pin(self):
+        root = self.site()
+        organization = "https://github.com/carbon-mine/carbonpanel"
+        ok, problems = release.verify_stable_release_site(
+            root, self.COMMIT, self.DIGEST, self.VERSION, organization)
+        self.assertTrue(ok, problems)
+        page = root / "docs/index.html"
+        for pin in (f"https://github.com/other/carbonpanel/commit/{self.COMMIT}",
+                    f"https://github.com/athNdev/carbonpanel/commit/{self.COMMIT}0"):
+            page.write_text(f'<a href="{pin}">pin</a>', encoding="utf-8")
+            ok, problems = release.verify_stable_release_site(
+                root, self.COMMIT, self.DIGEST, self.VERSION, organization)
+            self.assertFalse(ok)
+            self.assertIn("stable page index.html lacks the exact full-SHA pinned link", problems)
+
     def test_release_workflow_uses_real_prior_bytes_and_qualifies_before_deploy(self):
         source = (release.ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         job = source.split("  stable-channel-transaction:\n", 1)[1].split("\n  publish:\n", 1)[0]
@@ -4291,13 +4312,14 @@ class BrowserCollectorFailClosedTests(unittest.TestCase):
             "versions": [],
         }
 
-    def run_check(self, mutate):
+    def run_check(self, mutate, *, sitemap="<urlset/>"):
         with tempfile.TemporaryDirectory() as root:
             site = Path(root)
             index = self.sample_index()
             (site / "version-index.json").write_text(json.dumps(index), encoding="utf-8")
             (site / "channel-marker.json").write_text(
                 json.dumps(vc.channel_marker(index)), encoding="utf-8")
+            (site / "sitemap.xml").write_text(sitemap, encoding="utf-8")
 
             def collector(origin, paths):
                 snapshot = {}
@@ -4370,7 +4392,18 @@ class BrowserCollectorFailClosedTests(unittest.TestCase):
                                     "url": "http://127.0.0.1:1/docs/nightly/"}}))
         self.assertIn("HTTP status 404", message)
 
+    def test_published_sitemap_rejects_duplicate_edition_roots(self):
+        sitemap = "<urlset>" + "".join(
+            f"<url><loc>{bvc.BASE}{route}</loc></url>"
+            for route in ("/docs/", "/docs/nightly/", "/docs/versions/1.0.40/")
+        ) + "</urlset>"
+        message = self.run_check(lambda _: None, sitemap=sitemap)
+        self.assertIn("sitemap.xml: duplicate route /docs/nightly/ is listed", message)
+        self.assertIn("sitemap.xml: duplicate route /docs/versions/1.0.40/ is listed", message)
+        self.assertNotIn("sitemap.xml: missing /docs/", message)
 
+
+@patch.dict(os.environ, GITHUB_REPOSITORY="carbon-mine/carbonpanel")
 class NightlyAliasMigration(unittest.TestCase):
     OLD_NIGHTLY = "sha256:" + "1" * 64
     NEW_NIGHTLY = "sha256:" + "2" * 64
@@ -4396,9 +4429,9 @@ class NightlyAliasMigration(unittest.TestCase):
         # Corrected policy: nightly alias is independent; latest follows stable.
         states = {
             "atharvnaphade/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
-            "ghcr.io/athndev/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
+            "ghcr.io/carbon-mine/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
             "atharvnaphade/carbonpanel:latest": self._present("sha256:" + "9" * 64),
-            "ghcr.io/athndev/carbonpanel:latest": self._present("sha256:" + "9" * 64),
+            "ghcr.io/carbon-mine/carbonpanel:latest": self._present("sha256:" + "9" * 64),
         }
         calls = []
         observe, run = self._stateful(states, calls)
@@ -4407,16 +4440,16 @@ class NightlyAliasMigration(unittest.TestCase):
             release._apply_channel_alias("nightly", self.NEW_NIGHTLY, previous_digest=self.OLD_NIGHTLY)
         writes = [c[1] for c in calls if c[0] == "write"]
         self.assertEqual(writes, [
-            "ghcr.io/athndev/carbonpanel:nightly",
+            "ghcr.io/carbon-mine/carbonpanel:nightly",
             "atharvnaphade/carbonpanel:nightly",
         ])
         self.assertNotIn("atharvnaphade/carbonpanel:latest", writes)
-        self.assertNotIn("ghcr.io/athndev/carbonpanel:latest", writes)
+        self.assertNotIn("ghcr.io/carbon-mine/carbonpanel:latest", writes)
 
     def test_nightly_refuses_unknown_state_without_writes(self):
         states = {
             "atharvnaphade/carbonpanel:nightly": ("unknown", None),
-            "ghcr.io/athndev/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
+            "ghcr.io/carbon-mine/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
         }
         with patch.object(release, "observe_reference", side_effect=lambda r, strict=False, _s=states: _s[r]), \
              patch.object(release.subprocess, "run") as writer:
