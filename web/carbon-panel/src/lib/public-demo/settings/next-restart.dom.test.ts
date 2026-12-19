@@ -218,7 +218,11 @@ test('the ordinary profile ignores a synthetic lifecycle notification', async ()
 	try {
 		runtime.reset();
 		resetScheduledBatch();
-		await stage(VANILLA, 'ordinary card waits for a normal refresh', ConfigApplyWindow.NEXT_RESTART);
+		await stage(
+			VANILLA,
+			'ordinary card waits for a normal refresh',
+			ConfigApplyWindow.NEXT_RESTART
+		);
 		const target = await mountCard(VANILLA);
 		await waitFor(
 			() => target.querySelector('[data-testid="scheduled-changes"]') !== null,

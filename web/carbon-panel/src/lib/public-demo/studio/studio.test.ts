@@ -120,7 +120,6 @@ test('the demo transport serves the sample pack and returns a typed refusal for 
 	const refusal = (await unknown.json()) as { error: { message: string } };
 	assert.equal(refusal.error.message, 'This modpack is not available in the public demo.');
 	assert.doesNotMatch(refusal.error.message, /HTTP\s*\d{3}|unimplemented|501/i);
-
 });
 
 test('import reads the uploaded file name back from the pack list', async () => {
