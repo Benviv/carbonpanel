@@ -161,7 +161,7 @@ test(
 	{ timeout: 20_000 },
 	async () => {
 		errorToasts.length = 0;
-		const { default: UserSettings } = await import('$lib/components/user-settings.svelte');
+		const { default: UserSettings } = await import('$lib/features/settings/user-settings.svelte');
 		const target = await mountUi(UserSettings);
 		await waitFor(
 			() => (target.textContent ?? '').includes('demo_ada'),
@@ -192,7 +192,7 @@ test(
 	{ timeout: 20_000 },
 	async () => {
 		errorToasts.length = 0;
-		const { default: RoleSettings } = await import('$lib/components/role-settings.svelte');
+		const { default: RoleSettings } = await import('$lib/features/settings/role-settings.svelte');
 		const target = await mountUi(RoleSettings);
 		await waitFor(
 			() => (target.textContent ?? '').includes('moderator'),
@@ -221,7 +221,7 @@ test(
 	'auth tab explains the synthetic session instead of rendering a live form',
 	{ timeout: 20_000 },
 	async () => {
-		const { default: AuthSettings } = await import('$lib/components/auth-settings.svelte');
+		const { default: AuthSettings } = await import('$lib/features/settings/auth-settings.svelte');
 		const target = await mountUi(AuthSettings);
 
 		await waitFor(
@@ -238,7 +238,7 @@ test(
 	'routing is a settled read-only demo limitation, not an enable path',
 	{ timeout: 20_000 },
 	async () => {
-		const { default: RoutingSettings } = await import('$lib/components/routing-settings.svelte');
+		const { default: RoutingSettings } = await import('$lib/features/settings/routing-settings.svelte');
 		const target = await mountUi(RoutingSettings);
 
 		await waitFor(
@@ -261,7 +261,7 @@ test(
 	{ timeout: 20_000 },
 	async () => {
 		errorToasts.length = 0;
-		const { default: LogsSettings } = await import('$lib/components/logs-settings.svelte');
+		const { default: LogsSettings } = await import('$lib/features/settings/logs-settings.svelte');
 		const target = await mountUi(LogsSettings);
 
 		await waitFor(
@@ -283,7 +283,7 @@ test(
 	{ timeout: 20_000 },
 	async () => {
 		errorToasts.length = 0;
-		const { default: NodeSettings } = await import('$lib/components/node-settings.svelte');
+		const { default: NodeSettings } = await import('$lib/features/settings/node-settings.svelte');
 		const target = await mountUi(NodeSettings);
 		await waitFor(
 			() => (target.textContent ?? '').includes('Adding Docker nodes is not available'),
@@ -302,7 +302,7 @@ test(
 	'the ordinary node settings still offer the add-node dialog',
 	{ timeout: 20_000 },
 	async () => {
-		const { default: NodeSettings } = await import('$lib/components/node-settings.svelte');
+		const { default: NodeSettings } = await import('$lib/features/settings/node-settings.svelte');
 		const target = await mountUi(NodeSettings, { demoMode: false });
 		await waitFor(
 			() => buttonByText(target, 'Add Docker node') !== undefined,
@@ -324,7 +324,7 @@ test(
 	{ timeout: 20_000 },
 	async () => {
 		errorToasts.length = 0;
-		const { default: NodeSettings } = await import('$lib/components/node-settings.svelte');
+		const { default: NodeSettings } = await import('$lib/features/settings/node-settings.svelte');
 		const target = await mountUi(NodeSettings);
 		await waitFor(
 			() => target.querySelector('button[aria-label="Edit Demo Edge"]') !== null,
@@ -389,7 +389,7 @@ test(
 		nodeClient.listNodes = async () => ({ nodes: [] });
 
 		try {
-			const { default: NodeSettings } = await import('$lib/components/node-settings.svelte');
+			const { default: NodeSettings } = await import('$lib/features/settings/node-settings.svelte');
 			const target = await mountUi(NodeSettings);
 			await waitFor(
 				() => (target.textContent ?? '').includes('No Docker nodes found'),
@@ -443,7 +443,7 @@ test(
 
 test('credential fields that cannot work are absent in the demo', { timeout: 20_000 }, async () => {
 	errorToasts.length = 0;
-	const { default: ApiKeysSettings } = await import('$lib/components/api-keys-settings.svelte');
+	const { default: ApiKeysSettings } = await import('$lib/features/settings/api-keys-settings.svelte');
 	const target = await mountUi(ApiKeysSettings);
 	await waitFor(
 		() => (target.textContent ?? '').includes('credentials is unavailable'),
@@ -459,7 +459,7 @@ test('credential fields that cannot work are absent in the demo', { timeout: 20_
 });
 
 test('the ordinary API-key form keeps its credential inputs', { timeout: 20_000 }, async () => {
-	const { default: ApiKeysSettings } = await import('$lib/components/api-keys-settings.svelte');
+	const { default: ApiKeysSettings } = await import('$lib/features/settings/api-keys-settings.svelte');
 	const target = await mountUi(ApiKeysSettings, { demoMode: false });
 	await waitFor(() => target.querySelector('#cf-api-key') !== null, 'credential input renders');
 	assert.ok(target.querySelector('#modrinth-token'));

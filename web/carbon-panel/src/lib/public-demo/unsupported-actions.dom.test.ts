@@ -212,7 +212,7 @@ test(
 	{ timeout: 20_000 },
 	async () => {
 		resetObservations();
-		const { default: SupportSettings } = await import('$lib/components/support-settings.svelte');
+		const { default: SupportSettings } = await import('$lib/features/settings/support-settings.svelte');
 		const target = await mountUi(SupportSettings);
 
 		const generate = buttonByText(target, 'Generate and download');
@@ -242,7 +242,7 @@ test(
 	{ timeout: 20_000 },
 	async () => {
 		resetObservations();
-		const { default: SupportSettings } = await import('$lib/components/support-settings.svelte');
+		const { default: SupportSettings } = await import('$lib/features/settings/support-settings.svelte');
 		const target = await mountUi(SupportSettings);
 
 		const upload = buttonByText(target, 'Upload to support');
@@ -272,7 +272,7 @@ test(
 	{ timeout: 20_000 },
 	async () => {
 		resetObservations();
-		const { default: NodeSettings } = await import('$lib/components/node-settings.svelte');
+		const { default: NodeSettings } = await import('$lib/features/settings/node-settings.svelte');
 		const target = await mountUi(NodeSettings);
 
 		const autoDetect = buttonByText(target, 'Auto-detect');

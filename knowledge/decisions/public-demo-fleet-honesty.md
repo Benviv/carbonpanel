@@ -7,7 +7,7 @@ owners: [oss-runtime]
 code_refs:
   - web/carbon-panel/src/lib/public-demo/fleet
   - web/carbon-panel/src/lib/public-demo/proxy
-  - web/carbon-panel/src/lib/components/node-settings.svelte
+  - web/carbon-panel/src/lib/features/settings/node-settings.svelte
   - web/carbon-panel/src/routes/servers
 ---
 
