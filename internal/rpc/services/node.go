@@ -492,7 +492,7 @@ func validateNodeHost(host string) error {
 		return fmt.Errorf("node host %q uses a non-standard numeric address %q; write it as a dotted-decimal IPv4 address (for example 10.0.0.5) or a bracketed IPv6 literal (for example [fd00::5])", host, hostname)
 	}
 
-	ips, err := net.LookupIP(hostname)
+	ips, err := lookupNodeHostIP(hostname)
 	if err != nil {
 		return fmt.Errorf("node host %q cannot be resolved: %w", host, err)
 	}
@@ -504,19 +504,26 @@ func validateNodeHost(host string) error {
 	return nil
 }
 
-// isNumericHostSpelling reports whether hostname, which net.ParseIP has
-// already rejected, is as a whole a numeric IPv4 address in a non-canonical
-// spelling: hex (0x7f000001), a single integer (2130706433), shorthand
-// (127.1) or a leading-zero octet (0177.0.0.1), with or without one trailing
-// dot. That is the inet_aton grammar: one to four dot-separated parts, each
-// all decimal digits or 0x/0X followed by at least one hex digit.
+// lookupNodeHostIP resolves a node hostname that is not an IP literal. It is
+// a variable so tests can substitute a controlled resolver; production uses
+// net.LookupIP, which may consult local sources (such as the hosts file) as
+// well as DNS.
+var lookupNodeHostIP = net.LookupIP
+
+// isNumericHostSpelling is a lexical check for numeric-looking IPv4 forms. It
+// reports whether hostname, which net.ParseIP has already rejected, has the
+// shape of the inet_aton grammar as a whole: one to four dot-separated parts,
+// each all decimal digits or 0x/0X followed by at least one hex digit, with
+// or without one trailing dot. Examples are hex (0x7f000001), a single
+// integer (2130706433), shorthand (127.1) and leading-zero octets
+// (0177.0.0.1). It does not check numeric ranges or whether each part is valid
+// in its base; any such shape is refused.
 //
-// Only these whole-host forms are refused, because only they resolve
-// differently by platform: the macOS system resolver (and glibc getaddrinfo)
-// parse them as addresses, while Go's built-in resolver sends them to DNS,
-// where they fail. Any name with a non-numeric part, such as nas.0xbeef or
-// 10.0.0.5.nip.io, is an ordinary hostname that every resolver sends to DNS,
-// so it is left to the normal lookup.
+// Hosts of this shape are refused before lookup because some platform
+// resolvers (the macOS system resolver, glibc getaddrinfo) parse them as
+// addresses while Go's built-in resolver treats them as names, so the result
+// would depend on the platform. A name with any non-numeric part, such as
+// nas.0xbeef or 10.0.0.5.nip.io, is left to normal hostname resolution.
 func isNumericHostSpelling(hostname string) bool {
 	name := strings.TrimSuffix(hostname, ".")
 	if name == "" {

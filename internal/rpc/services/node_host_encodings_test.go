@@ -6,6 +6,7 @@
 package services
 
 import (
+	"net"
 	"strings"
 	"testing"
 )
@@ -70,15 +71,66 @@ func TestValidateNodeHostNumericSpellingMessage(t *testing.T) {
 	}
 }
 
-// TestValidateNodeHostAllowsHexShapedPrivateName is the regression for a
+// stubNodeHostLookup replaces the node-host resolver for one test and records
+// every hostname it is asked to resolve. Tests in this package do not run in
+// parallel, so swapping the package-level resolver is safe.
+func stubNodeHostLookup(t *testing.T, answer func(host string) ([]net.IP, error)) *[]string {
+	t.Helper()
+	var asked []string
+	prev := lookupNodeHostIP
+	lookupNodeHostIP = func(host string) ([]net.IP, error) {
+		asked = append(asked, host)
+		return answer(host)
+	}
+	t.Cleanup(func() { lookupNodeHostIP = prev })
+	return &asked
+}
+
+// TestValidateNodeHostResolvesHexShapedPrivateName is the regression for a
 // private hostname whose last label looks like hex. Only a host that is
-// numeric as a whole is refused before lookup; this one must go to the normal
-// DNS lookup (which may fail offline), not be refused as a numeric address.
-func TestValidateNodeHostAllowsHexShapedPrivateName(t *testing.T) {
-	for _, host := range []string{"tcp://nas.0xbeef:2375", "ssh://docker@build.lan.0xcafe"} {
-		if err := validateNodeHost(host); err != nil && strings.Contains(err.Error(), "non-standard numeric") {
-			t.Errorf("validateNodeHost(%q) refused an ordinary hostname as numeric: %v", host, err)
+// numeric as a whole is refused before lookup; this one must reach the
+// resolver and be judged on the address it resolves to. A controlled resolver
+// keeps the test independent of the host's DNS and hosts file.
+func TestValidateNodeHostResolvesHexShapedPrivateName(t *testing.T) {
+	cases := map[string]string{
+		"tcp://nas.0xbeef:2375":         "nas.0xbeef",
+		"ssh://docker@build.lan.0xcafe": "build.lan.0xcafe",
+	}
+	for host, name := range cases {
+		asked := stubNodeHostLookup(t, func(string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("10.0.0.9")}, nil
+		})
+		if err := validateNodeHost(host); err != nil {
+			t.Fatalf("validateNodeHost(%q) = %v, want nil for a name resolving to 10.0.0.9", host, err)
 		}
+		if len(*asked) != 1 || (*asked)[0] != name {
+			t.Fatalf("validateNodeHost(%q) looked up %q, want exactly [%q]", host, *asked, name)
+		}
+	}
+
+	// The resolved address is still policy-checked on this branch.
+	stubNodeHostLookup(t, func(string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("169.254.169.254")}, nil
+	})
+	err := validateNodeHost("tcp://nas.0xbeef:2375")
+	if err == nil || !strings.Contains(err.Error(), "resolves to a disallowed address") {
+		t.Fatalf("validateNodeHost with a link-local answer = %v, want a disallowed-address refusal", err)
+	}
+}
+
+// TestValidateNodeHostNumericSpellingSkipsLookup checks that numeric-looking
+// forms are refused lexically and never reach the resolver.
+func TestValidateNodeHostNumericSpellingSkipsLookup(t *testing.T) {
+	asked := stubNodeHostLookup(t, func(host string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("127.0.0.1")}, nil
+	})
+	for _, host := range []string{"tcp://0x7f000001:2375", "tcp://2130706433:2375", "tcp://127.1:2375", "ssh://user@0xa9fea9fe"} {
+		if err := validateNodeHost(host); err == nil {
+			t.Errorf("validateNodeHost(%q) = nil, want a numeric-spelling refusal", host)
+		}
+	}
+	if len(*asked) != 0 {
+		t.Fatalf("numeric spellings reached the resolver: %q", *asked)
 	}
 }
 

@@ -15,11 +15,13 @@ sources:
 # Choice
 
 `validateNodeHost` accepts canonical IP literals through `net.ParseIP`, then
-refuses any remaining host that is numeric as a whole (`isNumericHostSpelling`)
-before calling `net.LookupIP`: one to four dot-separated parts, each all
-decimal digits or `0x` followed by at least one hex digit (the inet_aton
-grammar). A name with any non-numeric part, such as `nas.0xbeef`, is an
-ordinary hostname and goes to the normal lookup. The error tells the operator
+refuses, before resolution, any remaining host whose shape is a numeric-looking
+IPv4 form as a whole (`isNumericHostSpelling`, a lexical check): one to four
+dot-separated parts, each all decimal digits or `0x` followed by at least one
+hex digit (the inet_aton shape). It does not check ranges or base validity. A
+name with any non-numeric part, such as `nas.0xbeef`, is an ordinary hostname
+and goes to normal hostname resolution (`lookupNodeHostIP`, which is
+`net.LookupIP` and may consult the hosts file as well as DNS). The error tells the operator
 to write a dotted-decimal IPv4 or bracketed IPv6 address.
 The address policy is unchanged: loopback and RFC1918 are allowed;
 link-local, unspecified and multicast are refused.
@@ -37,8 +39,9 @@ resolve the same way.
 
 # Consequence
 
-Do not move the numeric check after the lookup, and keep the rejected cases
-in `node_host_encodings_test.go` DNS-independent. Run them with
+Do not move the numeric check after the lookup, and keep the tests in
+`node_host_encodings_test.go` resolver-independent: numeric cases never reach
+the resolver, and lookup-branch cases stub `lookupNodeHostIP`. Run them with
 `GODEBUG=netdns=go` and `GODEBUG=netdns=cgo` when changing the validator.
 Validation and the Docker client (`client.WithHost` in
 `internal/docker/pool.go`) resolve a hostname separately; time-of-check versus
