@@ -2374,6 +2374,20 @@ class ChannelPromotionTests(unittest.TestCase):
         self.assertEqual(action, "publish")
         self.assertEqual(target, self.DIGEST)
 
+    def test_same_commit_rebuild_refuses_missing_registry_observations(self):
+        # An explicit absent observation permits convergence. Omitted or
+        # unrelated observations cannot prove the state of both registries.
+        present = ("present", {"digest": self.PREV_DIGEST})
+        for aliases in ({}, {"ghcr": present}, {"docker_hub": present},
+                        {"docker_hub": present, "other": present}):
+            with self.subTest(aliases=aliases):
+                action, reason, _ = self.make_move(
+                    alias_observations=aliases,
+                    previous={"commit": self.CANDIDATE, "digest": self.PREV_DIGEST,
+                              "bound": True}, ancestry=lambda older, newer: True)
+                self.assertEqual(action, "refuse")
+                self.assertIn("both registries", reason)
+
     def test_same_commit_with_absent_alias_is_not_already_bound(self):
         # A registry with no alias observation cannot be described as holding the
         # bound digest either.
@@ -2663,7 +2677,7 @@ class ChannelPromotionTests(unittest.TestCase):
         tx = doc["jobs"]["channel-transaction"]
         steps = {step.get("id"): step for step in tx["steps"] if step.get("id")}
         notice = steps["already_bound"]
-        self.assertEqual(notice["if"], "steps.alias_move.outputs.action == 'already-bound'")
+        self.assertIn("steps.alias_move.outputs.action == 'already-bound'", notice["if"])
         self.assertIn("Nightly already published for this commit", notice["run"])
         self.assertNotIn("--apply", notice["run"])
         self.assertIn("steps.alias_move.outputs.action != 'already-bound'",
@@ -2677,7 +2691,7 @@ class ChannelPromotionTests(unittest.TestCase):
         explicit = next(step for step in tx["steps"]
                         if step.get("name", "").startswith(
                             "Fail when an explicit Nightly transaction was requested"))
-        self.assertIn("steps.alias_move.outputs.action != 'already-bound'", explicit["if"])
+        self.assertIn("steps.already_bound.outcome != 'success'", explicit["if"])
 
     def test_manual_nightly_dispatch_uses_qualified_channel_transaction(self):
         import yaml
@@ -3020,6 +3034,72 @@ class ChannelTransactionTests(unittest.TestCase):
             candidate or self.candidate(), previous, live or {}, event,
             ancestry=ancestry or (lambda older, newer: True),
             nightly_opt_in=nightly_opt_in)
+
+    def test_stage_same_commit_rebuild_skips_probe_only_with_verified_live_parity(self):
+        prior = self.receipt(commit=self.COMMIT)
+        info = {"digest": self.PREV_DIGEST, "revision": self.COMMIT,
+                "platforms": [["linux", "amd64"], ["linux", "arm64"]]}
+        live = {"docs_commit": self.COMMIT, "docs_digest": self.PREV_DIGEST,
+                "alias_observations": {name: ["present", info]
+                                       for name in release.CHANNEL_REGISTRIES}}
+        candidate = self.candidate(candidate_marker_verified=False,
+                                   canonical_marker_verified=False)
+
+        def stage(previous=prior, observation=live, event="schedule", opt_in=False,
+                  proposed=candidate):
+            return release.channel_transaction_decision(
+                proposed, previous, observation, event, phase=release.TX_STAGE,
+                ancestry=lambda older, newer: older == newer, nightly_opt_in=opt_in)
+
+        action, _, receipt, steps = stage()
+        self.assertEqual((action, receipt, steps), ("already-bound", prior, []))
+        self.assertEqual(stage(event="workflow_dispatch", opt_in=True)[0], "already-bound")
+        self.assertEqual(stage(event="workflow_dispatch")[0], "refuse")
+        self.assertEqual(stage(proposed={**candidate, "seq": prior["seq"]})[0], "refuse")
+        self.assertEqual(stage(proposed={**candidate, "seq": 0})[0], "stage")
+        self.assertEqual(stage(proposed={**candidate, "site_validated": False})[0], "rollback")
+
+        for observed in (
+            {"docs_digest": self.DIGEST},
+            {"docs_commit": self.PREV_COMMIT},
+            {"alias_observations": {}},
+            {"alias_observations": {"docker_hub": ["present", info],
+                                    "ghcr": ["absent", None]}},
+            {"alias_observations": {"docker_hub": ["present", info],
+                                    "ghcr": ["present", {**info, "digest": self.DIGEST}]}},
+            {"alias_observations": {"docker_hub": ["present", info],
+                                    "ghcr": ["present", {**info, "revision": self.PREV_COMMIT}]}},
+            {"alias_observations": {"docker_hub": ["present", info],
+                                    "ghcr": ["present", {**info, "platforms": [["linux", "amd64"]]}]}},
+        ):
+            with self.subTest(observed=observed):
+                self.assertEqual(stage(observation={**live, **observed})[0], "stage")
+
+        for unverified in (
+            {"verified": False}, {"channel": "stable"}, {"docs_digest": self.DIGEST},
+            {"registries": {"ghcr": self.PREV_DIGEST}},
+        ):
+            with self.subTest(unverified=unverified):
+                self.assertEqual(stage(previous={**prior, **unverified})[0], "stage")
+
+    def test_cd_rechecks_main_without_opening_probe_or_alias_move_for_stage_noop(self):
+        import yaml
+        cd = yaml.safe_load((release.ROOT / ".github/workflows/cd.yml").read_text(
+            encoding="utf-8"))
+        steps = {step.get("id"): step for step in cd["jobs"]["channel-transaction"]["steps"]
+                 if step.get("id")}
+        stage = steps["stage_decision"]
+        self.assertIn("alias_observations:$aliases", stage["run"])
+        self.assertEqual(steps["markers"]["if"], "steps.stage_decision.outputs.action == 'stage'")
+        pin = steps["late_recheck"]
+        self.assertIn("steps.stage_decision.outputs.action == 'already-bound'", pin["if"])
+        self.assertIn('if [ "$current" != "$PINNED_COMMIT" ]; then', pin["run"])
+        self.assertIn("verify-main-ci", pin["run"])
+        self.assertIn("steps.commit_decision.outputs.action == 'publish'",
+                      steps["alias_move"]["if"])
+        self.assertIn("steps.late_recheck.outcome == 'success'", steps["already_bound"]["if"])
+        self.assertIn("steps.stage_decision.outputs.action == 'stage'", steps["rollback"]["if"])
+        self.assertIn("steps.alias_move.outcome == 'success'", steps["final_artifact"]["if"])
 
     def test_first_publish_stages_both_surfaces_before_recording_receipt(self):
         action, _, receipt, steps = self.decide()

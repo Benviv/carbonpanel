@@ -2692,6 +2692,10 @@ def _channel_alias_transition(channel, candidate_commit, candidate_digest,
                               alias_observations, previous, ancestry,
                               bootstrap=False):
     """Digest-anchored alias state machine shared by OCI and docs moves."""
+    if (channel == "nightly" and previous and previous.get("commit") == candidate_commit
+            and previous.get("digest") != candidate_digest
+            and set(alias_observations) != set(CHANNEL_REGISTRIES)):
+        return "refuse", "Nightly rebuild needs alias observations from both registries", ""
     present = {}
     for registry, observation in alias_observations.items():
         state, info = observation
@@ -2829,9 +2833,9 @@ def channel_transaction_decision(candidate, previous=None, live=None,
     """Decide one qualified channel transaction.
 
     `phase=stage` applies every gate EXCEPT the public-candidate-marker
-    confirmation and returns a zero-write staging plan: no alias move, no docs
-    deploy, no receipt. `phase=commit` requires the confirmed public marker and
-    may return publish/noop/reconcile/rollback. Returns (action, reason,
+    confirmation. It returns a staging plan or preserves an already-bound
+    Nightly receipt without staging. `phase=commit` requires the confirmed
+    public marker and may return publish/noop/reconcile/rollback. Returns (action, reason,
     receipt, steps). `previous` is the preserved verified receipt; `live` is the
     observed registry-alias and docs-marker state. A generic manual/site-only
     dispatch can only re-publish an ALREADY-ACTIVE exact source from the receipt;
@@ -2942,6 +2946,23 @@ def channel_transaction_decision(candidate, previous=None, live=None,
     # can authorize a move. This is not a gate bypass: stage returns no write
     # steps and no new receipt.
     if phase == TX_STAGE:
+        # Detect a healthy same-revision rebuild before the Pages probe is
+        # uploaded. A changed or incomplete live observation keeps the normal
+        # staging path and its existing guards.
+        bound_digest = previous.get("digest")
+        if (channel == "nightly" and (event in ("schedule", "workflow_run") or explicit_nightly)
+                and previous.get("verified") is True and previous.get("channel") == channel
+                and seq > prev_seq and previous.get("revision") == commit
+                and digest != bound_digest
+                and previous.get("docs_commit") == commit
+                and previous.get("docs_digest") == bound_digest
+                and previous.get("registries") == dict.fromkeys(CHANNEL_REGISTRIES, bound_digest)
+                and (live.get("docs_commit"), live.get("docs_digest")) == (commit, bound_digest)
+                and channel_active_receipt(channel, live.get("alias_observations") or {},
+                                           commit, bound_digest)):
+            return ("already-bound",
+                    "nightly is already published for this commit at the verified digest",
+                    previous, [])
         return ("stage", "qualified staging plan: no alias move and no docs deploy",
                 previous, TX_STAGE_STEPS)
 

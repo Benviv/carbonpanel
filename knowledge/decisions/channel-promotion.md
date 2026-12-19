@@ -45,6 +45,9 @@ sources:
   with NO GitHub Release and no redundant `rolling` channel. Its revision lives
   in the published artifact, marker and receipt, never a tracked main file that
   would self-trigger CI. Canonical `carbonpanel-v*` images stay immutable.
+- A Nightly rebuild at a different digest skips the Pages probe and alias move
+  only when both multi-platform aliases and live docs verify the same prior
+  binding for that commit. Recheck main and CI before reporting `already-bound`.
 - The Hub-only nightly baseline is not a mandatory first revision; it seeds only
   through a recorded bounded bootstrap with dual-registry parity and a matching
   docs marker. No shipped workflow supplies `--bootstrap`.
