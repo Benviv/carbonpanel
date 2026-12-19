@@ -10,7 +10,7 @@ import { withAssetCacheKey } from './asset-cache.mjs';
 const app = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const root = resolve(app, '../..');
 const output = resolve(root, '.website-build/landing');
-const configFile = resolve(app, 'demo/vite.config.ts');
+const configFile = resolve(app, 'homepage-fragments/vite.config.ts');
 const server = resolve(root, '.website-build/fragment-render');
 const assets = resolve(output, 'assets/demo');
 await mkdir(output, { recursive: true });
@@ -22,7 +22,7 @@ await build({
 	root: app,
 	configFile,
 	build: {
-		ssr: 'demo/render.ts',
+		ssr: 'homepage-fragments/render.ts',
 		outDir: server,
 		emptyOutDir: true,
 		rollupOptions: { output: { entryFileNames: 'render.mjs' } }
@@ -35,11 +35,11 @@ await build({
 		outDir: assets,
 		emptyOutDir: true,
 		manifest: true,
-		rollupOptions: { input: 'demo/loader.ts' }
+		rollupOptions: { input: 'homepage-fragments/loader.ts' }
 	}
 });
 const manifest = JSON.parse(await readFile(resolve(assets, '.vite/manifest.json'), 'utf8'));
-const entry = manifest['demo/loader.ts'];
+const entry = manifest['homepage-fragments/loader.ts'];
 const cssFile = (await readdir(assets)).find((name) => name.endsWith('.css'));
 if (!entry || !cssFile) throw new Error('Missing fragment assets');
 // Root tokens must target the shadow host, so typography, density and motion

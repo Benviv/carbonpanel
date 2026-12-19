@@ -10,7 +10,7 @@ on:
       - 'scripts/docs_backports.py'
       - 'docs/design-system/**'
       - 'web/carbon-panel/src/lib/**'
-      - 'web/carbon-panel/demo/**'
+      - 'web/carbon-panel/homepage-fragments/**'
       - 'web/carbon-panel/package.json'
       - 'web/carbon-panel/bun.lock'
       - 'web/carbon-panel/src/routes/servers/**'

@@ -15,7 +15,7 @@ OSS-457 is a mixed ticket:
 - The "legacy World View tab" removal is **already shipped**: the server detail page has one
   `World` tab and opens World View as a dialog; there is no duplicate tab.
 
-Only `docs/agents/oss457-worlds-route-verdict.md` is committed with this report. The route
+Only `docs/audits/oss457-worlds-route-verdict.md` is committed with this report. The route
 disposition below is evidence for the owner's delete-vs-amend call, which remains open (see
 "Reconciliation with the prior coordination audit"); this report does not decide it.
 
