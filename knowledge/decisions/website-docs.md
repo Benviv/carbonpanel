@@ -49,5 +49,7 @@ Cloudflare owns HTTP response policy for the website host. Keep the demo
 origin and anonymous static artifact consumers outside website session policy.
 The website CI validates generated OpenAPI documents and local link targets.
 
-The documentation version selector uses a deferred same-origin script so
-switching channels does not depend on inline event handlers.
+Fresh documentation builds require the deferred same-origin version switcher
+and reject inline change handlers. The Nightly staging transaction validates
+its freshly generated candidate separately from the byte-verified prior site
+that it preserves.
