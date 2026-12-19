@@ -101,8 +101,11 @@ def verify_surfaces(root, contract, index):
     banner = BANNER.read_text(encoding="utf-8")
     if "../generated/version-index.json" not in banner or "data-version-switcher" not in banner:
         errors.append("VersionBanner must render the common switcher from the generated index")
-    if "/commit/" not in banner or 'onchange="location.assign(this.value)"' not in banner:
-        errors.append("VersionBanner must pin full commits and navigate on select change")
+    switcher_asset = root / "docs/carbon-panel/public/version-switch.js"
+    if ("/commit/" not in banner or "onchange=" in banner
+            or "data-version-switcher-script" not in banner
+            or "version-switch.js" not in banner or not switcher_asset.is_file()):
+        errors.append("VersionBanner must pin full commits and load the external version switcher")
     builder = BUILDER.read_text(encoding="utf-8")
     if "render_versions_page" not in builder or "export_snapshot(root, version[\"commit\"]" not in builder:
         errors.append("builder must generate the identity page and snapshot each exact peeled commit")

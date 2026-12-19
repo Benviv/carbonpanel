@@ -53,7 +53,7 @@ try {
         url: page.url(),
       };
       if (request.switchTo) {
-        // The banner switcher is an accessible <select> whose onchange assigns
+        // The banner switcher is an accessible <select> whose change listener assigns
         // the option value to location. Drive that exact control like a user.
         const select = page.locator("select[data-version-switcher]").first();
         if (await select.count() === 0) {
