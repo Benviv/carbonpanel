@@ -315,6 +315,8 @@ class WebsiteTests(unittest.TestCase):
 
     def test_banner_dropdown_and_pinned_links_fail_closed(self):
         root = Path(__file__).resolve().parent.parent
+        template = root / "docs/carbon-panel/src/components/VersionBanner.astro"
+        self.assertNotIn("onchange=", template.read_text(encoding="utf-8"))
         contract, catalog = vc.load(root)
         index = vc.version_index(contract, catalog, root)
 
@@ -329,10 +331,12 @@ class WebsiteTests(unittest.TestCase):
                 f'<a href="{pinned}">Pinned to {sha[:7]}</a>'
                 '<label for="version-channel-select">Documentation version</label>'
                 '<select id="version-channel-select" data-version-switcher '
-                'aria-label="Documentation version" onchange="location.assign(this.value)">'
+                'aria-label="Documentation version">'
                 f'<option value="{stable_href}">Stable</option>'
                 '<option value="/docs/nightly/">Nightly</option>'
-                '</select></div></body></html>')
+                '</select></div>'
+                '<script defer data-version-switcher-script src="/docs/version-switch.js"></script>'
+                '</body></html>')
 
         with tempfile.TemporaryDirectory() as temporary:
             site = Path(temporary)
@@ -361,6 +365,19 @@ class WebsiteTests(unittest.TestCase):
                 return errors
 
             self.assertEqual(validate_all(), [])
+
+            original = pages["stable"].read_text(encoding="utf-8")
+            pages["stable"].write_text(
+                original.replace("data-version-switcher aria-label", "data-version-switcher onchange=\"legacy()\" aria-label"),
+                encoding="utf-8",
+            )
+            self.assertTrue(any("inline change handler" in error for error in validate_all()))
+            pages["stable"].write_text(
+                original.replace("/docs/version-switch.js", "//example.com/version-switch.js"),
+                encoding="utf-8",
+            )
+            self.assertTrue(any("external deferred" in error for error in validate_all()))
+            pages["stable"].write_text(original, encoding="utf-8")
 
             stable_page = pages["stable"]
             stable_sha = index["channels"]["stable"]["commit"]

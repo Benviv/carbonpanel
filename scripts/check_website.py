@@ -26,12 +26,15 @@ class VersionUI(HTMLParser):
         self.pinned = []
         self.labels = []
         self.banner_markers = []
+        self.switcher_scripts = []
         self._select = None
         self._option = None
         self._anchor = None
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == "script" and "data-version-switcher-script" in attrs:
+            self.switcher_scripts.append(attrs)
         if tag == "div" and "data-channel-revision" in attrs:
             self.banner_markers.append(attrs)
         if tag == "label" and attrs.get("for"):
@@ -443,8 +446,17 @@ def check_version_ui(root, page, index, bases, errors, marker=None):
     attrs = select["attrs"]
     if not attrs.get("aria-label") and attrs.get("id") not in ui.labels:
         errors.append(f"{relative}: version dropdown has no accessible name")
-    onchange = attrs.get("onchange", "")
-    if "location" not in onchange or "this.value" not in onchange:
+    inline_change = attrs.get("onchange")
+    scripts = ui.switcher_scripts
+    if scripts:
+        source = urlsplit(scripts[0].get("src") or "")
+        if inline_change is not None:
+            errors.append(f"{relative}: version dropdown has an inline change handler")
+        if (len(scripts) != 1 or source.scheme or source.netloc
+                or not source.path.endswith("/version-switch.js") or "defer" not in scripts[0]):
+            errors.append(f"{relative}: expected the external deferred version switcher script")
+    elif inline_change != "location.assign(this.value)":
+        # A publication probe may preserve already-served documentation.
         errors.append(f"{relative}: version dropdown does not navigate on change")
     texts = sorted(option["text"].strip() for option in select["options"])
     if texts != ["Nightly", "Stable"]:

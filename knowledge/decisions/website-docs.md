@@ -43,3 +43,6 @@ Release probes identify themselves as Carbon Panel publication clients when
 fetching public Pages artifacts through Cloudflare.
 Artifact qualification checks the exact Nightly GHCR reference alongside the
 commit and digest, including when a site-only build preserves a live receipt.
+
+The documentation version selector uses a deferred same-origin script so
+switching channels does not depend on inline event handlers.
