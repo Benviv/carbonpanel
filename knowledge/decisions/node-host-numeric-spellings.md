@@ -15,9 +15,12 @@ sources:
 # Choice
 
 `validateNodeHost` accepts canonical IP literals through `net.ParseIP`, then
-refuses any remaining host whose last label is all decimal digits or a `0x`
-hex literal (`isNumericHostSpelling`) before calling `net.LookupIP`. The error
-tells the operator to write a dotted-decimal IPv4 or bracketed IPv6 address.
+refuses any remaining host that is numeric as a whole (`isNumericHostSpelling`)
+before calling `net.LookupIP`: one to four dot-separated parts, each all
+decimal digits or `0x` followed by at least one hex digit (the inet_aton
+grammar). A name with any non-numeric part, such as `nas.0xbeef`, is an
+ordinary hostname and goes to the normal lookup. The error tells the operator
+to write a dotted-decimal IPv4 or bracketed IPv6 address.
 The address policy is unchanged: loopback and RFC1918 are allowed;
 link-local, unspecified and multicast are refused.
 

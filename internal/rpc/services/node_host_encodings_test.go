@@ -70,12 +70,25 @@ func TestValidateNodeHostNumericSpellingMessage(t *testing.T) {
 	}
 }
 
-// TestIsNumericHostSpelling covers the label check on its own; it never
+// TestValidateNodeHostAllowsHexShapedPrivateName is the regression for a
+// private hostname whose last label looks like hex. Only a host that is
+// numeric as a whole is refused before lookup; this one must go to the normal
+// DNS lookup (which may fail offline), not be refused as a numeric address.
+func TestValidateNodeHostAllowsHexShapedPrivateName(t *testing.T) {
+	for _, host := range []string{"tcp://nas.0xbeef:2375", "ssh://docker@build.lan.0xcafe"} {
+		if err := validateNodeHost(host); err != nil && strings.Contains(err.Error(), "non-standard numeric") {
+			t.Errorf("validateNodeHost(%q) refused an ordinary hostname as numeric: %v", host, err)
+		}
+	}
+}
+
+// TestIsNumericHostSpelling covers the whole-host check on its own; it never
 // touches DNS.
 func TestIsNumericHostSpelling(t *testing.T) {
 	numeric := []string{
-		"0x7f000001", "0X7F000001", "0x", "2130706433", "127.1", "10.1",
+		"0x7f000001", "0X7F000001", "2130706433", "127.1", "10.1",
 		"0177.0.0.1", "127.0.0.1.", "2852039166.", "1",
+		"0x7f.0.0.1", "127.0x1", "0xa9.0xfe.0xa9.0xfe",
 	}
 	for _, h := range numeric {
 		if !isNumericHostSpelling(h) {
@@ -87,6 +100,14 @@ func TestIsNumericHostSpelling(t *testing.T) {
 		"docker-node-1", "node.lan", "host.docker.internal", "node.lan.",
 		"localhost", "0xnode", "0x7f000001.lan", "10.0.0.5.nip.io", "node1",
 		"123abc", "", ".",
+		// Hex-shaped or numeric labels inside an ordinary name.
+		"nas.0xbeef", "build.lan.0xcafe", "storage.123", "rack1.10",
+		// A bare 0x prefix has no digits, so it is not a number.
+		"0x", "0X", "0x.1", "10.0x",
+		// More than four parts is outside the inet_aton grammar.
+		"1.2.3.4.5",
+		// Empty parts are not numbers.
+		"127..1", ".127.1",
 	}
 	for _, h := range names {
 		if isNumericHostSpelling(h) {

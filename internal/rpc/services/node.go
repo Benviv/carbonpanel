@@ -505,36 +505,47 @@ func validateNodeHost(host string) error {
 }
 
 // isNumericHostSpelling reports whether hostname, which net.ParseIP has
-// already rejected, is a numeric address in a non-canonical spelling: hex
-// (0x7f000001), a single integer (2130706433), shorthand (127.1) or a
-// leading-zero octet (0177.0.0.1), with or without one trailing dot. It
-// checks the last label only. A DNS name never has an all-numeric top-level
-// label (RFC 3696, section 2), and a hex literal is not a hostname anyone
-// registers, so no real Docker host is refused.
+// already rejected, is as a whole a numeric IPv4 address in a non-canonical
+// spelling: hex (0x7f000001), a single integer (2130706433), shorthand
+// (127.1) or a leading-zero octet (0177.0.0.1), with or without one trailing
+// dot. That is the inet_aton grammar: one to four dot-separated parts, each
+// all decimal digits or 0x/0X followed by at least one hex digit.
 //
-// These spellings must not reach net.LookupIP, because the answer depends on
-// the platform: the macOS system resolver (and glibc getaddrinfo) parse them
-// as inet_aton addresses, while Go's built-in resolver sends them to DNS,
-// where they fail. Refusing them up front gives the same result everywhere.
+// Only these whole-host forms are refused, because only they resolve
+// differently by platform: the macOS system resolver (and glibc getaddrinfo)
+// parse them as addresses, while Go's built-in resolver sends them to DNS,
+// where they fail. Any name with a non-numeric part, such as nas.0xbeef or
+// 10.0.0.5.nip.io, is an ordinary hostname that every resolver sends to DNS,
+// so it is left to the normal lookup.
 func isNumericHostSpelling(hostname string) bool {
 	name := strings.TrimSuffix(hostname, ".")
-	label := name
-	if i := strings.LastIndex(name, "."); i != -1 {
-		label = name[i+1:]
-	}
-	if label == "" {
+	if name == "" {
 		return false
 	}
-	if len(label) >= 2 && label[0] == '0' && (label[1] == 'x' || label[1] == 'X') {
-		for _, r := range label[2:] {
-			if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
-				return false
-			}
-		}
-		return true
+	parts := strings.Split(name, ".")
+	if len(parts) > 4 {
+		return false
 	}
-	for _, r := range label {
-		if r < '0' || r > '9' {
+	for _, part := range parts {
+		if !isNumericAddressPart(part) {
+			return false
+		}
+	}
+	return true
+}
+
+// isNumericAddressPart reports whether part is one inet_aton component: all
+// decimal digits, or 0x/0X followed by at least one hex digit.
+func isNumericAddressPart(part string) bool {
+	digits, base := part, "0123456789"
+	if len(part) >= 2 && part[0] == '0' && (part[1] == 'x' || part[1] == 'X') {
+		digits, base = part[2:], "0123456789abcdefABCDEF"
+	}
+	if digits == "" {
+		return false
+	}
+	for _, r := range digits {
+		if !strings.ContainsRune(base, r) {
 			return false
 		}
 	}
