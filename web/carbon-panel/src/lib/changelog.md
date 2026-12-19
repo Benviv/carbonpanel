@@ -7,6 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Adding or editing a Docker node now refuses non-standard numeric host spellings such as `tcp://0x7f000001:2375`, `tcp://2130706433:2375` or `tcp://127.1:2375` with a message asking for a normal address like `10.0.0.5`. Previously the same host could be accepted on one platform and refused on another, depending on the system resolver. Hostnames and standard IP addresses are unaffected.
 - A failed local sign-in now takes the same time whether or not the username exists, so response timing no longer reveals which accounts are registered. Previously an unknown username was refused almost instantly while an existing one took a password check. The error message is unchanged.
 
 ## [2.2.1] - 2026-12-05

@@ -486,6 +486,12 @@ func validateNodeHost(host string) error {
 		return nil
 	}
 
+	// Refuse numeric spellings before any lookup: whether they resolve
+	// depends on the platform resolver (see isNumericHostSpelling).
+	if isNumericHostSpelling(hostname) {
+		return fmt.Errorf("node host %q uses a non-standard numeric address %q; write it as a dotted-decimal IPv4 address (for example 10.0.0.5) or a bracketed IPv6 literal (for example [fd00::5])", host, hostname)
+	}
+
 	ips, err := net.LookupIP(hostname)
 	if err != nil {
 		return fmt.Errorf("node host %q cannot be resolved: %w", host, err)
@@ -496,6 +502,43 @@ func validateNodeHost(host string) error {
 		}
 	}
 	return nil
+}
+
+// isNumericHostSpelling reports whether hostname, which net.ParseIP has
+// already rejected, is a numeric address in a non-canonical spelling: hex
+// (0x7f000001), a single integer (2130706433), shorthand (127.1) or a
+// leading-zero octet (0177.0.0.1), with or without one trailing dot. It
+// checks the last label only. A DNS name never has an all-numeric top-level
+// label (RFC 3696, section 2), and a hex literal is not a hostname anyone
+// registers, so no real Docker host is refused.
+//
+// These spellings must not reach net.LookupIP, because the answer depends on
+// the platform: the macOS system resolver (and glibc getaddrinfo) parse them
+// as inet_aton addresses, while Go's built-in resolver sends them to DNS,
+// where they fail. Refusing them up front gives the same result everywhere.
+func isNumericHostSpelling(hostname string) bool {
+	name := strings.TrimSuffix(hostname, ".")
+	label := name
+	if i := strings.LastIndex(name, "."); i != -1 {
+		label = name[i+1:]
+	}
+	if label == "" {
+		return false
+	}
+	if len(label) >= 2 && label[0] == '0' && (label[1] == 'x' || label[1] == 'X') {
+		for _, r := range label[2:] {
+			if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, r := range label {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // validateNodeIP allows loopback (a locally exposed Docker daemon) and RFC1918
