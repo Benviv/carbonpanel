@@ -4,7 +4,7 @@ title: Website and documentation publication
 description: Publish the homepage and commit-pinned application documentation as one Pages artifact with independent presentation.
 status: stable
 owners: [oss-runtime]
-code_refs: [.github/workflows/landing.yml, .github/workflows/docs.yml, docs/website-source.json, docs/maintained-guides.json, docs/version-index.json, docs/adr/0045-version-contract-and-multi-version-docs.md, docs/adr/0050-maintained-operational-guides.md, scripts/version_contract.py, scripts/maintained_guides.py, scripts/test_maintained_guides.py, scripts/version_bump.py, scripts/openapi_version.py, scripts/test_openapi_version.py, scripts/browser_version_check.py, scripts/test_version_contract.py, internal/rpc/handlers/openapi.go, docs/carbon-panel, docs/design-system, docs/carbon-panel/src/components/SocialHead.astro, landing/assets, web/carbon-panel/src/lib/design-system/tokens.css, scripts/build_website.py, scripts/check_website.py, scripts/generate_social_cards.py, web/carbon-panel/demo]
+code_refs: [.github/workflows/landing.yml, .github/workflows/docs.yml, docs/website-source.json, docs/maintained-guides.json, docs/version-index.json, docs/adr/0045-version-contract-and-multi-version-docs.md, docs/adr/0050-maintained-operational-guides.md, scripts/version_contract.py, scripts/maintained_guides.py, scripts/test_maintained_guides.py, scripts/version_bump.py, scripts/openapi_version.py, scripts/test_openapi_version.py, scripts/browser_version_check.py, scripts/test_version_contract.py, internal/rpc/handlers/openapi.go, docs/carbon-panel, docs/design-system, docs/carbon-panel/src/components/SocialHead.astro, landing/assets, web/carbon-panel/src/lib/design-system/tokens.css, scripts/build_website.py, scripts/check_website.py, scripts/generate_social_cards.py, web/carbon-panel/homepage-fragments]
 sources:
   - title: Website publishing
     resource: ../../docs/website-publishing.md
@@ -23,5 +23,23 @@ other hidden paths from the generated artifact.
 Stable publication checks that these public files match the trusted dispatch
 revision so older release targets cannot remove or revert them.
 
+Release-specific docs corrections can replace authored pages and examples
+from `docs/stable-backports/<tag>/` or `docs/nightly-backports/<commit>/` in
+the matching website snapshot. When two verified Nightly revisions need the
+same effective docs, `docs/nightly-backports/aliases.json` can point both to
+one backport after comparing the rendered inputs for both pins. The backports
+and aliases are part of the docs-only presentation fingerprint. The pinned application, schema and image identity
+come from the qualified product build.
+
 The maintained Proxmox guide links to the released controller CT archive,
 checksum and package receipt, and identifies the matching public GHCR artifact.
+
+Nightly and immutable docs with a matching Stable route use that route as their
+search canonical. The browser publication check verifies that both editions
+remain accessible and that their duplicate roots stay out of the sitemap.
+The website build rewrites legacy project URLs to the transferred repository
+when it renders pinned documentation, preserving the linked commit or tag.
+Release probes identify themselves as Carbon Panel publication clients when
+fetching public Pages artifacts through Cloudflare.
+Artifact qualification checks the exact Nightly GHCR reference alongside the
+commit and digest, including when a site-only build preserves a live receipt.

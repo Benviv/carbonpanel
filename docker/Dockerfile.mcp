@@ -69,7 +69,7 @@ LABEL io.modelcontextprotocol.server.name="io.github.athNdev/carbon-panel" \
       org.opencontainers.image.version="${MCP_ARTIFACT_VERSION}" \
       org.opencontainers.image.revision="${MCP_ARTIFACT_COMMIT}" \
       org.opencontainers.image.created="${MCP_ARTIFACT_BUILDDATE}" \
-      org.opencontainers.image.source="https://github.com/athNdev/carbonpanel" \
+      org.opencontainers.image.source="https://github.com/carbon-mine/carbonpanel" \
       org.opencontainers.image.documentation="https://carbonpanel.dev/docs/guides/mcp-server/" \
       org.opencontainers.image.licenses="MPL-2.0"
 

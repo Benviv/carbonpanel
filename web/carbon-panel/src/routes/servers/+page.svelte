@@ -42,7 +42,7 @@ one at https://mozilla.org/MPL/2.0/.
 		ArrowRight
 	} from '@lucide/svelte';
 	import { type Server, ServerStatus, ModLoader } from '$lib/proto/carbonpanel/v1/common_pb';
-	import { joinIsPlayable, joinKindLabel } from '$lib/server-join';
+	import { joinIsPlayable, joinKindLabel } from '$lib/features/servers/server-join';
 	import { effectiveLoader } from '$lib/utils/mod-loader';
 	import { CarbonTag, CarbonButton, CarbonConfirm, CarbonPageHeader } from '$lib/components/carbon';
 	import { onMount } from 'svelte';

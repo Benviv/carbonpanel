@@ -31,6 +31,12 @@ TARGETS = (("linux", "amd64"), ("linux", "arm64"), ("darwin", "amd64"),
 SEMVER = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?")
 
 
+def public_site_request(url):
+    return urllib.request.Request(url, headers={
+        "User-Agent": "CarbonPanel-Publication/1.0 (+https://github.com/carbon-mine/carbonpanel)",
+    })
+
+
 def version(value):
     match = SEMVER.fullmatch(value)
     if not match or any(part.isdigit() and len(part) > 1 and part[0] == "0"
@@ -1233,12 +1239,8 @@ def exact_main_ci_verified(commit, runs_json=None):
 
 
 def indexable_urls(event_name, before_sha="", changed_paths=()):
-    """Dry-run model of landing.yml's indexable-changes step.
-
-    Only a real push diff yields URLs. A dispatch deploy has no before SHA and
-    therefore yields none, so the deferred IndexNow job has nothing to notify.
-    """
-    if event_name != "push" or not before_sha or set(before_sha) == {"0"}:
+    """Map a genuine publish diff to public discovery URLs."""
+    if event_name not in {"push", "workflow_dispatch"} or not valid_commit(before_sha) or set(before_sha) == {"0"}:
         return []
     found = set()
     docs_prefix = "docs/carbon-panel/src/content/docs/"
@@ -1948,7 +1950,7 @@ def verify_release_history_cli(args):
 
 
 def indexable_urls_cli(args):
-    """Emit JSON URLs for the deferred IndexNow dry-run fixture and workflow."""
+    """Emit JSON URLs for the IndexNow workflow."""
     urls = indexable_urls(args.event, args.before, args.paths.splitlines())
     print(json.dumps(urls, separators=(",", ":")))
     return urls
@@ -2238,7 +2240,7 @@ def verify_live_stable(tag, commit, digest):
             raise ValueError(f"Public {alias} alias disagrees with the prepared release: {reason}")
     indexes = []
     for route in ("/version-index.json", "/docs/version-index.json"):
-        with urllib.request.urlopen("https://carbonpanel.dev" + route, timeout=60) as response:
+        with urllib.request.urlopen(public_site_request("https://carbonpanel.dev" + route), timeout=60) as response:
             indexes.append(response.read())
     entry = json.loads(indexes[0])["channels"]["stable"]
     if (indexes[0] != indexes[1] or entry["tag"] != tag or entry["commit"] != commit
@@ -3173,7 +3175,8 @@ def fetch_prior_pages(destination, live_url, repository, artifacts, download,
         baseline, reason = gate.pages_baseline(repository)
         if not baseline:
             raise ValueError("Pages baseline resolution failed: " + reason)
-    live = urllib.request.urlopen(live_url, timeout=60).read()
+    with urllib.request.urlopen(public_site_request(live_url), timeout=60) as response:
+        live = response.read()
     result = gate.fetch_prior_pages(
         destination, artifacts, download, live,
         artifact_id=(baseline or {}).get("artifact_id") or None,
@@ -3192,7 +3195,8 @@ def fetch_prior_pages_cli(args):
     api, root = gate.github_api(args.repository)
     listing = json.loads(api(
         f"{root}/actions/artifacts?name={gate.PAGES_ARTIFACT_NAME}&per_page=40"))
-    live = urllib.request.urlopen(args.live_url, timeout=60).read()
+    with urllib.request.urlopen(public_site_request(args.live_url), timeout=60) as response:
+        live = response.read()
     result = gate.fetch_prior_pages(
         args.site, listing.get("artifacts") or [],
         lambda artifact: api(artifact["archive_download_url"]), live,
@@ -3699,13 +3703,19 @@ def verify_stable_release_site(site, commit, digest, version, repository):
         except (ValueError, OSError) as error:
             problems.append(f"{directory}: OpenAPI verification failed: {error}")
     route = (stable.get("route") or "/docs/").strip("/")
-    pin = f"{repository.rstrip('/')}/commit/{commit}"
+    repository = repository.rstrip("/")
+    repositories = [repository]
+    if repository.lower() == "https://github.com/carbon-mine/carbonpanel":
+        # The prior website contract still uses this GitHub transfer redirect.
+        repositories.append("https://github.com/athNdev/carbonpanel")
+    pins = [f"{repo}/commit/{commit}" for repo in repositories]
     for page in ("index.html", "getting-started/proxmox/index.html", "faq/index.html"):
         target = root / route / page
         if not target.is_file():
             problems.append(f"stable canonical page missing: {page}")
             continue
-        if pin not in target.read_text(encoding="utf-8", errors="replace"):
+        page_text = target.read_text(encoding="utf-8", errors="replace")
+        if not any(f'href="{pin}"' in page_text or f"href='{pin}'" in page_text for pin in pins):
             problems.append(f"stable page {page} lacks the exact full-SHA pinned link")
     source = root / route / "source.json"
     if not source.is_file():

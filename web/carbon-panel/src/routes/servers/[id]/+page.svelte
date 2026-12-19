@@ -86,7 +86,7 @@ one at https://mozilla.org/MPL/2.0/.
 		CarbonSpinner
 	} from '$lib/components/carbon';
 	import CarbonInactiveTabPanels from '$lib/components/carbon/CarbonInactiveTabPanels.svelte';
-	import { joinIsPlayable } from '$lib/server-join';
+	import { joinIsPlayable } from '$lib/features/servers/server-join';
 	import { memoryUsagePercent } from '$lib/utils/safe-percent';
 	import { memoryLimitCopy, worldDiskCopy } from '$lib/utils/resource-enforcement';
 	import ServerConsole from '$lib/components/server-console.svelte';
@@ -95,7 +95,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import ScheduledChanges from '$lib/components/server-ui/ScheduledChanges.svelte';
 	import ServerMods from '$lib/components/server-mods.svelte';
 	import ServerDatapacks from '$lib/components/server-datapacks.svelte';
-	import ServerFiles from '$lib/components/files/server-files.svelte';
+	import ServerFiles from '$lib/features/files/server-files.svelte';
 	import ServerRouting from '$lib/components/server-routing.svelte';
 	import ServerTasks from '$lib/components/server-tasks.svelte';
 	import ServerBackups from '$lib/components/server-backups.svelte';

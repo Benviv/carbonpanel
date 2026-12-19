@@ -5,9 +5,9 @@ description: The Files tab fences ListFiles by request and selection so a discar
 status: stable
 owners: [oss-runtime]
 code_refs:
-  - web/carbon-panel/src/lib/components/files/server-files.svelte
-  - web/carbon-panel/src/lib/components/files/server-files-stale.dom.test.ts
-  - web/carbon-panel/src/lib/components/files/server-files.dom.test.ts
+  - web/carbon-panel/src/lib/features/files/server-files.svelte
+  - web/carbon-panel/src/lib/features/files/server-files-stale.dom.test.ts
+  - web/carbon-panel/src/lib/features/files/server-files.dom.test.ts
 sources:
   - title: Frontend change
     resource: ../workflows/frontend-change.md
@@ -28,5 +28,5 @@ sources:
 # How to check
 
 `bun test --conditions=browser
-src/lib/components/files/server-files-stale.dom.test.ts
-src/lib/components/files/server-files.dom.test.ts`
+src/lib/features/files/server-files-stale.dom.test.ts
+src/lib/features/files/server-files.dom.test.ts`

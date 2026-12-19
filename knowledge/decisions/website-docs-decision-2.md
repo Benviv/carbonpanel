@@ -42,3 +42,5 @@ sources:
   the lit doorway and nearby terraces so they read at thumbnail size. The website uses
   1200 by 630 PNGs; GitHub has a separate 1280 by 640 repository PNG and an
   independent upload setting. Regeneration must not alter the approved logo.
+  The shared website card uses a dark left text gradient with an untinted
+  right-hand view. Regenerate it independently of route and repository cards.

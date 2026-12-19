@@ -266,7 +266,7 @@ test('a throwing localStorage property getter cannot break import or acquisition
 // runtime/model).
 test('editor theme effects never bootstrap Monaco and clear active runtimes', () => {
 	for (const file of [
-		'./components/files/file-editor-dialog.svelte',
+		'./features/files/file-editor-dialog.svelte',
 		'./components/ui/code-editor.svelte'
 	]) {
 		const source = readFileSync(new URL(file, import.meta.url), 'utf8');
@@ -284,7 +284,7 @@ test('editor theme effects never bootstrap Monaco and clear active runtimes', ()
 		);
 	}
 	const dialog = readFileSync(
-		new URL('./components/files/file-editor-dialog.svelte', import.meta.url),
+		new URL('./features/files/file-editor-dialog.svelte', import.meta.url),
 		'utf8'
 	);
 	assert.match(dialog, /activeRuntime = null/, 'disposal must release the active runtime');
@@ -309,7 +309,7 @@ test('migrated surfaces introduce no new hardcoded six-digit hex colors', () => 
 		'./components/ui/sonner/sonner.svelte',
 		'./display-preferences.svelte.ts',
 		// Settings: logs (success/accent colors map to --success-text/--accent-text).
-		'./components/logs-settings.svelte',
+		'./features/settings/logs-settings.svelte',
 		// Datapacks: surface/text/border plus destructive status chips.
 		'./components/datapack-search.svelte',
 		'./components/server-datapacks.svelte',
@@ -318,32 +318,29 @@ test('migrated surfaces introduce no new hardcoded six-digit hex colors', () => 
 		// content panel and login that previously hardcoded the dark palette.
 		'./components/ui/badge/badge.svelte',
 		'./components/ui/dialog/dialog-content.svelte',
+		'./components/carbon/CarbonDataTable.svelte',
+		'./components/carbon/CarbonTabs.svelte',
 		'./components/ui/input/input.svelte',
 		'./components/ui/select/select-content.svelte',
 		'./components/ui/select/select-item.svelte',
 		'./components/ui/select/select-trigger.svelte',
 		'./components/ui/switch/switch.svelte',
-		'./components/ui/table/table-cell.svelte',
-		'./components/ui/table/table-head.svelte',
-		'./components/ui/table/table-row.svelte',
-		'./components/ui/tabs/tabs-list.svelte',
-		'./components/ui/tabs/tabs-trigger.svelte',
-		'./components/api-keys-settings.svelte',
-		'./components/auth-settings.svelte',
+		'./features/settings/api-keys-settings.svelte',
+		'./features/settings/auth-settings.svelte',
 		'./components/datapack-browser-dialog.svelte',
-		'./components/node-settings.svelte',
+		'./features/settings/node-settings.svelte',
 		'./components/pack-content-panel.svelte',
-		'./components/routing-settings.svelte',
+		'./features/settings/routing-settings.svelte',
 		'./components/scroll-to-top.svelte',
 		'./components/server-operations.svelte',
 		'./components/staged-config-view.svelte',
-		'./components/support-settings.svelte',
-		'./components/files/file-breadcrumb.svelte',
-		'./components/files/file-bulk-actions.svelte',
-		'./components/files/file-context-menu.svelte',
-		'./components/files/file-tree-row.svelte',
-		'./components/files/file-tree.svelte',
-		'./components/files/server-files.svelte',
+		'./features/settings/support-settings.svelte',
+		'./features/files/file-breadcrumb.svelte',
+		'./features/files/file-bulk-actions.svelte',
+		'./features/files/file-context-menu.svelte',
+		'./features/files/file-tree-row.svelte',
+		'./features/files/file-tree.svelte',
+		'./features/files/server-files.svelte',
 		'./components/fragments/StudioModTable.svelte',
 		'../routes/login/+page.svelte',
 		'../routes/modpacks/studio/[id]/+page.svelte'

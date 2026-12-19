@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MPL-2.0
 """Build homepage plus stable and immutable per-version docs from exact commits."""
 import argparse
-from datetime import datetime, timezone
 import html
 import io
 import json
@@ -20,7 +19,7 @@ from html.parser import HTMLParser
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
-from scripts import changelog_page, maintained_guides, openapi_version, version_contract
+from scripts import changelog_page, docs_backports, maintained_guides, openapi_version, version_contract
 
 ROOT = _ROOT
 SCHEMA_CACHE = ROOT / ".website-build/schema-cache"
@@ -94,13 +93,17 @@ def export_snapshot(root, revision, destination):
 
 
 def scoped_links(text, docs_base, revision):
-    # Rebase prose and HTML links without changing shell commands or external URLs.
+    # Rebase documentation links and keep the transferred repository's URLs usable.
     text = re.sub(r"(\]\()/(?!/)", lambda m: m[1] + docs_base, text)
     text = re.sub(r"""((?:href|src)=["'])/(?!/)""", lambda m: m[1] + docs_base, text)
     # Starlight hero actions declare links in YAML frontmatter.
     text = re.sub(r"(?m)^(\s*link:\s*)/(?!/)", lambda m: m[1] + docs_base, text)
+    text = re.sub(
+        r"(https://(?:github\.com|raw\.githubusercontent\.com)/)"
+        r"athNdev/(?:carbonpanel|carbon-panel)(?=(?:\.git)?(?:[^\w.-]|$))",
+        r"\g<1>carbon-mine/carbonpanel", text, flags=re.IGNORECASE)
     return re.sub(
-        r"(https://github.com/athNdev/(?:carbonpanel|carbon-panel)/(?:blob|tree)/)main/",
+        r"(https://github.com/carbon-mine/carbonpanel/(?:blob|tree)/)main/",
         lambda m: m[1] + revision + "/", text)
 
 
@@ -131,7 +134,7 @@ def publish_design_system(root, output):
     if page.count(source_link) != 2 or page.count("./README.md") != 2:
         raise ValueError("Design-system publication links no longer match the source page.")
     page = page.replace(source_link, "./tokens.css").replace(
-        "./README.md", "https://github.com/athNdev/carbonpanel/blob/main/docs/design-system/README.md")
+        "./README.md", "https://github.com/carbon-mine/carbonpanel/blob/main/docs/design-system/README.md")
     page = page.replace("../../landing/index.html", "../").replace(
         "../../landing/assets/", "../assets/").replace(
         "../carbon-panel/src/content/docs/index.mdx", "../docs/").replace(
@@ -375,10 +378,8 @@ def match_base(relative, bases):
 
 
 def build_sitemap(output, base, site, lastmod=None, bases=None):
-    """Write a sitemap for every navigable HTML page under its own base."""
-    if lastmod is None:
-        lastmod = datetime.now(timezone.utc).date().isoformat()
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", lastmod):
+    """Write a sitemap of canonical, indexable HTML pages."""
+    if lastmod is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", lastmod):
         raise ValueError("The sitemap lastmod must be an ISO 8601 date.")
     bases = bases or [base]
     namespace = "http://www.sitemaps.org/schemas/sitemap/0.9"
@@ -392,12 +393,30 @@ def build_sitemap(output, base, site, lastmod=None, bases=None):
         if metadata.noindex:
             continue
         relative = page.relative_to(output).as_posix()
+        if version_contract.stable_canonical_page(output, relative) != relative:
+            continue
         page_base, remainder = match_base(relative, bases)
         route = remainder.removesuffix("index.html")
         url = ET.SubElement(sitemap, f"{{{namespace}}}url")
         ET.SubElement(url, f"{{{namespace}}}loc").text = site.rstrip("/") + page_base + route
-        ET.SubElement(url, f"{{{namespace}}}lastmod").text = lastmod
+        if lastmod is not None:
+            ET.SubElement(url, f"{{{namespace}}}lastmod").text = lastmod
     ET.ElementTree(sitemap).write(output / "sitemap.xml", encoding="utf-8", xml_declaration=True)
+
+
+def set_docs_canonicals(output, base, site):
+    for page in (output / "docs").rglob("*.html"):
+        if page.name == "404.html":
+            continue
+        relative = page.relative_to(output).as_posix()
+        canonical = version_contract.stable_canonical_page(output, relative)
+        if canonical == relative:
+            continue
+        address = site.rstrip("/") + base + canonical.removesuffix("index.html")
+        content = page.read_text(encoding="utf-8")
+        content = re.sub(r'(<link\s+rel="canonical"\s+href=")[^"]+', r'\g<1>' + address, content, count=1)
+        content = re.sub(r'(<meta\s+property="og:url"\s+content=")[^"]+', r'\g<1>' + address, content, count=1)
+        page.write_text(content, encoding="utf-8")
 
 
 def publish_shared_index(output, index):
@@ -457,6 +476,7 @@ def build(root, base, site, promotion=None):
             snapshot = work / f"v{position}"
             snapshot.mkdir()
             export_snapshot(root, version["commit"], snapshot)
+            docs_backports.apply(root, snapshot, version)
             version_base = staging_route if candidate else base + route.lstrip("/")
             project_base = staging_route if candidate else base
             dist = prepare_project(snapshot, shell, index, version, route,
@@ -498,9 +518,12 @@ def build(root, base, site, promotion=None):
         assets = output / "assets"
         if assets.is_dir():
             shutil.copytree(assets, staging / "assets", dirs_exist_ok=True)
+        shutil.copy2(output / "llms.txt", staging / "llms.txt")
         (staging / "channel-marker.json").write_text(marker_text, encoding="utf-8")
         (staging / "version-index.json").write_text(
             version_contract.render_index(index), encoding="utf-8")
+    if not candidate:
+        set_docs_canonicals(output, base, site)
     build_sitemap(output, staging_route if candidate else base, site, bases=bases)
     print(f"Website built at {output}; {len(index['versions'])} channels from exact pinned commits."
           + (f" Candidate probe: {staging_route}" if candidate else ""), flush=True)
@@ -516,6 +539,7 @@ if __name__ == "__main__":
     parser.add_argument("--site", default="https://carbonpanel.dev")
     parser.add_argument("--nightly-revision", help="exact promoted nightly commit (external input)")
     parser.add_argument("--nightly-digest", help="sha256 digest verified in BOTH registries")
+    parser.add_argument("--nightly-ghcr", help="verified organization package alias for this Nightly promotion")
     parser.add_argument("--promotion-state", default="candidate",
                         choices=version_contract.PROMOTION_STATES)
     parser.add_argument("--promotion-receipt", help="promotion receipt id from the gate")
@@ -528,6 +552,7 @@ if __name__ == "__main__":
                 "digest": args.nightly_digest,
                 "state": args.promotion_state,
                 "receipt": args.promotion_receipt or "",
+                "ghcr": args.nightly_ghcr,
             }
         else:
             raise ValueError("--nightly-revision and --nightly-digest must be supplied together")
