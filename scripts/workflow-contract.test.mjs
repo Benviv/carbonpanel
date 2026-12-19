@@ -407,13 +407,22 @@ test('merge groups run the unfiltered CI gate on the exact combined commit', () 
     if (id === 'merge-queue-gate') continue;
     const jobCondition = block.match(/^    if: (.+)$/m)?.[1];
     if (!jobCondition) continue;
-    assert.equal(jobCondition, "github.event_name != 'merge_group'");
+    const expected = "github.event_name != 'merge_group'" +
+      (['test-windows-compile', 'test-windows-files', 'test-race'].includes(id)
+        ? " && needs.scope.outputs.presentation_only != 'true'" : "");
+    assert.equal(jobCondition, expected);
     prAndMainOnly.push(id);
   }
   const allowlistedSkips = [...gate.matchAll(/^ +"([a-z][a-z0-9-]*)",$/gm)].map(([, id]) => id);
   assert.deepEqual(allowlistedSkips.sort(), prAndMainOnly.sort());
   assert.ok(!prAndMainOnly.includes('test-backend'));
   assert.ok(!prAndMainOnly.includes('test-frontend'));
+  assert.ok(!prAndMainOnly.includes('mcp-coverage'));
+  const scope = byId.get('scope');
+  assert.match(scope, /ref: \$\{\{ github\.sha \}\}/);
+  assert.match(scope, /fetch-depth: 2/);
+  assert.match(scope, /persist-credentials: false/);
+  assert.match(scope, /python3 scripts\/ci_scope\.py/);
 
   assert.match(byId.get('proto-breaking'), /BASE_SHA: \$\{\{ github\.event\.merge_group\.base_sha \}\}\n        run: buf breaking --against "\.git#ref=\$BASE_SHA"/);
 });
@@ -424,20 +433,20 @@ test('the CI gate refuses failed, cancelled, or unexpectedly skipped checks', ()
   assert.ok(source, 'gate evaluator is missing');
   const script = source.replace(/^ {10}/gm, '');
   const python = process.platform === 'win32' ? 'python' : 'python3';
-  const evaluate = (event, outcomes) => {
+  const evaluate = (event, outcomes, presentation = 'false') => {
     const results = Object.fromEntries(
       Object.entries(outcomes).map(([job, result]) => [job, { result }])
     );
     const result = spawnSync(python, ['-'], {
       input: script,
       encoding: 'utf8',
-      env: { ...process.env, CI_EVENT: event, CI_RESULTS: JSON.stringify(results) }
+      env: { ...process.env, CI_EVENT: event, CI_RESULTS: JSON.stringify(results), PRESENTATION_ONLY: presentation }
     });
     assert.ifError(result.error);
     return result;
   };
 
-  const passing = { 'test-backend': 'success', 'test-race': 'success' };
+  const passing = { scope: 'success', 'test-backend': 'success', 'test-race': 'success' };
   const scheduledSkips = { ...passing, 'test-race': 'skipped' };
   assert.equal(evaluate('pull_request', passing).status, 0);
   assert.equal(evaluate('merge_group', scheduledSkips).status, 0);
@@ -449,6 +458,11 @@ test('the CI gate refuses failed, cancelled, or unexpectedly skipped checks', ()
   }
   assert.equal(evaluate('merge_group', { ...passing, 'test-race': 'cancelled' }).status, 1);
   assert.equal(evaluate('merge_group', {}).status, 1);
+  assert.equal(evaluate('pull_request', scheduledSkips, 'true').status, 0);
+  assert.equal(evaluate('pull_request', { ...scheduledSkips, scope: 'failure' }, 'true').status, 1);
+  assert.equal(evaluate('pull_request', { ...scheduledSkips, 'test-backend': 'skipped' }, 'true').status, 1);
+  assert.equal(evaluate('pull_request', { ...scheduledSkips, 'test-race': 'cancelled' }, 'true').status, 1);
+  assert.equal(evaluate('pull_request', { ...scheduledSkips, 'test-race': 'failure' }, 'true').status, 1);
 });
 
 test('merge-group CI cannot qualify as a main publication trigger', () => {
@@ -461,4 +475,24 @@ test('merge-group CI cannot qualify as a main publication trigger', () => {
     );
     assert.doesNotMatch(source, /^  merge_group:/m);
   }
+});
+
+test('registry mirror deploy serialization matches its mutating job eligibility', () => {
+  const source = read('registry-mirror.yml');
+  const writer = jobSection(source, 'docker').match(/if: >-\n([\s\S]*?)\n    runs-on:/)[1]
+    .replace(/\s+/g, ' ').trim();
+  const concurrency = source.match(/concurrency:\n  group: >-\n    \$\{\{ ([\s\S]*?) \}\}\n/)[1]
+    .replace(/\s+/g, ' ').trim();
+  assert.equal(concurrency, writer + " && 'pages-deploy' || format('registry-mirror-skip-{0}', github.run_id)");
+  assert.match(source, /cancel-in-progress: false\n  queue: max/);
+});
+
+test('PR race lanes share one aggregate dependency and main keeps the full lane', () => {
+  const source = read('ci.yml');
+  const race = jobSection(source, 'test-race');
+  const gate = jobSection(source, 'merge-queue-gate');
+  assert.match(race, /fail-fast: false/);
+  assert.match(race, /fromJSON\(github\.event_name == 'pull_request' && '\["packages","services-1","services-2"\]' \|\| '\["full"\]'\)/);
+  assert.match(race, /run: python3 scripts\/race_ci\.py "\$RACE_LANE"/);
+  assert.match(gate, /^      - test-race$/m);
 });
