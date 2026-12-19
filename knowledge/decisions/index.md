@@ -82,6 +82,7 @@
 - [Public runtime profile contract](public-runtime-profile.md) — Effective Docker runtime and storage checks are a public package so callers share one implementation.
 - [Publication gates run from the trusted dispatch revision](publication-gate-provenance.md) — Privileged release gates use trusted code with explicit candidate paths, and registry platform evidence has one strict validator.
 - [Read-only public demo artifact](public-demo-artifact.md) — Exact-main, host-neutral demo packaging with an immutable manifest, live Nightly recheck and retained last-good rollback.
+- [Pull request CI scope and publication queues](ci-scope-and-publication-queues.md) — Use exact merge-tree evidence to scope platform fixtures and reserve the shared deployment queue for eligible writers.
 - [README artwork and product captures](product-readme.md) — Separate the README's decorative brand artwork from accurate, focused captures of the current application.
 - [Release qualification uses the retained OCI archive](release-staging-artifact-contract.md) — The Compose upgrade matrix uses the original verified OCI digest from a trusted Stable staging run and supports older raw build contexts.
 - [Request and session limits](request-session-limits.md) — Upload sessions bind to their authenticated owner, the panel listener pins a header bound, and one command sender enforces length and rate limits.
@@ -93,6 +94,7 @@
 - [Runtime artifact format support — Alternatives + Consequence](runtime-artifact-formats-alternatives.md) — Publishing converted VHDX/VMDK/VDI images from qemu-img output would claim
 - [Runtime artifact format support — Decision](runtime-artifact-formats-decision.md) — Candidate artifact kinds and the evidence required before publication.
 - [Runtime artifact format support — Decision (part 2)](runtime-artifact-formats-decision-2.md) — A filename suffix or byte count is never a deployable-artifact claim.
+- [Scheduled batch read coalescing](scheduled-batch-read-coalescing.md) — Overlapping open-batch reads for the same current server share one GetUpdateBatch request, while a refresh after a mutation always starts a fresh authoritative read.
 - [Scheduled memory changes](staged-memory-scheduling.md) — Memory is a typed next-restart runtime field with owning-node capacity admission, publication revalidation, and exact-MB review.
 - [Scheduled update dashboard card](scheduled-update-dashboard-card.md) — The open staged batch appears as one compact card at the top of the server view, reviewed through the same dialog used to create it, while telemetry stays in the runtime grid.
 - [Scoped local dev-nightly updater](dev-nightly-local-updater.md) — Digest identity, scope and rollback rules for the local WSL Compose updater.
@@ -106,6 +108,7 @@
 - [Staged discard journal target and row-first ordering](staged-discard-recovery.md) — A staged discard records its batch or item target and replaces rows before deleting bytes; startup finishes that target and sweeps a discarded row's recorded stage_path after discard reconciliation, holding no server lock.
 - [Staged proto generation](proto-generation.md) — Generate and format proto outputs before replacing owned trees, and keep dependency installation frozen.
 - [Typed runtime patches in the one staged batch](staged-runtime-patch.md) — Server-owned runtime fields use a typed, next-restart-only staged item with the same batch, revision, base-value compare and recovery path as config.
+- [Uniform local login failure cost](local-login-uniform-failure.md) — Every local password login performs exactly one bcrypt comparison, against a dummy hash when the account is unknown or has no usable hash, so failures do not reveal usernames.
 - [Website and documentation publication](website-docs.md) — Publish the homepage and commit-pinned application documentation as one Pages artifact with independent presentation.
 - [Website and documentation publication — Decision](website-docs-decision.md) — The homepage and documentation share one artifact. Only the website deployment
 - [Website and documentation publication — Decision (part 2)](website-docs-decision-2.md) — reserve artwork space with viewport-relative percentage padding on that
