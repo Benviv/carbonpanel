@@ -5,7 +5,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Security
+### Fixed
 
 - A failed local sign-in now takes the same time whether or not the username exists, so response timing no longer reveals which accounts are registered. Previously an unknown username was refused almost instantly while an existing one took a password check. The error message is unchanged.
 
