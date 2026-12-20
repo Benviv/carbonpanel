@@ -14,24 +14,32 @@ def git(*args):
     return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL, timeout=30)
 
 
-def presentation_only(event, merge_sha, base_sha, head_sha):
-    if event != "pull_request":
-        return False
+def verified_pr_paths(merge_sha, base_sha, head_sha):
+    """Return paths from the exact merge tree or None when evidence is incomplete."""
     if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (merge_sha, base_sha, head_sha)):
-        return False
+        return None
     try:
         if git("rev-parse", "HEAD").decode("ascii").strip() != merge_sha:
-            return False
+            return None
         # Read raw parents from the commit so a shallow checkout cannot hide one.
         commit = git("cat-file", "-p", merge_sha)
         parents = [line[7:].decode("ascii") for line in commit.split(b"\n\n", 1)[0].splitlines()
                    if line.startswith(b"parent ")]
         if parents != [base_sha, head_sha]:
-            return False
-        paths = git("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z",
-                    base_sha, merge_sha, "--").decode("utf-8").split("\0")[:-1]
+            return None
+        diff = git("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z",
+                    base_sha, merge_sha, "--").decode("utf-8")
+        if diff and not diff.endswith("\0"):
+            return None
+        return diff.split("\0")[:-1]
     except (OSError, UnicodeError, subprocess.SubprocessError):
+        return None
+
+
+def presentation_only(event, merge_sha, base_sha, head_sha):
+    if event != "pull_request":
         return False
+    paths = verified_pr_paths(merge_sha, base_sha, head_sha)
     return bool(paths) and all(
         path in PRESENTATION_FILES or path.startswith(GUIDES) and path.endswith((".md", ".mdx"))
         for path in paths
