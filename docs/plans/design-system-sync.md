@@ -148,9 +148,9 @@ change/propagation workflow); `motion-and-elevation.md` is the motion/elevation 
 - Per-component tests: `CarbonButton.test.ts`, `CarbonTag.test.ts`, `CarbonTabs.test.ts`,
   `CarbonSpinner.test.ts`.
 
-### 2.5 Landing demo harness (`web/carbon-panel/demo/`)
+### 2.5 Landing demo harness (`web/carbon-panel/homepage-fragments/`)
 
-`demo/build.mjs` SSRs three fragments — `ServerLifecycleActions`, `StudioModTable`, `UpdateBatch`
+`homepage-fragments/build.mjs` SSRs three fragments — `ServerLifecycleActions`, `StudioModTable`, `UpdateBatch`
 (`src/lib/components/fragments/`) — into `landing/index.html`, and rewrites tokens
 `:root` → `:host` so typography/density/motion roles inherit in the fragment context. New tokens
 must keep working through that rewrite (define theme-independent tokens in the `:root` block; the
@@ -513,7 +513,7 @@ rather than reinvent.
   with a digest lock. Token changes here (phase 1) change the digest; Cloud sync is that repo's
   documented script, not this one. Flag it in the PR description.
 - **Demo `:host` rewrite:** new theme-independent tokens must live in the `:root` block so
-  `demo/build.mjs`'s `:root → :host` rewrite keeps fragments inheriting correctly; theme-scoped
+  `homepage-fragments/build.mjs`'s `:root → :host` rewrite keeps fragments inheriting correctly; theme-scoped
   tokens stay in the theme selectors as today.
 - **Do not silently widen the inventory:** only CarbonResultCard is proposed (CarbonFloatingActionBar
   already exists as export #21). Every additional export costs a docs section, tests, and

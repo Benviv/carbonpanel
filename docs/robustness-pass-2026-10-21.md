@@ -2,7 +2,7 @@
 # Robustness Pass — 2026-10-21
 
 Scope: carbon-panel web UI after mobile-responsive pass.
-Method: go vet/test, bun check/test, Vite production build, targeted source scans, prior QOL-REPORT.md.
+Method: go vet/test, bun check/test, Vite production build, targeted source scans, the prior [quality-of-life report](audits/qol-report.md).
 
 ## Completed in this pass
 
@@ -41,7 +41,7 @@ Method: go vet/test, bun check/test, Vite production build, targeted source scan
    Impact: Medium.
    Effort: Medium.
 
-### Accessibility (from QOL-REPORT)
+### Accessibility (from the quality-of-life report)
 5. Remaining QOL accessibility items not yet closed:
    - UI-1 keyboard focus management
    - UI-2 icon-only button labels (partially covered by tests)
@@ -54,7 +54,7 @@ Method: go vet/test, bun check/test, Vite production build, targeted source scan
 
 ### Observability/CI
 6. No integration tests for scheduler+Docker+snapshot; no contract tests for ConnectRPC.
-   - `CI-1`, `CI-2` from QOL-REPORT.
+   - `CI-1`, `CI-2` from the quality-of-life report.
 
 ## Recommended Plane items (to be created in MINE)
 

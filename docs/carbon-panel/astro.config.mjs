@@ -35,7 +35,7 @@ export default defineConfig({
 			customCss: ['./src/styles/custom.css'],
 			favicon: '/favicon.png',
 			social: [
-				{ icon: 'github', label: 'GitHub', href: 'https://github.com/athNdev/carbonpanel' },
+				{ icon: 'github', label: 'GitHub', href: 'https://github.com/carbon-mine/carbonpanel' },
 			],
 			sidebar: [
 				{ label: 'Documentation home', slug: '' },

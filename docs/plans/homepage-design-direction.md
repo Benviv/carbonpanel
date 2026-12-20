@@ -484,7 +484,7 @@ If a chunk fails, retain that fragment's prerendered UI and offer Retry plus
 documentation. A failure in one example must not disable the others. No
 screenshot fallback is needed.
 
-Proposed ownership: a dedicated entry under `web/carbon-panel/demo/`, shared
+Proposed ownership: a dedicated entry under `web/carbon-panel/homepage-fragments/`, shared
 feature components under `src/lib/`, and an explicit build command using the existing
 locked frontend dependencies. The website builder imports the resulting HTML,
 CSS and hashed JS into its combined artifact. Generated output stays in the
@@ -633,7 +633,7 @@ Do not implement by replacing newer homepage work with this branch's older
 HTML. Recheck live source state at implementation time.
 
 The relevant existing work is MINE-336 and
-[PR 354](https://github.com/athNdev/carbon-panel/pull/354). The tracker's text
+[PR 354](https://github.com/carbon-mine/carbonpanel/pull/354). The tracker's text
 still mentions missing showcase PNGs, while both the live page and that main
 snapshot contain them. Preserve the useful capture pipeline for regression
 and other surfaces while replacing homepage screenshots with the demo;
