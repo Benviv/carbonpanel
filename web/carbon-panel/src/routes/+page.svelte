@@ -478,7 +478,7 @@ one at https://mozilla.org/MPL/2.0/.
 									? 'text-warning-text'
 									: 'text-success-text'}
 						>
-							{telemetry.memory.reportedUtilization}% of reporting limits
+							{telemetry.memory.reportedUtilization}% of reporting servers’ allocated RAM
 						</span>
 					{:else if telemetry.memory.usageMiB === null}
 						<span>{telemetry.running ? 'Usage unavailable' : 'No running servers'}</span>

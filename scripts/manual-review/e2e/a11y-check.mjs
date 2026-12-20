@@ -130,7 +130,13 @@ async function runShellJourney(browser, base) {
 		}
 		await check('server detail: resource meters paint a measured RAM and CPU sample', async () => {
 			await page.setViewportSize({ width: 1440, height: 900 });
-			const measured = { ...FLEET[0], containerId: 'fixture-container', memoryUsage: '1024', cpuPercent: 35 };
+			const measured = {
+				...FLEET[0], containerId: 'fixture-container', memoryUsage: '1024', cpuPercent: 35,
+				dockerOverrides: { memoryLimit: '4096' },
+				resourceEnforcement: {
+					requestedMemoryBytes: '4294967296', effectiveMemoryBytes: '4294967296', memoryEnforced: true
+				}
+			};
 			await page.route('**/carbonpanel.v1.ServerService/GetServer', (route) => route.fulfill({
 				contentType: 'application/json', body: JSON.stringify({ server: measured })
 			}));
@@ -149,11 +155,12 @@ async function runShellJourney(browser, base) {
 						visibleFill: getComputedStyle(fill).backgroundColor !== getComputedStyle(track).backgroundColor
 					};
 				});
-				if (bars[0].percent === 50 && bars[1].percent === 35) return bars;
+				if (bars[0].percent === 25 && bars[1].percent === 35) return bars;
 			}, null, { timeout: 10000 });
 			const geometry = await sample.jsonValue();
 			await sample.dispose();
-			assert.deepEqual(geometry.map((bar) => bar.percent), [50, 35]);
+			assert.deepEqual(geometry.map((bar) => bar.percent), [25, 35]);
+			await page.getByText('1 GiB / 4 GiB', { exact: true }).waitFor();
 			assert.ok(geometry.every((bar) => bar.height >= 10 && bar.visibleFill));
 			if (process.env.UI_PASS_SHOTS)
 				await page.screenshot({ path: `${process.env.UI_PASS_SHOTS}/server-resource-meters.png`, animations: 'disabled' });
