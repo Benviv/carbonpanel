@@ -11,7 +11,7 @@ code_refs:
   - internal/minecraft/modside.go
   - internal/rpc/services/mod_plugins.go
   - internal/rpc/services/mod.go
-  - web/carbon-panel/src/lib/mods/loader-directories.ts
+  - web/carbon-panel/src/lib/features/mods/loader-directories.ts
   - proto/carbonpanel/v1/common.proto
 sources:
   - title: Provider adapters

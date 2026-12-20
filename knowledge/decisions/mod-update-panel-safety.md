@@ -5,7 +5,7 @@ description: Dependency plans and browser context checks preserve the operator's
 status: stable
 owners: [oss-runtime]
 code_refs:
-  - web/carbon-panel/src/lib/mods/dependency-plan.ts
+  - web/carbon-panel/src/lib/features/mods/dependency-plan.ts
   - web/carbon-panel/src/lib/components/mod-browser-dialog.svelte
 ---
 <!-- SPDX-License-Identifier: MPL-2.0 -->

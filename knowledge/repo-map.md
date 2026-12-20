@@ -22,11 +22,12 @@ sources:
 | `cmd/carbonpanel-mcp` | stdio MCP server binary for bounded operator workflows |
 | `cmd/geyser`, `cmd/status` | Auxiliary binaries |
 | `internal` | Controllers and subsystems (see the architecture concepts); `internal/mcp` owns the MCP tool catalog and typed Connect clients |
-| `pkg` | Public shared packages (`mcstatus`, `routing`) with independent release compatibility |
+| `pkg` | Public shared packages with independent release compatibility: `download`, `files`, `logger`, `mcstatus`, `routing`, `runtimeprofile`, `strmatch`, `upload`, `utils`, plus the generated protobuf clients under `pkg/proto` |
 | `proto/carbonpanel/v1` | Connect-RPC contracts |
-| `web/carbon-panel` | SvelteKit 2 / Svelte 5 console |
-| `docs` | ADRs, plans, research, runbooks and issue write-ups |
+| `web/carbon-panel` | SvelteKit console, standalone demo profile and marketing homepage fragments |
+| `docs` | Website source, ADRs, audits, testing notes, plans, research and runbooks |
 | `docker`, `scripts`, `oidc` | Deployment assets, developer scripts, OIDC examples; `scripts/proxmox/install-carbon-panel.sh` installs/updates the controller in an existing guest via shipped Compose/image seams; `scripts/ct_release_draft_gate.py` guards draft-only controller-ct publication |
+| `scripts/review/fixtures` | Reusable qualification fixtures, including the disposable rootless Docker rehearsal |
 | `packaging` | Reproducible deployment artifacts (node VM QCOW2/cloud-init build definitions) |
 | `packaging/node-lxc` | Unprivileged LXC rootfs artifact lane (see [Node LXC artifact](architecture/node-lxc-artifact.md)) |
 | `packaging/proxmox-controller-ct` | Debian 13 unprivileged system CT rootfs for the controller (see [Proxmox controller CT](architecture/proxmox-controller-ct.md)) |

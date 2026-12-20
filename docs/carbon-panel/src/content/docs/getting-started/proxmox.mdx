@@ -17,9 +17,9 @@ This guide covers two paths: a **prepared Debian 13 system CT** that you import 
 ## Prerequisites
 
 - A [Proxmox VE](https://www.proxmox.com/en/proxmox-virtual-environment/overview) host where you can create and manage a guest
-- An existing Debian or Ubuntu LXC/VM (or another compatible Linux guest) with:
+- For the existing-guest installer, a compatible Linux LXC or VM (such as Debian or Ubuntu) with:
   - [Docker Engine](https://docs.docker.com/engine/install/) and Docker Compose v2 (`docker compose`)
-  - Network access to pull `atharvnaphade/carbonpanel` images
+  - Network access to [Docker Hub](https://hub.docker.com/r/carbonmine/carbon-panel) or [GitHub Container Registry](https://github.com/orgs/carbon-mine/packages/container/package/carbonpanel)
   - Persistent storage for `/opt/carbon-panel` (or your chosen install directory)
   - Permission to run Docker commands (typically root or a user in the `docker` group)
 
@@ -36,13 +36,17 @@ The generated `compose.yml` mounts `/var/run/docker.sock` because Carbon Panel m
 A prebuilt **system container template** is an ordinary Debian 13 amd64 LXC root filesystem archive, not an OCI application image. The current controller CT ships with a **pinned Stable controller image**, not a moving tag. The embedded `metadata.json` records the exact controller image digest and the CT artifact version; it does not declare a Stable release number field. Read that receipt for the build you downloaded instead of relying on a digest copied into a guide. A VM remains the stronger-isolation choice when you need live migration, a different kernel or storage layout, or maximum separation. Docker and Proxmox configurations vary — verify the feature requirements below against your own host rather than assuming every combination is supported.
 
 :::note[Template availability]
-The prepared template is a **preview** that pins the Carbon Panel 2.2.1 Stable controller. The build verifies the archive and first-boot behavior in fixtures. Native Proxmox import and boot qualification is pending. Download the template files from the [Carbon Panel 2.2.1 release](https://github.com/athNdev/carbonpanel/releases/tag/carbonpanel-v2.2.1):
+The prepared template is a **preview** that pins the Carbon Panel 2.2.1 Stable controller. The build verifies the archive and first-boot behavior in fixtures. Native Proxmox import and boot qualification is pending. Download the template files from the [Carbon Panel 2.2.1 release](https://github.com/carbon-mine/carbonpanel/releases/tag/carbonpanel-v2.2.1):
 
-- [Template archive](https://github.com/athNdev/carbonpanel/releases/download/carbonpanel-v2.2.1/carbonpanel-controller-ct.tar.zst)
-- [SHA-256 sidecar](https://github.com/athNdev/carbonpanel/releases/download/carbonpanel-v2.2.1/carbonpanel-controller-ct.tar.zst.sha256)
-- [Package receipt](https://github.com/athNdev/carbonpanel/releases/download/carbonpanel-v2.2.1/package-receipt.json) for Debian and Docker package provenance
+- [Template archive](https://github.com/carbon-mine/carbonpanel/releases/download/carbonpanel-v2.2.1/carbonpanel-controller-ct.tar.zst)
+- [SHA-256 sidecar](https://github.com/carbon-mine/carbonpanel/releases/download/carbonpanel-v2.2.1/carbonpanel-controller-ct.tar.zst.sha256)
+- [Package receipt](https://github.com/carbon-mine/carbonpanel/releases/download/carbonpanel-v2.2.1/package-receipt.json) for Debian and Docker package provenance
 
-For registry-based downloads, use the `oras pull` command in the [2.2.1 release notes](https://github.com/athNdev/carbonpanel/releases/tag/carbonpanel-v2.2.1#proxmox-controller-ct-preview). It pulls the same files from GHCR by the CT attachment's digest. Verify the archive before importing it.
+To fetch the template from GHCR, pull the verified CT attachment.
+
+```bash
+oras pull ghcr.io/carbon-mine/carbonpanel@sha256:bf624c9b08884dffccae3c20e7e36b35f1e7d2681794bdecb444c3cf04170657
+```
 :::
 
 ### Verify and import the template
@@ -62,7 +66,7 @@ tar --zstd -xOf carbonpanel-controller-ct.tar.zst ./usr/share/carbon-panel/metad
 Import the archive into a Proxmox storage. The easiest GUI path is *Datacenter → storage → CT Templates → Download from URL*: paste the verified release asset URL
 
 ```text
-https://github.com/athNdev/carbonpanel/releases/download/carbonpanel-v2.2.1/carbonpanel-controller-ct.tar.zst
+https://github.com/carbon-mine/carbonpanel/releases/download/carbonpanel-v2.2.1/carbonpanel-controller-ct.tar.zst
 ```
 
 Expand the advanced options, select **SHA-256**, and paste the digest from the sidecar (for example, `cut -d' ' -f1 carbonpanel-controller-ct.tar.zst.sha256`) rather than a digest copied from prose. Proxmox implements URL download for CT template content and the SHA-256 checksum field in its storage UI/API ([ContentView.js](https://github.com/proxmox/pve-manager/blob/master/www/manager6/storage/ContentView.js), [Storage/Status.pm](https://github.com/proxmox/pve-storage/blob/master/src/PVE/API2/Storage/Status.pm)). If manual transfer is required, use *CT Templates → Upload* with the same archive and sidecar instead. There is no `pvesm download-url` CLI subcommand.
@@ -119,9 +123,9 @@ The bundled installer is the same first-party script used by the existing-guest 
 Run these commands **inside the guest**, not on the Proxmox host shell. Download the script, inspect it, then run it:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/athNdev/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh
+curl -fsSLO https://raw.githubusercontent.com/carbon-mine/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh
 less install-carbon-panel.sh
-sudo bash install-carbon-panel.sh
+sudo bash install-carbon-panel.sh --image carbonmine/carbon-panel:stable
 ```
 
 By default the script:
@@ -129,23 +133,19 @@ By default the script:
 - Installs to `/opt/carbon-panel`
 - Creates `data`, `backups`, and `tmp` directories if they do not exist
 - Writes `compose.yml` **only if no standard Compose file already exists** in the install directory (`compose.yml`, `compose.yaml`, `docker-compose.yml`, `docker-compose.yaml`); existing compose/config are preserved
-- Uses the shipped controller image `atharvnaphade/carbonpanel:stable` with host networking and bind mounts for `/app/data`, `/app/backups`, and `/app/tmp`
+- Uses host networking and bind mounts for `/app/data`, `/app/backups`, and `/app/tmp`
 - Pulls the image and starts the `carbon-panel` container with `docker compose pull` then `docker compose up -d`
 
 Once complete, Carbon Panel is accessible at **http://\<guest-ip\>:8080** (default port).
 
-To use a different install directory or image:
-
-```bash
-sudo bash install-carbon-panel.sh --dir /srv/carbon-panel --image atharvnaphade/carbonpanel:stable
-```
+Use `--dir /srv/carbon-panel` to change the install directory, or `--image ghcr.io/carbon-mine/carbonpanel:stable` to pull Stable from GHCR.
 
 ## Update
 
 To update the controller while preserving existing deployment data, compose customizations, and config, run in the guest from the directory that holds the script:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/athNdev/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh
+curl -fsSLO https://raw.githubusercontent.com/carbon-mine/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh
 less install-carbon-panel.sh
 sudo bash install-carbon-panel.sh update --dir /opt/carbon-panel
 ```
@@ -158,11 +158,11 @@ If your Compose file lives elsewhere, select it explicitly; the config may sit o
 sudo bash install-carbon-panel.sh update --dir /opt/carbon-panel --compose /etc/carbon/docker-compose.yml
 ```
 
-`--dir` defaults to `/opt/carbon-panel` (or `$CARBON_PANEL_DIR`), so you can omit it if you used the default install directory. You can also re-download and inspect the script before running `update`.
+`--dir` defaults to `/opt/carbon-panel` or `$CARBON_PANEL_DIR`.
 
 The update path pulls the selected image and recreates only the `carbon-panel` service (`docker compose pull && docker compose up -d`) without deleting bind-mounted data, backups, or tmp files. Before upgrading, consider a controller database snapshot as described in [Docker Compose](/getting-started/docker-compose/).
 
-If no Compose config is found but a native `carbon-panel` systemd unit is evidenced, the script stops with a diagnostic pointing to the controller's [Prebuilt binaries](/getting-started/prebuilt-binaries/) guide and the repository [Releases](https://github.com/athNdev/carbonpanel/releases) page. It does not install, migrate, or run a third-party updater for a native install. The former third-party Proxmox VE Community Scripts `carbon-panel.sh` helper is no longer available (its download returns HTTP 404); do not download or execute it.
+If no Compose config is found but a native `carbon-panel` systemd unit is evidenced, the script stops with a diagnostic pointing to the controller's [Prebuilt binaries](/getting-started/prebuilt-binaries/) guide and the repository [Releases](https://github.com/carbon-mine/carbonpanel/releases) page. It does not install, migrate, or run a third-party updater for a native install. The former third-party Proxmox VE Community Scripts `carbon-panel.sh` helper is no longer available (its download returns HTTP 404); do not download or execute it.
 
 ## Existing deployments and data
 

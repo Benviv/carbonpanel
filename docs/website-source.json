@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "repository": "https://github.com/athNdev/carbonpanel",
+  "repository": "https://github.com/carbon-mine/carbonpanel",
   "catalog": "docs/release-history.json",
   "channels": {
     "stable": {
