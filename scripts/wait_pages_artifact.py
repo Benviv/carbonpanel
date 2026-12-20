@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Settle the artifact service before a caller invokes deploy-pages.
 
 ``actions/deploy-pages`` resolves the uploaded site through one un-retried
@@ -61,7 +62,7 @@ def visible_count(repository: str, run_id: str, name: str) -> int:
         return 0
     if completed.returncode != 0:
         print(
-            f"::warning::artifact query for {name} failed: {completed.stderr.strip()}",
+            f"::warning::artifact query for {name} failed: {(completed.stderr or '').strip()}",
             file=sys.stderr,
         )
         return 0
@@ -76,14 +77,17 @@ def wait_for_artifact(
     *,
     repository: str,
     run_id: str,
-    count=visible_count,
+    count=None,
     attempts: int = ATTEMPTS,
     poll_seconds: int = POLL_SECONDS,
     settle_seconds: int = SETTLE_SECONDS,
-    sleep=time.sleep,
-    stream=sys.stdout,
+    sleep=None,
+    stream=None,
 ) -> int:
     """Return 0 once ``name`` is listed and settled, otherwise 1."""
+    count = visible_count if count is None else count
+    sleep = time.sleep if sleep is None else sleep
+    stream = sys.stdout if stream is None else stream
     for attempt in range(1, attempts + 1):
         listed = count(repository, run_id, name)
         if listed >= 1:

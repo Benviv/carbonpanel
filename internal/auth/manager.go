@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/athNdev/carbon-panel/internal/config"
@@ -70,6 +71,11 @@ type Manager struct {
 	// the panel refuses to operate without a provider instead of granting
 	// every caller admin.
 	allowNoAuth bool
+
+	// comparePassword is the bcrypt comparison used by verifyPassword. It is
+	// nil in production (checkPassword is used); tests set it to observe
+	// how many comparisons a login performs.
+	comparePassword func(hash, password string) bool
 }
 
 const jwtSecretSettingKey = "jwt_secret"
@@ -116,6 +122,10 @@ func NewManager(store *db.Store, enforcer *rbac.Enforcer, cfg *config.AuthConfig
 
 	m.loadSettingOverrides(ctx)
 
+	// Generate the login-timing dummy hash now, so the first failed login
+	// after startup does not pay for hashing on top of the comparison.
+	dummyPasswordHash()
+
 	return m, nil
 }
 
@@ -124,12 +134,15 @@ func (m *Manager) Login(ctx context.Context, username, password string) (*db.Use
 		return nil, nil, "", time.Time{}, ErrLocalAuthDisabled
 	}
 
+	// Every failed attempt costs one bcrypt comparison, so the response time
+	// does not reveal whether the username exists or has a usable password.
 	user, err := m.store.GetUserByUsernameAndProvider(ctx, username, "local")
 	if err != nil {
+		m.verifyPassword("", password)
 		return nil, nil, "", time.Time{}, ErrInvalidCredentials
 	}
 
-	if !checkPassword(user.PasswordHash, password) {
+	if !m.verifyPassword(user.PasswordHash, password) {
 		return nil, nil, "", time.Time{}, ErrInvalidCredentials
 	}
 
@@ -732,4 +745,34 @@ func hashPassword(password string) (string, error) {
 func checkPassword(hashedPassword, password string) bool {
 	err := bcrypt.CompareHashAndPassword([]byte(hashedPassword), []byte(password))
 	return err == nil
+}
+
+// dummyPasswordHash is a bcrypt hash at the cost new passwords are stored
+// with. verifyPassword compares against it when there is no usable stored
+// hash; the result is always discarded. NewManager generates it once at
+// startup so the hashing cost never lands on a login request.
+var dummyPasswordHash = sync.OnceValue(func() string {
+	hash, err := hashPassword("carbon-panel-login-timing-equalizer")
+	if err != nil {
+		// Unreachable: the input is short and DefaultCost is valid.
+		panic(fmt.Sprintf("auth: generate dummy password hash: %v", err))
+	}
+	return hash
+})
+
+// verifyPassword reports whether password matches the stored bcrypt hash. It
+// performs exactly one bcrypt comparison on every call: a missing or
+// malformed hash (an unknown user, or an account without a local password)
+// is replaced by dummyPasswordHash and always reports false. A cheap early
+// return there would let response time reveal which usernames exist.
+func (m *Manager) verifyPassword(hash, password string) bool {
+	compare := checkPassword
+	if m.comparePassword != nil {
+		compare = m.comparePassword
+	}
+	if _, err := bcrypt.Cost([]byte(hash)); err != nil {
+		compare(dummyPasswordHash(), password)
+		return false
+	}
+	return compare(hash, password)
 }
