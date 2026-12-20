@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseA11yOptions } from './manual-review/e2e/a11y-options.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const workflowsDir = join(root, '.github', 'workflows');
@@ -385,6 +386,54 @@ test('server archive UI path filters cover the frontend surfaces the job builds'
     if (!filter.includes('*')) {
       assert.ok(existsSync(join(root, filter)), `path filter does not exist: ${filter}`);
     }
+  }
+});
+
+test('PR cross-engine smoke can omit the unused component fixture', () => {
+  const source = read('ci.yml');
+  const crossEngine = jobSection(source, 'test-frontend-a11y-cross-engine');
+  const chromium = jobSection(source, 'test-frontend-a11y');
+  const prOnlyOption = "${{ github.event_name == 'pull_request' && '--packaged-routes-only' || '' }}";
+
+  for (const engine of ['firefox', 'webkit']) {
+    assert.ok(crossEngine.includes(`run: node a11y-check.mjs --engine=${engine} ${prOnlyOption}\n`));
+    assert.equal(parseA11yOptions([`--engine=${engine}`]).needsComponentFixture, true);
+    assert.deepEqual(parseA11yOptions([`--engine=${engine}`, '--packaged-routes-only']), {
+      engine, dashboardOnly: false, shellOnly: false, needsComponentFixture: false
+    });
+  }
+
+  assert.match(chromium, /^        run: node a11y-check\.mjs$/m);
+  assert.doesNotMatch(chromium, /--packaged-routes-only/);
+  assert.deepEqual(parseA11yOptions([]), {
+    engine: 'chromium', dashboardOnly: false, shellOnly: false, needsComponentFixture: true
+  });
+  for (const option of ['--dashboard-telemetry-only', '--shell-only']) {
+    assert.equal(parseA11yOptions([option]).needsComponentFixture, false);
+    assert.throws(
+      () => parseA11yOptions(['--engine=firefox', '--packaged-routes-only', option]),
+      /requires Firefox or WebKit route smoke/
+    );
+  }
+  assert.throws(() => parseA11yOptions(['--packaged-routes-only']), /requires Firefox or WebKit route smoke/);
+});
+
+test('developer launcher skips only on affirmative verified PR scope', () => {
+  const source = read('build-inputs.yml');
+  const inspector = jobSection(source, 'module-scope');
+  assert.match(inspector, /^    if: github\.event_name == 'pull_request'$/m);
+  assert.match(inspector, /^      skip_launcher: \$\{\{ steps\.scope\.outputs\.skip_launcher \}\}$/m);
+
+  const launcher = jobSection(source, 'launcher');
+  assert.match(launcher, /^    needs: module-scope$/m);
+  assert.equal(
+    launcher.match(/^    if: \$\{\{ (.+) \}\}$/m)?.[1],
+    "!cancelled() && (github.event_name != 'pull_request' || " +
+      "needs.module-scope.result != 'success' || needs.module-scope.outputs.skip_launcher != 'true')"
+  );
+  assert.match(launcher, /^        os: \[ubuntu-latest, windows-latest\]$/m);
+  for (const job of ['generated-proto', 'ignore-policy', 'panel-image']) {
+    assert.doesNotMatch(jobSection(source, job), /^    (if|needs):/m);
   }
 });
 

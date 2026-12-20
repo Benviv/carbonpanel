@@ -46,7 +46,7 @@ sources:
 - `world_quota_unmeasured`. That refusal is not `WorldDiskEnforced` and is not
 - Free bytes on the world filesystem are a separate budget beside total capacity
 - unknown, and are not a hard world quota.
-- daemons on cgroup v1, memory/swap/pids flags the daemon marks unsupported, and `Server.resource_enforcement` carries that view to the console, which distinguishes requested memory from enforced Docker limits; an unsupported requested memory limit is a named warning.
+- `Server.resource_enforcement` exposes daemon qualification and warnings for unsupported limits. Server detail uses a qualified Docker limit or the requested amount for both RAM value and bar. Older responses use the configured override or base allocation. Dashboard usage is a percentage of the base allocations of reporting servers.
 - Container create calls `docker.ApplyDiskQuotaIfSupported` for `storage.container_writable_mb`: overlay2 plus xfs and a non-rootless, non-userns daemon apply `storage-opt size`; any other driver, missing `/info`, rootless or userns remap fails create with a named capability reason instead of ignoring the cap. A read-only root needs no cap.
 - The collector exposes `WorldLimitBytes` and `WorldQuotaExceeded` beside `WorldSize`, so the configured world cap and measured bind-mounted world bytes are comparable; placement reserves configured memory plus module sidecar memory, and the writable/world caps plus a backup staging copy, against measured node capacity, and does not admit a disk reservation to an unmeasured node.
 - # Docker boundary

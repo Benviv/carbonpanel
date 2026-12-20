@@ -25,6 +25,7 @@
 - [Docker Hub description ownership](dockerhub-description-ownership.md) — A dedicated main and scheduled workflow derives a byte-bounded Docker-focused body from README and the published version contract; image publication never writes it.
 - [Durable server archive import ownership and recovery](server-archive-import-recovery.md) — An archive submission records its chosen destination before placing data, and a retry removes only a directory whose durable marker proves this request created it.
 - [Explicit clear presence for description and additional ports](server-update-explicit-clear.md) — UpdateServer distinguishes an omitted empty value from a deliberate clear with additive presence flags, and a last-port clear keeps its lease until recreation is authoritative.
+- [Explicit configuration path fails closed](config-path-fail-closed.md) — An explicit -config file or directory is the only location read and a miss stops startup; only an omitted flag searches the default locations and may fall back to defaults.
 - [Explicit phase-result gate for every publication write](publication-phase-gate.md) — Every release side-effect phase checks direct results and verification outputs, and a terminal job fails an explicit publish when a required phase was skipped.
 - [Floating bar content clearance](floating-bar-content-clearance.md) — Form scrollports reserve the floating save/undo bar's published height so focused fields and in-header refusal reasons stay above it.
 - [Floating bar toast clearance](floating-bar-toast-clearance.md) — The toast viewport lifts above the floating save/undo bar at every width while the bar is mounted.
@@ -65,6 +66,7 @@
 - [Native map assets use scoped World View sessions](native-worldview-transport.md) — Native terrain uses the existing authenticated World View session with a server-validated world binding.
 - [Native terrain reads saved Java surfaces](native-terrain-core.md) — A module-free reader renders bounded Java Overworld, Nether and End tiles from saved heightmaps and block palettes.
 - [Node enrollment state](node-enrollment-state.md) — Preserve enrollment and revocation across controller restart with a signer-bound SQLite compare-and-swap.
+- [Node host numeric spellings](node-host-numeric-spellings.md) — validateNodeHost refuses non-canonical numeric hosts (hex, integer, shorthand, octal) before DNS, so the Docker node host policy gives the same answer on every platform resolver.
 - [Overview server-edit field intent](server-edit-field-intent.md) — Overview classifies changed fields as immediately safe, schedulable runtime or stopped-only; footer and bar share one plan.
 - [Packwiz batch mutations report per-entry outcomes](packwiz-batch-entry-results.md) — BatchMods returns one result per requested slug; count is the number of successes, and per-entry failures stay visible on both transports.
 - [Per-instance routing joins the shared staged batch as a typed patch](routing-staging-adapter.md) — Routing hostname and listener changes use a presence-aware patch, a global hostname claim and proxy-domain authorization instead of a second schedule queue.
