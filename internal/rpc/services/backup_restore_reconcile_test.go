@@ -123,6 +123,67 @@ func TestReconcileInterruptedRestoreClearsWedgedStatus(t *testing.T) {
 	}
 }
 
+func TestReconcileInterruptedRestoreRollsBackWithoutAudit(t *testing.T) {
+	store := setupTestStore(t)
+	defer func() { _ = store.Close() }()
+	ctx := context.Background()
+	svc := NewBackupService(store, nil, nil, appconfig.S3Config{}, logger.New())
+
+	const backupID, serverID, operationID = "b-orphan", "srv-orphan", "op-recovered-restore"
+	if err := store.CreateBackupRecord(ctx, &storage.BackupRecord{
+		ID: backupID, ServerID: serverID, Name: "orphan.zip", Path: "/tmp/orphan.zip", Status: "restoring",
+	}); err != nil {
+		t.Fatalf("CreateBackupRecord: %v", err)
+	}
+	// A historical orphan can have a journal entry that no longer owns the lock.
+	if err := store.DB().Create(&storage.ServerOperation{
+		ID: operationID, ServerID: serverID, RequestKey: "restore-request",
+		Kind: "restore", Phase: storage.ServerOperationRecovered,
+	}).Error; err != nil {
+		t.Fatalf("create released restore operation: %v", err)
+	}
+
+	assertState := func(wantStatus string) {
+		t.Helper()
+		rec, err := store.GetBackupRecord(ctx, backupID)
+		if err != nil || rec.Status != wantStatus {
+			t.Fatalf("backup after reconcile = %+v, err = %v, want status %q", rec, err, wantStatus)
+		}
+		op, err := store.GetServerOperation(ctx, operationID)
+		if err != nil || op.Phase != storage.ServerOperationRecovered || op.ActiveServer != nil {
+			t.Fatalf("restore operation after reconcile = %+v, err = %v, want recovered with no lock", op, err)
+		}
+	}
+
+	if err := store.DB().Exec(`CREATE TRIGGER fixture_refuse_interruption_audit
+		BEFORE INSERT ON activity_logs WHEN NEW.event = 'backup.restore.interrupted'
+		BEGIN SELECT RAISE(ABORT, 'fixture interruption audit failed'); END`).Error; err != nil {
+		t.Fatalf("create interruption audit trigger: %v", err)
+	}
+	if got, err := svc.ReconcileInterruptedRestores(ctx); got != 0 || err == nil || !strings.Contains(err.Error(), "fixture interruption audit failed") {
+		t.Fatalf("reconcile with refused audit = %d, %v, want zero and the trigger error", got, err)
+	}
+	assertState("restoring")
+	if audits := interruptedRestoreAudits(t, store); len(audits) != 0 {
+		t.Fatalf("audits after failed reconciliation = %+v, want zero", audits)
+	}
+
+	if err := store.DB().Exec("DROP TRIGGER fixture_refuse_interruption_audit").Error; err != nil {
+		t.Fatalf("drop interruption audit trigger: %v", err)
+	}
+	restarted := NewBackupService(store, nil, nil, appconfig.S3Config{}, logger.New())
+	if got, err := restarted.ReconcileInterruptedRestores(ctx); got != 1 || err != nil {
+		t.Fatalf("retry reconcile = %d, %v, want one and no error", got, err)
+	}
+	assertState("failed")
+	if got, err := restarted.ReconcileInterruptedRestores(ctx); got != 0 || err != nil {
+		t.Fatalf("reconcile after retry = %d, %v, want zero and no error", got, err)
+	}
+	if audits := interruptedRestoreAudits(t, store); len(audits) != 1 || audits[0].SubjectID != backupID || audits[0].ServerID != serverID {
+		t.Fatalf("audits after retry = %+v, want one for backup %s on server %s", audits, backupID, serverID)
+	}
+}
+
 func TestReconcileInterruptedRestoreKeepsActiveOp(t *testing.T) {
 	store := setupTestStore(t)
 	defer func() { _ = store.Close() }()
