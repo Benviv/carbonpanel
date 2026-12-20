@@ -543,11 +543,11 @@ jobs:
 
       - name: Smoke packaged routes in Firefox
         working-directory: scripts/manual-review/e2e
-        run: node a11y-check.mjs --engine=firefox
+        run: node a11y-check.mjs --engine=firefox ${{ github.event_name == 'pull_request' && '--packaged-routes-only' || '' }}
 
       - name: Smoke packaged routes in WebKit
         working-directory: scripts/manual-review/e2e
-        run: node a11y-check.mjs --engine=webkit
+        run: node a11y-check.mjs --engine=webkit ${{ github.event_name == 'pull_request' && '--packaged-routes-only' || '' }}
 
   test-landing:
     name: Landing Page Checks
