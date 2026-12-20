@@ -575,9 +575,10 @@ class ReleaseTests(unittest.TestCase):
                          ("ghcr", "docker_hub"))
 
     def test_dockerhub_cleanup_candidates_are_read_only_allowlist_diff(self):
-        tags = ["latest", "stable", "nightly", "2.1.0", "sha-abc", "edge", "latest", ""]
+        tags = ["latest", "stable", "nightly", "1.0.40", "2.2.1", "4.12.3-rc.2",
+                "2.2", "sha-abc", "edge", "latest", ""]
         self.assertEqual(release.dockerhub_cleanup_candidates(tags),
-                         ["2.1.0", "sha-abc", "edge"])
+                         ["2.2", "sha-abc", "edge"])
 
     def test_release_record_decision_and_cli(self):
         digest = "sha256:" + "a" * 64
