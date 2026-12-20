@@ -682,7 +682,7 @@ class ChannelChangelogTests(unittest.TestCase):
         """Channel state stays with the verified promotion authority, not this gate."""
         payload = changelog_page.presentation_fingerprint()["inputs"]
         self.assertEqual(set(payload), {"declaration", "notes", "generator_sha256",
-                                        "banner_sha256", "stable_docs_backports",
+                                        "banner_sha256", "version_switch_sha256", "stable_docs_backports",
                                         "nightly_docs_backports", "docs_backport_engine_sha256",
                                         "yaml_example_sha256"})
         self.assertNotIn("index", payload)
