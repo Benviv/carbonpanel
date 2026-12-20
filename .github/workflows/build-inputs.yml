@@ -102,6 +102,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       modules: ${{ steps.scope.outputs.modules }}
+      skip_launcher: ${{ steps.scope.outputs.skip_launcher }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -141,6 +142,8 @@ jobs:
       - name: Verify ignored files and real clean/cluttered contexts
         run: python3 scripts/test-ignore-policies.py --docker
   launcher:
+    needs: module-scope
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.module-scope.result != 'success' || needs.module-scope.outputs.skip_launcher != 'true') }}
     name: Development launcher (${{ matrix.os }})
     strategy:
       matrix:

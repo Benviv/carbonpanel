@@ -388,6 +388,25 @@ test('server archive UI path filters cover the frontend surfaces the job builds'
   }
 });
 
+test('developer launcher skips only on affirmative verified PR scope', () => {
+  const source = read('build-inputs.yml');
+  const inspector = jobSection(source, 'module-scope');
+  assert.match(inspector, /^    if: github\.event_name == 'pull_request'$/m);
+  assert.match(inspector, /^      skip_launcher: \$\{\{ steps\.scope\.outputs\.skip_launcher \}\}$/m);
+
+  const launcher = jobSection(source, 'launcher');
+  assert.match(launcher, /^    needs: module-scope$/m);
+  assert.equal(
+    launcher.match(/^    if: \$\{\{ (.+) \}\}$/m)?.[1],
+    "!cancelled() && (github.event_name != 'pull_request' || " +
+      "needs.module-scope.result != 'success' || needs.module-scope.outputs.skip_launcher != 'true')"
+  );
+  assert.match(launcher, /^        os: \[ubuntu-latest, windows-latest\]$/m);
+  for (const job of ['generated-proto', 'ignore-policy', 'panel-image']) {
+    assert.doesNotMatch(jobSection(source, job), /^    (if|needs):/m);
+  }
+});
+
 test('merge groups run the unfiltered CI gate on the exact combined commit', () => {
   const source = read('ci.yml');
   const jobs = source.slice(source.indexOf('\njobs:\n'));

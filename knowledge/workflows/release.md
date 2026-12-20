@@ -48,3 +48,8 @@ The developer-input check selects module image rehearsals on pull requests
 by comparing the verified base parent with the merge tree used by the build.
 Ambiguous comparisons and shared controls rehearse both modules. Main push
 and publication still use full verification.
+
+Both launcher OS checks run on workflow-triggering main pushes. On pull requests,
+they only skip when the same verified comparison touches exclusively Geyser or
+Status source, Dockerfiles or Dockerfile-specific ignore files. Keep both launcher
+checks when comparison evidence is missing or when any other path is changed.
