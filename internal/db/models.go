@@ -501,6 +501,33 @@ type APIToken struct {
 	User          *User      `json:"-" gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
 }
 
+// UserTOTP is a local account's authenticator-app (TOTP) second factor. A row
+// whose ConfirmedAt is nil is an enrollment the user has not yet proven with a
+// code; it never challenges sign-in. LastUsedStep is the newest 30-second
+// time step accepted for this account, so a code cannot be replayed.
+type UserTOTP struct {
+	UserID              string     `json:"user_id" gorm:"primaryKey;column:user_id"`
+	Secret              string     `json:"-" gorm:"not null;column:secret"`
+	EnrollmentStartedAt time.Time  `json:"enrollment_started_at" gorm:"not null;column:enrollment_started_at"`
+	ConfirmedAt         *time.Time `json:"confirmed_at" gorm:"column:confirmed_at"`
+	LastUsedStep        int64      `json:"-" gorm:"not null;default:0;column:last_used_step"`
+	User                *User      `json:"-" gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
+}
+
+// TableName keeps the table name singular, matching the one-row-per-user shape.
+func (UserTOTP) TableName() string { return "user_totp" }
+
+// UserRecoveryCode is one single-use two-factor recovery code. Only the
+// SHA-256 hash of the code is stored; UsedAt is set when it is redeemed.
+type UserRecoveryCode struct {
+	ID        string     `json:"id" gorm:"primaryKey"`
+	UserID    string     `json:"user_id" gorm:"not null;column:user_id;uniqueIndex:idx_recovery_code_user_hash,priority:1"`
+	CodeHash  string     `json:"-" gorm:"not null;column:code_hash;uniqueIndex:idx_recovery_code_user_hash,priority:2"`
+	UsedAt    *time.Time `json:"used_at" gorm:"column:used_at"`
+	CreatedAt time.Time  `json:"created_at" gorm:"autoCreateTime"`
+	User      *User      `json:"-" gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
+}
+
 // Session represents an active user session. AuthProvider records the
 // credential used for this session and is empty for sessions created before
 // credential provenance was recorded.

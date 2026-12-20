@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Local accounts can require a second sign-in step: a six-digit code from an authenticator app, or one of ten single-use recovery codes. After the password, the sign-in page asks for the code, and wrong codes count towards the same lockout as wrong passwords. Turning it on signs out the account's other sessions. Administrators can reset a user who lost both their authenticator and their recovery codes. Two-factor authentication is optional and off until a user turns it on; sign-in through SSO and API tokens are unaffected. In this release it is turned on through the API; see the [two-factor authentication guide](https://carbonpanel.dev/docs/guides/two-factor-authentication/).
+
 ### Fixed
 
 - Adding or editing a Docker node now refuses non-standard numeric host spellings such as `tcp://0x7f000001:2375`, `tcp://2130706433:2375` or `tcp://127.1:2375` with a message asking for a normal address like `10.0.0.5`. Previously the same host could be accepted on one platform and refused on another, depending on the system resolver. Hostnames and standard IP addresses are unaffected.

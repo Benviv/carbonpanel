@@ -41,6 +41,7 @@
 - [Instance owned proxy test sockets](test-listeners.md) — Proxy tests inject instance-owned socket factories and reject non-loopback binds before reaching the operating system.
 - [Library adoption fencing](library-adoption-fencing.md) — Compatibility approval is tuple-bound, binding outcomes keep their reported label, and an unmanaged target is never guessed from a folder name.
 - [Loader build pins clear on a loader family change](loader-pin-family-change.md) — A loader pin belongs to the loader family that produced it; a family change clears an omitted pin, applies an explicit destination pin, and never restores a historical pin.
+- [Local two-factor sign-in](local-two-factor.md) — Local accounts can require a TOTP code or single-use recovery code after the password; the password step issues an in-memory challenge, never a session.
 - [Maintained guide publication — Decision](maintained-guide-publication.md) — Automatic docs-only publication of release-independent operational guides
 - [MCP capability qualification](mcp-capability-qualification.md) — A stable MCP tool catalog reports old-controller RPC gaps as structured capability errors instead of hiding tools or switching channels.
 - [MCP controller stream session semantics](mcp-controller-stream-sessions.md) — Bounded controller-owned stream sessions use service-owned deadlines, exact server binding, idempotent frames and terminal partial reads to avoid lost bytes and leaked handles.
