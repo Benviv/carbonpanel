@@ -2729,30 +2729,20 @@ class ReviewerHighHardeningTests(unittest.TestCase):
         # the wait, so an upload failure still can never reach deploy-pages.
         self.assertIn("steps.final_upload.outcome == 'success'", by_id["final_artifact_wait"]["if"])
         self.assertIn("steps.final_artifact_wait.outcome == 'success'", by_id["final_deploy"]["if"])
-        # OSS-553: the REST list is not the list deploy-pages reads, so every
-        # artifact wait must also let the Actions artifact service settle, and
-        # a transient REST failure must not abort a wait.
+        # Check that each upload gates the bounded waiter for the exact
+        # artifact. The Nightly recovery tests exercise retries and settlement.
         waits = {
             "probe_artifact_wait": ("github-pages-nightly-probe", "probe_upload"),
             "final_artifact_wait": ("github-pages", "final_upload"),
             "rollback_artifact_wait": ("github-pages-prior", "rollback_docs"),
         }
         for step_id, (artifact, upload_id) in waits.items():
-            wait = by_id[step_id]
-            self.assertIn(f"artifacts?name={artifact}", wait["run"])
-            self.assertIn("--jq .total_count 2>/dev/null || true", wait["run"])
-            self.assertIn("COUNT=${COUNT:-0}", wait["run"])
-            # A failed or non-numeric query must not reach the integer test.
-            self.assertIn("''|*[!0-9]*) COUNT=0 ;;", wait["run"])
-            self.assertEqual(wait["run"].rstrip().splitlines()[-1], "sleep 20")
-            self.assertIn(f"{upload_id}.outcome == 'success'", wait["if"])
-            # The settle must be reachable: a wait that succeeds while skipping
-            # the settle is exactly the OSS-553 regression, so pin the loop exit
-            # (break, never exit 0) and that it precedes the settle.
-            loop_body = wait["run"].split("sleep 20")[0]
-            self.assertNotIn("exit 0", wait["run"])
-            self.assertIn("break", loop_body)
-            self.assertIn("exit 1", loop_body)
+            with self.subTest(step=step_id):
+                wait = by_id[step_id]
+                commands = [line for line in map(str.strip, wait["run"].splitlines())
+                            if line and not line.startswith("#")]
+                self.assertEqual(commands, [f"python3 scripts/wait_pages_artifact.py --name {artifact}"])
+                self.assertIn(f"steps.{upload_id}.outcome == 'success'", wait["if"])
         self.assertIn("steps.probe_artifact_wait.outcome == 'success'", by_id["deploy"]["if"])
         self.assertIn("steps.rollback_artifact_wait.outcome == 'success'",
                       by_id["rollback_deploy"]["if"])
