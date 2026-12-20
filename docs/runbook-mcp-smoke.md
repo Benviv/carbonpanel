@@ -17,7 +17,7 @@ this runbook.
 | --- | --- |
 | Registry `server.json` `name` | `io.github.athNdev/carbon-panel` |
 | OCI label on **every** platform image | `io.modelcontextprotocol.server.name=io.github.athNdev/carbon-panel` |
-| `repository.id` | `1369132627` (`gh api repos/athNdev/carbonpanel --jq .id`) |
+| `repository.id` | `1369132627` (`gh api repos/carbon-mine/carbonpanel --jq .id`) |
 | GHCR image | `ghcr.io/athndev/carbonpanel-mcp` |
 | Platforms | `linux/amd64` and `linux/arm64` |
 

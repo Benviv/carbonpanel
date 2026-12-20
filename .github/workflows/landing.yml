@@ -17,9 +17,12 @@ on:
     paths:
       - 'landing/**'
       - 'docs/carbon-panel/**'
+      - 'docs/stable-backports/**'
+      - 'docs/nightly-backports/**'
+      - 'scripts/docs_backports.py'
       - 'docs/design-system/**'
       - 'web/carbon-panel/src/lib/**'
-      - 'web/carbon-panel/demo/**'
+      - 'web/carbon-panel/homepage-fragments/**'
       - 'web/carbon-panel/package.json'
       - 'web/carbon-panel/bun.lock'
       - 'web/carbon-panel/src/routes/servers/**'
@@ -58,6 +61,7 @@ jobs:
       publish: ${{ steps.channel.outputs.publish }}
       contract: ${{ steps.contract.outputs.verified }}
       live_index: ${{ steps.live_state.outputs.index }}
+      previous_deployment: ${{ steps.live_state.outputs.previous }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -119,6 +123,9 @@ jobs:
             -o .website-build/live-docs-version-index.json
           cmp .website-build/live-version-index.json .website-build/live-docs-version-index.json
           printf 'index=%s\n' "$(jq -c . .website-build/live-version-index.json)" >> "$GITHUB_OUTPUT"
+          if prior=$(python3 scripts/docs_publication_gate.py pages-baseline --repository "$GITHUB_REPOSITORY"); then
+            printf 'previous=%s\n' "$(jq -r '.sha // empty' <<< "$prior")" >> "$GITHUB_OUTPUT"
+          fi
           python3 scripts/docs_publication_gate.py resolve-live-docs-state \
             --path .website-build/live-version-index.json --verify-stable --require-nightly-parity
 
@@ -127,17 +134,20 @@ jobs:
           LIVE_STATE: ${{ steps.live_state.outputs.state }}
           LIVE_REVISION: ${{ steps.live_state.outputs.revision }}
           LIVE_DIGEST: ${{ steps.live_state.outputs.digest }}
+          NIGHTLY_GHCR: ${{ steps.live_state.outputs.nightly_ghcr }}
           LIVE_RECEIPT: ${{ steps.live_state.outputs.receipt }}
           CARBONPANEL_STABLE_TAG: ${{ steps.live_state.outputs.stable_tag }}
           CARBONPANEL_STABLE_REVISION: ${{ steps.live_state.outputs.stable_revision }}
           CARBONPANEL_STABLE_DIGEST: ${{ steps.live_state.outputs.stable_digest }}
+          CARBONPANEL_STABLE_GHCR: ${{ steps.live_state.outputs.stable_ghcr }}
         run: |
           if [ "$LIVE_STATE" = final ]; then
             python3 scripts/build_website.py --nightly-revision "$LIVE_REVISION" \
-              --nightly-digest "$LIVE_DIGEST" --promotion-state final \
+              --nightly-digest "$LIVE_DIGEST" --nightly-ghcr "$NIGHTLY_GHCR" --promotion-state final \
               --promotion-receipt "$LIVE_RECEIPT"
             python3 scripts/check_website.py --expect-nightly-revision "$LIVE_REVISION" \
-              --expect-nightly-digest "$LIVE_DIGEST" --expect-promotion-state final \
+              --expect-nightly-digest "$LIVE_DIGEST" --expect-nightly-ghcr "$NIGHTLY_GHCR" \
+              --expect-promotion-state final \
               --expect-promotion-receipt "$LIVE_RECEIPT"
           else
             python3 scripts/build_website.py
@@ -166,6 +176,7 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: .website-build/site
+          retention-days: 30
           include-hidden-files: true
 
   deploy:
@@ -199,7 +210,7 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   indexable-changes:
-    needs: build
+    needs: [build, deploy]
     runs-on: ubuntu-latest
     outputs:
       urls: ${{ steps.detect.outputs.urls }}
@@ -211,22 +222,18 @@ jobs:
       - name: Detect changed public pages
         id: detect
         env:
-          BEFORE_SHA: ${{ github.event.before }}
+          BEFORE_SHA: ${{ needs.build.outputs.previous_deployment }}
         run: |
           paths=""
-          if [ "$GITHUB_EVENT_NAME" = "push" ] &&
-             [ -n "$BEFORE_SHA" ] &&
-             [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+          if [[ "$BEFORE_SHA" =~ ^[a-f0-9]{40}$ ]] &&
+             git cat-file -e "$BEFORE_SHA^{commit}"; then
             paths=$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA")
           fi
           urls=$(python3 scripts/release.py indexable-urls \
             --event "$GITHUB_EVENT_NAME" --before "$BEFORE_SHA" --paths "$paths")
           printf 'urls<<EOF\n%s\nEOF\n' "$urls" >> "$GITHUB_OUTPUT"
 
-  # Deliberate deferral: indexable-changes derives URLs only from a push diff,
-  # but deploy now runs only on an explicit dispatch. A dispatch deploy yields
-  # no URLs, so no IndexNow notification is sent. Documented in docs/releases.md
-  # and covered by a dry-run fixture; no notification is attempted here.
+  # Notify only after a successful deployment with a known prior Pages commit.
   notify-indexnow:
     needs: [deploy, indexable-changes]
     if: needs.indexable-changes.outputs.urls != '[]'
@@ -248,7 +255,11 @@ jobs:
       - name: Check IndexNow cooldown
         id: cooldown-check
         run: |
+          last=0
           if [ -f .indexnow-cooldown/last-notified ]; then
+            last=$(date -u -d "$(cat .indexnow-cooldown/last-notified)" +%s 2>/dev/null || echo 0)
+          fi
+          if (( $(date -u +%s) - last < 600 )); then
             echo "allowed=false" >> "$GITHUB_OUTPUT"
             echo "IndexNow was notified recently; skipping this notification."
           else
