@@ -38,9 +38,6 @@ func setupTestStore(t *testing.T) *db.Store {
 	if err != nil {
 		t.Fatalf("failed to create sqlite store: %v", err)
 	}
-	if err := store.Migrate(); err != nil {
-		t.Fatalf("failed to run migrations: %v", err)
-	}
 	return store
 }
 
