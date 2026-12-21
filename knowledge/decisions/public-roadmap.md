@@ -28,7 +28,9 @@ and Jira credential. The public reader has only the D1 response handler and
 the approved assets. Both point to the same production aggregate database.
 
 The dashboard publishes reviewed epic copy and normalized statuses, showing
-recent completions for 30 days. The writer owns the private mapping from issue
+recent completions for 30 days. The status pie and the epic columns use the same
+public snapshot. The design system guide illustrates the shared status pie
+stylesheet used by the roadmap. The writer owns the private mapping from issue
 IDs to catalog slugs and checks that every mapped epic is visible. A separate
 snapshot stores those slugs and UTC monthly completion counts across the
 project. The public reader projects only catalog copy and validated aggregates;

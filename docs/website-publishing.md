@@ -469,12 +469,12 @@ routes and homepage anchor targets before Pages deployment.
 
 ## Public roadmap
 
-`landing/roadmap/` supplies the reviewed release brief. The regular Pages build
+`landing/roadmap/` supplies the reviewed epic roadmap. The regular Pages build
 assembles and checks it alongside the homepage and versioned docs. The roadmap
-Worker can serve the same checked assets independently. The brief renders
-before the first successful sync and during outages. Update the public copy and
-the Worker candidate selector together when switching release candidates. The
-Jira dashboard stays private.
+Worker can serve the same checked assets independently. The homepage navigation
+and footer link to it. The public page
+uses the dashboard snapshot for an epic status pie, monthly completions, and
+status groups. The Jira dashboard stays private.
 
 The [roadmap Worker](../packaging/website/roadmap-worker/) runs on
 `*/15 * * * *` and answers only GET and HEAD at the two fixed API routes. Next Stable uses
