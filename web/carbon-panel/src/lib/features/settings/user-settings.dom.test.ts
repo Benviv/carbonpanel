@@ -566,6 +566,11 @@ test("resets another user's two-factor authentication after confirmation", async
 		assert.equal((resetTwoFactorCalls[0] as { id: string }).id, 'user-2');
 		assert.deepEqual(toastMessages.success, ['Two-factor authentication reset for bob']);
 		assert.equal(dialogByTitle('Reset two-factor authentication?'), undefined);
+		assert.equal(
+			document.activeElement?.getAttribute('aria-label'),
+			'Edit bob',
+			"focus moves to the account's Edit button, since the table was reloaded"
+		);
 	} finally {
 		ui.unmount();
 	}
@@ -581,11 +586,13 @@ test('cancelling a two-factor reset sends nothing, and a refusal is reported', a
 			ui.target.querySelector<HTMLButtonElement>(
 				'[aria-label="Reset two-factor authentication for bob"]'
 			);
+		reset()?.focus();
 		reset()?.click();
 		await flush(150);
 		buttonByText(dialogByTitle('Reset two-factor authentication?')!, 'Cancel').click();
 		await flush(150);
 		assert.equal(resetTwoFactorCalls.length, 0, 'cancel sends nothing');
+		assert.equal(document.activeElement, reset(), 'cancel returns focus to the Reset button');
 
 		resetTwoFactorShouldFail = true;
 		reset()?.click();
@@ -631,8 +638,11 @@ test('a reset in flight cannot be sent twice or reopened', async () => {
 		await flush(150);
 		assert.equal(dialogByTitle('Reset two-factor authentication?'), undefined);
 
+		const addUser = buttonByText(ui.target, 'Add User');
+		addUser.focus();
 		release();
 		await flush(200);
+		assert.equal(document.activeElement, addUser, 'focus the admin moved elsewhere stays put');
 		assert.equal(resetTwoFactorCalls.length, 1);
 		assert.deepEqual(toastMessages.success, ['Two-factor authentication reset for bob']);
 		assert.deepEqual(toastMessages.error, []);

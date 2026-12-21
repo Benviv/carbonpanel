@@ -239,6 +239,7 @@ one at https://mozilla.org/MPL/2.0/.
 	// One reset at a time: while it runs, the confirmation cannot be sent again
 	// and no other reset can open, so its cleanup cannot close a later one.
 	let resettingTwoFactor = $state(false);
+	let root = $state<HTMLElement | null>(null);
 
 	function resetTwoFactor(user: User) {
 		if (resettingTwoFactor) return;
@@ -255,6 +256,7 @@ one at https://mozilla.org/MPL/2.0/.
 			await rpcClient.user.resetUserTwoFactor(request);
 			toast.success(`Two-factor authentication reset for ${user.username}`);
 			await loadUsers();
+			focusEditAfterReset(user.username);
 		} catch (error: unknown) {
 			if (!wasRpcErrorToasted(error)) {
 				toast.error(
@@ -265,6 +267,23 @@ one at https://mozilla.org/MPL/2.0/.
 			resettingTwoFactor = false;
 			if (pendingTwoFactorReset === user) pendingTwoFactorReset = null;
 		}
+	}
+
+	// A successful reset reloads the table and removes that account's Reset
+	// button, so the confirmation cannot return focus to it. Once the dialog
+	// has closed (Svelte makes a closing dialog inert, so focus is then on
+	// the page body), move focus to the same account's Edit button, unless the
+	// user has moved it elsewhere. Cancelling keeps the dialog's own return to
+	// the Reset button.
+	function focusEditAfterReset(username: string) {
+		setTimeout(() => {
+			const active = document.activeElement;
+			if (active && active !== document.body) return;
+			const label = `Edit ${username}`;
+			Array.from(root?.querySelectorAll<HTMLButtonElement>('button[aria-label]') ?? [])
+				.find((button) => button.getAttribute('aria-label') === label)
+				?.focus();
+		}, 0);
 	}
 
 	async function confirmDeleteUser() {
@@ -396,7 +415,7 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 </script>
 
-<div class="space-y-4">
+<div class="space-y-4" bind:this={root}>
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		<p class="text-sm text-muted-foreground">
 			Manage user accounts, role assignments, and invite links
