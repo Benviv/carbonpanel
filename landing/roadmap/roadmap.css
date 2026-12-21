@@ -113,6 +113,13 @@ main.roadmap-frame {
   align-items: start;
 }
 
+.roadmap-lane,
+.roadmap-chart {
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+}
+
 .roadmap-lane {
   --chart-color: var(--status-planned);
 }
