@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import { dashboardEndpoint, refreshDashboard, serveDashboard } from "./dashboard.mjs";
+
 const endpoint = "/api/roadmap/next-stable";
 const categoryFields = Object.freeze({
   new: "notStarted",
@@ -45,6 +47,7 @@ function sourceSettings(env) {
     root: "https://api.atlassian.com/ex/jira/" + JIRA_CLOUD_ID + "/rest/api/3",
     jql: "project = " + JIRA_PROJECT_KEY + " AND fixVersion = " + JIRA_FIX_VERSION_ID + " ORDER BY key ASC",
     version: JIRA_FIX_VERSION_ID,
+    project: JIRA_PROJECT_KEY,
     authorization: "Basic " + btoa(JIRA_ACCOUNT_EMAIL + ":" + JIRA_API_TOKEN),
   };
 }
@@ -69,14 +72,13 @@ async function jiraRead(request, source, path, signal, operation) {
   }
 }
 
-async function fetchCounts(request, source) {
-  const signal = AbortSignal.timeout(45_000);
-  const counts = { notStarted: 0, inProgress: 0, done: 0 };
+async function searchIssues(request, source, jql, fields, signal) {
+  const issues = [];
   const seenIssues = new Set();
   const seenTokens = new Set();
   const params = new URLSearchParams({
-    jql: source.jql,
-    fields: "status",
+    jql,
+    fields,
     maxResults: String(pageSize),
     failFast: "true",
   });
@@ -94,19 +96,10 @@ async function fetchCounts(request, source) {
         throw new SyncError("Jira returned an invalid or repeated search result");
       }
       seenIssues.add(issue.id);
-      counts[categoryFields[category]]++;
+      issues.push({ id: issue.id, status: categoryFields[category], fields: issue.fields });
     }
 
-    if (result.isLast) {
-      // An unindexed or inaccessible cohort can look empty in enhanced search.
-      // Check the version's independent fix-version total before accepting it.
-      const versionCount = await jiraRead(request, source, "/version/" + source.version + "/relatedIssueCounts", signal, "Jira version count");
-      if (versionCount?.issuesFixedCount !== seenIssues.size) {
-        throw new SyncError("Jira version count disagrees with search");
-      }
-      return counts;
-    }
-
+    if (result.isLast) return issues;
     const token = result.nextPageToken;
     if (typeof token !== "string" || token.length === 0 || seenTokens.has(token)) {
       throw new SyncError("Jira returned an invalid or repeated page token");
@@ -115,6 +108,19 @@ async function fetchCounts(request, source) {
     params.set("nextPageToken", token);
   }
   throw new SyncError("Jira search did not finish within the page budget");
+}
+
+async function fetchCounts(request, source) {
+  const signal = AbortSignal.timeout(45_000);
+  const issues = await searchIssues(request, source, source.jql, "status", signal);
+  // Enhanced search can miss an unindexed or inaccessible cohort.
+  const versionCount = await jiraRead(request, source, "/version/" + source.version + "/relatedIssueCounts", signal, "Jira version count");
+  if (versionCount?.issuesFixedCount !== issues.length) {
+    throw new SyncError("Jira version count disagrees with search");
+  }
+  const counts = { notStarted: 0, inProgress: 0, done: 0 };
+  for (const { status } of issues) counts[status]++;
+  return counts;
 }
 
 export async function refreshSnapshot(env, scheduledAt, request = (url, options) => globalThis.fetch(url, options)) {
@@ -137,12 +143,13 @@ export async function refreshSnapshot(env, scheduledAt, request = (url, options)
 
 export async function serveSnapshot(request, env) {
   const url = new URL(request.url);
-  if (url.pathname !== endpoint || url.search) return new Response(null, { status: 404 });
+  if (![endpoint, dashboardEndpoint].includes(url.pathname) || url.search) return new Response(null, { status: 404 });
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
   }
 
   try {
+    if (url.pathname === dashboardEndpoint) return serveDashboard(request, env);
     const row = await env.ROADMAP_DB.prepare(readSnapshot).first();
     if (row) {
       const remaining = row.not_started + row.in_progress;
@@ -168,8 +175,23 @@ export async function serveSnapshot(request, env) {
   return new Response(null, { status: 503, headers: { "Cache-Control": "no-store" } });
 }
 
-export function scheduled(controller, env) {
-  return refreshSnapshot(env, controller.scheduledTime);
+export async function scheduled(controller, env) {
+  const candidate = refreshSnapshot(env, controller.scheduledTime);
+  if (!env.ROADMAP_EPIC_MAP) return candidate;
+
+  const dashboard = refreshDashboard(env, controller.scheduledTime, (jql, fields) => {
+    const source = sourceSettings(env);
+    return searchIssues(
+      globalThis.fetch,
+      source,
+      "project = " + source.project + " AND " + jql,
+      fields,
+      AbortSignal.timeout(45_000),
+    );
+  });
+  const results = await Promise.allSettled([candidate, dashboard]);
+  const failed = results.find((result) => result.status === "rejected");
+  if (failed) throw failed.reason;
 }
 
 export default { fetch: serveSnapshot, scheduled };

@@ -469,15 +469,15 @@ routes and homepage anchor targets before Pages deployment.
 
 ## Public roadmap
 
-`landing/roadmap/` supplies the reviewed release brief. The regular Pages build
+`landing/roadmap/` supplies the reviewed epic roadmap. The regular Pages build
 assembles and checks it alongside the homepage and versioned docs. The roadmap
-Worker can serve the same checked assets independently. The brief renders
-before the first successful sync and during outages. Update the public copy and
-the Worker candidate selector together when switching release candidates. The
-Jira dashboard stays private.
+Worker can serve the same checked assets independently. The homepage navigation
+and footer link to it. The public page
+uses the dashboard snapshot for an epic status pie, monthly completions, and
+status groups. The Jira dashboard stays private.
 
 The [roadmap Worker](../packaging/website/roadmap-worker/) runs on
-`*/15 * * * *` and answers only GET and HEAD for
+`*/15 * * * *` and answers only GET and HEAD at the two fixed API routes. Next Stable uses
 `/api/roadmap/next-stable`. Public requests read the stored snapshot. The
 scheduled task queries Jira Cloud v3 enhanced search with only the status field
 for a fixed project and Fix Version ID. It compares the complete, deduplicated
@@ -541,3 +541,28 @@ and has written a successful production snapshot to D1. Check the public
 deployment has only the D1 data binding and returns the same snapshot. Keep
 any previously staged Jira settings out of the public Worker when switching
 to this configuration. Rotate the Jira credential in the private writer.
+
+### Public epic dashboard
+
+The dashboard endpoint at `/api/roadmap/dashboard` supplies approved epic
+titles, summaries and status categories, plus six calendar months of completion
+counts when available. The history starts in November 2026 to exclude the
+October import. The current month is partial. The roadmap groups listed epics
+as not started, in progress, or done in the past 30 days. The monthly chart
+uses all project epics and aggregates their Jira resolution dates by UTC month.
+
+To add an epic, review user-facing copy in
+`packaging/website/roadmap-worker/epics.json`. Set `ROADMAP_EPIC_MAP` on the
+private writer as a secret JSON object mapping Jira numeric issue IDs to those
+catalog slugs. Remove mappings for epics deleted from Jira or moved to another
+scope. New Jira epics contribute to the completion chart automatically.
+The scheduled read requests only status and resolution date and checks that
+each mapped epic is visible. D1 stores catalog slugs, normalized categories,
+monthly counts and sync timestamps. Only the fixed catalog and validated
+summary values reach the public response.
+
+Apply the dashboard migration before deploying the updated writer and reader.
+Verify both endpoints, the status groups, and calendar totals against the
+private dashboard before attaching or updating the production routes. The
+Next Stable snapshot keeps its existing contract and refreshes independently
+of the dashboard.
