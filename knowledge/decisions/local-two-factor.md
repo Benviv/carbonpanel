@@ -11,6 +11,7 @@ code_refs:
   - internal/db/two_factor.go
   - internal/rpc/services/auth_two_factor.go
   - internal/rpc/services/user.go
+  - web/carbon-panel/src/lib/features/profile/two-factor-settings.svelte
   - internal/auth/two_factor_test.go
   - internal/rpc/services/auth_two_factor_test.go
 sources:
@@ -23,16 +24,15 @@ sources:
 # Choice
 
 A correct password for an account with a confirmed `user_totp` row makes
-`Manager.Login` return `SecondFactorRequiredError` with a single-use challenge
-instead of a session. The challenge lives in memory for five minutes and five
-attempts, one per account, and records the password hash it was issued
-against. `VerifySecondFactor` issues the session only if the account is still
-active, local, unchanged in password and still enrolled. Codes are RFC 6238
-(SHA-1, six digits, 30 s, one step of drift). `last_used_step` rejects a
-replayed or older step with a conditional update. Recovery codes carry 80 bits
-and are stored as SHA-256 hashes, like API tokens, each redeemable once.
-Wrong codes charge the same per-username and per-IP throttles as wrong
-passwords. A correct password neither charges nor resets them.
+`Manager.Login` return `SecondFactorRequiredError` with a single-use challenge,
+not a session: in memory, five minutes, five attempts, one per account, bound
+to the password hash. `VerifySecondFactor` issues the session only if the
+account is still active, local, unchanged in password and still enrolled. Codes
+are RFC 6238 (SHA-1, six digits, 30 s, one step of drift); `last_used_step`
+rejects a replayed or older step. Recovery codes carry 80 bits and are stored
+as SHA-256 hashes, like API tokens, each redeemable once. Wrong codes charge
+the same per-username and per-IP throttles as wrong passwords; a correct
+password neither charges nor resets them.
 
 Changing the factor requires a session signed in with the local password
 (`SessionProvider == "local"`); API tokens and OIDC sessions are refused.
