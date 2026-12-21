@@ -1,0 +1,22 @@
+---
+type: Decision
+title: Public roadmap aggregate boundary
+description: Serve a reviewed static roadmap and refresh candidate totals independently of site publication.
+status: stable
+owners: [oss-runtime]
+code_refs: [landing/roadmap, packaging/website/roadmap-worker]
+sources:
+  - title: Public roadmap publishing and operation
+    resource: ../../docs/website-publishing.md
+---
+
+The Pages artifact contains approved roadmap copy. The browser reads just the
+fixed same-origin aggregate route. It sends no Jira credentials, source
+identifiers or query input. The Jira dashboard and issues stay private.
+
+The scheduled Worker checks a fixed Fix Version with status-only paginated
+search and cross-checks its size against the independent version count. D1
+stores the counts and freshness/ordering timestamps. An atomic conditional
+write keeps the previous complete snapshot on failure and prevents a late run
+from replacing a newer one. The Worker route and storage are separate from
+Stable and Nightly publication.

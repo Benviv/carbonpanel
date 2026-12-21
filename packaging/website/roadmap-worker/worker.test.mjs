@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: MPL-2.0
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import worker, { refreshSnapshot } from "./worker.mjs";
+
+const route = "https://roadmap.test/api/roadmap/next-stable";
+const migration = readFileSync(new URL("./migrations/0001_snapshot.sql", import.meta.url), "utf8");
+const synthetic = "PRIVATE_FIXTURE_ONLY";
+
+function makeEnv(t) {
+  const db = new DatabaseSync(":memory:");
+  db.exec(migration);
+  t.after(() => db.close());
+  return {
+    JIRA_CLOUD_ID: "11111111-1111-1111-1111-111111111111",
+    JIRA_PROJECT_KEY: "SYNTHETIC",
+    JIRA_FIX_VERSION_ID: "123",
+    JIRA_ACCOUNT_EMAIL: "fixture@example.test",
+    JIRA_API_TOKEN: synthetic,
+    ROADMAP_DB: {
+      prepare(sql) {
+        const statement = db.prepare(sql);
+        return {
+          first: async () => statement.get(),
+          bind: (...values) => ({ run: async () => ({ success: !!statement.run(...values) }) }),
+        };
+      },
+    },
+  };
+}
+
+function issue(id, category) {
+  return {
+    id: String(id),
+    key: "SYNTHETIC-" + id,
+    self: "https://private.invalid/" + id,
+    fields: {
+      status: { name: synthetic, statusCategory: { key: category } },
+      summary: synthetic,
+      description: synthetic,
+    },
+  };
+}
+
+function fixture(issues, split = issues.length, count = issues.length) {
+  const requests = [];
+  return {
+    requests,
+    async fetch(input, options) {
+      const url = new URL(input);
+      requests.push(url);
+      assert.equal(url.origin, "https://api.atlassian.com");
+      assert.equal(options.method, "GET");
+      assert.equal(options.redirect, "error");
+      assert.equal(options.headers.Authorization, "Basic " + btoa("fixture@example.test:" + synthetic));
+      if (url.pathname.endsWith("/version/123/relatedIssueCounts")) {
+        return Response.json({ issuesFixedCount: count, self: synthetic });
+      }
+      assert.match(url.pathname, /\/rest\/api\/3\/search\/jql$/);
+      assert.equal(url.searchParams.get("jql"), "project = SYNTHETIC AND fixVersion = 123 ORDER BY key ASC");
+      assert.equal(url.searchParams.get("fields"), "status");
+      if (url.searchParams.get("nextPageToken")) {
+        assert.equal(url.searchParams.get("nextPageToken"), "next-fixture-page");
+        return Response.json({ issues: issues.slice(split), isLast: true });
+      }
+      const isLast = split >= issues.length;
+      return Response.json({ issues: issues.slice(0, split), isLast, ...(!isLast && { nextPageToken: "next-fixture-page" }) });
+    },
+  };
+}
+
+test("the public route is unavailable before a successful sync and never fetches Jira", async (t) => {
+  let accesses = 0;
+  const env = makeEnv(t);
+  const noStorage = { ROADMAP_DB: { prepare() { accesses++; throw new Error(synthetic); } } };
+  assert.equal((await worker.fetch(new Request(route), env)).status, 503);
+  assert.equal((await worker.fetch(new Request(route + "?jql=private"), noStorage)).status, 404);
+  assert.equal((await worker.fetch(new Request(route + "/other"), noStorage)).status, 404);
+  const write = await worker.fetch(new Request(route, { method: "POST" }), noStorage);
+  assert.equal(write.status, 405);
+  assert.equal(write.headers.get("Allow"), "GET, HEAD");
+  assert.equal(accesses, 0);
+  const unavailable = await worker.fetch(new Request(route), noStorage);
+  assert.equal(unavailable.status, 503);
+  assert.equal(await unavailable.text(), "");
+});
+
+test("pagination projects only status categories and scoped totals into D1 and GET/HEAD", async (t) => {
+  const env = makeEnv(t);
+  const upstream = fixture([issue(1, "new"), issue(2, "indeterminate"), issue(3, "done")], 1);
+  await refreshSnapshot(env, 1000, upstream.fetch);
+  assert.equal(upstream.requests.length, 3);
+  const response = await worker.fetch(new Request(route), env);
+  assert.equal(response.status, 200);
+  const body = await response.text();
+  assert.doesNotMatch(body, /PRIVATE|SYNTHETIC|private\.invalid|scheduled_at/);
+  const { lastSyncedAt, ...counts } = JSON.parse(body);
+  assert.equal(new Date(lastSyncedAt).toISOString(), lastSyncedAt);
+  assert.deepEqual(counts, { notStarted: 1, inProgress: 1, done: 1, remaining: 2, total: 3 });
+  const head = await worker.fetch(new Request(route, { method: "HEAD" }), env);
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+  assert.equal(upstream.requests.length, 3);
+});
+
+test("scope changes and reopens refresh counts, and a late run cannot replace a newer snapshot", async (t) => {
+  const env = makeEnv(t);
+  await refreshSnapshot(env, 2000, fixture([issue(1, "done"), issue(2, "new")]).fetch);
+  await refreshSnapshot(env, 3000, fixture([issue(1, "indeterminate"), issue(3, "new")]).fetch);
+  const current = await (await worker.fetch(new Request(route), env)).json();
+  assert.deepEqual([current.notStarted, current.inProgress, current.done], [1, 1, 0]);
+  await refreshSnapshot(env, 2500, fixture([issue(1, "done")]).fetch);
+  assert.deepEqual(await (await worker.fetch(new Request(route), env)).json(), current);
+  await refreshSnapshot(env, 4000, fixture([]).fetch);
+  assert.equal((await (await worker.fetch(new Request(route), env)).json()).total, 0);
+});
+
+test("upstream failures, false zero, and incomplete or malformed results keep the last good snapshot", async (t) => {
+  const env = makeEnv(t);
+  await refreshSnapshot(env, 1000, fixture([issue(1, "new")]).fetch);
+  const before = await (await worker.fetch(new Request(route), env)).text();
+  const failures = [
+    () => new Response(synthetic, { status: 401 }),
+    () => new Response(synthetic, { status: 429, headers: { "Retry-After": "60" } }),
+    () => new Response(synthetic, { status: 500 }),
+    () => { throw new Error(synthetic); },
+    fixture([], 0, 2).fetch,
+    fixture([issue(1, "unrecognised")]).fetch,
+    fixture([issue(1, "done"), issue(1, "new")], 1).fetch,
+    () => Response.json({ issues: [], isLast: false }),
+    () => Response.json({ issues: [], isLast: false, nextPageToken: "repeat" }),
+  ];
+  for (const fetchFailure of failures) {
+    await assert.rejects(refreshSnapshot(env, 2000, fetchFailure), { message: "Roadmap snapshot refresh failed." });
+    assert.equal(await (await worker.fetch(new Request(route), env)).text(), before);
+  }
+});

@@ -465,3 +465,54 @@ response behavior. An advertised HSTS lifetime can remain cached until expiry.
 The Website Checks workflow also validates the generated OpenAPI documents
 using a pinned OpenAPI validator. The generated-site checker verifies local
 routes and homepage anchor targets before Pages deployment.
+
+
+## Public roadmap
+
+`landing/roadmap/` supplies the reviewed release brief through the same Pages
+artifact as the homepage. The brief renders before the first successful sync
+and during outages. Update the public copy and the Worker candidate selector
+together when switching release candidates. The Jira dashboard stays private.
+
+The [roadmap Worker](../packaging/website/roadmap-worker/) runs on
+`*/15 * * * *` and answers only GET and HEAD for
+`/api/roadmap/next-stable`. Public requests read the stored snapshot. The
+scheduled task queries Jira Cloud v3 enhanced search with only the status field
+for a fixed project and Fix Version ID. It compares the complete, deduplicated
+result to the separate `relatedIssueCounts` Fix Version total. This catches
+missing pages and many access or index mismatches. The credential needs
+visibility into the entire selected cohort. Confirm that scope privately at
+commissioning and after access changes.
+
+D1 stores the aggregate and successful refresh and ordering timestamps. A
+failed refresh leaves the previous row in place. Counts are unavailable until
+the first successful refresh and marked stale after 45 minutes. Keep raw Jira
+responses out of logs, storage, and every preview or production Pages artifact.
+
+### Preview and production setup
+
+- Use a dedicated D1 database for each environment. Copy
+  `packaging/website/roadmap-worker/wrangler.example.json` to an untracked
+  config and replace the placeholder database ID. Keep it next to
+  `worker.mjs` or resolve its entry point and migration directory relative
+  to the config. Apply the migration with
+  `wrangler d1 migrations apply ROADMAP_DB --remote --config <config>`.
+  Run `node --test packaging/website/roadmap-worker/worker.test.mjs`.
+- Scope an expiring Atlassian token to the endpoint read permissions in
+  [enhanced search](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/#api-rest-api-3-search-jql-get)
+  and [version issue counts](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-project-versions/#api-rest-api-3-version-id-relatedissuecounts-get).
+  Set `JIRA_API_TOKEN` through a masked secret input or interactive
+  `wrangler secret put JIRA_API_TOKEN --config <config>`. Configure
+  `JIRA_ACCOUNT_EMAIL`, `JIRA_CLOUD_ID`, `JIRA_PROJECT_KEY`, and
+  `JIRA_FIX_VERSION_ID` outside tracked source. Keep the token out of command
+  arguments, chat, artifacts, and repository history.
+- Preview under a distinct Worker name, storage, and URL with empty production
+  routes. Exercise fixtures first, then verify the authorized live read and
+  privately compare its aggregate to Jira. Inspect the signed-out page and API
+  for the allowed schema, actual freshness, and stale and unavailable states.
+- Check the target Cloudflare zone and its existing routes before deployment.
+  Bind only `carbonpanel.dev/api/roadmap/*`, with `workers.dev` and version
+  previews disabled. Verify the public endpoint reads a successful live
+  snapshot, then publish the full, checked main site through the existing
+  Pages path with its Stable and Nightly receipts. To withdraw the endpoint,
+  detach its dedicated route and verify the Pages site still serves.
