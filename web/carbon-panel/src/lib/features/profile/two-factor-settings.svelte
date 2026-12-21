@@ -19,6 +19,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	} from '$lib/components/carbon';
 	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 	import { formatRpcError } from '$lib/api/rpc-error';
+	import { otpauthQrDataUrl } from '$lib/utils/otpauth-qr';
 	import { Code, ConnectError } from '@connectrpc/connect';
 	import type { GetTwoFactorStatusResponse } from '$lib/proto/carbonpanel/v1/auth_pb';
 
@@ -61,6 +62,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let statusChanged = false;
 
 	let groupedSecret = $derived(secret.match(/.{1,4}/g)?.join(' ') ?? '');
+	let qrDataUrl = $derived(otpauthQrDataUrl(otpauthUri));
 	let showingCodes = $derived(
 		(dialog === 'enable' && enableStep === 'codes') ||
 			(dialog === 'regenerate' && recoveryCodes.length > 0)
@@ -476,10 +478,23 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		{:else if dialog === 'enable' && enableStep === 'setup'}
 			<form class="space-y-4" onsubmit={confirmEnrollment}>
 				<ol class="list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
-					<li>In your authenticator app, add an account and choose to enter a setup key.</li>
-					<li>Enter the key below as a time-based key, or open the link on this device.</li>
+					<li>In your authenticator app, add an account.</li>
+					<li>
+						Scan the QR code, enter the key below as a time-based key, or open the link on this
+						device.
+					</li>
 					<li>Type the 6-digit code the app shows.</li>
 				</ol>
+				{#if qrDataUrl}
+					<img
+						src={qrDataUrl}
+						alt="QR code for adding this account to an authenticator app"
+						width="176"
+						height="176"
+						class="mx-auto block border border-border"
+						data-testid="two-factor-qr"
+					/>
+				{/if}
 				<div class="space-y-1.5">
 					<span class="text-xs font-semibold text-muted-foreground" id="two-factor-secret-label">
 						Setup key for {accountName || username}{issuer ? ` (${issuer})` : ''}

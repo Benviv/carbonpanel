@@ -7,7 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Local accounts can require a second sign-in step: a six-digit code from an authenticator app, or one of ten single-use recovery codes. After the password, the sign-in page asks for the code, and wrong codes count towards the same lockout as wrong passwords. Turning it on signs out the account's other sessions. Users turn it on and off, and replace their recovery codes, from the Security and password section of their profile. Administrators can see who has it on in Settings → Users and reset a user who lost both their authenticator and their recovery codes. Two-factor authentication is optional and off until a user turns it on; sign-in through SSO and API tokens are unaffected. See the [two-factor authentication guide](https://carbonpanel.dev/docs/guides/two-factor-authentication/).
+- Local accounts can require a second sign-in step: a six-digit code from an authenticator app, or one of ten single-use recovery codes. After the password, the sign-in page asks for the code, and wrong codes count towards the same lockout as wrong passwords. Turning it on signs out the account's other sessions. Users turn it on by scanning a QR code or entering a setup key, turn it off, and replace their recovery codes from the Security and password section of their profile. Administrators can see who has it on in Settings → Users and reset a user who lost both their authenticator and their recovery codes. Two-factor authentication is optional and off until a user turns it on; sign-in through SSO and API tokens are unaffected. See the [two-factor authentication guide](https://carbonpanel.dev/docs/guides/two-factor-authentication/).
 
 ### Fixed
 

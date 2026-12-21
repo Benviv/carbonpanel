@@ -161,6 +161,7 @@ beforeEach(() => {
 });
 
 const { mount, unmount } = await import('svelte');
+const { otpauthQrDataUrl } = await import('$lib/utils/otpauth-qr');
 const { default: TwoFactorSettings } = await import('./two-factor-settings.svelte');
 
 const flush = (ms = 80) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -288,6 +289,13 @@ test('turning on walks through password, setup key, code and recovery codes', as
 			'[data-testid="two-factor-otpauth-link"]'
 		);
 		assert.equal(link?.getAttribute('href'), OTPAUTH);
+		const qr = document.querySelector<HTMLImageElement>('[data-testid="two-factor-qr"]');
+		assert.equal(
+			qr?.getAttribute('src'),
+			otpauthQrDataUrl(OTPAUTH),
+			'the QR code carries the link'
+		);
+		assert.ok(qr?.getAttribute('alt'), 'the QR code has a text alternative');
 		document.querySelector<HTMLButtonElement>('[aria-label="Copy setup key"]')?.click();
 		await flush(10);
 		assert.deepEqual(copiedText, [SECRET], 'the copied key has no spaces');
@@ -385,6 +393,7 @@ test('an expired setup returns to the password step', async () => {
 		assert.match(dialog()?.textContent ?? '', /start again/);
 		assert.ok(document.querySelector('[data-testid="two-factor-password"]'));
 		assert.equal(document.querySelector('[data-testid="two-factor-secret"]'), null);
+		assert.equal(document.querySelector('[data-testid="two-factor-qr"]'), null, 'no stale QR code');
 	} finally {
 		ui.unmount();
 	}
