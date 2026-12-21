@@ -19,9 +19,9 @@ sources:
 # Decision
 
 - Run CodeQL on all pull requests, including forks, and on merge groups.
-  Use GitHub-hosted runners, the Actions token and build mode `none` so
-  analysis does not run contributor build scripts. Retain the four existing
-  CodeQL language categories and the main branch code scanning requirement.
+  Use GitHub-hosted runners and the Actions token. Compile Go with an explicit
+  CI command. Use build mode `none` for the other languages. Retain the four
+  existing language categories and the main branch scanning requirement.
 - While rehearsing the advanced workflow, leave default setup enabled and
   keep the new workflow in artifact-only mode. After the workflow is on main
   and a rehearsal passes, switch off default setup and set the repository
