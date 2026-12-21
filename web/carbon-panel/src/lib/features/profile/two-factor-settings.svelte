@@ -8,7 +8,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { Check, Copy, Download, ExternalLink, ShieldCheck } from '@lucide/svelte';
+	import { Check, Copy, Download, ExternalLink, ShieldCheck, ShieldOff } from '@lucide/svelte';
 	import {
 		CarbonButton,
 		CarbonErrorState,
@@ -39,7 +39,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let loading = $state(true);
 	let loadError = $state<string | null>(null);
 
-	type Dialog = 'enable' | null;
+	type Dialog = 'enable' | 'disable' | 'regenerate' | null;
 	type EnableStep = 'password' | 'setup' | 'codes';
 	let dialog = $state<Dialog>(null);
 	let dialogOpen = $state(false);
@@ -49,6 +49,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	let password = $state('');
 	let code = $state('');
+	let useRecoveryCode = $state(false);
 	let secret = $state('');
 	let otpauthUri = $state('');
 	let accountName = $state('');
@@ -60,7 +61,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let statusChanged = false;
 
 	let groupedSecret = $derived(secret.match(/.{1,4}/g)?.join(' ') ?? '');
-	let showingCodes = $derived(dialog === 'enable' && enableStep === 'codes');
+	let showingCodes = $derived(
+		(dialog === 'enable' && enableStep === 'codes') ||
+			(dialog === 'regenerate' && recoveryCodes.length > 0)
+	);
 
 	let enabledOn = $derived(
 		status?.enabledAt
@@ -98,6 +102,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	function resetForm() {
 		password = '';
 		code = '';
+		useRecoveryCode = false;
 		secret = '';
 		otpauthUri = '';
 		accountName = '';
@@ -189,6 +194,57 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
+	async function disable(event: SubmitEvent) {
+		event.preventDefault();
+		if (!password || !code.trim()) return;
+		busy = true;
+		formError = '';
+		try {
+			await rpcClient.auth.disableTwoFactor(
+				{
+					password,
+					totpCode: useRecoveryCode ? '' : code.trim(),
+					recoveryCode: useRecoveryCode ? code.trim() : ''
+				},
+				silentCallOptions
+			);
+			toast.success('Two-factor authentication is off');
+			statusChanged = true;
+			busy = false;
+			close();
+		} catch (err) {
+			code = '';
+			formError = errorText(err, 'Two-factor authentication could not be turned off.');
+			busy = false;
+		}
+	}
+
+	async function regenerate(event: SubmitEvent) {
+		event.preventDefault();
+		if (!password || !code.trim()) return;
+		busy = true;
+		formError = '';
+		try {
+			const resp = await rpcClient.auth.regenerateRecoveryCodes(
+				{
+					password,
+					totpCode: code.trim()
+				},
+				silentCallOptions
+			);
+			recoveryCodes = resp.recoveryCodes;
+			statusChanged = true;
+			password = '';
+			code = '';
+			toast.success('New recovery codes created');
+		} catch (err) {
+			code = '';
+			formError = errorText(err, 'New recovery codes could not be created.');
+		} finally {
+			busy = false;
+		}
+	}
+
 	async function copyText(text: string, label: string) {
 		try {
 			await navigator.clipboard.writeText(text);
@@ -229,11 +285,21 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		URL.revokeObjectURL(url);
 	}
 
-	let dialogTitle = $derived(
-		enableStep === 'codes' ? 'Save your recovery codes' : 'Turn on two-factor authentication'
-	);
+	let dialogTitle = $derived.by(() => {
+		if (dialog === 'disable') return 'Turn off two-factor authentication';
+		if (dialog === 'regenerate')
+			return recoveryCodes.length ? 'Save your new recovery codes' : 'New recovery codes';
+		if (enableStep === 'codes') return 'Save your recovery codes';
+		return 'Turn on two-factor authentication';
+	});
 
 	let dialogDescription = $derived.by(() => {
+		if (dialog === 'disable')
+			return 'Sign-in will need only your password. Confirm with your password and a code.';
+		if (dialog === 'regenerate')
+			return recoveryCodes.length
+				? 'Your earlier recovery codes no longer work. These are shown once.'
+				: 'Your earlier recovery codes stop working once new ones are created.';
 		if (enableStep === 'password') return 'Confirm your password to start.';
 		if (enableStep === 'setup') return 'Add this account to your authenticator app.';
 		return 'Each code signs in once if you lose your authenticator. They are shown once.';
@@ -304,7 +370,22 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				Sign in with your password to change two-factor settings. Single sign-on sessions and API
 				tokens cannot change them.
 			</p>
-		{:else if !status.enabled}
+		{:else if status.enabled}
+			<div class="flex flex-wrap gap-2">
+				<CarbonButton kind="secondary" size="sm" onclick={() => open('regenerate')}>
+					New recovery codes
+				</CarbonButton>
+				<CarbonButton
+					kind="ghost"
+					size="sm"
+					class="text-destructive-text hover:bg-destructive/20"
+					onclick={() => open('disable')}
+				>
+					<ShieldOff class="h-4 w-4" />
+					Turn off
+				</CarbonButton>
+			</div>
+		{:else}
 			<CarbonButton size="sm" onclick={() => open('enable')}>
 				<ShieldCheck class="h-4 w-4" />
 				Turn on two-factor authentication
@@ -452,6 +533,70 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<CarbonButton kind="secondary" onclick={close} disabled={busy}>Cancel</CarbonButton>
 					<CarbonButton type="submit" disabled={busy || !code.trim()} loading={busy}>
 						Turn on
+					</CarbonButton>
+				</div>
+			</form>
+		{:else if dialog === 'disable' || dialog === 'regenerate'}
+			<form class="space-y-4" onsubmit={dialog === 'disable' ? disable : regenerate}>
+				<CarbonTextInput
+					revealable
+					type="password"
+					label="Current password"
+					autocomplete="current-password"
+					bind:value={password}
+					required
+					disabled={busy}
+					data-testid="two-factor-password"
+				/>
+				{#if useRecoveryCode}
+					<CarbonTextInput
+						label="Recovery code"
+						autocomplete="off"
+						autocapitalize="characters"
+						spellcheck="false"
+						placeholder="XXXX-XXXX-XXXX-XXXX"
+						bind:value={code}
+						required
+						disabled={busy}
+						data-testid="two-factor-recovery-code"
+					/>
+				{:else}
+					<CarbonTextInput
+						label="Authentication code"
+						autocomplete="one-time-code"
+						inputmode="numeric"
+						pattern="[0-9 ]*"
+						maxlength={7}
+						placeholder="123456"
+						bind:value={code}
+						required
+						disabled={busy}
+						data-testid="two-factor-code"
+					/>
+				{/if}
+				{#if dialog === 'disable'}
+					<button
+						type="button"
+						class="inline-flex min-h-6 cursor-pointer items-center rounded-none px-0 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+						onclick={() => {
+							useRecoveryCode = !useRecoveryCode;
+							code = '';
+							formError = '';
+						}}
+						disabled={busy}
+					>
+						{useRecoveryCode ? 'Use your authenticator app' : 'Use a recovery code'}
+					</button>
+				{/if}
+				<div class="flex justify-end gap-3 border-t border-border pt-4">
+					<CarbonButton kind="secondary" onclick={close} disabled={busy}>Cancel</CarbonButton>
+					<CarbonButton
+						type="submit"
+						kind={dialog === 'disable' ? 'danger' : 'primary'}
+						disabled={busy || !password || !code.trim()}
+						loading={busy}
+					>
+						{dialog === 'disable' ? 'Turn off' : 'Create new codes'}
 					</CarbonButton>
 				</div>
 			</form>
