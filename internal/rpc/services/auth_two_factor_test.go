@@ -48,6 +48,23 @@ func testTOTPCode(t *testing.T, secret string, at time.Time) string {
 	return fmt.Sprintf("%06d", (binary.BigEndian.Uint32(sum[offset:offset+4])&0x7fffffff)%1_000_000)
 }
 
+// wrongTestCode returns a six-digit code that secret does not produce in any
+// step the server accepts around now, so a refused-code test cannot pass by
+// luck.
+func wrongTestCode(t *testing.T, secret string) string {
+	t.Helper()
+	now := time.Now()
+	accepted := map[string]bool{}
+	for _, d := range []time.Duration{-time.Minute, -30 * time.Second, 0, 30 * time.Second, time.Minute} {
+		accepted[testTOTPCode(t, secret, now.Add(d))] = true
+	}
+	for i := 0; ; i++ {
+		if code := fmt.Sprintf("%06d", i); !accepted[code] {
+			return code
+		}
+	}
+}
+
 type twoFactorServiceFixture struct {
 	store   *storage.Store
 	manager *auth.Manager
@@ -271,7 +288,8 @@ func TestVerifySecondFactorValidatesRequestShape(t *testing.T) {
 // failures before the second factor is passed.
 func TestSecondFactorFailuresShareTheLoginThrottle(t *testing.T) {
 	f := newTwoFactorServiceFixture(t)
-	f.enable(t)
+	secret, _, _ := f.enable(t)
+	wrongCode := wrongTestCode(t, secret)
 
 	wrongPassword := connect.NewRequest(&v1.LoginRequest{Username: "otto", Password: "wrong-password-1!"})
 	for i := 0; i < 4; i++ {
@@ -282,7 +300,7 @@ func TestSecondFactorFailuresShareTheLoginThrottle(t *testing.T) {
 	// failures above.
 	challenge := f.login(t).SecondFactorChallenge
 	_, err := f.auth.VerifySecondFactor(context.Background(), connect.NewRequest(&v1.VerifySecondFactorRequest{
-		Challenge: challenge, TotpCode: "000000",
+		Challenge: challenge, TotpCode: wrongCode,
 	}))
 	if err == nil {
 		t.Fatal("wrong code accepted")
@@ -290,7 +308,7 @@ func TestSecondFactorFailuresShareTheLoginThrottle(t *testing.T) {
 	_, err = f.auth.Login(context.Background(), connect.NewRequest(&v1.LoginRequest{Username: "otto", Password: twoFactorTestPassword}))
 	requireCode(t, err, connect.CodeResourceExhausted)
 	_, err = f.auth.VerifySecondFactor(context.Background(), connect.NewRequest(&v1.VerifySecondFactorRequest{
-		Challenge: challenge, TotpCode: "000000",
+		Challenge: challenge, TotpCode: wrongCode,
 	}))
 	requireCode(t, err, connect.CodeResourceExhausted)
 }

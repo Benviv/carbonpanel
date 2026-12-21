@@ -8,6 +8,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -42,6 +43,20 @@ func (f *twoFactorFixture) code(t *testing.T, secret string) string {
 		t.Fatalf("decode secret: %v", err)
 	}
 	return totpCodeAt(key, totpStep(f.now))
+}
+
+// wrongCode returns a six-digit code that no step accepted at the fake clock's
+// time produces for secret, so a test of a refused code cannot pass by luck.
+func (f *twoFactorFixture) wrongCode(t *testing.T, secret string) string {
+	t.Helper()
+	for i := 0; i < 1000; i++ {
+		code := fmt.Sprintf("%06d", i)
+		if _, ok := matchTOTP(secret, code, f.now); !ok {
+			return code
+		}
+	}
+	t.Fatal("no wrong code found")
+	return ""
 }
 
 // session signs tess in with only a password (two-factor off) and returns
@@ -166,7 +181,7 @@ func TestTwoFactorChallengeAttemptsAndExpiry(t *testing.T) {
 
 	challenge := f.challenge(t)
 	for i := 0; i < secondFactorChallengeAttempts; i++ {
-		if _, err := f.m.VerifySecondFactor(context.Background(), challenge, "000000", ""); err == nil {
+		if _, err := f.m.VerifySecondFactor(context.Background(), challenge, f.wrongCode(t, secret), ""); err == nil {
 			t.Fatal("a wrong code was accepted")
 		}
 	}
@@ -422,7 +437,7 @@ func TestTwoFactorEnrollmentRules(t *testing.T) {
 	// A pending enrollment does not challenge sign-in.
 	mustLogin(t, f.m, "tess", testPassword)
 
-	if _, err := f.m.ConfirmTwoFactorEnrollment(ctx, caller, "000000"); !errors.Is(err, ErrSecondFactorInvalid) && f.code(t, enrollment.Secret) != "000000" {
+	if _, err := f.m.ConfirmTwoFactorEnrollment(ctx, caller, f.wrongCode(t, enrollment.Secret)); !errors.Is(err, ErrSecondFactorInvalid) {
 		t.Fatalf("wrong confirmation code = %v, want ErrSecondFactorInvalid", err)
 	}
 
@@ -475,7 +490,7 @@ func TestTwoFactorDisableNeedsPasswordAndCode(t *testing.T) {
 	if err := f.m.DisableTwoFactor(ctx, caller, testPassword2, f.code(t, secret), ""); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("wrong password = %v, want ErrInvalidCredentials", err)
 	}
-	if err := f.m.DisableTwoFactor(ctx, caller, testPassword, "000000", ""); !errors.Is(err, ErrSecondFactorInvalid) && f.code(t, secret) != "000000" {
+	if err := f.m.DisableTwoFactor(ctx, caller, testPassword, f.wrongCode(t, secret), ""); !errors.Is(err, ErrSecondFactorInvalid) {
 		t.Fatalf("wrong code = %v, want ErrSecondFactorInvalid", err)
 	}
 	if err := f.m.DisableTwoFactor(ctx, &AuthenticatedUser{ID: caller.ID, Provider: "local"}, testPassword, f.code(t, secret), ""); !errors.Is(err, ErrTwoFactorLocalSession) {
