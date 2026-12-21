@@ -10,6 +10,18 @@ const route = "https://roadmap.test/api/roadmap/next-stable";
 const migration = readFileSync(new URL("./migrations/0001_snapshot.sql", import.meta.url), "utf8");
 const synthetic = "PRIVATE_FIXTURE_ONLY";
 
+test("the production Worker routes are restricted to the roadmap page and API", () => {
+  const config = JSON.parse(readFileSync(new URL("./wrangler.example.json", import.meta.url), "utf8"));
+  assert.deepEqual(config.routes, ["/roadmap", "/roadmap/*", "/api/roadmap/*"].map((path) => ({
+    pattern: "carbonpanel.dev" + path,
+    zone_name: "carbonpanel.dev",
+  })));
+  assert.deepEqual(config.assets.run_worker_first, ["/api/roadmap/*"]);
+  assert.deepEqual(config.triggers.crons, ["*/15 * * * *"]);
+  assert.equal(config.workers_dev, false);
+  assert.equal(config.preview_urls, false);
+});
+
 function makeEnv(t) {
   const db = new DatabaseSync(":memory:");
   db.exec(migration);
@@ -134,7 +146,11 @@ test("upstream failures, false zero, and incomplete or malformed results keep th
     () => Response.json({ issues: [], isLast: false, nextPageToken: "repeat" }),
   ];
   for (const fetchFailure of failures) {
-    await assert.rejects(refreshSnapshot(env, 2000, fetchFailure), { message: "Roadmap snapshot refresh failed." });
+    await assert.rejects(refreshSnapshot(env, 2000, fetchFailure), (error) => {
+      assert.match(error.message, /^Roadmap snapshot refresh failed/);
+      assert.doesNotMatch(error.message, /PRIVATE|SYNTHETIC|atlassian\.com|\/search\/jql/);
+      return true;
+    });
     assert.equal(await (await worker.fetch(new Request(route), env)).text(), before);
   }
 });

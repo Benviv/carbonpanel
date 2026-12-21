@@ -6,10 +6,23 @@
   "preview_urls": false,
   "routes": [
     {
+      "pattern": "carbonpanel.dev/roadmap",
+      "zone_name": "carbonpanel.dev"
+    },
+    {
+      "pattern": "carbonpanel.dev/roadmap/*",
+      "zone_name": "carbonpanel.dev"
+    },
+    {
       "pattern": "carbonpanel.dev/api/roadmap/*",
       "zone_name": "carbonpanel.dev"
     }
   ],
+  "assets": {
+    "directory": "../../../.website-build/roadmap-worker-assets",
+    "html_handling": "force-trailing-slash",
+    "run_worker_first": ["/api/roadmap/*"]
+  },
   "triggers": {
     "crons": [
       "*/15 * * * *"

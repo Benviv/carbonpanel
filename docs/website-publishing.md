@@ -469,10 +469,12 @@ routes and homepage anchor targets before Pages deployment.
 
 ## Public roadmap
 
-`landing/roadmap/` supplies the reviewed release brief through the same Pages
-artifact as the homepage. The brief renders before the first successful sync
-and during outages. Update the public copy and the Worker candidate selector
-together when switching release candidates. The Jira dashboard stays private.
+`landing/roadmap/` supplies the reviewed release brief. The regular Pages build
+assembles and checks it alongside the homepage and versioned docs. The roadmap
+Worker can serve the same checked assets independently. The brief renders
+before the first successful sync and during outages. Update the public copy and
+the Worker candidate selector together when switching release candidates. The
+Jira dashboard stays private.
 
 The [roadmap Worker](../packaging/website/roadmap-worker/) runs on
 `*/15 * * * *` and answers only GET and HEAD for
@@ -510,9 +512,16 @@ responses out of logs, storage, and every preview or production Pages artifact.
   routes. Exercise fixtures first, then verify the authorized live read and
   privately compare its aggregate to Jira. Inspect the signed-out page and API
   for the allowed schema, actual freshness, and stale and unavailable states.
-- Check the target Cloudflare zone and its existing routes before deployment.
-  Bind only `carbonpanel.dev/api/roadmap/*`, with `workers.dev` and version
-  previews disabled. Verify the public endpoint reads a successful live
-  snapshot, then publish the full, checked main site through the existing
-  Pages path with its Stable and Nightly receipts. To withdraw the endpoint,
-  detach its dedicated route and verify the Pages site still serves.
+- Use the reviewed commit that passed the website and Worker checks. Build the
+  full site and run `python3 scripts/check_website.py`. Copy only the checked
+  `roadmap/` directory from the combined site into a fresh
+  `.website-build/roadmap-worker-assets/` directory. The roadmap shares the
+  existing website's fonts, stylesheet and logo at their original URLs.
+- Check the Cloudflare zone and routes. First deploy with production routes
+  absent and verify a successful live aggregate in the dedicated D1 database.
+  Then bind only `carbonpanel.dev/roadmap`, `carbonpanel.dev/roadmap/*` and
+  `carbonpanel.dev/api/roadmap/*`, with `workers.dev` and version previews
+  disabled. This deployment updates the roadmap independently of the Pages
+  transaction. Verify the signed-out page, API, homepage and both docs
+  channels. To withdraw the Worker, detach its three routes and verify the
+  Pages site still serves.

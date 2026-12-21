@@ -9,6 +9,8 @@ const categoryFields = Object.freeze({
 const pageSize = 100;
 const pageLimit = 20;
 
+class SyncError extends Error {}
+
 const saveSnapshot = `
   INSERT INTO roadmap_snapshot
     (id, not_started, in_progress, done, synced_at, scheduled_at)
@@ -37,7 +39,7 @@ function sourceSettings(env) {
     typeof JIRA_API_TOKEN !== "string" ||
     !/^[!-~]+$/.test(JIRA_API_TOKEN)
   ) {
-    throw new Error("Roadmap Jira source settings are incomplete.");
+    throw new SyncError("Jira source settings are incomplete");
   }
   return {
     root: "https://api.atlassian.com/ex/jira/" + JIRA_CLOUD_ID + "/rest/api/3",
@@ -47,14 +49,14 @@ function sourceSettings(env) {
   };
 }
 
-async function jiraRead(request, source, path, signal) {
+async function jiraRead(request, source, path, signal, operation) {
   const response = await request(source.root + path, {
     method: "GET",
     headers: { Accept: "application/json", Authorization: source.authorization },
     redirect: "error",
     signal,
   });
-  if (!response.ok) throw new Error("Roadmap Jira read failed.");
+  if (!response.ok) throw new SyncError(`${operation} returned HTTP ${response.status}`);
   return response.json();
 }
 
@@ -71,16 +73,16 @@ async function fetchCounts(request, source) {
   });
 
   for (let page = 0; page < pageLimit; page++) {
-    const result = await jiraRead(request, source, "/search/jql?" + params, signal);
+    const result = await jiraRead(request, source, "/search/jql?" + params, signal, "Jira status search");
     if (!Array.isArray(result?.issues) || typeof result.isLast !== "boolean" || result.warningMessages?.length) {
-      throw new Error("Invalid roadmap Jira page.");
+      throw new SyncError("Jira returned an invalid search page");
     }
 
     for (const issue of result.issues) {
       const category = issue?.fields?.status?.statusCategory?.key;
       if (!Object.hasOwn(categoryFields, category) || typeof issue.id !== "string" || !/^[1-9]\d*$/.test(issue.id) ||
           seenIssues.has(issue.id)) {
-        throw new Error("Invalid or repeated roadmap Jira issue.");
+        throw new SyncError("Jira returned an invalid or repeated search result");
       }
       seenIssues.add(issue.id);
       counts[categoryFields[category]]++;
@@ -89,37 +91,38 @@ async function fetchCounts(request, source) {
     if (result.isLast) {
       // An unindexed or inaccessible cohort can look empty in enhanced search.
       // Check the version's independent fix-version total before accepting it.
-      const versionCount = await jiraRead(request, source, "/version/" + source.version + "/relatedIssueCounts", signal);
+      const versionCount = await jiraRead(request, source, "/version/" + source.version + "/relatedIssueCounts", signal, "Jira version count");
       if (versionCount?.issuesFixedCount !== seenIssues.size) {
-        throw new Error("Roadmap Jira version count disagrees with search.");
+        throw new SyncError("Jira version count disagrees with search");
       }
       return counts;
     }
 
     const token = result.nextPageToken;
     if (typeof token !== "string" || token.length === 0 || seenTokens.has(token)) {
-      throw new Error("Invalid or repeated roadmap Jira page token.");
+      throw new SyncError("Jira returned an invalid or repeated page token");
     }
     seenTokens.add(token);
     params.set("nextPageToken", token);
   }
-  throw new Error("Roadmap Jira search did not finish within the page budget.");
+  throw new SyncError("Jira search did not finish within the page budget");
 }
 
 export async function refreshSnapshot(env, scheduledAt, request = fetch) {
   try {
     if (!Number.isSafeInteger(scheduledAt) || scheduledAt <= 0) {
-      throw new Error("Roadmap schedule time is invalid.");
+      throw new SyncError("schedule time is invalid");
     }
     const counts = await fetchCounts(request, sourceSettings(env));
     const result = await env.ROADMAP_DB.prepare(saveSnapshot)
       .bind(counts.notStarted, counts.inProgress, counts.done, Date.now(), scheduledAt)
       .run();
-    if (!result.success) throw new Error("Roadmap snapshot write failed.");
-  } catch {
+    if (!result.success) throw new SyncError("snapshot storage rejected the write");
+  } catch (error) {
     // Cloudflare records scheduled exceptions. Never attach upstream errors,
     // request options, response bodies, or D1 errors to the invocation log.
-    throw new Error("Roadmap snapshot refresh failed.");
+    const detail = error instanceof SyncError ? ` (${error.message})` : "";
+    throw new Error(`Roadmap snapshot refresh failed${detail}.`);
   }
 }
 

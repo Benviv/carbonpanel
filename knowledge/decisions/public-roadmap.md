@@ -10,9 +10,11 @@ sources:
     resource: ../../docs/website-publishing.md
 ---
 
-The Pages artifact contains approved roadmap copy. The browser reads just the
-fixed same-origin aggregate route. It sends no Jira credentials, source
-identifiers or query input. The Jira dashboard and issues stay private.
+The normal Pages build validates approved roadmap copy. The dedicated Worker
+can also serve that same checked directory and the aggregate through the
+roadmap paths on the apex host. The browser reads the fixed same-origin
+aggregate route without Jira credentials, source identifiers or query input.
+The Jira dashboard and issues stay private.
 
 The scheduled Worker checks a fixed Fix Version with status-only paginated
 search and cross-checks its size against the independent version count. D1
