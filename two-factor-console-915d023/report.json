@@ -1,0 +1,495 @@
+{
+  "metadata": {
+    "driver": "playwright",
+    "driverVersion": "1.61.0",
+    "browserVersion": "149.0.7827.55",
+    "executablePath": "<repo>/tmp/review-browsers/1.61.0/chromium-1228/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+    "explicitBrowserOverride": false,
+    "browserCache": "<repo>/tmp/review-browsers/1.61.0",
+    "setup": "<repo>/scripts/review/setup-browser.mjs"
+  },
+  "shots": [
+    "dark-desktop-01-profile-off.png",
+    "dark-desktop-02-enable-password.png",
+    "dark-desktop-03-enable-setup.png",
+    "dark-desktop-04-enable-wrong-code.png",
+    "dark-desktop-05-enable-codes.png",
+    "dark-desktop-06-profile-on.png",
+    "dark-desktop-07-profile-low-codes.png",
+    "dark-desktop-08-regenerate.png",
+    "dark-desktop-09-disable-recovery.png",
+    "dark-desktop-10-users-table.png",
+    "dark-desktop-11-reset-confirm.png",
+    "dark-desktop-12-users-after-reset.png",
+    "dark-narrow-01-profile-off.png",
+    "dark-narrow-02-enable-password.png",
+    "dark-narrow-03-enable-setup.png",
+    "dark-narrow-04-enable-wrong-code.png",
+    "dark-narrow-05-enable-codes.png",
+    "dark-narrow-06-profile-on.png",
+    "dark-narrow-07-profile-low-codes.png",
+    "dark-narrow-08-regenerate.png",
+    "dark-narrow-09-disable-recovery.png",
+    "dark-narrow-10-users-table.png",
+    "dark-narrow-11-reset-confirm.png",
+    "dark-narrow-12-users-after-reset.png",
+    "light-desktop-01-profile-off.png",
+    "light-desktop-02-enable-password.png",
+    "light-desktop-03-enable-setup.png",
+    "light-desktop-04-enable-wrong-code.png",
+    "light-desktop-05-enable-codes.png",
+    "light-desktop-06-profile-on.png",
+    "light-desktop-07-profile-low-codes.png",
+    "light-desktop-08-regenerate.png",
+    "light-desktop-09-disable-recovery.png",
+    "light-desktop-10-users-table.png",
+    "light-desktop-11-reset-confirm.png",
+    "light-desktop-12-users-after-reset.png",
+    "light-narrow-01-profile-off.png",
+    "light-narrow-02-enable-password.png",
+    "light-narrow-03-enable-setup.png",
+    "light-narrow-04-enable-wrong-code.png",
+    "light-narrow-05-enable-codes.png",
+    "light-narrow-06-profile-on.png",
+    "light-narrow-07-profile-low-codes.png",
+    "light-narrow-08-regenerate.png",
+    "light-narrow-09-disable-recovery.png",
+    "light-narrow-10-users-table.png",
+    "light-narrow-11-reset-confirm.png",
+    "light-narrow-12-users-after-reset.png",
+    "dark-narrow-10b-users-table-scrolled.png",
+    "light-narrow-10b-users-table-scrolled.png"
+  ],
+  "checks": [
+    {
+      "name": "dark/desktop: no horizontal overflow (profile)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/desktop: otpauth link carries the same secret",
+      "ok": true,
+      "detail": "otpauth://totp/Carbon%20Panel:admin1?algorithm=SHA1&digits=6&issuer=Carbon+Panel&period=30&secret=DYBK4W56ECOBHOLE4ENCYJAGXPYTXKCX"
+    },
+    {
+      "name": "dark/desktop: QR code shown in full inside the viewport",
+      "ok": true,
+      "detail": "{\"x\":621,\"y\":320,\"width\":176,\"height\":176}"
+    },
+    {
+      "name": "dark/desktop: QR code has a text alternative",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/desktop: QR code decodes to the same otpauth link",
+      "ok": true,
+      "detail": "{\"values\":[\"otpauth://totp/Carbon%20Panel:admin1?algorithm=SHA1&digits=6&issuer=Carbon+Panel&period=30&secret=DYBK4W56ECOBHOLE4ENCYJAGXPYTXKCX\"]}"
+    },
+    {
+      "name": "dark/desktop: no horizontal overflow (setup dialog)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/desktop: wrong code raises no global error toast",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/desktop: ten recovery codes shown",
+      "ok": true,
+      "detail": "10"
+    },
+    {
+      "name": "dark/desktop: Done disabled until saved",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/desktop: Escape does not dismiss unsaved codes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/desktop: no horizontal overflow (codes dialog)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/desktop: status shows On after enabling",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/desktop: focus returns to the two-factor heading after enabling",
+      "ok": true,
+      "detail": "<h3 id=\"two-factor-heading\" tabindex=\"-1\" class=\"text-sm font-semibold text-fore"
+    },
+    {
+      "name": "dark/desktop: regenerated codes differ",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/desktop: warning cleared after new codes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/desktop: status shows Off after disabling",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/desktop: no reset offered for own account",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/desktop: no reset offered for users without 2FA",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/desktop: Edit actions are aligned",
+      "ok": true,
+      "detail": "1289"
+    },
+    {
+      "name": "dark/desktop: reset user signs in with password only",
+      "ok": true,
+      "detail": "[\"token\",\"user\",\"expiresAt\"]"
+    },
+    {
+      "name": "dark/desktop: no page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/narrow: no horizontal overflow (profile)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/narrow: otpauth link carries the same secret",
+      "ok": true,
+      "detail": "otpauth://totp/Carbon%20Panel:admin2?algorithm=SHA1&digits=6&issuer=Carbon+Panel&period=30&secret=DVSKWQEX3BAMAUOF34QXKOWKNJD2H7TU"
+    },
+    {
+      "name": "dark/narrow: QR code shown in full inside the viewport",
+      "ok": true,
+      "detail": "{\"x\":96,\"y\":298,\"width\":176,\"height\":176}"
+    },
+    {
+      "name": "dark/narrow: QR code has a text alternative",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/narrow: QR code decodes to the same otpauth link",
+      "ok": true,
+      "detail": "{\"values\":[\"otpauth://totp/Carbon%20Panel:admin2?algorithm=SHA1&digits=6&issuer=Carbon+Panel&period=30&secret=DVSKWQEX3BAMAUOF34QXKOWKNJD2H7TU\"]}"
+    },
+    {
+      "name": "dark/narrow: no horizontal overflow (setup dialog)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/narrow: wrong code raises no global error toast",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/narrow: ten recovery codes shown",
+      "ok": true,
+      "detail": "10"
+    },
+    {
+      "name": "dark/narrow: Done disabled until saved",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/narrow: Escape does not dismiss unsaved codes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/narrow: no horizontal overflow (codes dialog)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/narrow: status shows On after enabling",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/narrow: focus returns to the two-factor heading after enabling",
+      "ok": true,
+      "detail": "<h3 id=\"two-factor-heading\" tabindex=\"-1\" class=\"text-sm font-semibold text-fore"
+    },
+    {
+      "name": "dark/narrow: regenerated codes differ",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/narrow: warning cleared after new codes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/narrow: status shows Off after disabling",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/narrow: no reset offered for own account",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/narrow: no reset offered for users without 2FA",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/narrow: Edit actions are aligned",
+      "ok": true,
+      "detail": "753"
+    },
+    {
+      "name": "dark/narrow: reset user signs in with password only",
+      "ok": true,
+      "detail": "[\"token\",\"user\",\"expiresAt\"]"
+    },
+    {
+      "name": "dark/narrow: no page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/desktop: no horizontal overflow (profile)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/desktop: otpauth link carries the same secret",
+      "ok": true,
+      "detail": "otpauth://totp/Carbon%20Panel:admin3?algorithm=SHA1&digits=6&issuer=Carbon+Panel&period=30&secret=MPILSIRUOCDFOH3BRJL7FD7OJT4U3AB4"
+    },
+    {
+      "name": "light/desktop: QR code shown in full inside the viewport",
+      "ok": true,
+      "detail": "{\"x\":621,\"y\":320,\"width\":176,\"height\":176}"
+    },
+    {
+      "name": "light/desktop: QR code has a text alternative",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/desktop: QR code decodes to the same otpauth link",
+      "ok": true,
+      "detail": "{\"values\":[\"otpauth://totp/Carbon%20Panel:admin3?algorithm=SHA1&digits=6&issuer=Carbon+Panel&period=30&secret=MPILSIRUOCDFOH3BRJL7FD7OJT4U3AB4\"]}"
+    },
+    {
+      "name": "light/desktop: no horizontal overflow (setup dialog)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/desktop: wrong code raises no global error toast",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/desktop: ten recovery codes shown",
+      "ok": true,
+      "detail": "10"
+    },
+    {
+      "name": "light/desktop: Done disabled until saved",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/desktop: Escape does not dismiss unsaved codes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/desktop: no horizontal overflow (codes dialog)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/desktop: status shows On after enabling",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/desktop: focus returns to the two-factor heading after enabling",
+      "ok": true,
+      "detail": "<h3 id=\"two-factor-heading\" tabindex=\"-1\" class=\"text-sm font-semibold text-fore"
+    },
+    {
+      "name": "light/desktop: regenerated codes differ",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/desktop: warning cleared after new codes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/desktop: status shows Off after disabling",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/desktop: no reset offered for own account",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/desktop: no reset offered for users without 2FA",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/desktop: Edit actions are aligned",
+      "ok": true,
+      "detail": "1289"
+    },
+    {
+      "name": "light/desktop: reset user signs in with password only",
+      "ok": true,
+      "detail": "[\"token\",\"user\",\"expiresAt\"]"
+    },
+    {
+      "name": "light/desktop: no page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/narrow: no horizontal overflow (profile)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/narrow: otpauth link carries the same secret",
+      "ok": true,
+      "detail": "otpauth://totp/Carbon%20Panel:admin4?algorithm=SHA1&digits=6&issuer=Carbon+Panel&period=30&secret=P6BHPYPBZW5LAB2TFB4SMKK7NV42TAL2"
+    },
+    {
+      "name": "light/narrow: QR code shown in full inside the viewport",
+      "ok": true,
+      "detail": "{\"x\":96,\"y\":298,\"width\":176,\"height\":176}"
+    },
+    {
+      "name": "light/narrow: QR code has a text alternative",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/narrow: QR code decodes to the same otpauth link",
+      "ok": true,
+      "detail": "{\"values\":[\"otpauth://totp/Carbon%20Panel:admin4?algorithm=SHA1&digits=6&issuer=Carbon+Panel&period=30&secret=P6BHPYPBZW5LAB2TFB4SMKK7NV42TAL2\"]}"
+    },
+    {
+      "name": "light/narrow: no horizontal overflow (setup dialog)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/narrow: wrong code raises no global error toast",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/narrow: ten recovery codes shown",
+      "ok": true,
+      "detail": "10"
+    },
+    {
+      "name": "light/narrow: Done disabled until saved",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/narrow: Escape does not dismiss unsaved codes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/narrow: no horizontal overflow (codes dialog)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/narrow: status shows On after enabling",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/narrow: focus returns to the two-factor heading after enabling",
+      "ok": true,
+      "detail": "<h3 id=\"two-factor-heading\" tabindex=\"-1\" class=\"text-sm font-semibold text-fore"
+    },
+    {
+      "name": "light/narrow: regenerated codes differ",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/narrow: warning cleared after new codes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/narrow: status shows Off after disabling",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/narrow: no reset offered for own account",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/narrow: no reset offered for users without 2FA",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/narrow: Edit actions are aligned",
+      "ok": true,
+      "detail": "753"
+    },
+    {
+      "name": "light/narrow: reset user signs in with password only",
+      "ok": true,
+      "detail": "[\"token\",\"user\",\"expiresAt\"]"
+    },
+    {
+      "name": "light/narrow: no page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark/narrow: Reset reachable by keyboard and Enter opens the confirmation",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light/narrow: Reset reachable by keyboard and Enter opens the confirmation",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}
