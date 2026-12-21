@@ -337,6 +337,11 @@ test('turning on walks through password, setup key, code and recovery codes', as
 		assert.equal(statusCalls, before + 1, 'status reloads after the change');
 		assert.match(ui.target.textContent ?? '', /On/);
 		assert.match(ui.target.textContent ?? '', /Recovery codes left\s*10/);
+		assert.equal(
+			document.activeElement?.id,
+			'two-factor-heading',
+			'focus returns to the section, since the button that opened the dialog is gone'
+		);
 		assertDialogCallsSilent();
 	} finally {
 		ui.unmount();
@@ -422,6 +427,8 @@ test('turning off with a recovery code sends it as a recovery code', async () =>
 		assert.equal(dialog(), null, 'the dialog closes once it is off');
 		assert.match(ui.target.textContent ?? '', /Off/);
 		assert.deepEqual(toastMessages.success, ['Two-factor authentication is off']);
+		await flush();
+		assert.equal(document.activeElement?.id, 'two-factor-heading', 'focus returns to the section');
 		assertDialogCallsSilent();
 	} finally {
 		ui.unmount();

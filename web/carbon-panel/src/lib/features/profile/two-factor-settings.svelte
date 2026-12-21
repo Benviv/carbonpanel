@@ -6,7 +6,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 -->
 
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { Check, Copy, Download, ExternalLink, ShieldCheck, ShieldOff } from '@lucide/svelte';
 	import {
@@ -63,6 +63,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	let groupedSecret = $derived(secret.match(/.{1,4}/g)?.join(' ') ?? '');
 	let qrDataUrl = $derived(otpauthQrDataUrl(otpauthUri));
+	let heading = $state<HTMLElement | null>(null);
 	let showingCodes = $derived(
 		(dialog === 'enable' && enableStep === 'codes') ||
 			(dialog === 'regenerate' && recoveryCodes.length > 0)
@@ -136,7 +137,17 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		statusChanged = false;
 		dialog = null;
 		resetForm();
-		if (changed) void loadStatus();
+		if (changed) void reloadAfterChange();
+	}
+
+	// A change swaps the section's buttons, so the one that opened the dialog
+	// is gone and the dialog cannot return focus to it. Give focus to the
+	// section heading instead, unless the user has already moved on.
+	async function reloadAfterChange() {
+		await loadStatus();
+		await tick();
+		const active = document.activeElement;
+		if (!active || active === document.body) heading?.focus();
 	}
 
 	// Recovery codes are shown once. Keep the dialog open until the user says
@@ -310,7 +321,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 <section class="space-y-3 border-t border-border pt-4" aria-labelledby="two-factor-heading">
 	<div class="flex items-center justify-between gap-3">
-		<h3 id="two-factor-heading" class="text-sm font-semibold text-foreground">
+		<h3
+			id="two-factor-heading"
+			bind:this={heading}
+			tabindex="-1"
+			class="text-sm font-semibold text-foreground focus:outline-2 focus:outline-offset-2 focus:outline-ring"
+		>
 			Two-factor authentication
 		</h3>
 		{#if status && isLocalAccount}
