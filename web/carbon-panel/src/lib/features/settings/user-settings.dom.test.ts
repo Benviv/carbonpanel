@@ -651,6 +651,42 @@ test('focus the admin moves during the reload after a reset is left alone', asyn
 	}
 });
 
+test('focus on an invite control is not moved to a same-named control after a reset', async () => {
+	resetRecorded();
+	secondUser.twoFactorEnabled = true;
+	let releaseReset!: () => void;
+	let releaseReload!: () => void;
+	resetTwoFactorGate = new Promise((resolve) => (releaseReset = resolve));
+	const ui = mountUi();
+	try {
+		await flush(150);
+		ui.target
+			.querySelector<HTMLButtonElement>('[aria-label="Reset two-factor authentication for bob"]')!
+			.click();
+		await flush(150);
+		buttonByText(dialogByTitle('Reset two-factor authentication?')!, 'Reset two-factor').click();
+		await flush(50);
+		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		await flush(150);
+		// The admin is on an invite when the reset answers. Invite labels repeat,
+		// and the reload keeps those controls, so they are not a restore target.
+		const copy = ui.target.querySelector<HTMLButtonElement>('[aria-label="Copy invite URL"]')!;
+		copy.focus();
+		listUsersGate = new Promise((resolve) => (releaseReload = resolve));
+		releaseReset();
+		await flush(50);
+		// The invite goes away during the reload (revoked), so focus falls to the page.
+		copy.blur();
+		releaseReload();
+		await flush(200);
+		assert.equal(document.activeElement, document.body, 'no invite control is focused for them');
+	} finally {
+		releaseReset();
+		releaseReload?.();
+		ui.unmount();
+	}
+});
+
 test('cancelling a two-factor reset sends nothing, and a refusal is reported', async () => {
 	resetRecorded();
 	secondUser.twoFactorEnabled = true;

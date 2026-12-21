@@ -276,14 +276,16 @@ one at https://mozilla.org/MPL/2.0/.
 	// the Reset button the confirmation would return focus to. Before the
 	// reload, decide where focus belongs: the same account's Edit button if
 	// focus is still with the confirmation (or nowhere), or the button the
-	// administrator moved to if that is in the table. Returns that button's
-	// label, or null when focus is elsewhere and will survive the reload.
+	// administrator moved to if it is in a user row, which the reload
+	// replaces (their labels name the user, so they are unique). Returns that
+	// button's label, or null when focus is elsewhere, such as the invite
+	// list, and will survive the reload.
 	function focusTargetAfterReset(username: string): string | null {
 		const active = document.activeElement;
 		if (!active || active === document.body || active.closest('[role="dialog"]')) {
 			return `Edit ${username}`;
 		}
-		return root?.contains(active) ? active.getAttribute('aria-label') : null;
+		return active.closest('tr[data-user-row]') ? active.getAttribute('aria-label') : null;
 	}
 
 	// Runs after the confirmation has closed. Svelte makes a closing dialog
@@ -294,7 +296,9 @@ one at https://mozilla.org/MPL/2.0/.
 		setTimeout(() => {
 			const active = document.activeElement;
 			if (active && active !== document.body) return;
-			Array.from(root?.querySelectorAll<HTMLButtonElement>('button[aria-label]') ?? [])
+			Array.from(
+				root?.querySelectorAll<HTMLButtonElement>('tr[data-user-row] button[aria-label]') ?? []
+			)
 				.find((button) => button.getAttribute('aria-label') === label)
 				?.focus();
 		}, 0);
@@ -504,7 +508,7 @@ one at https://mozilla.org/MPL/2.0/.
 				{/snippet}
 
 				{#each users as user (user.id)}
-					<tr>
+					<tr data-user-row>
 						<td class="max-w-[160px] px-3 py-2 font-medium whitespace-nowrap">
 							<span class="block truncate" title={user.username}>{user.username}</span>
 						</td>
