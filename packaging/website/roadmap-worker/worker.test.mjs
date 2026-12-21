@@ -37,6 +37,7 @@ test("the split deployment gives the public Worker only the snapshot handler", a
 function makeEnv(t) {
   const db = new DatabaseSync(":memory:");
   db.exec(migration);
+  db.exec(readFileSync(new URL("./migrations/0002_dashboard.sql", import.meta.url), "utf8"));
   t.after(() => db.close());
   return {
     JIRA_CLOUD_ID: "11111111-1111-1111-1111-111111111111",
@@ -185,4 +186,60 @@ test("upstream failures, false zero, and incomplete or malformed results keep th
     });
     assert.equal(await (await worker.fetch(new Request(route), env)).text(), before);
   }
+});
+
+test("the scheduled dashboard projects approved epic copy and monthly totals from Jira", async (t) => {
+  const env = makeEnv(t);
+  const now = Date.parse("2026-12-21T06:00:00Z");
+  const dashboard = "https://roadmap.test/api/roadmap/dashboard";
+  const candidate = fixture([issue(1, "new")]);
+  env.ROADMAP_EPIC_MAP = JSON.stringify({ 12: "world-library", 31: "server-portability", 32: "project-context" });
+  const old = issue(32, "done");
+  old.fields.resolutiondate = "2026-11-15T00:00:00Z";
+  const recentlyDone = issue(31, "done");
+  recentlyDone.fields.resolutiondate = "2026-12-10T00:00:00Z";
+  const other = issue(40, "done");
+  other.fields.resolutiondate = "2026-12-13T00:00:00Z";
+  const migrated = issue(41, "done");
+  migrated.fields.resolutiondate = "2026-10-24T00:00:00Z";
+  let active = issue(12, "indeterminate");
+  let includeActive = true;
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const parsed = new URL(url);
+    if (parsed.searchParams.get("fields") !== "status,resolutiondate") return candidate.fetch(url, options);
+    requests.push(parsed);
+    assert.equal(parsed.searchParams.get("jql"), "project = SYNTHETIC AND issuetype = Epic ORDER BY key ASC");
+    assert.equal(parsed.origin, "https://api.atlassian.com");
+    assert.equal(options.redirect, "manual");
+    return parsed.searchParams.has("nextPageToken")
+      ? Response.json({ issues: [other, migrated, old], isLast: true })
+      : Response.json({ issues: includeActive ? [active, recentlyDone] : [recentlyDone], isLast: false, nextPageToken: synthetic });
+  });
+
+  assert.equal((await publicWorker.fetch(new Request(dashboard), env)).status, 503);
+  await scheduledWorker.scheduled({ scheduledTime: now }, env);
+  const response = await publicWorker.fetch(new Request(dashboard), { ROADMAP_DB: env.ROADMAP_DB });
+  assert.equal(response.status, 200);
+  const body = await response.text();
+  const payload = JSON.parse(body);
+  assert.doesNotMatch(body, /PRIVATE_FIXTURE|SYNTHETIC|private\.invalid|world-library|scheduled_at|resolutiondate/);
+  assert.deepEqual(Object.keys(payload), ["epics", "completion", "lastSyncedAt"]);
+  assert.deepEqual(payload.epics.map(({ title, status }) => [title, status]), [
+    ["World Library", "inProgress"], ["Server export and import", "done"],
+  ]);
+  assert.ok(payload.epics.every((epic) => Object.keys(epic).join(",") === "title,description,status"));
+  assert.deepEqual(payload.completion, [{ month: "2026-11", count: 1 }, { month: "2026-12", count: 2 }]);
+  assert.equal(requests.length, 2);
+  assert.equal((await publicWorker.fetch(new Request(dashboard + "?jql=private"), env)).status, 404);
+  assert.equal((await publicWorker.fetch(new Request(dashboard, { method: "POST" }), env)).status, 405);
+  assert.equal(await (await publicWorker.fetch(new Request(dashboard, { method: "HEAD" }), env)).text(), "");
+
+  active = issue(12, "new");
+  await scheduledWorker.scheduled({ scheduledTime: now - 60_000 }, env);
+  assert.equal(await (await publicWorker.fetch(new Request(dashboard), env)).text(), body);
+  includeActive = false;
+  await assert.rejects(scheduledWorker.scheduled({ scheduledTime: now + 60_000 }, env), /dashboard refresh failed/);
+  assert.equal(await (await publicWorker.fetch(new Request(dashboard), env)).text(), body);
+  assert.equal((await publicWorker.fetch(new Request(route), env)).status, 200);
 });
