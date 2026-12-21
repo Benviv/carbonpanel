@@ -76,6 +76,15 @@ type Manager struct {
 	// nil in production (checkPassword is used); tests set it to observe
 	// how many comparisons a login performs.
 	comparePassword func(hash, password string) bool
+
+	// challenges holds sign-in challenges awaiting a second factor.
+	challenges *challengeStore
+	// accountLocks serialises sign-in and two-factor changes per account.
+	accountLocks accountLocks
+
+	// now is the clock for two-factor codes, challenges and enrollments. It
+	// is nil in production (time.Now is used); tests set it.
+	now func() time.Time
 }
 
 const jwtSecretSettingKey = "jwt_secret"
@@ -115,6 +124,7 @@ func NewManager(store *db.Store, enforcer *rbac.Enforcer, cfg *config.AuthConfig
 		config:      cfg,
 		jwtSecret:   secret,
 		allowNoAuth: cfg.AllowNoAuth,
+		challenges:  newChallengeStore(),
 	}
 	if err := m.loadRecoveryKey(ctx); err != nil {
 		return nil, err
@@ -150,17 +160,44 @@ func (m *Manager) Login(ctx context.Context, username, password string) (*db.Use
 		return nil, nil, "", time.Time{}, ErrUserNotActive
 	}
 
-	// Get user roles
-	roleNames, err := m.roleNamesForCredential(ctx, user, "local")
+	// An account with two-factor authentication gets a challenge, not a
+	// session. A failed lookup refuses sign-in rather than skipping it. The
+	// account's lock is held until the session exists, so enrollment cannot
+	// complete between the check and the session and leave a password-only
+	// session behind.
+	unlock := m.accountLocks.lock(user.ID)
+	defer unlock()
+	factor, err := m.confirmedFactor(ctx, user.ID)
 	if err != nil {
-		return nil, nil, "", time.Time{}, fmt.Errorf("failed to get user roles: %w", err)
+		return nil, nil, "", time.Time{}, err
+	}
+	if factor != nil {
+		challenge, expiresAt, err := m.challenges.issue(user, factor.FactorID, m.clock())
+		if err != nil {
+			return nil, nil, "", time.Time{}, err
+		}
+		return nil, nil, "", time.Time{}, &SecondFactorRequiredError{Challenge: challenge, ExpiresAt: expiresAt}
 	}
 
-	// Generate token
+	roleNames, token, expiresAt, err := m.issueLocalSession(ctx, user)
+	if err != nil {
+		return nil, nil, "", time.Time{}, err
+	}
+	return user, roleNames, token, expiresAt, nil
+}
+
+// issueLocalSession creates a session for a local-password sign-in that has
+// passed every required factor, and records the last login time.
+func (m *Manager) issueLocalSession(ctx context.Context, user *db.User) ([]string, string, time.Time, error) {
+	roleNames, err := m.roleNamesForCredential(ctx, user, "local")
+	if err != nil {
+		return nil, "", time.Time{}, fmt.Errorf("failed to get user roles: %w", err)
+	}
+
 	expiresAt := time.Now().Add(time.Duration(m.config.SessionTimeout) * time.Second)
 	token, err := m.generateJWT(user.ID, user.Username, roleNames, expiresAt)
 	if err != nil {
-		return nil, nil, "", time.Time{}, err
+		return nil, "", time.Time{}, err
 	}
 
 	// Create session
@@ -172,7 +209,7 @@ func (m *Manager) Login(ctx context.Context, username, password string) (*db.Use
 		AuthProvider: "local",
 	}
 	if err := m.store.CreateSession(ctx, session); err != nil {
-		return nil, nil, "", time.Time{}, err
+		return nil, "", time.Time{}, err
 	}
 
 	// Update last login
@@ -180,7 +217,7 @@ func (m *Manager) Login(ctx context.Context, username, password string) (*db.Use
 	user.LastLogin = &now
 	_ = m.store.UpdateUserLastLogin(ctx, user.ID, now)
 
-	return user, roleNames, token, expiresAt, nil
+	return roleNames, token, expiresAt, nil
 }
 
 func (m *Manager) ValidateSession(ctx context.Context, token string) (*AuthenticatedUser, error) {
