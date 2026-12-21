@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import publicWorker from "./public.mjs";
+import scheduledWorker from "./scheduled.mjs";
 import worker, { refreshSnapshot } from "./worker.mjs";
 
 const route = "https://roadmap.test/api/roadmap/next-stable";
@@ -20,6 +22,16 @@ test("the production Worker routes are restricted to the roadmap page and API", 
   assert.deepEqual(config.triggers.crons, ["*/15 * * * *"]);
   assert.equal(config.workers_dev, false);
   assert.equal(config.preview_urls, false);
+});
+
+test("the split deployment gives the public Worker only the snapshot handler", async (t) => {
+  assert.deepEqual(Object.keys(scheduledWorker), ["scheduled"]);
+  assert.deepEqual(Object.keys(publicWorker), ["fetch"]);
+  const env = makeEnv(t);
+  await refreshSnapshot(env, 1000, fixture([issue(1, "new")]).fetch);
+  const response = await publicWorker.fetch(new Request(route), { ROADMAP_DB: env.ROADMAP_DB });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).remaining, 1);
 });
 
 function makeEnv(t) {

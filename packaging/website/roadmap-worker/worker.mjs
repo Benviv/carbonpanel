@@ -135,7 +135,7 @@ export async function refreshSnapshot(env, scheduledAt, request = (url, options)
   }
 }
 
-async function serveSnapshot(request, env) {
+export async function serveSnapshot(request, env) {
   const url = new URL(request.url);
   if (url.pathname !== endpoint || url.search) return new Response(null, { status: 404 });
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -168,9 +168,8 @@ async function serveSnapshot(request, env) {
   return new Response(null, { status: 503, headers: { "Cache-Control": "no-store" } });
 }
 
-export default {
-  fetch: serveSnapshot,
-  scheduled(controller, env) {
-    return refreshSnapshot(env, controller.scheduledTime);
-  },
-};
+export function scheduled(controller, env) {
+  return refreshSnapshot(env, controller.scheduledTime);
+}
+
+export default { fetch: serveSnapshot, scheduled };

@@ -22,3 +22,7 @@ stores the counts and freshness/ordering timestamps. An atomic conditional
 write keeps the previous complete snapshot on failure and prevents a late run
 from replacing a newer one. The Worker route and storage are separate from
 Stable and Nightly publication.
+
+With separate entry points, the private writer has the only scheduled handler
+and Jira credential. The public reader has only the D1 response handler and
+the approved assets. Both point to the same production aggregate database.

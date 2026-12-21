@@ -525,3 +525,19 @@ responses out of logs, storage, and every preview or production Pages artifact.
   transaction. Verify the signed-out page, API, homepage and both docs
   channels. To withdraw the Worker, detach its three routes and verify the
   Pages site still serves.
+
+### Separate scheduled writer and public reader
+
+Operators can keep the existing read-only Jira credential in a private Worker
+and publish a separate Worker with no Jira bindings. Use `scheduled.mjs` as
+the writer entry point, with the 15-minute trigger, no assets or routes,
+and both `workers_dev` and `preview_urls` disabled. Use `public.mjs` as the
+public entry point, with the same roadmap routes and reviewed assets, and
+no scheduled trigger or Jira secrets. Both Workers bind `ROADMAP_DB` to the
+same dedicated production database. Keep fixture storage separate.
+
+Before attaching the public routes, verify the writer has no HTTP endpoint
+and has written a successful production snapshot to D1. Check the public
+deployment has only the D1 data binding and returns the same snapshot. Keep
+any previously staged Jira settings out of the public Worker when switching
+to this configuration. Rotate the Jira credential in the private writer.
