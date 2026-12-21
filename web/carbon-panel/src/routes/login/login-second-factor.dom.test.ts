@@ -204,6 +204,37 @@ test('a wrong code keeps the code step and clears the field', async () => {
 	}
 });
 
+test('a server failure keeps the code step and does not call the code wrong', async () => {
+	verifyResult = async () => {
+		throw new ConnectError('unavailable', Code.Unavailable);
+	};
+	const ui = mountPage();
+	try {
+		await submitPassword(ui.target);
+		const input = byTestId(ui.target, 'auth-second-factor-code');
+		await type(input, '123456');
+		input.form!.requestSubmit();
+		await flush();
+		assert.ok(ui.target.querySelector('[data-testid="auth-second-factor"]'), 'still on the step');
+		assert.equal(byTestId(ui.target, 'auth-second-factor-code').value, '123456');
+		const alert = ui.target.querySelector('[role="alert"]')?.textContent ?? '';
+		assert.match(alert, /could not reach the server/);
+		assert.doesNotMatch(alert, /not valid/);
+		assert.equal(navigations.length, 0);
+
+		// The challenge is kept, so the same step can be retried.
+		verifyResult = async () => ({ token: 'session-token', user });
+		byTestId(ui.target, 'auth-second-factor-code').form!.requestSubmit();
+		await flush(200);
+		assert.deepEqual(
+			verifyCalls.map((call) => call.challenge),
+			['challenge-1', 'challenge-1']
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
 test('an expired step returns to the password form', async () => {
 	verifyResult = async () => {
 		throw new ConnectError(

@@ -243,8 +243,15 @@ one at https://mozilla.org/MPL/2.0/.
 				await showError(formatRpcError(err, 'Sign in again.'));
 				return;
 			}
-			secondFactorCode = '';
 			loading = false;
+			// Only a refused code means the code was wrong. Any other failure, such
+			// as an unreachable server, may not have checked it: keep the step and
+			// the typed code so the user can try again.
+			if (!(err instanceof ConnectError) || err.code !== Code.Unauthenticated) {
+				await showError(formatRpcError(err, 'Sign-in could not be completed. Try again.'));
+				return;
+			}
+			secondFactorCode = '';
 			await showError(
 				useRecoveryCode
 					? 'That recovery code is not valid or has already been used.'
