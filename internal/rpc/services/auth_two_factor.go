@@ -95,9 +95,12 @@ func (s *AuthService) VerifySecondFactor(ctx context.Context, req *connect.Reque
 		Event: activity.EventAuthLogin, SubjectTyp: "user", SubjectID: signIn.User.ID,
 	}, factor)
 
-	remaining := int32(0)
+	// The session already exists, so a failed count leaves the field unset
+	// rather than failing sign-in or reporting zero codes.
+	var remaining *int32
 	if status, err := s.authManager.GetTwoFactorStatus(ctx, signIn.User.ID); err == nil {
-		remaining = int32(status.RecoveryCodesRemaining)
+		n := int32(status.RecoveryCodesRemaining)
+		remaining = &n
 	} else {
 		s.log.Error("Failed to count recovery codes after sign-in for %s: %v", signIn.User.ID, err)
 	}

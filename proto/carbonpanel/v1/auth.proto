@@ -351,8 +351,9 @@ message VerifySecondFactorResponse {
   google.protobuf.Timestamp expires_at = 3;
   // A recovery code completed sign-in; it cannot be used again.
   bool recovery_code_used = 4;
-  // Recovery codes the account can still redeem.
-  int32 recovery_codes_remaining = 5;
+  // Recovery codes the account can still redeem. Unset when the count could
+  // not be read; sign-in has still succeeded.
+  optional int32 recovery_codes_remaining = 5;
 }
 
 // Empty two-factor status request

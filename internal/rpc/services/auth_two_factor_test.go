@@ -197,13 +197,38 @@ func TestTwoFactorSignInThroughAuthService(t *testing.T) {
 	if resp.Msg.Token == "" || resp.Msg.User.GetUsername() != "otto" || !resp.Msg.User.GetTwoFactorEnabled() {
 		t.Fatalf("VerifySecondFactor = %+v, want otto's session", resp.Msg)
 	}
-	if resp.Msg.RecoveryCodeUsed || resp.Msg.RecoveryCodesRemaining != 10 {
-		t.Fatalf("recovery fields = (%v, %d), want (false, 10)", resp.Msg.RecoveryCodeUsed, resp.Msg.RecoveryCodesRemaining)
+	if resp.Msg.RecoveryCodeUsed || resp.Msg.RecoveryCodesRemaining == nil || *resp.Msg.RecoveryCodesRemaining != 10 {
+		t.Fatalf("recovery fields = (%v, %v), want (false, 10)", resp.Msg.RecoveryCodeUsed, resp.Msg.RecoveryCodesRemaining)
 	}
 	if _, err := f.manager.ValidateSession(context.Background(), resp.Msg.Token); err != nil {
 		t.Fatalf("issued session does not validate: %v", err)
 	}
 	requireSecondFactorLoginRow(t, f, "totp")
+}
+
+// TestVerifySecondFactorLeavesAnUnreadableCountUnset checks that a recovery
+// code count that cannot be read after the session exists neither fails the
+// sign-in nor reports zero codes.
+func TestVerifySecondFactorLeavesAnUnreadableCountUnset(t *testing.T) {
+	f := newTwoFactorServiceFixture(t)
+	secret, _, _ := f.enable(t)
+	challenge := f.login(t).SecondFactorChallenge
+	if err := f.store.DB().Migrator().DropTable(&storage.UserRecoveryCode{}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := f.auth.VerifySecondFactor(context.Background(), connect.NewRequest(&v1.VerifySecondFactorRequest{
+		Challenge: challenge, TotpCode: nextCode(t, secret),
+	}))
+	if err != nil {
+		t.Fatalf("VerifySecondFactor with an unreadable count: %v", err)
+	}
+	if resp.Msg.Token == "" {
+		t.Fatal("no session issued")
+	}
+	if resp.Msg.RecoveryCodesRemaining != nil {
+		t.Fatalf("recovery_codes_remaining = %d, want unset", *resp.Msg.RecoveryCodesRemaining)
+	}
 }
 
 func TestVerifySecondFactorRecoveryCode(t *testing.T) {
@@ -216,8 +241,8 @@ func TestVerifySecondFactorRecoveryCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifySecondFactor with a recovery code: %v", err)
 	}
-	if !resp.Msg.RecoveryCodeUsed || resp.Msg.RecoveryCodesRemaining != 9 {
-		t.Fatalf("recovery fields = (%v, %d), want (true, 9)", resp.Msg.RecoveryCodeUsed, resp.Msg.RecoveryCodesRemaining)
+	if !resp.Msg.RecoveryCodeUsed || resp.Msg.RecoveryCodesRemaining == nil || *resp.Msg.RecoveryCodesRemaining != 9 {
+		t.Fatalf("recovery fields = (%v, %v), want (true, 9)", resp.Msg.RecoveryCodeUsed, resp.Msg.RecoveryCodesRemaining)
 	}
 	requireSecondFactorLoginRow(t, f, "recovery_code")
 }

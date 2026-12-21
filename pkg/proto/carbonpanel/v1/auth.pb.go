@@ -2155,8 +2155,9 @@ type VerifySecondFactorResponse struct {
 	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	// A recovery code completed sign-in; it cannot be used again.
 	RecoveryCodeUsed bool `protobuf:"varint,4,opt,name=recovery_code_used,json=recoveryCodeUsed,proto3" json:"recovery_code_used,omitempty"`
-	// Recovery codes the account can still redeem.
-	RecoveryCodesRemaining int32 `protobuf:"varint,5,opt,name=recovery_codes_remaining,json=recoveryCodesRemaining,proto3" json:"recovery_codes_remaining,omitempty"`
+	// Recovery codes the account can still redeem. Unset when the count could
+	// not be read; sign-in has still succeeded.
+	RecoveryCodesRemaining *int32 `protobuf:"varint,5,opt,name=recovery_codes_remaining,json=recoveryCodesRemaining,proto3,oneof" json:"recovery_codes_remaining,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -2220,8 +2221,8 @@ func (x *VerifySecondFactorResponse) GetRecoveryCodeUsed() bool {
 }
 
 func (x *VerifySecondFactorResponse) GetRecoveryCodesRemaining() int32 {
-	if x != nil {
-		return x.RecoveryCodesRemaining
+	if x != nil && x.RecoveryCodesRemaining != nil {
+		return *x.RecoveryCodesRemaining
 	}
 	return 0
 }
@@ -2898,14 +2899,15 @@ const file_carbonpanel_v1_auth_proto_rawDesc = "" +
 	"\x19VerifySecondFactorRequest\x12\x1c\n" +
 	"\tchallenge\x18\x01 \x01(\tR\tchallenge\x12\x1b\n" +
 	"\ttotp_code\x18\x02 \x01(\tR\btotpCode\x12#\n" +
-	"\rrecovery_code\x18\x03 \x01(\tR\frecoveryCode\"\xff\x01\n" +
+	"\rrecovery_code\x18\x03 \x01(\tR\frecoveryCode\"\xa1\x02\n" +
 	"\x1aVerifySecondFactorResponse\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12(\n" +
 	"\x04user\x18\x02 \x01(\v2\x14.carbonpanel.v1.UserR\x04user\x129\n" +
 	"\n" +
 	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12,\n" +
-	"\x12recovery_code_used\x18\x04 \x01(\bR\x10recoveryCodeUsed\x128\n" +
-	"\x18recovery_codes_remaining\x18\x05 \x01(\x05R\x16recoveryCodesRemaining\"\x1b\n" +
+	"\x12recovery_code_used\x18\x04 \x01(\bR\x10recoveryCodeUsed\x12=\n" +
+	"\x18recovery_codes_remaining\x18\x05 \x01(\x05H\x00R\x16recoveryCodesRemaining\x88\x01\x01B\x1b\n" +
+	"\x19_recovery_codes_remaining\"\x1b\n" +
 	"\x19GetTwoFactorStatusRequest\"\xde\x01\n" +
 	"\x1aGetTwoFactorStatusResponse\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12>\n" +
@@ -3139,6 +3141,7 @@ func file_carbonpanel_v1_auth_proto_init() {
 	file_carbonpanel_v1_auth_proto_msgTypes[16].OneofWrappers = []any{}
 	file_carbonpanel_v1_auth_proto_msgTypes[19].OneofWrappers = []any{}
 	file_carbonpanel_v1_auth_proto_msgTypes[30].OneofWrappers = []any{}
+	file_carbonpanel_v1_auth_proto_msgTypes[39].OneofWrappers = []any{}
 	file_carbonpanel_v1_auth_proto_msgTypes[41].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
