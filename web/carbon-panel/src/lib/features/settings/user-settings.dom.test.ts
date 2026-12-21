@@ -64,6 +64,7 @@ const currentUser = create(UserSchema, {
 	roles: ['admin'],
 	localRoles: ['admin'],
 	oidcRoles: [],
+	twoFactorEnabled: true,
 	createdAt
 });
 const secondUser = create(UserSchema, {
@@ -94,7 +95,9 @@ const existingInvite = {
 const createUserCalls: unknown[] = [];
 const updateUserCalls: unknown[] = [];
 const createInviteCalls: unknown[] = [];
+const resetTwoFactorCalls: unknown[] = [];
 let updateShouldFail = false;
+let resetTwoFactorShouldFail = false;
 
 // Keep the real RPC singleton and auth store, replacing only the methods this
 // test drives so no process-global module mock leaks into later test files.
@@ -107,7 +110,8 @@ const realUserMethods = {
 	listUsers: rpcClient.user.listUsers.bind(rpcClient.user),
 	createUser: rpcClient.user.createUser.bind(rpcClient.user),
 	updateUser: rpcClient.user.updateUser.bind(rpcClient.user),
-	deleteUser: rpcClient.user.deleteUser.bind(rpcClient.user)
+	deleteUser: rpcClient.user.deleteUser.bind(rpcClient.user),
+	resetUserTwoFactor: rpcClient.user.resetUserTwoFactor.bind(rpcClient.user)
 };
 const realRoleMethods = {
 	listRoles: rpcClient.role.listRoles.bind(rpcClient.role)
@@ -131,7 +135,12 @@ Object.assign(userClient, {
 		if (updateShouldFail) throw new Error('email already in use');
 		return {};
 	},
-	deleteUser: async () => ({})
+	deleteUser: async () => ({}),
+	resetUserTwoFactor: async (request: unknown) => {
+		resetTwoFactorCalls.push(request);
+		if (resetTwoFactorShouldFail) throw new Error('two-factor authentication is not enabled');
+		return { message: 'Two-factor authentication reset' };
+	}
 });
 Object.assign(roleClient, {
 	listRoles: async () => ({ roles })
@@ -193,11 +202,14 @@ function resetRecorded() {
 	createUserCalls.length = 0;
 	updateUserCalls.length = 0;
 	createInviteCalls.length = 0;
+	resetTwoFactorCalls.length = 0;
 	copiedText.length = 0;
 	toastMessages.error.length = 0;
 	toastMessages.success.length = 0;
 	toastMessages.info.length = 0;
 	updateShouldFail = false;
+	resetTwoFactorShouldFail = false;
+	secondUser.twoFactorEnabled = false;
 }
 
 function mountUi() {
@@ -257,6 +269,7 @@ test('renders Carbon table labels and accessible dialog fields', async () => {
 			'Provider',
 			'Roles',
 			'Status',
+			'Two-factor',
 			'Created',
 			'Actions'
 		]);
@@ -492,5 +505,117 @@ test('a failed save reports the error and keeps the edit dialog open', async () 
 		assert.equal(document.activeElement, edit, 'cancelling after a failure restores focus');
 	} finally {
 		ui.unmount();
+	}
+});
+
+function twoFactorCell(root: ParentNode, username: string): string | undefined {
+	const row = Array.from(root.querySelectorAll('tbody tr')).find(
+		(candidate) => candidate.querySelector('td')?.textContent?.trim() === username
+	);
+	// Username, Email, Provider, Roles, Status, Two-factor
+	return row?.querySelectorAll('td')[5]?.textContent?.trim();
+}
+
+test('shows two-factor state and offers a reset only for other enrolled users', async () => {
+	resetRecorded();
+	const ui = mountUi();
+	try {
+		await flush(150);
+		assert.equal(twoFactorCell(ui.target, 'alice'), 'On');
+		assert.equal(twoFactorCell(ui.target, 'bob'), 'Off');
+		assert.equal(
+			ui.target.querySelector('[aria-label="Reset two-factor authentication for alice"]'),
+			null,
+			'the signed-in user resets their own factor from the profile, not here'
+		);
+		assert.equal(
+			ui.target.querySelector('[aria-label="Reset two-factor authentication for bob"]'),
+			null,
+			'there is nothing to reset for a user without two-factor authentication'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test("resets another user's two-factor authentication after confirmation", async () => {
+	resetRecorded();
+	secondUser.twoFactorEnabled = true;
+	const ui = mountUi();
+	try {
+		await flush(150);
+		const reset = ui.target.querySelector<HTMLButtonElement>(
+			'[aria-label="Reset two-factor authentication for bob"]'
+		);
+		assert.ok(reset, 'an enrolled user other than the admin can be reset');
+		reset.click();
+		await flush(150);
+		const confirm = dialogByTitle('Reset two-factor authentication?');
+		assert.ok(confirm, 'the reset asks for confirmation');
+		assert.match(confirm.textContent ?? '', /bob/);
+		assert.match(confirm.textContent ?? '', /sessions end/);
+		assert.equal(resetTwoFactorCalls.length, 0, 'nothing is sent before confirming');
+
+		buttonByText(confirm, 'Reset two-factor').click();
+		await flush(150);
+		assert.equal(resetTwoFactorCalls.length, 1);
+		assert.equal((resetTwoFactorCalls[0] as { id: string }).id, 'user-2');
+		assert.deepEqual(toastMessages.success, ['Two-factor authentication reset for bob']);
+		assert.equal(dialogByTitle('Reset two-factor authentication?'), undefined);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('cancelling a two-factor reset sends nothing, and a refusal is reported', async () => {
+	resetRecorded();
+	secondUser.twoFactorEnabled = true;
+	const ui = mountUi();
+	try {
+		await flush(150);
+		const reset = () =>
+			ui.target.querySelector<HTMLButtonElement>(
+				'[aria-label="Reset two-factor authentication for bob"]'
+			);
+		reset()?.click();
+		await flush(150);
+		buttonByText(dialogByTitle('Reset two-factor authentication?')!, 'Cancel').click();
+		await flush(150);
+		assert.equal(resetTwoFactorCalls.length, 0, 'cancel sends nothing');
+
+		resetTwoFactorShouldFail = true;
+		reset()?.click();
+		await flush(150);
+		buttonByText(dialogByTitle('Reset two-factor authentication?')!, 'Reset two-factor').click();
+		await flush(150);
+		assert.equal(resetTwoFactorCalls.length, 1);
+		assert.deepEqual(toastMessages.error, ['two-factor authentication is not enabled']);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('an administrator without users:update is not offered a two-factor reset', async () => {
+	resetRecorded();
+	secondUser.twoFactorEnabled = true;
+	const adminGetCurrentUser = authClient.getCurrentUser;
+	authClient.getCurrentUser = async () => ({
+		user: currentUser,
+		permissions: [{ resource: 'users', action: 'read', objectId: '*' }],
+		canLinkOidc: false
+	});
+	await authStore.login('alice', 'password');
+	const ui = mountUi();
+	try {
+		await flush(150);
+		assert.equal(twoFactorCell(ui.target, 'bob'), 'On', 'the state is still visible');
+		assert.equal(
+			ui.target.querySelector('[aria-label="Reset two-factor authentication for bob"]'),
+			null
+		);
+	} finally {
+		ui.unmount();
+		authClient.getCurrentUser = adminGetCurrentUser;
+		await authStore.login('alice', 'password');
 	}
 });

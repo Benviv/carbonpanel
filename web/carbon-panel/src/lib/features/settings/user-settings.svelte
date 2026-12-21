@@ -39,16 +39,18 @@ one at https://mozilla.org/MPL/2.0/.
 		Save,
 		KeyRound,
 		Mail,
-		UserCog
+		UserCog,
+		ShieldOff
 	} from '@lucide/svelte';
 	import { create } from '@bufbuild/protobuf';
-	import { rpcClient } from '$lib/api/rpc-client';
+	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import type { User, Role } from '$lib/proto/carbonpanel/v1/common_pb';
 	import type { RegistrationInvite } from '$lib/proto/carbonpanel/v1/auth_pb';
 	import {
 		CreateUserRequestSchema,
 		UpdateUserRequestSchema,
-		DeleteUserRequestSchema
+		DeleteUserRequestSchema,
+		ResetUserTwoFactorRequestSchema
 	} from '$lib/proto/carbonpanel/v1/user_pb';
 	import {
 		CreateInviteRequestSchema,
@@ -230,6 +232,33 @@ one at https://mozilla.org/MPL/2.0/.
 	async function deleteUser(user: User) {
 		pendingDelete = user;
 		confirmOpen = true;
+	}
+
+	let pendingTwoFactorReset = $state<User | null>(null);
+	let resetTwoFactorOpen = $state(false);
+
+	function resetTwoFactor(user: User) {
+		pendingTwoFactorReset = user;
+		resetTwoFactorOpen = true;
+	}
+
+	async function confirmResetTwoFactor() {
+		const user = pendingTwoFactorReset;
+		if (!user) return;
+		try {
+			const request = create(ResetUserTwoFactorRequestSchema, { id: user.id });
+			await rpcClient.user.resetUserTwoFactor(request);
+			toast.success(`Two-factor authentication reset for ${user.username}`);
+			await loadUsers();
+		} catch (error: unknown) {
+			if (!wasRpcErrorToasted(error)) {
+				toast.error(
+					error instanceof Error ? error.message : 'Failed to reset two-factor authentication'
+				);
+			}
+		} finally {
+			pendingTwoFactorReset = null;
+		}
 	}
 
 	async function confirmDeleteUser() {
@@ -427,6 +456,7 @@ one at https://mozilla.org/MPL/2.0/.
 						<th scope="col" class="px-3 py-2">Provider</th>
 						<th scope="col" class="px-3 py-2">Roles</th>
 						<th scope="col" class="px-3 py-2">Status</th>
+						<th scope="col" class="px-3 py-2">Two-factor</th>
 						<th scope="col" class="px-3 py-2">Created</th>
 						{#if canUpdate || canDelete}
 							<th scope="col" class="px-3 py-2 text-right">Actions</th>
@@ -460,6 +490,28 @@ one at https://mozilla.org/MPL/2.0/.
 								<CarbonTag type="green" size="sm">Active</CarbonTag>
 							{:else}
 								<CarbonTag type="red" size="sm">Inactive</CarbonTag>
+							{/if}
+						</td>
+						<td class="px-3 py-2">
+							{#if user.twoFactorEnabled}
+								<div class="flex items-center gap-2 whitespace-nowrap">
+									<CarbonTag type="green" size="sm">On</CarbonTag>
+									<!-- Admins turn off their own factor from the profile, with a code. -->
+									{#if canUpdate && user.id !== $authStore.user?.id}
+										<CarbonButton
+											size="sm"
+											kind="ghost"
+											aria-label={`Reset two-factor authentication for ${user.username}`}
+											title="Reset two-factor authentication"
+											onclick={() => resetTwoFactor(user)}
+										>
+											<ShieldOff class="h-4 w-4" />
+											Reset
+										</CarbonButton>
+									{/if}
+								</div>
+							{:else}
+								<CarbonTag type="gray" size="sm">Off</CarbonTag>
 							{/if}
 						</td>
 						<td class="px-3 py-2 text-sm whitespace-nowrap text-muted-foreground">
@@ -1006,6 +1058,19 @@ one at https://mozilla.org/MPL/2.0/.
 		</div>
 	{/snippet}
 </CarbonModal>
+<CarbonConfirm
+	bind:open={resetTwoFactorOpen}
+	title="Reset two-factor authentication?"
+	message="Their authenticator and recovery codes stop working and their sessions end. They sign in with only their password until they turn it on again."
+	confirmLabel="Reset two-factor"
+	danger
+	onconfirm={confirmResetTwoFactor}
+	onclose={() => (pendingTwoFactorReset = null)}
+>
+	{#snippet details()}
+		{#if pendingTwoFactorReset}{pendingTwoFactorReset.username}{/if}
+	{/snippet}
+</CarbonConfirm>
 <CarbonConfirm
 	bind:open={confirmOpen}
 	title="Delete user?"
