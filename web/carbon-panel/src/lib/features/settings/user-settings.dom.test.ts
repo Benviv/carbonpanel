@@ -100,6 +100,9 @@ let updateShouldFail = false;
 let resetTwoFactorShouldFail = false;
 // When set, a reset waits for this before answering, to hold it in flight.
 let resetTwoFactorGate: Promise<void> | null = null;
+let listUsersShouldFail = false;
+// When set, listing users waits for this, to hold a reload in flight.
+let listUsersGate: Promise<void> | null = null;
 
 // Keep the real RPC singleton and auth store, replacing only the methods this
 // test drives so no process-global module mock leaks into later test files.
@@ -127,7 +130,11 @@ const realAuthMethods = {
 	deleteInvite: rpcClient.auth.deleteInvite.bind(rpcClient.auth)
 };
 Object.assign(userClient, {
-	listUsers: async () => ({ users: [currentUser, secondUser] }),
+	listUsers: async () => {
+		if (listUsersGate) await listUsersGate;
+		if (listUsersShouldFail) throw new Error('users unavailable');
+		return { users: [currentUser, secondUser] };
+	},
 	createUser: async (request: unknown) => {
 		createUserCalls.push(request);
 		return {};
@@ -213,6 +220,8 @@ function resetRecorded() {
 	updateShouldFail = false;
 	resetTwoFactorShouldFail = false;
 	resetTwoFactorGate = null;
+	listUsersShouldFail = false;
+	listUsersGate = null;
 	secondUser.twoFactorEnabled = false;
 }
 
@@ -576,6 +585,63 @@ test("resets another user's two-factor authentication after confirmation", async
 	}
 });
 
+test('a reset that succeeds shows Off even if the reload fails', async () => {
+	resetRecorded();
+	secondUser.twoFactorEnabled = true;
+	const ui = mountUi();
+	try {
+		await flush(150);
+		ui.target
+			.querySelector<HTMLButtonElement>('[aria-label="Reset two-factor authentication for bob"]')!
+			.click();
+		await flush(150);
+		listUsersShouldFail = true;
+		buttonByText(dialogByTitle('Reset two-factor authentication?')!, 'Reset two-factor').click();
+		await flush(200);
+		assert.deepEqual(toastMessages.success, ['Two-factor authentication reset for bob']);
+		assert.match(twoFactorCell(ui.target, 'bob') ?? '', /Off/);
+		assert.equal(
+			ui.target.querySelector('[aria-label="Reset two-factor authentication for bob"]'),
+			null,
+			'no Reset is offered for an account that is already reset'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('focus the admin moves during the reload after a reset is left alone', async () => {
+	resetRecorded();
+	secondUser.twoFactorEnabled = true;
+	let release!: () => void;
+	const ui = mountUi();
+	try {
+		await flush(150);
+		const reset = ui.target.querySelector<HTMLButtonElement>(
+			'[aria-label="Reset two-factor authentication for bob"]'
+		)!;
+		reset.focus();
+		reset.click();
+		await flush(150);
+		const confirm = buttonByText(
+			dialogByTitle('Reset two-factor authentication?')!,
+			'Reset two-factor'
+		);
+		confirm.focus();
+		listUsersGate = new Promise((resolve) => (release = resolve));
+		confirm.click();
+		await flush(50);
+		const addUser = buttonByText(ui.target, 'Add User');
+		addUser.focus();
+		release();
+		await flush(200);
+		assert.equal(document.activeElement, addUser);
+	} finally {
+		release?.();
+		ui.unmount();
+	}
+});
+
 test('cancelling a two-factor reset sends nothing, and a refusal is reported', async () => {
 	resetRecorded();
 	secondUser.twoFactorEnabled = true;
@@ -638,11 +704,15 @@ test('a reset in flight cannot be sent twice or reopened', async () => {
 		await flush(150);
 		assert.equal(dialogByTitle('Reset two-factor authentication?'), undefined);
 
-		const addUser = buttonByText(ui.target, 'Add User');
-		addUser.focus();
+		// The admin moves to another row; the reload replaces that button too.
+		ui.target.querySelector<HTMLButtonElement>('[aria-label="Edit alice"]')!.focus();
 		release();
 		await flush(200);
-		assert.equal(document.activeElement, addUser, 'focus the admin moved elsewhere stays put');
+		assert.equal(
+			document.activeElement?.getAttribute('aria-label'),
+			'Edit alice',
+			'focus stays on the row the admin chose, not the reset account'
+		);
 		assert.equal(resetTwoFactorCalls.length, 1);
 		assert.deepEqual(toastMessages.success, ['Two-factor authentication reset for bob']);
 		assert.deepEqual(toastMessages.error, []);

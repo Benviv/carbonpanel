@@ -255,8 +255,11 @@ one at https://mozilla.org/MPL/2.0/.
 			const request = create(ResetUserTwoFactorRequestSchema, { id: user.id });
 			await rpcClient.user.resetUserTwoFactor(request);
 			toast.success(`Two-factor authentication reset for ${user.username}`);
+			// Show the committed result even if the reload below fails.
+			users = users.map((u) => (u.id === user.id ? { ...u, twoFactorEnabled: false } : u));
+			const focusTarget = focusTargetAfterReset(user.username);
 			await loadUsers();
-			focusEditAfterReset(user.username);
+			restoreFocusAfterReset(focusTarget);
 		} catch (error: unknown) {
 			if (!wasRpcErrorToasted(error)) {
 				toast.error(
@@ -269,17 +272,28 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
-	// A successful reset reloads the table and removes that account's Reset
-	// button, so the confirmation cannot return focus to it. Once the dialog
-	// has closed (Svelte makes a closing dialog inert, so focus is then on
-	// the page body), move focus to the same account's Edit button, unless the
-	// user has moved it elsewhere. Cancelling keeps the dialog's own return to
-	// the Reset button.
-	function focusEditAfterReset(username: string) {
+	// A successful reset reloads the table, replacing its buttons, including
+	// the Reset button the confirmation would return focus to. Before the
+	// reload, decide where focus belongs: the same account's Edit button if
+	// focus is still with the confirmation (or nowhere), or the button the
+	// administrator moved to if that is in the table. Returns that button's
+	// label, or null when focus is elsewhere and will survive the reload.
+	function focusTargetAfterReset(username: string): string | null {
+		const active = document.activeElement;
+		if (!active || active === document.body || active.closest('[role="dialog"]')) {
+			return `Edit ${username}`;
+		}
+		return root?.contains(active) ? active.getAttribute('aria-label') : null;
+	}
+
+	// Runs after the confirmation has closed. Svelte makes a closing dialog
+	// inert, so focus is then on the page body unless the user has moved it.
+	// Cancelling keeps the dialog's own return to the Reset button.
+	function restoreFocusAfterReset(label: string | null) {
+		if (!label) return;
 		setTimeout(() => {
 			const active = document.activeElement;
 			if (active && active !== document.body) return;
-			const label = `Edit ${username}`;
 			Array.from(root?.querySelectorAll<HTMLButtonElement>('button[aria-label]') ?? [])
 				.find((button) => button.getAttribute('aria-label') === label)
 				?.focus();
