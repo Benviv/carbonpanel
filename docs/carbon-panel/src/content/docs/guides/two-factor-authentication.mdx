@@ -37,7 +37,10 @@ Turning two-factor authentication on gives you ten recovery codes, shown once.
 Store them somewhere safe, apart from your authenticator. Each code signs you
 in once in place of an authenticator code. The two-factor section of your
 profile shows how many remain and warns when three or fewer are left; through
-the API, `GetTwoFactorStatus` and the sign-in response report the count.
+the API, `GetTwoFactorStatus` and the sign-in response report the count. If
+the count cannot be read when you sign in, sign-in still succeeds and the
+response leaves `recovery_codes_remaining` unset; clients should check that it
+is present and ask `GetTwoFactorStatus` later.
 Replacing your recovery codes needs your password and a current authenticator
 code, and the old codes stop working.
 
