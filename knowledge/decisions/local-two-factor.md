@@ -39,15 +39,15 @@ Changing the factor requires a session signed in with the local password
 Confirming signs out the account's other sessions in the same transaction. An
 administrator with `users:update` can reset another account's factor
 (`user.two_factor_reset`), signing it out atomically, but never their own.
-Each enrollment gets a new `factor_id` that challenges and conditional writes
-check, so a reset or re-enrollment cannot satisfy or change a stale factor.
+Sign-in and factor changes hold a per-account in-process lock. Each enrollment
+gets a new `factor_id` that challenges and conditional writes check.
 
 # Alternatives
 
 A session flagged "second factor pending" would put a usable token in the
 client early; a typed error fails closed in callers that ignore it. Database
-challenges would survive restarts, but the panel is one process and users can
-re-enter a password. Bcrypt adds nothing for 80-bit recovery codes. No
+challenges would survive restarts, but the panel is one process, so memory and
+an in-process lock suffice. Bcrypt adds nothing for 80-bit recovery codes. No
 QR-code library: the `otpauth://` URI and secret work in any authenticator.
 
 # Consequence

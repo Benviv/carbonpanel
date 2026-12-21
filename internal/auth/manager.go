@@ -79,6 +79,8 @@ type Manager struct {
 
 	// challenges holds sign-in challenges awaiting a second factor.
 	challenges *challengeStore
+	// accountLocks serialises sign-in and two-factor changes per account.
+	accountLocks accountLocks
 
 	// now is the clock for two-factor codes, challenges and enrollments. It
 	// is nil in production (time.Now is used); tests set it.
@@ -159,7 +161,12 @@ func (m *Manager) Login(ctx context.Context, username, password string) (*db.Use
 	}
 
 	// An account with two-factor authentication gets a challenge, not a
-	// session. A failed lookup refuses sign-in rather than skipping it.
+	// session. A failed lookup refuses sign-in rather than skipping it. The
+	// account's lock is held until the session exists, so enrollment cannot
+	// complete between the check and the session and leave a password-only
+	// session behind.
+	unlock := m.accountLocks.lock(user.ID)
+	defer unlock()
 	factor, err := m.confirmedFactor(ctx, user.ID)
 	if err != nil {
 		return nil, nil, "", time.Time{}, err

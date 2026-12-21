@@ -225,6 +225,46 @@ func (m *Manager) clock() time.Time {
 	return time.Now()
 }
 
+// accountLocks serialises sign-in and two-factor changes per account, so the
+// check a request makes and the write that depends on it cannot interleave
+// with another request for the same account. The panel is one process, as the
+// in-memory challenges already assume, so an in-process lock is enough.
+type accountLocks struct {
+	mu    sync.Mutex
+	locks map[string]*accountLock
+}
+
+type accountLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lock blocks until no other request holds userID's lock, and returns the
+// function that releases it.
+func (a *accountLocks) lock(userID string) (unlock func()) {
+	a.mu.Lock()
+	if a.locks == nil {
+		a.locks = map[string]*accountLock{}
+	}
+	l := a.locks[userID]
+	if l == nil {
+		l = &accountLock{}
+		a.locks[userID] = l
+	}
+	l.refs++
+	a.mu.Unlock()
+
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		a.mu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(a.locks, userID)
+		}
+		a.mu.Unlock()
+	}
+}
+
 // confirmedFactor returns userID's confirmed second factor, or nil when the
 // account has none. A lookup failure is returned, so a database error refuses
 // sign-in instead of skipping the second factor.
@@ -275,6 +315,15 @@ func (m *Manager) VerifySecondFactor(ctx context.Context, challenge, totpCode, r
 		m.challenges.remove(challenge)
 		return nil, ErrLocalAuthDisabled
 	}
+	// Find the account without spending an attempt, then spend it under the
+	// account's lock: a second request for the same challenge waits, and finds
+	// the challenge gone once the first completes sign-in.
+	peeked, ok := m.challenges.peek(challenge, m.clock())
+	if !ok {
+		return nil, ErrSecondFactorChallengeInvalid
+	}
+	unlock := m.accountLocks.lock(peeked.userID)
+	defer unlock()
 	now := m.clock()
 	pending, ok := m.challenges.spend(challenge, now)
 	if !ok {
@@ -316,7 +365,7 @@ func (m *Manager) VerifySecondFactor(ctx context.Context, challenge, totpCode, r
 
 // consumeSecondFactor checks and spends one authenticator code for factor or,
 // when allowRecovery is set, one of its recovery codes. It reports whether a
-// recovery code was used.
+// recovery code was used. Callers hold the account's lock.
 func (m *Manager) consumeSecondFactor(ctx context.Context, factor *db.UserTOTP, totpCode, recoveryCode string, allowRecovery bool, now time.Time) (bool, error) {
 	switch {
 	case totpCode != "" && recoveryCode != "":
@@ -395,6 +444,8 @@ func (m *Manager) BeginTwoFactorEnrollment(ctx context.Context, caller *Authenti
 	if err != nil {
 		return nil, fmt.Errorf("generate two-factor secret: %w", err)
 	}
+	unlock := m.accountLocks.lock(user.ID)
+	defer unlock()
 	now := m.clock()
 	if err := m.store.StartUserTOTPEnrollment(ctx, user.ID, secret, now); err != nil {
 		if errors.Is(err, db.ErrTwoFactorAlreadyEnabled) {
@@ -413,12 +464,16 @@ func (m *Manager) BeginTwoFactorEnrollment(ctx context.Context, caller *Authenti
 
 // ConfirmTwoFactorEnrollment turns the pending secret on when code matches it,
 // returns the new recovery codes (shown once) and signs out the account's other
-// sessions, which were created without the second factor.
+// sessions, which were created without the second factor. Sign-in holds the
+// same account lock, so no password-only session can be issued between the
+// two.
 func (m *Manager) ConfirmTwoFactorEnrollment(ctx context.Context, caller *AuthenticatedUser, code string) ([]string, error) {
 	user, err := m.requireLocalPasswordSession(ctx, caller)
 	if err != nil {
 		return nil, err
 	}
+	unlock := m.accountLocks.lock(user.ID)
+	defer unlock()
 	row, err := m.store.GetUserTOTP(ctx, user.ID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrTwoFactorEnrollmentMissing
@@ -471,6 +526,8 @@ func (m *Manager) DisableTwoFactor(ctx context.Context, caller *AuthenticatedUse
 	if !m.verifyPassword(user.PasswordHash, password) {
 		return ErrInvalidCredentials
 	}
+	unlock := m.accountLocks.lock(user.ID)
+	defer unlock()
 	factor, err := m.requireConfirmedFactor(ctx, user.ID)
 	if err != nil {
 		return err
@@ -499,6 +556,8 @@ func (m *Manager) RegenerateRecoveryCodes(ctx context.Context, caller *Authentic
 	if !m.verifyPassword(user.PasswordHash, password) {
 		return nil, ErrInvalidCredentials
 	}
+	unlock := m.accountLocks.lock(user.ID)
+	defer unlock()
 	factor, err := m.requireConfirmedFactor(ctx, user.ID)
 	if err != nil {
 		return nil, err
@@ -548,6 +607,8 @@ func (m *Manager) ResetUserTwoFactor(ctx context.Context, actor *AuthenticatedUs
 	if _, err := m.store.GetUser(ctx, targetUserID); err != nil {
 		return ErrUserNotFound
 	}
+	unlock := m.accountLocks.lock(targetUserID)
+	defer unlock()
 	removed, err := m.store.ResetUserTwoFactor(ctx, targetUserID)
 	if err != nil {
 		return fmt.Errorf("reset two-factor authentication: %w", err)

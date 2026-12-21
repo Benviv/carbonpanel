@@ -269,6 +269,88 @@ func TestTwoFactorChallengeFollowsAccountChanges(t *testing.T) {
 	})
 }
 
+// TestTwoFactorLoginWaitsForEnrollmentOnTheSameAccount holds the account's
+// lock, as an enrollment in progress does, while a correct password arrives.
+// The sign-in must check for the factor only after the enrollment finishes, so
+// it gets a challenge instead of a password-only session that would survive
+// enrollment's sign-out of other sessions.
+func TestTwoFactorLoginWaitsForEnrollmentOnTheSameAccount(t *testing.T) {
+	ctx := context.Background()
+	f := newTwoFactorFixture(t)
+	before := f.sessionCount(t)
+
+	unlock := f.m.accountLocks.lock(f.userID)
+	result := make(chan error, 1)
+	go func() {
+		_, _, _, _, err := f.m.Login(ctx, "tess", testPassword)
+		result <- err
+	}()
+	time.Sleep(200 * time.Millisecond)
+	// Enrollment completes while the lock is held.
+	if err := f.store.StartUserTOTPEnrollment(ctx, f.userID, "JBSWY3DPEHPK3PXP", f.now); err != nil {
+		t.Fatal(err)
+	}
+	row, err := f.store.GetUserTOTP(ctx, f.userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.ConfirmUserTOTP(ctx, db.TOTPConfirmation{UserID: f.userID, FactorID: row.FactorID, Step: 1, ConfirmedAt: f.now}); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+
+	var required *SecondFactorRequiredError
+	if err := <-result; !errors.As(err, &required) {
+		t.Fatalf("Login during enrollment = %v, want SecondFactorRequiredError", err)
+	}
+	if got := f.sessionCount(t); got != before {
+		t.Fatalf("sessions = %d, want %d: no password-only session", got, before)
+	}
+}
+
+// TestTwoFactorOneChallengeCompletesOnce sends two different valid recovery
+// codes for one challenge at the same time. Exactly one sign-in completes, and
+// the other request neither gets a session nor spends its code.
+func TestTwoFactorOneChallengeCompletesOnce(t *testing.T) {
+	ctx := context.Background()
+	f := newTwoFactorFixture(t)
+	_, codes, _ := f.enable(t)
+	challenge := f.challenge(t)
+	before := f.sessionCount(t)
+
+	// Hold the account's lock so both requests are waiting when it is freed.
+	unlock := f.m.accountLocks.lock(f.userID)
+	results := make(chan error, 2)
+	for _, code := range codes[:2] {
+		go func() {
+			_, err := f.m.VerifySecondFactor(ctx, challenge, "", code)
+			results <- err
+		}()
+	}
+	time.Sleep(200 * time.Millisecond)
+	unlock()
+
+	succeeded := 0
+	for range 2 {
+		err := <-results
+		switch {
+		case err == nil:
+			succeeded++
+		case !errors.Is(err, ErrSecondFactorChallengeInvalid):
+			t.Fatalf("losing request = %v, want ErrSecondFactorChallengeInvalid", err)
+		}
+	}
+	if succeeded != 1 {
+		t.Fatalf("%d sign-ins completed from one challenge, want 1", succeeded)
+	}
+	if got := f.sessionCount(t); got != before+1 {
+		t.Fatalf("sessions = %d, want %d", got, before+1)
+	}
+	if n, _ := f.store.CountUnusedUserRecoveryCodes(ctx, f.userID); n != int64(recoveryCodeCount-1) {
+		t.Fatalf("unused recovery codes = %d, want %d: the losing code must stay usable", n, recoveryCodeCount-1)
+	}
+}
+
 func TestTwoFactorLookupFailureRefusesSignIn(t *testing.T) {
 	f := newTwoFactorFixture(t)
 	if err := f.store.DB().Migrator().DropTable(&db.UserRecoveryCode{}, &db.UserTOTP{}); err != nil {
