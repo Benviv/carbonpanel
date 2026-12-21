@@ -1,0 +1,154 @@
+# Two-factor console review at 4e8b90f
+
+- Head: `4e8b90f5a554a54c7dc5210a8660cf5a6ce840c4` (carbon-mine/carbonpanel#1034), after the maintainer's merge of `main` and CodeRabbit's second review.
+- Panel built from that head with `scripts/web-build.sh` and `go build ./cmd/carbon-panel`, bound to 127.0.0.1, Docker pointed at a missing socket, fresh database.
+- Seed: owner, admin1-4 (two-factor off), otto1-4 (two-factor on), created through the public RPCs.
+- Browser: Playwright 1.61.0, Chromium 149.0.7827.55 (review harness).
+- Viewports: 1440x900 and 390x844, dark and light. Animations settled before each capture.
+- QR code: at each viewport it is fully on screen with alt text, and Chromium's `BarcodeDetector` decodes it to exactly the link the page offers. Focus lands on the section heading after turning two-factor on.
+- New: a keyboard-only reset as owner. Focus goes to the account's Edit button after confirming, and back to the Reset button after cancelling. The build before this fix left focus on the page body after confirming.
+- Fixture limits: no SSO provider or Docker host; the SSO and token-session notices are covered by the component tests. The QR code was decoded in Chromium, not scanned with a phone. The reset-in-flight guard is covered by the component test, since a local reset answers too fast to click twice.
+
+## Checks (88, 88 passed)
+
+- PASS dark/desktop: no horizontal overflow (profile)
+- PASS dark/desktop: otpauth link carries the same secret
+- PASS dark/desktop: QR code shown in full inside the viewport
+- PASS dark/desktop: QR code has a text alternative
+- PASS dark/desktop: QR code decodes to the same otpauth link
+- PASS dark/desktop: no horizontal overflow (setup dialog)
+- PASS dark/desktop: wrong code raises no global error toast
+- PASS dark/desktop: ten recovery codes shown
+- PASS dark/desktop: Done disabled until saved
+- PASS dark/desktop: Escape does not dismiss unsaved codes
+- PASS dark/desktop: no horizontal overflow (codes dialog)
+- PASS dark/desktop: status shows On after enabling
+- PASS dark/desktop: focus returns to the two-factor heading after enabling
+- PASS dark/desktop: regenerated codes differ
+- PASS dark/desktop: warning cleared after new codes
+- PASS dark/desktop: status shows Off after disabling
+- PASS dark/desktop: no reset offered for own account
+- PASS dark/desktop: no reset offered for users without 2FA
+- PASS dark/desktop: Edit actions are aligned
+- PASS dark/desktop: reset user signs in with password only
+- PASS dark/desktop: no page errors
+- PASS dark/narrow: no horizontal overflow (profile)
+- PASS dark/narrow: otpauth link carries the same secret
+- PASS dark/narrow: QR code shown in full inside the viewport
+- PASS dark/narrow: QR code has a text alternative
+- PASS dark/narrow: QR code decodes to the same otpauth link
+- PASS dark/narrow: no horizontal overflow (setup dialog)
+- PASS dark/narrow: wrong code raises no global error toast
+- PASS dark/narrow: ten recovery codes shown
+- PASS dark/narrow: Done disabled until saved
+- PASS dark/narrow: Escape does not dismiss unsaved codes
+- PASS dark/narrow: no horizontal overflow (codes dialog)
+- PASS dark/narrow: status shows On after enabling
+- PASS dark/narrow: focus returns to the two-factor heading after enabling
+- PASS dark/narrow: regenerated codes differ
+- PASS dark/narrow: warning cleared after new codes
+- PASS dark/narrow: status shows Off after disabling
+- PASS dark/narrow: no reset offered for own account
+- PASS dark/narrow: no reset offered for users without 2FA
+- PASS dark/narrow: Edit actions are aligned
+- PASS dark/narrow: reset user signs in with password only
+- PASS dark/narrow: no page errors
+- PASS light/desktop: no horizontal overflow (profile)
+- PASS light/desktop: otpauth link carries the same secret
+- PASS light/desktop: QR code shown in full inside the viewport
+- PASS light/desktop: QR code has a text alternative
+- PASS light/desktop: QR code decodes to the same otpauth link
+- PASS light/desktop: no horizontal overflow (setup dialog)
+- PASS light/desktop: wrong code raises no global error toast
+- PASS light/desktop: ten recovery codes shown
+- PASS light/desktop: Done disabled until saved
+- PASS light/desktop: Escape does not dismiss unsaved codes
+- PASS light/desktop: no horizontal overflow (codes dialog)
+- PASS light/desktop: status shows On after enabling
+- PASS light/desktop: focus returns to the two-factor heading after enabling
+- PASS light/desktop: regenerated codes differ
+- PASS light/desktop: warning cleared after new codes
+- PASS light/desktop: status shows Off after disabling
+- PASS light/desktop: no reset offered for own account
+- PASS light/desktop: no reset offered for users without 2FA
+- PASS light/desktop: Edit actions are aligned
+- PASS light/desktop: reset user signs in with password only
+- PASS light/desktop: no page errors
+- PASS light/narrow: no horizontal overflow (profile)
+- PASS light/narrow: otpauth link carries the same secret
+- PASS light/narrow: QR code shown in full inside the viewport
+- PASS light/narrow: QR code has a text alternative
+- PASS light/narrow: QR code decodes to the same otpauth link
+- PASS light/narrow: no horizontal overflow (setup dialog)
+- PASS light/narrow: wrong code raises no global error toast
+- PASS light/narrow: ten recovery codes shown
+- PASS light/narrow: Done disabled until saved
+- PASS light/narrow: Escape does not dismiss unsaved codes
+- PASS light/narrow: no horizontal overflow (codes dialog)
+- PASS light/narrow: status shows On after enabling
+- PASS light/narrow: focus returns to the two-factor heading after enabling
+- PASS light/narrow: regenerated codes differ
+- PASS light/narrow: warning cleared after new codes
+- PASS light/narrow: status shows Off after disabling
+- PASS light/narrow: no reset offered for own account
+- PASS light/narrow: no reset offered for users without 2FA
+- PASS light/narrow: Edit actions are aligned
+- PASS light/narrow: reset user signs in with password only
+- PASS light/narrow: no page errors
+- PASS dark/narrow: Reset reachable by keyboard and Enter opens the confirmation
+- PASS light/narrow: Reset reachable by keyboard and Enter opens the confirmation
+- PASS desktop: after a confirmed reset (keyboard), focus moves to the account's Edit button
+- PASS desktop: after cancelling a reset (keyboard), focus returns to its Reset button
+
+## Screenshots
+
+- [dark-desktop-01-profile-off.png](dark-desktop-01-profile-off.png)
+- [dark-desktop-02-enable-password.png](dark-desktop-02-enable-password.png)
+- [dark-desktop-03-enable-setup.png](dark-desktop-03-enable-setup.png)
+- [dark-desktop-04-enable-wrong-code.png](dark-desktop-04-enable-wrong-code.png)
+- [dark-desktop-05-enable-codes.png](dark-desktop-05-enable-codes.png)
+- [dark-desktop-06-profile-on.png](dark-desktop-06-profile-on.png)
+- [dark-desktop-07-profile-low-codes.png](dark-desktop-07-profile-low-codes.png)
+- [dark-desktop-08-regenerate.png](dark-desktop-08-regenerate.png)
+- [dark-desktop-09-disable-recovery.png](dark-desktop-09-disable-recovery.png)
+- [dark-desktop-10-users-table.png](dark-desktop-10-users-table.png)
+- [dark-desktop-11-reset-confirm.png](dark-desktop-11-reset-confirm.png)
+- [dark-desktop-12-users-after-reset.png](dark-desktop-12-users-after-reset.png)
+- [dark-narrow-01-profile-off.png](dark-narrow-01-profile-off.png)
+- [dark-narrow-02-enable-password.png](dark-narrow-02-enable-password.png)
+- [dark-narrow-03-enable-setup.png](dark-narrow-03-enable-setup.png)
+- [dark-narrow-04-enable-wrong-code.png](dark-narrow-04-enable-wrong-code.png)
+- [dark-narrow-05-enable-codes.png](dark-narrow-05-enable-codes.png)
+- [dark-narrow-06-profile-on.png](dark-narrow-06-profile-on.png)
+- [dark-narrow-07-profile-low-codes.png](dark-narrow-07-profile-low-codes.png)
+- [dark-narrow-08-regenerate.png](dark-narrow-08-regenerate.png)
+- [dark-narrow-09-disable-recovery.png](dark-narrow-09-disable-recovery.png)
+- [dark-narrow-10-users-table.png](dark-narrow-10-users-table.png)
+- [dark-narrow-10b-users-table-scrolled.png](dark-narrow-10b-users-table-scrolled.png)
+- [dark-narrow-11-reset-confirm.png](dark-narrow-11-reset-confirm.png)
+- [dark-narrow-12-users-after-reset.png](dark-narrow-12-users-after-reset.png)
+- [light-desktop-01-profile-off.png](light-desktop-01-profile-off.png)
+- [light-desktop-02-enable-password.png](light-desktop-02-enable-password.png)
+- [light-desktop-03-enable-setup.png](light-desktop-03-enable-setup.png)
+- [light-desktop-04-enable-wrong-code.png](light-desktop-04-enable-wrong-code.png)
+- [light-desktop-05-enable-codes.png](light-desktop-05-enable-codes.png)
+- [light-desktop-06-profile-on.png](light-desktop-06-profile-on.png)
+- [light-desktop-07-profile-low-codes.png](light-desktop-07-profile-low-codes.png)
+- [light-desktop-08-regenerate.png](light-desktop-08-regenerate.png)
+- [light-desktop-09-disable-recovery.png](light-desktop-09-disable-recovery.png)
+- [light-desktop-10-users-table.png](light-desktop-10-users-table.png)
+- [light-desktop-11-reset-confirm.png](light-desktop-11-reset-confirm.png)
+- [light-desktop-12-users-after-reset.png](light-desktop-12-users-after-reset.png)
+- [light-narrow-01-profile-off.png](light-narrow-01-profile-off.png)
+- [light-narrow-02-enable-password.png](light-narrow-02-enable-password.png)
+- [light-narrow-03-enable-setup.png](light-narrow-03-enable-setup.png)
+- [light-narrow-04-enable-wrong-code.png](light-narrow-04-enable-wrong-code.png)
+- [light-narrow-05-enable-codes.png](light-narrow-05-enable-codes.png)
+- [light-narrow-06-profile-on.png](light-narrow-06-profile-on.png)
+- [light-narrow-07-profile-low-codes.png](light-narrow-07-profile-low-codes.png)
+- [light-narrow-08-regenerate.png](light-narrow-08-regenerate.png)
+- [light-narrow-09-disable-recovery.png](light-narrow-09-disable-recovery.png)
+- [light-narrow-10-users-table.png](light-narrow-10-users-table.png)
+- [light-narrow-10b-users-table-scrolled.png](light-narrow-10b-users-table-scrolled.png)
+- [light-narrow-11-reset-confirm.png](light-narrow-11-reset-confirm.png)
+- [light-narrow-12-users-after-reset.png](light-narrow-12-users-after-reset.png)
