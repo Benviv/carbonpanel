@@ -3,7 +3,7 @@
 	"source": "proto/carbonpanel/v1/*.proto",
 	"totals": {
 		"services": 28,
-		"methods": 257
+		"methods": 264
 	},
 	"services": [
 		{
@@ -13,7 +13,7 @@
 		},
 		{
 			"name": "AuthService",
-			"methods": 18,
+			"methods": 24,
 			"blurb": "Sessions, OIDC, API keys"
 		},
 		{
@@ -133,7 +133,7 @@
 		},
 		{
 			"name": "UserService",
-			"methods": 6,
+			"methods": 7,
 			"blurb": "Users, profiles"
 		},
 		{

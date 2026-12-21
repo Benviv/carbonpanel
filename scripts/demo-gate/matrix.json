@@ -413,6 +413,15 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#activity.listActivityLogs"
     },
     {
+      "key": "AuthService.BeginTwoFactorEnrollment",
+      "service": "AuthService",
+      "method": "BeginTwoFactorEnrollment",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session)"
+    },
+    {
       "key": "AuthService.ChangePassword",
       "service": "AuthService",
       "method": "ChangePassword",
@@ -420,6 +429,15 @@
       "stream": "unary",
       "status": "unavailable",
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
+    },
+    {
+      "key": "AuthService.ConfirmTwoFactorEnrollment",
+      "service": "AuthService",
+      "method": "ConfirmTwoFactorEnrollment",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session)"
     },
     {
       "key": "AuthService.CreateAPIToken",
@@ -456,6 +474,15 @@
       "stream": "unary",
       "status": "unavailable",
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
+    },
+    {
+      "key": "AuthService.DisableTwoFactor",
+      "service": "AuthService",
+      "method": "DisableTwoFactor",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session)"
     },
     {
       "key": "AuthService.GetAuthConfig",
@@ -503,6 +530,15 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
     },
     {
+      "key": "AuthService.GetTwoFactorStatus",
+      "service": "AuthService",
+      "method": "GetTwoFactorStatus",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session)"
+    },
+    {
       "key": "AuthService.ListAPITokens",
       "service": "AuthService",
       "method": "ListAPITokens",
@@ -539,6 +575,15 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
     },
     {
+      "key": "AuthService.RegenerateRecoveryCodes",
+      "service": "AuthService",
+      "method": "RegenerateRecoveryCodes",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session)"
+    },
+    {
       "key": "AuthService.Register",
       "service": "AuthService",
       "method": "Register",
@@ -573,6 +618,15 @@
       "stream": "unary",
       "status": "unavailable",
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
+    },
+    {
+      "key": "AuthService.VerifySecondFactor",
+      "service": "AuthService",
+      "method": "VerifySecondFactor",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session)"
     },
     {
       "key": "BackupService.CreateBackup",
@@ -2483,6 +2537,15 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.listUsers"
     },
     {
+      "key": "UserService.ResetUserTwoFactor",
+      "service": "UserService",
+      "method": "ResetUserTwoFactor",
+      "proto": "user.proto",
+      "stream": "unary",
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (administrator factor reset requires real user accounts outside the synthetic demo)"
+    },
+    {
       "key": "UserService.UpdateUser",
       "service": "UserService",
       "method": "UpdateUser",
@@ -2722,9 +2785,17 @@
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#activity.listActivityLogs"
     },
+    "AuthService.BeginTwoFactorEnrollment": {
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session)"
+    },
     "AuthService.ChangePassword": {
       "status": "unavailable",
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
+    },
+    "AuthService.ConfirmTwoFactorEnrollment": {
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session)"
     },
     "AuthService.CreateAPIToken": {
       "status": "unavailable",
@@ -2741,6 +2812,10 @@
     "AuthService.DeleteInvite": {
       "status": "unavailable",
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
+    },
+    "AuthService.DisableTwoFactor": {
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session)"
     },
     "AuthService.GetAuthConfig": {
       "status": "unavailable",
@@ -2762,6 +2837,10 @@
       "status": "unavailable",
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
     },
+    "AuthService.GetTwoFactorStatus": {
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session)"
+    },
     "AuthService.ListAPITokens": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/boot.ts#AuthService.listAPITokens — bounded empty list; the synthetic session owns no API tokens and no token value is read, stored or minted"
@@ -2782,6 +2861,10 @@
       "status": "unavailable",
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
     },
+    "AuthService.RegenerateRecoveryCodes": {
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session)"
+    },
     "AuthService.UpdateAuthSettings": {
       "status": "unavailable",
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
@@ -2793,6 +2876,10 @@
     "AuthService.ValidateInvite": {
       "status": "unavailable",
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
+    },
+    "AuthService.VerifySecondFactor": {
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session)"
     },
     "BackupService.CreateBackup": {
       "status": "unavailable",
@@ -3633,6 +3720,10 @@
     "UserService.ListUsers": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.listUsers"
+    },
+    "UserService.ResetUserTwoFactor": {
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (administrator factor reset requires real user accounts outside the synthetic demo)"
     },
     "UserService.UpdateUser": {
       "status": "unavailable",

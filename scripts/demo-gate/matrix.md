@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 22
 - Services: 28
-- Generated methods: 257 (132 modeled, 125 unavailable, 0 pending)
+- Generated methods: 264 (132 modeled, 132 unavailable, 0 pending)
 
 ## Stages
 
@@ -82,24 +82,30 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | Method | Stream | Status | Evidence |
 | --- | --- | --- | --- |
 | `ActivityService.ListActivityLogs` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/server-content.ts#activity.listActivityLogs |
+| `AuthService.BeginTwoFactorEnrollment` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session) |
 | `AuthService.ChangePassword` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.ConfirmTwoFactorEnrollment` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session) |
 | `AuthService.CreateAPIToken` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
 | `AuthService.CreateInvite` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
 | `AuthService.DeleteAPIToken` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
 | `AuthService.DeleteInvite` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.DisableTwoFactor` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session) |
 | `AuthService.GetAuthConfig` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
 | `AuthService.GetAuthStatus` | unary | modeled | web/carbon-panel/src/lib/public-demo/boot.ts#AuthService.getAuthStatus |
 | `AuthService.GetCurrentUser` | unary | modeled | web/carbon-panel/src/lib/public-demo/boot.ts#AuthService.getCurrentUser |
 | `AuthService.GetInvite` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
 | `AuthService.GetOIDCLoginURL` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.GetTwoFactorStatus` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session) |
 | `AuthService.ListAPITokens` | unary | modeled | web/carbon-panel/src/lib/public-demo/boot.ts#AuthService.listAPITokens — bounded empty list; the synthetic session owns no API tokens and no token value is read, stored or minted |
 | `AuthService.ListInvites` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
 | `AuthService.Login` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
 | `AuthService.Logout` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.RegenerateRecoveryCodes` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session) |
 | `AuthService.Register` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
 | `AuthService.UpdateAuthSettings` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
 | `AuthService.UseRecoveryKey` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
 | `AuthService.ValidateInvite` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.VerifySecondFactor` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session) |
 | `BackupService.CreateBackup` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no backup store is modeled) |
 | `BackupService.DeleteBackup` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no backup store is modeled) |
 | `BackupService.ListBackups` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/server-content.ts#backups.listBackups |
@@ -312,6 +318,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `UserService.DeleteUser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
 | `UserService.GetUser` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.getUser |
 | `UserService.ListUsers` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.listUsers |
+| `UserService.ResetUserTwoFactor` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (administrator factor reset requires real user accounts outside the synthetic demo) |
 | `UserService.UpdateUser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
 | `WorldService.BindWorld` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.bindWorld |
 | `WorldService.CheckCompatibility` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.checkCompatibility |

@@ -501,12 +501,12 @@ test('a redirect declaration must name a supported status and an absolute target
   assert.deepEqual(validateMatrix(accepted), []);
 });
 
-test('the matrix reports the 22-route detail while services and methods stay unchanged', () => {
+test('the matrix reports current route, service, and method totals', () => {
   const matrix = readMatrix();
   const built = buildMatrix({ root: ROOT, existing: matrix });
   assert.equal(
     `${built.routes.length} routes, ${built.services.length} services, ${built.methods.length} methods`,
-    '22 routes, 28 services, 257 methods',
+    '22 routes, 28 services, 264 methods',
   );
   assert.ok(
     readFileSync(MATRIX_DOC_PATH, 'utf8').includes('- Routes: 22'),
