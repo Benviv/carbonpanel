@@ -152,3 +152,247 @@ main.roadmap-frame {
     border-top: 1px solid var(--border-strong);
   }
 }
+
+.roadmap-frame {
+  font-family: var(--label-sans);
+}
+
+.roadmap-channel,
+.roadmap-remaining span,
+.roadmap-counts dd,
+.roadmap-lane header span,
+.roadmap-chart-count {
+  font-family: "JetBrains Mono Variable", var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.roadmap-channel {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 0.75rem;
+}
+
+.roadmap-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin-bottom: 1.5rem;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.roadmap-jump a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.5rem;
+  color: var(--text-secondary);
+}
+
+.roadmap-jump a:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
+.roadmap-section {
+  margin-top: 3rem;
+}
+
+.roadmap-section-heading {
+  margin-bottom: 1rem;
+}
+
+.roadmap-section-heading h2 {
+  font-size: clamp(1.5rem, 2.8vw, 2rem);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.roadmap-section-heading p,
+.roadmap-chart p {
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.roadmap-board,
+.roadmap-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  align-items: start;
+}
+
+.roadmap-lane,
+.roadmap-chart {
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+}
+
+.roadmap-lane,
+.roadmap-bars .status-notStarted {
+  --chart-color: var(--text-muted);
+}
+
+.roadmap-lane[data-lane="inProgress"],
+.roadmap-bars .status-inProgress {
+  --chart-color: var(--accent-blue);
+}
+
+.roadmap-lane[data-lane="done"],
+.roadmap-bars .status-done,
+.roadmap-bars .completion-bar {
+  --chart-color: var(--accent-green);
+}
+
+.roadmap-lane header {
+  min-height: 3.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  border-top: 2px solid var(--chart-color);
+  background: var(--surface-raised);
+}
+
+.roadmap-lane h3,
+.roadmap-chart h3 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.roadmap-lane header small {
+  margin-inline-start: 0.35rem;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.roadmap-lane header span {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.roadmap-epics,
+.roadmap-bars {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.roadmap-epics > li,
+.roadmap-empty {
+  padding: 0.875rem 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.roadmap-more summary {
+  min-height: 2.5rem;
+  padding: 0.5rem 1rem;
+  border-top: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 0.8125rem;
+}
+
+.roadmap-more:not([open]) > ul {
+  display: none;
+}
+
+.roadmap-more summary:hover {
+  color: var(--text);
+}
+
+.roadmap-epics h4 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.roadmap-epics p,
+.roadmap-empty {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
+.roadmap-epics p {
+  margin: 0.25rem 0 0;
+}
+
+.roadmap-chart-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+
+.roadmap-chart {
+  padding: 1.25rem;
+}
+
+.roadmap-bars:not(:empty) {
+  margin-top: 1rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.roadmap-bars li {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(2.5rem, 1fr) minmax(1.75rem, auto);
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.roadmap-bars meter {
+  appearance: none;
+  width: 100%;
+  height: 0.625rem;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-raised);
+}
+
+.roadmap-bars meter::-webkit-meter-bar {
+  height: 0.625rem;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-raised);
+}
+
+.roadmap-bars meter::-webkit-meter-optimum-value {
+  border-radius: 0;
+  background: var(--chart-color);
+}
+
+.roadmap-bars meter::-moz-meter-bar {
+  background: var(--chart-color);
+}
+
+.roadmap-chart-count {
+  text-align: right;
+  color: var(--text);
+}
+
+.roadmap-releases {
+  margin-top: 3rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border-strong);
+}
+
+@media (max-width: 52rem) {
+  .roadmap-board,
+  .roadmap-chart-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 26rem) {
+  .roadmap-chart {
+    padding: 1rem;
+  }
+
+  .roadmap-bars li {
+    grid-template-columns: 6.25rem minmax(2.5rem, 1fr) minmax(1.5rem, auto);
+    gap: 0.5rem;
+  }
+}
