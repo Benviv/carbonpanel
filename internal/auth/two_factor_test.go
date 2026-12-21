@@ -241,6 +241,23 @@ func TestTwoFactorChallengeFollowsAccountChanges(t *testing.T) {
 		mustLogin(t, f.m, "tess", testPassword)
 	})
 
+	t.Run("second factor reset and enrolled again", func(t *testing.T) {
+		f := newTwoFactorFixture(t)
+		f.enable(t)
+		challenge := f.challenge(t)
+		if err := f.m.ResetUserTwoFactor(ctx, &AuthenticatedUser{ID: "admin-id"}, f.userID); err != nil {
+			t.Fatal(err)
+		}
+		// The new factor's code must not complete the old factor's challenge.
+		secret, _, _ := f.enable(t)
+		if _, err := f.m.VerifySecondFactor(ctx, challenge, f.code(t, secret), ""); !errors.Is(err, ErrSecondFactorChallengeInvalid) {
+			t.Fatalf("old challenge with the new factor's code = %v, want ErrSecondFactorChallengeInvalid", err)
+		}
+		if _, err := f.m.VerifySecondFactor(ctx, f.challenge(t), f.code(t, secret), ""); err != nil {
+			t.Fatalf("new challenge with the new factor's code: %v", err)
+		}
+	})
+
 	t.Run("local sign-in turned off", func(t *testing.T) {
 		f := newTwoFactorFixture(t)
 		secret, _, _ := f.enable(t)

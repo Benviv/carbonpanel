@@ -47,7 +47,8 @@ func (s *Store) UserTwoFactorEnabled(ctx context.Context, userID string) (bool, 
 }
 
 // StartUserTOTPEnrollment stores secret as the account's pending enrollment,
-// replacing an earlier pending one. It refuses to replace a confirmed factor.
+// with a new factor ID, replacing an earlier pending one. It refuses to replace
+// a confirmed factor.
 func (s *Store) StartUserTOTPEnrollment(ctx context.Context, userID, secret string, startedAt time.Time) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var existing UserTOTP
@@ -64,45 +65,65 @@ func (s *Store) StartUserTOTPEnrollment(ctx context.Context, userID, secret stri
 		}
 		return tx.Create(&UserTOTP{
 			UserID:              userID,
+			FactorID:            uuid.New().String(),
 			Secret:              secret,
 			EnrollmentStartedAt: startedAt,
 		}).Error
 	})
 }
 
-// DeletePendingUserTOTP removes an unconfirmed enrollment. A confirmed factor
-// is left untouched.
-func (s *Store) DeletePendingUserTOTP(ctx context.Context, userID string) error {
+// DeletePendingUserTOTP removes the unconfirmed enrollment factorID. A
+// confirmed factor, or an enrollment that replaced factorID, is left untouched.
+func (s *Store) DeletePendingUserTOTP(ctx context.Context, userID, factorID string) error {
 	return s.db.WithContext(ctx).
-		Where("user_id = ? AND confirmed_at IS NULL", userID).
+		Where("user_id = ? AND factor_id = ? AND confirmed_at IS NULL", userID, factorID).
 		Delete(&UserTOTP{}).Error
 }
 
-// ConfirmUserTOTP turns the pending enrollment on, records step as the newest
-// accepted code and replaces the account's recovery codes with codeHashes, in
-// one transaction.
-func (s *Store) ConfirmUserTOTP(ctx context.Context, userID string, step int64, codeHashes []string, confirmedAt time.Time) error {
+// TOTPConfirmation turns on the pending enrollment whose code was checked.
+type TOTPConfirmation struct {
+	UserID string
+	// FactorID is the enrollment the code was checked against. Confirmation
+	// fails if another enrollment replaced it.
+	FactorID string
+	// Step is the time step of the accepted code.
+	Step        int64
+	CodeHashes  []string
+	ConfirmedAt time.Time
+	// KeepSessionID is the session that confirmed; every other session of the
+	// account is signed out.
+	KeepSessionID string
+}
+
+// ConfirmUserTOTP turns the pending enrollment on, records the accepted step,
+// replaces the account's recovery codes and signs out its other sessions, in
+// one transaction. It returns ErrTwoFactorNotPending when that enrollment is no
+// longer pending.
+func (s *Store) ConfirmUserTOTP(ctx context.Context, c TOTPConfirmation) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&UserTOTP{}).
-			Where("user_id = ? AND confirmed_at IS NULL", userID).
-			Updates(map[string]any{"confirmed_at": confirmedAt, "last_used_step": step})
+			Where("user_id = ? AND factor_id = ? AND confirmed_at IS NULL", c.UserID, c.FactorID).
+			Updates(map[string]any{"confirmed_at": c.ConfirmedAt, "last_used_step": c.Step})
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
 			return ErrTwoFactorNotPending
 		}
-		return replaceRecoveryCodes(tx, userID, codeHashes)
+		if err := replaceRecoveryCodes(tx, c.UserID, c.CodeHashes); err != nil {
+			return err
+		}
+		return deleteUserSessions(tx, c.UserID, c.KeepSessionID)
 	})
 }
 
-// ConsumeUserTOTPStep records step as used when it is newer than every step
-// accepted before. It reports false for a replayed or older step, and is safe
-// against two concurrent requests presenting the same code: only one update
-// can match.
-func (s *Store) ConsumeUserTOTPStep(ctx context.Context, userID string, step int64) (bool, error) {
+// ConsumeUserTOTPStep records step as used for the confirmed factor factorID
+// when it is newer than every step accepted before. It reports false for a
+// replayed or older step, or a factor that was replaced, and is safe against
+// two concurrent requests presenting the same code: only one update can match.
+func (s *Store) ConsumeUserTOTPStep(ctx context.Context, userID, factorID string, step int64) (bool, error) {
 	result := s.db.WithContext(ctx).Model(&UserTOTP{}).
-		Where("user_id = ? AND confirmed_at IS NOT NULL AND last_used_step < ?", userID, step).
+		Where("user_id = ? AND factor_id = ? AND confirmed_at IS NOT NULL AND last_used_step < ?", userID, factorID, step).
 		Update("last_used_step", step)
 	if result.Error != nil {
 		return false, result.Error
@@ -134,12 +155,12 @@ func (s *Store) CountUnusedUserRecoveryCodes(ctx context.Context, userID string)
 }
 
 // ReplaceUserRecoveryCodes swaps every recovery code for codeHashes. It refuses
-// when the account has no confirmed second factor.
-func (s *Store) ReplaceUserRecoveryCodes(ctx context.Context, userID string, codeHashes []string) error {
+// unless factorID is still the account's confirmed second factor.
+func (s *Store) ReplaceUserRecoveryCodes(ctx context.Context, userID, factorID string, codeHashes []string) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var count int64
 		if err := tx.Model(&UserTOTP{}).
-			Where("user_id = ? AND confirmed_at IS NOT NULL", userID).
+			Where("user_id = ? AND factor_id = ? AND confirmed_at IS NOT NULL", userID, factorID).
 			Count(&count).Error; err != nil {
 			return err
 		}
@@ -150,25 +171,49 @@ func (s *Store) ReplaceUserRecoveryCodes(ctx context.Context, userID string, cod
 	})
 }
 
-// DeleteUserTwoFactor removes the account's TOTP row and recovery codes. It
-// reports whether a confirmed second factor was removed.
-func (s *Store) DeleteUserTwoFactor(ctx context.Context, userID string) (bool, error) {
+// DisableUserTwoFactor removes the confirmed factor factorID and its recovery
+// codes. It reports false, changing nothing, when factorID is no longer the
+// account's confirmed factor.
+func (s *Store) DisableUserTwoFactor(ctx context.Context, userID, factorID string) (bool, error) {
+	removed := false
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Where("user_id = ? AND factor_id = ? AND confirmed_at IS NOT NULL", userID, factorID).Delete(&UserTOTP{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if removed = result.RowsAffected > 0; !removed {
+			return nil
+		}
+		return deleteUserTwoFactorRows(tx, userID)
+	})
+	return removed, err
+}
+
+// ResetUserTwoFactor removes the account's confirmed factor and recovery codes
+// and signs out all of its sessions, in one transaction. It reports false,
+// changing nothing, when the account has no confirmed factor.
+func (s *Store) ResetUserTwoFactor(ctx context.Context, userID string) (bool, error) {
 	removed := false
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Where("user_id = ? AND confirmed_at IS NOT NULL", userID).Delete(&UserTOTP{})
 		if result.Error != nil {
 			return result.Error
 		}
-		removed = result.RowsAffected > 0
-		return deleteUserTwoFactorRows(tx, userID)
+		if removed = result.RowsAffected > 0; !removed {
+			return nil
+		}
+		if err := deleteUserTwoFactorRows(tx, userID); err != nil {
+			return err
+		}
+		return deleteUserSessions(tx, userID, "")
 	})
 	return removed, err
 }
 
-// DeleteUserSessionsExceptID removes every stored session for userID except the
-// one whose ID is keepSessionID (pass "" to remove all).
-func (s *Store) DeleteUserSessionsExceptID(ctx context.Context, userID, keepSessionID string) error {
-	q := s.db.WithContext(ctx).Where("user_id = ?", userID)
+// deleteUserSessions removes every stored session for userID except
+// keepSessionID (pass "" to remove all).
+func deleteUserSessions(tx *gorm.DB, userID, keepSessionID string) error {
+	q := tx.Where("user_id = ?", userID)
 	if keepSessionID != "" {
 		q = q.Where("id <> ?", keepSessionID)
 	}

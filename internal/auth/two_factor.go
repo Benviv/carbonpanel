@@ -104,8 +104,11 @@ type pendingChallenge struct {
 	// passwordHash is the stored hash the password was checked against. A
 	// password change before the challenge completes invalidates it.
 	passwordHash string
-	expiresAt    time.Time
-	attempts     int
+	// factorID is the second factor the challenge was issued for. A reset or
+	// re-enrollment before the challenge completes invalidates it.
+	factorID  string
+	expiresAt time.Time
+	attempts  int
 }
 
 // challengeStore holds sign-in challenges in memory, keyed by the SHA-256 of
@@ -127,8 +130,9 @@ func challengeHash(challenge string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// issue stores a new challenge for the account, replacing its previous one.
-func (c *challengeStore) issue(user *db.User, now time.Time) (string, time.Time, error) {
+// issue stores a new challenge for the account's factor factorID, replacing
+// the account's previous challenge.
+func (c *challengeStore) issue(user *db.User, factorID string, now time.Time) (string, time.Time, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", time.Time{}, fmt.Errorf("generate sign-in challenge: %w", err)
@@ -151,6 +155,7 @@ func (c *challengeStore) issue(user *db.User, now time.Time) (string, time.Time,
 		userID:       user.ID,
 		username:     user.Username,
 		passwordHash: user.PasswordHash,
+		factorID:     factorID,
 		expiresAt:    expiresAt,
 	}
 	c.byUser[user.ID] = hash
@@ -220,15 +225,33 @@ func (m *Manager) clock() time.Time {
 	return time.Now()
 }
 
-// localTwoFactorRequired reports whether a successful password check for user
-// must be followed by a second factor. A lookup failure is returned, so a
-// database error refuses sign-in instead of skipping the second factor.
-func (m *Manager) localTwoFactorRequired(ctx context.Context, userID string) (bool, error) {
-	enabled, err := m.store.UserTwoFactorEnabled(ctx, userID)
-	if err != nil {
-		return false, fmt.Errorf("check two-factor status: %w", err)
+// confirmedFactor returns userID's confirmed second factor, or nil when the
+// account has none. A lookup failure is returned, so a database error refuses
+// sign-in instead of skipping the second factor.
+func (m *Manager) confirmedFactor(ctx context.Context, userID string) (*db.UserTOTP, error) {
+	row, err := m.store.GetUserTOTP(ctx, userID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
 	}
-	return enabled, nil
+	if err != nil {
+		return nil, fmt.Errorf("check two-factor status: %w", err)
+	}
+	if row.ConfirmedAt == nil {
+		return nil, nil
+	}
+	return row, nil
+}
+
+// requireConfirmedFactor is confirmedFactor for operations that need one.
+func (m *Manager) requireConfirmedFactor(ctx context.Context, userID string) (*db.UserTOTP, error) {
+	factor, err := m.confirmedFactor(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if factor == nil {
+		return nil, ErrTwoFactorNotEnabled
+	}
+	return factor, nil
 }
 
 // SecondFactorChallengeUsername returns the username a live challenge belongs
@@ -245,8 +268,8 @@ func (m *Manager) SecondFactorChallengeUsername(challenge string) (string, bool)
 // VerifySecondFactor completes a sign-in that Login answered with
 // SecondFactorRequiredError. Exactly one of totpCode and recoveryCode is
 // expected. The account must still be active, still have the same password
-// and still have two-factor authentication; otherwise the challenge is
-// discarded and the user signs in again.
+// and still have the second factor the challenge was issued for; otherwise the
+// challenge is discarded and the user signs in again.
 func (m *Manager) VerifySecondFactor(ctx context.Context, challenge, totpCode, recoveryCode string) (*SecondFactorSignIn, error) {
 	if !m.config.Local.Enabled {
 		m.challenges.remove(challenge)
@@ -267,16 +290,16 @@ func (m *Manager) VerifySecondFactor(ctx context.Context, challenge, totpCode, r
 		m.challenges.remove(challenge)
 		return nil, ErrUserNotActive
 	}
-	enabled, err := m.localTwoFactorRequired(ctx, user.ID)
+	factor, err := m.confirmedFactor(ctx, user.ID)
 	if err != nil {
 		return nil, err
 	}
-	if !enabled {
+	if factor == nil || factor.FactorID != pending.factorID {
 		m.challenges.remove(challenge)
 		return nil, ErrSecondFactorChallengeInvalid
 	}
 
-	usedRecovery, err := m.consumeSecondFactor(ctx, user.ID, totpCode, recoveryCode, true, now)
+	usedRecovery, err := m.consumeSecondFactor(ctx, factor, totpCode, recoveryCode, true, now)
 	if err != nil {
 		return nil, err
 	}
@@ -291,10 +314,10 @@ func (m *Manager) VerifySecondFactor(ctx context.Context, challenge, totpCode, r
 	}, nil
 }
 
-// consumeSecondFactor checks and spends one authenticator code or, when
-// allowRecovery is set, one recovery code. It reports whether a recovery code
-// was used.
-func (m *Manager) consumeSecondFactor(ctx context.Context, userID, totpCode, recoveryCode string, allowRecovery bool, now time.Time) (bool, error) {
+// consumeSecondFactor checks and spends one authenticator code for factor or,
+// when allowRecovery is set, one of its recovery codes. It reports whether a
+// recovery code was used.
+func (m *Manager) consumeSecondFactor(ctx context.Context, factor *db.UserTOTP, totpCode, recoveryCode string, allowRecovery bool, now time.Time) (bool, error) {
 	switch {
 	case totpCode != "" && recoveryCode != "":
 		return false, ErrSecondFactorInvalid
@@ -306,7 +329,7 @@ func (m *Manager) consumeSecondFactor(ctx context.Context, userID, totpCode, rec
 		if !ok {
 			return false, ErrSecondFactorInvalid
 		}
-		used, err := m.store.ConsumeUserRecoveryCode(ctx, userID, hashRecoveryCode(normalized), now)
+		used, err := m.store.ConsumeUserRecoveryCode(ctx, factor.UserID, hashRecoveryCode(normalized), now)
 		if err != nil {
 			return false, fmt.Errorf("redeem recovery code: %w", err)
 		}
@@ -315,18 +338,11 @@ func (m *Manager) consumeSecondFactor(ctx context.Context, userID, totpCode, rec
 		}
 		return true, nil
 	case totpCode != "":
-		row, err := m.store.GetUserTOTP(ctx, userID)
-		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && row.ConfirmedAt == nil) {
-			return false, ErrTwoFactorNotEnabled
-		}
-		if err != nil {
-			return false, fmt.Errorf("load two-factor secret: %w", err)
-		}
-		step, ok := matchTOTP(row.Secret, totpCode, now)
+		step, ok := matchTOTP(factor.Secret, totpCode, now)
 		if !ok {
 			return false, ErrSecondFactorInvalid
 		}
-		fresh, err := m.store.ConsumeUserTOTPStep(ctx, userID, step)
+		fresh, err := m.store.ConsumeUserTOTPStep(ctx, factor.UserID, factor.FactorID, step)
 		if err != nil {
 			return false, fmt.Errorf("record authenticator code: %w", err)
 		}
@@ -415,7 +431,7 @@ func (m *Manager) ConfirmTwoFactorEnrollment(ctx context.Context, caller *Authen
 	}
 	now := m.clock()
 	if !now.Before(row.EnrollmentStartedAt.Add(totpEnrollmentTTL)) {
-		if err := m.store.DeletePendingUserTOTP(ctx, user.ID); err != nil {
+		if err := m.store.DeletePendingUserTOTP(ctx, user.ID, row.FactorID); err != nil {
 			return nil, fmt.Errorf("discard expired two-factor enrollment: %w", err)
 		}
 		return nil, ErrTwoFactorEnrollmentMissing
@@ -428,14 +444,19 @@ func (m *Manager) ConfirmTwoFactorEnrollment(ctx context.Context, caller *Authen
 	if err != nil {
 		return nil, err
 	}
-	if err := m.store.ConfirmUserTOTP(ctx, user.ID, step, hashes, now); err != nil {
-		if errors.Is(err, db.ErrTwoFactorNotPending) {
-			return nil, ErrTwoFactorEnrollmentMissing
-		}
-		return nil, fmt.Errorf("enable two-factor authentication: %w", err)
+	err = m.store.ConfirmUserTOTP(ctx, db.TOTPConfirmation{
+		UserID:        user.ID,
+		FactorID:      row.FactorID,
+		Step:          step,
+		CodeHashes:    hashes,
+		ConfirmedAt:   now,
+		KeepSessionID: caller.SessionID,
+	})
+	if errors.Is(err, db.ErrTwoFactorNotPending) {
+		return nil, ErrTwoFactorEnrollmentMissing
 	}
-	if err := m.store.DeleteUserSessionsExceptID(ctx, user.ID, caller.SessionID); err != nil {
-		return nil, fmt.Errorf("sign out other sessions: %w", err)
+	if err != nil {
+		return nil, fmt.Errorf("enable two-factor authentication: %w", err)
 	}
 	return codes, nil
 }
@@ -450,18 +471,19 @@ func (m *Manager) DisableTwoFactor(ctx context.Context, caller *AuthenticatedUse
 	if !m.verifyPassword(user.PasswordHash, password) {
 		return ErrInvalidCredentials
 	}
-	enabled, err := m.localTwoFactorRequired(ctx, user.ID)
+	factor, err := m.requireConfirmedFactor(ctx, user.ID)
 	if err != nil {
 		return err
 	}
-	if !enabled {
-		return ErrTwoFactorNotEnabled
-	}
-	if _, err := m.consumeSecondFactor(ctx, user.ID, totpCode, recoveryCode, true, m.clock()); err != nil {
+	if _, err := m.consumeSecondFactor(ctx, factor, totpCode, recoveryCode, true, m.clock()); err != nil {
 		return err
 	}
-	if _, err := m.store.DeleteUserTwoFactor(ctx, user.ID); err != nil {
+	removed, err := m.store.DisableUserTwoFactor(ctx, user.ID, factor.FactorID)
+	if err != nil {
 		return fmt.Errorf("turn off two-factor authentication: %w", err)
+	}
+	if !removed {
+		return ErrTwoFactorNotEnabled
 	}
 	return nil
 }
@@ -477,21 +499,18 @@ func (m *Manager) RegenerateRecoveryCodes(ctx context.Context, caller *Authentic
 	if !m.verifyPassword(user.PasswordHash, password) {
 		return nil, ErrInvalidCredentials
 	}
-	enabled, err := m.localTwoFactorRequired(ctx, user.ID)
+	factor, err := m.requireConfirmedFactor(ctx, user.ID)
 	if err != nil {
 		return nil, err
 	}
-	if !enabled {
-		return nil, ErrTwoFactorNotEnabled
-	}
-	if _, err := m.consumeSecondFactor(ctx, user.ID, totpCode, "", false, m.clock()); err != nil {
+	if _, err := m.consumeSecondFactor(ctx, factor, totpCode, "", false, m.clock()); err != nil {
 		return nil, err
 	}
 	codes, hashes, err := newRecoveryCodes()
 	if err != nil {
 		return nil, err
 	}
-	if err := m.store.ReplaceUserRecoveryCodes(ctx, user.ID, hashes); err != nil {
+	if err := m.store.ReplaceUserRecoveryCodes(ctx, user.ID, factor.FactorID, hashes); err != nil {
 		if errors.Is(err, db.ErrTwoFactorNotEnabled) {
 			return nil, ErrTwoFactorNotEnabled
 		}
@@ -519,9 +538,9 @@ func (m *Manager) GetTwoFactorStatus(ctx context.Context, userID string) (*TwoFa
 
 // ResetUserTwoFactor is the administrative recovery for a user who lost both
 // their authenticator and their recovery codes. It removes the target's second
-// factor and signs out all of the target's sessions. Administrators use the
-// self-service path for their own account, which needs their password and a
-// code.
+// factor and signs out all of the target's sessions in one transaction, so a
+// failure leaves both in place. Administrators use the self-service path for
+// their own account, which needs their password and a code.
 func (m *Manager) ResetUserTwoFactor(ctx context.Context, actor *AuthenticatedUser, targetUserID string) error {
 	if actor != nil && actor.ID == targetUserID {
 		return ErrTwoFactorSelfReset
@@ -529,15 +548,12 @@ func (m *Manager) ResetUserTwoFactor(ctx context.Context, actor *AuthenticatedUs
 	if _, err := m.store.GetUser(ctx, targetUserID); err != nil {
 		return ErrUserNotFound
 	}
-	removed, err := m.store.DeleteUserTwoFactor(ctx, targetUserID)
+	removed, err := m.store.ResetUserTwoFactor(ctx, targetUserID)
 	if err != nil {
 		return fmt.Errorf("reset two-factor authentication: %w", err)
 	}
 	if !removed {
 		return ErrTwoFactorNotEnabled
-	}
-	if err := m.store.DeleteUserSessionsExceptID(ctx, targetUserID, ""); err != nil {
-		return fmt.Errorf("sign out sessions after two-factor reset: %w", err)
 	}
 	return nil
 }

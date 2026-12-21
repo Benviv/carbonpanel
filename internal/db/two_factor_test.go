@@ -27,15 +27,57 @@ func twoFactorTestUser(t *testing.T, store *Store, username string) *User {
 
 func enabledTwoFactorUser(t *testing.T, store *Store, username string, codeHashes ...string) *User {
 	t.Helper()
-	ctx := context.Background()
 	user := twoFactorTestUser(t, store, username)
-	if err := store.StartUserTOTPEnrollment(ctx, user.ID, "SECRET", time.Now()); err != nil {
+	enableTwoFactor(t, store, user.ID, codeHashes...)
+	return user
+}
+
+// enableTwoFactor starts and confirms an enrollment for userID and returns
+// the new factor's ID.
+func enableTwoFactor(t *testing.T, store *Store, userID string, codeHashes ...string) string {
+	t.Helper()
+	ctx := context.Background()
+	if err := store.StartUserTOTPEnrollment(ctx, userID, "SECRET", time.Now()); err != nil {
 		t.Fatalf("StartUserTOTPEnrollment: %v", err)
 	}
-	if err := store.ConfirmUserTOTP(ctx, user.ID, 100, codeHashes, time.Now()); err != nil {
+	factorID := pendingFactorID(t, store, userID)
+	if err := store.ConfirmUserTOTP(ctx, TOTPConfirmation{
+		UserID: userID, FactorID: factorID, Step: 100, CodeHashes: codeHashes, ConfirmedAt: time.Now(),
+	}); err != nil {
 		t.Fatalf("ConfirmUserTOTP: %v", err)
 	}
-	return user
+	return factorID
+}
+
+func pendingFactorID(t *testing.T, store *Store, userID string) string {
+	t.Helper()
+	row, err := store.GetUserTOTP(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("GetUserTOTP: %v", err)
+	}
+	if row.FactorID == "" {
+		t.Fatal("enrollment has no factor ID")
+	}
+	return row.FactorID
+}
+
+func createTestSessions(t *testing.T, store *Store, sessions ...*Session) {
+	t.Helper()
+	for _, s := range sessions {
+		s.ExpiresAt = time.Now().Add(time.Hour)
+		if err := store.CreateSession(context.Background(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func sessionIDs(t *testing.T, store *Store) []string {
+	t.Helper()
+	var ids []string
+	if err := store.DB().Model(&Session{}).Order("id").Pluck("id", &ids).Error; err != nil {
+		t.Fatal(err)
+	}
+	return ids
 }
 
 // TestTwoFactorTablesMigrateOntoExistingDatabase opens a database from before
@@ -90,30 +132,45 @@ func TestTwoFactorEnrollmentStoreRules(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	user := twoFactorTestUser(t, store, "uma")
 
-	if err := store.ConfirmUserTOTP(ctx, user.ID, 1, nil, time.Now()); !errors.Is(err, ErrTwoFactorNotPending) {
+	if err := store.ConfirmUserTOTP(ctx, TOTPConfirmation{UserID: user.ID, Step: 1, ConfirmedAt: time.Now()}); !errors.Is(err, ErrTwoFactorNotPending) {
 		t.Fatalf("confirm without enrollment = %v, want ErrTwoFactorNotPending", err)
 	}
 	if err := store.StartUserTOTPEnrollment(ctx, user.ID, "FIRST", time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	first := pendingFactorID(t, store, user.ID)
 	if enabled, _ := store.UserTwoFactorEnabled(ctx, user.ID); enabled {
 		t.Fatal("a pending enrollment counts as enabled")
 	}
-	// Starting again replaces the pending secret.
+	// Starting again replaces the pending secret with a new factor ID.
 	if err := store.StartUserTOTPEnrollment(ctx, user.ID, "SECOND", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	row, err := store.GetUserTOTP(ctx, user.ID)
-	if err != nil || row.Secret != "SECOND" {
-		t.Fatalf("pending row = (%+v, %v), want the second secret", row, err)
+	if err != nil || row.Secret != "SECOND" || row.FactorID == first {
+		t.Fatalf("pending row = (%+v, %v), want the second secret with a new factor ID", row, err)
 	}
-	if err := store.ConfirmUserTOTP(ctx, user.ID, 7, []string{"h1", "h2"}, time.Now()); err != nil {
+	second := row.FactorID
+	// Cleanup and confirmation checked against the replaced enrollment leave
+	// the replacement alone.
+	if err := store.DeletePendingUserTOTP(ctx, user.ID, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ConfirmUserTOTP(ctx, TOTPConfirmation{UserID: user.ID, FactorID: first, Step: 7, ConfirmedAt: time.Now()}); !errors.Is(err, ErrTwoFactorNotPending) {
+		t.Fatalf("confirm a replaced enrollment = %v, want ErrTwoFactorNotPending", err)
+	}
+	if row, err := store.GetUserTOTP(ctx, user.ID); err != nil || row.FactorID != second || row.ConfirmedAt != nil {
+		t.Fatalf("replacement after stale cleanup and confirm = (%+v, %v), want it pending", row, err)
+	}
+	if err := store.ConfirmUserTOTP(ctx, TOTPConfirmation{
+		UserID: user.ID, FactorID: second, Step: 7, CodeHashes: []string{"h1", "h2"}, ConfirmedAt: time.Now(),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.StartUserTOTPEnrollment(ctx, user.ID, "THIRD", time.Now()); !errors.Is(err, ErrTwoFactorAlreadyEnabled) {
 		t.Fatalf("enroll over a confirmed factor = %v, want ErrTwoFactorAlreadyEnabled", err)
 	}
-	if err := store.DeletePendingUserTOTP(ctx, user.ID); err != nil {
+	if err := store.DeletePendingUserTOTP(ctx, user.ID, second); err != nil {
 		t.Fatal(err)
 	}
 	if enabled, _ := store.UserTwoFactorEnabled(ctx, user.ID); !enabled {
@@ -130,7 +187,8 @@ func TestConsumeUserTOTPStepAcceptsEachStepOnce(t *testing.T) {
 	ctx := context.Background()
 	store := newTestStore(t)
 	t.Cleanup(func() { _ = store.Close() })
-	user := enabledTwoFactorUser(t, store, "vic")
+	user := twoFactorTestUser(t, store, "vic")
+	factorID := enableTwoFactor(t, store, user.ID)
 
 	const racers = 8
 	var wg sync.WaitGroup
@@ -140,7 +198,7 @@ func TestConsumeUserTOTPStepAcceptsEachStepOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i], errs[i] = store.ConsumeUserTOTPStep(ctx, user.ID, 101)
+			results[i], errs[i] = store.ConsumeUserTOTPStep(ctx, user.ID, factorID, 101)
 		}()
 	}
 	wg.Wait()
@@ -157,11 +215,14 @@ func TestConsumeUserTOTPStepAcceptsEachStepOnce(t *testing.T) {
 		t.Fatalf("step 101 accepted %d times, want exactly once", accepted)
 	}
 	for _, step := range []int64{100, 101, 50} {
-		if ok, err := store.ConsumeUserTOTPStep(ctx, user.ID, step); err != nil || ok {
+		if ok, err := store.ConsumeUserTOTPStep(ctx, user.ID, factorID, step); err != nil || ok {
 			t.Fatalf("step %d after 101 = (%v, %v), want refused", step, ok, err)
 		}
 	}
-	if ok, err := store.ConsumeUserTOTPStep(ctx, user.ID, 102); err != nil || !ok {
+	if ok, err := store.ConsumeUserTOTPStep(ctx, user.ID, "replaced-factor", 103); err != nil || ok {
+		t.Fatalf("step for a replaced factor = (%v, %v), want refused", ok, err)
+	}
+	if ok, err := store.ConsumeUserTOTPStep(ctx, user.ID, factorID, 102); err != nil || !ok {
 		t.Fatalf("newer step 102 = (%v, %v), want accepted", ok, err)
 	}
 }
@@ -170,7 +231,8 @@ func TestConsumeUserRecoveryCodeRedeemsOnce(t *testing.T) {
 	ctx := context.Background()
 	store := newTestStore(t)
 	t.Cleanup(func() { _ = store.Close() })
-	user := enabledTwoFactorUser(t, store, "wes", "hash-a", "hash-b")
+	user := twoFactorTestUser(t, store, "wes")
+	factorID := enableTwoFactor(t, store, user.ID, "hash-a", "hash-b")
 	other := enabledTwoFactorUser(t, store, "xia", "hash-c")
 
 	const racers = 8
@@ -203,7 +265,10 @@ func TestConsumeUserRecoveryCodeRedeemsOnce(t *testing.T) {
 	if n, _ := store.CountUnusedUserRecoveryCodes(ctx, user.ID); n != 1 {
 		t.Fatalf("unused codes = %d, want 1", n)
 	}
-	if err := store.ReplaceUserRecoveryCodes(ctx, user.ID, []string{"hash-d"}); err != nil {
+	if err := store.ReplaceUserRecoveryCodes(ctx, user.ID, "replaced-factor", []string{"hash-x"}); !errors.Is(err, ErrTwoFactorNotEnabled) {
+		t.Fatalf("replace for a replaced factor = %v, want ErrTwoFactorNotEnabled", err)
+	}
+	if err := store.ReplaceUserRecoveryCodes(ctx, user.ID, factorID, []string{"hash-d"}); err != nil {
 		t.Fatal(err)
 	}
 	if ok, _ := store.ConsumeUserRecoveryCode(ctx, user.ID, "hash-b", time.Now()); ok {
@@ -213,33 +278,116 @@ func TestConsumeUserRecoveryCodeRedeemsOnce(t *testing.T) {
 		t.Fatalf("replacing one account's codes changed another's: %d left", n)
 	}
 	plain := twoFactorTestUser(t, store, "yan")
-	if err := store.ReplaceUserRecoveryCodes(ctx, plain.ID, []string{"hash-e"}); !errors.Is(err, ErrTwoFactorNotEnabled) {
+	if err := store.ReplaceUserRecoveryCodes(ctx, plain.ID, "", []string{"hash-e"}); !errors.Is(err, ErrTwoFactorNotEnabled) {
 		t.Fatalf("replace without a factor = %v, want ErrTwoFactorNotEnabled", err)
 	}
 }
 
-func TestDeleteUserSessionsExceptIDKeepsOnlyThatSession(t *testing.T) {
+// TestConfirmUserTOTPSignsOutOtherSessionsAtomically checks that confirming
+// keeps only the confirming session, and that a failed sign-out rolls the
+// confirmation back instead of leaving it on with the other sessions alive.
+func TestConfirmUserTOTPSignsOutOtherSessionsAtomically(t *testing.T) {
 	ctx := context.Background()
 	store := newTestStore(t)
 	t.Cleanup(func() { _ = store.Close() })
 	user := twoFactorTestUser(t, store, "zed")
 	other := twoFactorTestUser(t, store, "amy")
-	for _, s := range []*Session{
-		{ID: "keep", UserID: user.ID, Token: "t1"},
-		{ID: "drop", UserID: user.ID, Token: "t2"},
-		{ID: "theirs", UserID: other.ID, Token: "t3"},
-	} {
-		s.ExpiresAt = time.Now().Add(time.Hour)
-		if err := store.CreateSession(ctx, s); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := store.DeleteUserSessionsExceptID(ctx, user.ID, "keep"); err != nil {
+	createTestSessions(t, store,
+		&Session{ID: "keep", UserID: user.ID, Token: "t1"},
+		&Session{ID: "drop", UserID: user.ID, Token: "t2"},
+		&Session{ID: "theirs", UserID: other.ID, Token: "t3"},
+	)
+	if err := store.StartUserTOTPEnrollment(ctx, user.ID, "SECRET", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	var ids []string
-	store.DB().Model(&Session{}).Order("id").Pluck("id", &ids)
-	if len(ids) != 2 || ids[0] != "keep" || ids[1] != "theirs" {
+	confirm := TOTPConfirmation{
+		UserID: user.ID, FactorID: pendingFactorID(t, store, user.ID), Step: 1,
+		CodeHashes: []string{"h1"}, ConfirmedAt: time.Now(), KeepSessionID: "keep",
+	}
+
+	// Make the sign-out fail inside the transaction.
+	if err := store.DB().Exec("CREATE TRIGGER block_session_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'blocked'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ConfirmUserTOTP(ctx, confirm); err == nil {
+		t.Fatal("confirmation succeeded although the sign-out failed")
+	}
+	if enabled, _ := store.UserTwoFactorEnabled(ctx, user.ID); enabled {
+		t.Fatal("a failed sign-out left two-factor turned on")
+	}
+	if n, _ := store.CountUnusedUserRecoveryCodes(ctx, user.ID); n != 0 {
+		t.Fatalf("a failed sign-out left %d recovery codes", n)
+	}
+	if err := store.DB().Exec("DROP TRIGGER block_session_delete").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.ConfirmUserTOTP(ctx, confirm); err != nil {
+		t.Fatal(err)
+	}
+	if ids := sessionIDs(t, store); len(ids) != 2 || ids[0] != "keep" || ids[1] != "theirs" {
 		t.Fatalf("sessions left = %v, want [keep theirs]", ids)
+	}
+}
+
+// TestResetAndDisableUserTwoFactor checks the administrative reset signs the
+// account out in the same transaction, and that turning off or resetting
+// changes nothing unless a matching confirmed factor exists.
+func TestResetAndDisableUserTwoFactor(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	user := twoFactorTestUser(t, store, "bea")
+	other := twoFactorTestUser(t, store, "cal")
+	enableTwoFactor(t, store, user.ID, "hash-a")
+	createTestSessions(t, store,
+		&Session{ID: "s1", UserID: user.ID, Token: "t1"},
+		&Session{ID: "s2", UserID: user.ID, Token: "t2"},
+		&Session{ID: "theirs", UserID: other.ID, Token: "t3"},
+	)
+
+	if removed, err := store.DisableUserTwoFactor(ctx, user.ID, "replaced-factor"); err != nil || removed {
+		t.Fatalf("disable a replaced factor = (%v, %v), want nothing removed", removed, err)
+	}
+	if enabled, _ := store.UserTwoFactorEnabled(ctx, user.ID); !enabled {
+		t.Fatal("disabling a replaced factor removed the current one")
+	}
+
+	if err := store.DB().Exec("CREATE TRIGGER block_session_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'blocked'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ResetUserTwoFactor(ctx, user.ID); err == nil {
+		t.Fatal("reset succeeded although the sign-out failed")
+	}
+	if enabled, _ := store.UserTwoFactorEnabled(ctx, user.ID); !enabled {
+		t.Fatal("a failed sign-out still removed the factor")
+	}
+	if err := store.DB().Exec("DROP TRIGGER block_session_delete").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if removed, err := store.ResetUserTwoFactor(ctx, user.ID); err != nil || !removed {
+		t.Fatalf("reset = (%v, %v), want removed", removed, err)
+	}
+	if ids := sessionIDs(t, store); len(ids) != 1 || ids[0] != "theirs" {
+		t.Fatalf("sessions left = %v, want [theirs]", ids)
+	}
+	if n, _ := store.CountUnusedUserRecoveryCodes(ctx, user.ID); n != 0 {
+		t.Fatalf("recovery codes after reset = %d, want 0", n)
+	}
+	if removed, err := store.ResetUserTwoFactor(ctx, user.ID); err != nil || removed {
+		t.Fatalf("second reset = (%v, %v), want nothing removed", removed, err)
+	}
+
+	factorID := enableTwoFactor(t, store, user.ID, "hash-b")
+	createTestSessions(t, store, &Session{ID: "s3", UserID: user.ID, Token: "t4"})
+	if removed, err := store.DisableUserTwoFactor(ctx, user.ID, factorID); err != nil || !removed {
+		t.Fatalf("disable = (%v, %v), want removed", removed, err)
+	}
+	if n, _ := store.CountUnusedUserRecoveryCodes(ctx, user.ID); n != 0 {
+		t.Fatalf("recovery codes after disable = %d, want 0", n)
+	}
+	if ids := sessionIDs(t, store); len(ids) != 2 {
+		t.Fatalf("turning it off signed sessions out: %v", ids)
 	}
 }

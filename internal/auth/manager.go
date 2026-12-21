@@ -160,12 +160,12 @@ func (m *Manager) Login(ctx context.Context, username, password string) (*db.Use
 
 	// An account with two-factor authentication gets a challenge, not a
 	// session. A failed lookup refuses sign-in rather than skipping it.
-	required, err := m.localTwoFactorRequired(ctx, user.ID)
+	factor, err := m.confirmedFactor(ctx, user.ID)
 	if err != nil {
 		return nil, nil, "", time.Time{}, err
 	}
-	if required {
-		challenge, expiresAt, err := m.challenges.issue(user, m.clock())
+	if factor != nil {
+		challenge, expiresAt, err := m.challenges.issue(user, factor.FactorID, m.clock())
 		if err != nil {
 			return nil, nil, "", time.Time{}, err
 		}

@@ -505,8 +505,11 @@ type APIToken struct {
 // whose ConfirmedAt is nil is an enrollment the user has not yet proven with a
 // code; it never challenges sign-in. LastUsedStep is the newest 30-second
 // time step accepted for this account, so a code cannot be replayed.
+// FactorID is new for every enrollment, so a write checked against one factor
+// cannot apply to a factor that replaced it.
 type UserTOTP struct {
 	UserID              string     `json:"user_id" gorm:"primaryKey;column:user_id"`
+	FactorID            string     `json:"-" gorm:"not null;default:'';column:factor_id"`
 	Secret              string     `json:"-" gorm:"not null;column:secret"`
 	EnrollmentStartedAt time.Time  `json:"enrollment_started_at" gorm:"not null;column:enrollment_started_at"`
 	ConfirmedAt         *time.Time `json:"confirmed_at" gorm:"column:confirmed_at"`

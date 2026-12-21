@@ -35,26 +35,26 @@ Wrong codes charge the same per-username and per-IP throttles as wrong
 passwords. A correct password neither charges nor resets them.
 
 Changing the factor requires a session signed in with the local password
-(`SessionProvider == "local"`). API tokens and OIDC sessions are refused.
-Confirming enrollment signs out the account's other sessions. An administrator
-with `users:update` can reset another account's factor (`user.two_factor_reset`),
-which signs that account out, but never their own.
+(`SessionProvider == "local"`); API tokens and OIDC sessions are refused.
+Confirming signs out the account's other sessions in the same transaction. An
+administrator with `users:update` can reset another account's factor
+(`user.two_factor_reset`), signing it out atomically, but never their own.
+Each enrollment gets a new `factor_id` that challenges and conditional writes
+check, so a reset or re-enrollment cannot satisfy or change a stale factor.
 
 # Alternatives
 
 A session flagged "second factor pending" would put a usable token in the
 client early; a typed error fails closed in callers that ignore it. Database
 challenges would survive restarts, but the panel is one process and users can
-re-enter a password. Bcrypt adds nothing for 80-bit recovery codes. No QR-code
-library: dependencies stay minimal and the `otpauth://` URI plus base32 secret
-work in every authenticator.
+re-enter a password. Bcrypt adds nothing for 80-bit recovery codes. No
+QR-code library: the `otpauth://` URI and secret work in any authenticator.
 
 # Consequence
 
-The secret is stored in plaintext in the panel database, like password hashes
-and the JWT secret. Panel backups contain it. OIDC sign-in, including that of
-a linked local account, is not challenged; the identity provider owns MFA
-there. API tokens are unaffected. `UseRecoveryKey`, `DeleteUser` and
-`ResetAllUsers` remove two-factor rows. The new RPCs are excluded from the MCP
-gateway because its `dp_` token cannot use them. See
-[uniform login failure](local-login-uniform-failure.md).
+The secret is stored in plaintext in the panel database (and its backups),
+like password hashes and the JWT secret. OIDC sign-in, even of a linked local
+account, is not challenged; the identity provider owns MFA. API tokens are
+unaffected. `UseRecoveryKey`, `DeleteUser` and `ResetAllUsers` remove
+two-factor rows. The RPCs are excluded from the MCP gateway (its `dp_` token
+cannot use them). See [uniform login failure](local-login-uniform-failure.md).
