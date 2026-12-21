@@ -50,14 +50,23 @@ function sourceSettings(env) {
 }
 
 async function jiraRead(request, source, path, signal, operation) {
-  const response = await request(source.root + path, {
-    method: "GET",
-    headers: { Accept: "application/json", Authorization: source.authorization },
-    redirect: "error",
-    signal,
-  });
+  let response;
+  try {
+    response = await request(source.root + path, {
+      method: "GET",
+      headers: { Accept: "application/json", Authorization: source.authorization },
+      redirect: "manual",
+      signal,
+    });
+  } catch {
+    throw new SyncError(`${operation} request failed`);
+  }
   if (!response.ok) throw new SyncError(`${operation} returned HTTP ${response.status}`);
-  return response.json();
+  try {
+    return await response.json();
+  } catch {
+    throw new SyncError(`${operation} returned invalid JSON`);
+  }
 }
 
 async function fetchCounts(request, source) {
@@ -108,7 +117,7 @@ async function fetchCounts(request, source) {
   throw new SyncError("Jira search did not finish within the page budget");
 }
 
-export async function refreshSnapshot(env, scheduledAt, request = fetch) {
+export async function refreshSnapshot(env, scheduledAt, request = (url, options) => globalThis.fetch(url, options)) {
   try {
     if (!Number.isSafeInteger(scheduledAt) || scheduledAt <= 0) {
       throw new SyncError("schedule time is invalid");

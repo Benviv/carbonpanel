@@ -66,7 +66,7 @@ function fixture(issues, split = issues.length, count = issues.length) {
       requests.push(url);
       assert.equal(url.origin, "https://api.atlassian.com");
       assert.equal(options.method, "GET");
-      assert.equal(options.redirect, "error");
+      assert.equal(options.redirect, "manual");
       assert.equal(options.headers.Authorization, "Basic " + btoa("fixture@example.test:" + synthetic));
       if (url.pathname.endsWith("/version/123/relatedIssueCounts")) {
         return Response.json({ issuesFixedCount: count, self: synthetic });
@@ -116,6 +116,26 @@ test("pagination projects only status categories and scoped totals into D1 and G
   assert.equal(head.status, 200);
   assert.equal(await head.text(), "");
   assert.equal(upstream.requests.length, 3);
+});
+
+test("the scheduled handler uses the runtime fetch without following redirects", async (t) => {
+  const env = makeEnv(t);
+  const upstream = fixture([issue(1, "new")]);
+  const fetchMock = t.mock.method(globalThis, "fetch", function (url, options) {
+    assert.equal(this, globalThis);
+    return upstream.fetch(url, options);
+  });
+  await worker.scheduled({ scheduledTime: 1000 }, env);
+  const before = await (await worker.fetch(new Request(route), env)).text();
+  fetchMock.mock.mockImplementation(() => new Response(null, {
+    status: 307,
+    headers: { Location: "https://private.invalid/" + synthetic },
+  }));
+  await assert.rejects(worker.scheduled({ scheduledTime: 2000 }, env), {
+    message: "Roadmap snapshot refresh failed (Jira status search returned HTTP 307).",
+  });
+  assert.equal(fetchMock.mock.callCount(), 3);
+  assert.equal(await (await worker.fetch(new Request(route), env)).text(), before);
 });
 
 test("scope changes and reopens refresh counts, and a late run cannot replace a newer snapshot", async (t) => {
