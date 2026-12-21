@@ -133,7 +133,8 @@ Object.assign(userClient, {
 	listUsers: async () => {
 		if (listUsersGate) await listUsersGate;
 		if (listUsersShouldFail) throw new Error('users unavailable');
-		return { users: [currentUser, secondUser] };
+		// Copies, like a real response, so later fixture changes stay server-side.
+		return { users: [{ ...currentUser }, { ...secondUser }] };
 	},
 	createUser: async (request: unknown) => {
 		createUserCalls.push(request);
@@ -149,6 +150,8 @@ Object.assign(userClient, {
 		resetTwoFactorCalls.push(request);
 		if (resetTwoFactorGate) await resetTwoFactorGate;
 		if (resetTwoFactorShouldFail) throw new Error('two-factor authentication is not enabled');
+		// Like the server, a reset removes the factor, so the next list shows Off.
+		if ((request as { id: string }).id === secondUser.id) secondUser.twoFactorEnabled = false;
 		return { message: 'Two-factor authentication reset' };
 	}
 });
@@ -575,6 +578,12 @@ test("resets another user's two-factor authentication after confirmation", async
 		assert.equal((resetTwoFactorCalls[0] as { id: string }).id, 'user-2');
 		assert.deepEqual(toastMessages.success, ['Two-factor authentication reset for bob']);
 		assert.equal(dialogByTitle('Reset two-factor authentication?'), undefined);
+		assert.match(twoFactorCell(ui.target, 'bob') ?? '', /Off/);
+		assert.equal(
+			ui.target.querySelector('[aria-label="Reset two-factor authentication for bob"]'),
+			null,
+			'the reset account is no longer offered a reset'
+		);
 		assert.equal(
 			document.activeElement?.getAttribute('aria-label'),
 			'Edit bob',
@@ -667,6 +676,7 @@ test('cancelling a two-factor reset sends nothing, and a refusal is reported', a
 		await flush(150);
 		assert.equal(resetTwoFactorCalls.length, 1);
 		assert.deepEqual(toastMessages.error, ['two-factor authentication is not enabled']);
+		assert.equal(reset()?.disabled, false, 'a refused reset can be tried again');
 	} finally {
 		ui.unmount();
 	}
@@ -716,7 +726,7 @@ test('a reset in flight cannot be sent twice or reopened', async () => {
 		assert.equal(resetTwoFactorCalls.length, 1);
 		assert.deepEqual(toastMessages.success, ['Two-factor authentication reset for bob']);
 		assert.deepEqual(toastMessages.error, []);
-		assert.equal(reset().disabled, false, 'a later reset can open again');
+		assert.match(twoFactorCell(ui.target, 'bob') ?? '', /Off/);
 	} finally {
 		release();
 		ui.unmount();
