@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-// Real-DOM coverage for the profile two-factor section's status.
+// Real-DOM coverage for the profile two-factor section: status, the enrollment
+// dialog's three steps, and refusals.
 
 import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,8 +27,46 @@ mock.module('$app/state', () => ({
 	page: { url: new URL('http://localhost/profile'), params: {}, data: {}, state: {} }
 }));
 
+const toastMessages = { error: [] as string[], success: [] as string[] };
+mock.module('svelte-sonner', () => ({
+	toast: {
+		error: (message: unknown) => toastMessages.error.push(String(message)),
+		success: (message: unknown) => toastMessages.success.push(String(message)),
+		info: () => {}
+	}
+}));
+
+const copiedText: string[] = [];
+Object.defineProperty(navigator, 'clipboard', {
+	configurable: true,
+	value: {
+		writeText: async (text: string) => {
+			copiedText.push(text);
+		}
+	}
+});
+
+const downloads: { name: string; text: Promise<string> }[] = [];
+const blobs = new Map<string, Blob>();
+URL.createObjectURL = (blob: Blob) => {
+	const url = `blob:test/${blobs.size}`;
+	blobs.set(url, blob);
+	return url;
+};
+URL.revokeObjectURL = () => {};
+const realAnchorClick = HTMLAnchorElement.prototype.click;
+HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+	const blob = blobs.get(this.href);
+	if (blob) downloads.push({ name: this.download, text: blob.text() });
+};
+
+const { Code, ConnectError } = await import('@connectrpc/connect');
 const { create } = await import('@bufbuild/protobuf');
 const { TimestampSchema } = await import('@bufbuild/protobuf/wkt');
+
+const SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+const OTPAUTH = `otpauth://totp/Carbon%20Panel:alice?secret=${SECRET}&issuer=Carbon+Panel`;
+const CODES = Array.from({ length: 10 }, (_, i) => `AAAA-BBBB-CCCC-${String(i).padStart(4, '0')}`);
 
 type Status = {
 	enabled: boolean;
@@ -37,22 +76,69 @@ type Status = {
 };
 let status: Status;
 let statusCalls = 0;
+const calls: Record<string, unknown[]> = {
+	begin: [],
+	confirm: []
+};
+// Each dialog shows its own error, so its calls must skip the global error toast.
+const callOptions: { method: string; options?: { headers?: Headers } }[] = [];
+function assertDialogCallsSilent() {
+	assert.ok(callOptions.length > 0);
+	for (const { method, options } of callOptions) {
+		assert.equal(options?.headers?.get('X-Silent-Request'), 'true', `${method} is silent`);
+	}
+}
+let beginError: Error | null = null;
+let confirmError: Error | null = null;
 
 const { rpcClient } = await import('$lib/api/rpc-client');
 const authClient = rpcClient.auth as unknown as Record<string, unknown>;
-const realGetTwoFactorStatus = rpcClient.auth.getTwoFactorStatus.bind(rpcClient.auth);
-authClient.getTwoFactorStatus = async () => {
-	statusCalls++;
-	return { ...status };
+const realAuthMethods = {
+	getTwoFactorStatus: rpcClient.auth.getTwoFactorStatus.bind(rpcClient.auth),
+	beginTwoFactorEnrollment: rpcClient.auth.beginTwoFactorEnrollment.bind(rpcClient.auth),
+	confirmTwoFactorEnrollment: rpcClient.auth.confirmTwoFactorEnrollment.bind(rpcClient.auth)
 };
+Object.assign(authClient, {
+	getTwoFactorStatus: async () => {
+		statusCalls++;
+		return { ...status };
+	},
+	beginTwoFactorEnrollment: async (request: unknown, options?: { headers?: Headers }) => {
+		calls.begin.push(request);
+		callOptions.push({ method: 'beginTwoFactorEnrollment', options });
+		if (beginError) throw beginError;
+		return {
+			secret: SECRET,
+			otpauthUri: OTPAUTH,
+			issuer: 'Carbon Panel',
+			accountName: 'alice'
+		};
+	},
+	confirmTwoFactorEnrollment: async (request: unknown, options?: { headers?: Headers }) => {
+		calls.confirm.push(request);
+		callOptions.push({ method: 'confirmTwoFactorEnrollment', options });
+		if (confirmError) throw confirmError;
+		status = { ...status, enabled: true, recoveryCodesRemaining: 10 };
+		return { recoveryCodes: CODES };
+	}
+});
 
 after(() => {
-	authClient.getTwoFactorStatus = realGetTwoFactorStatus;
+	Object.assign(authClient, realAuthMethods);
+	HTMLAnchorElement.prototype.click = realAnchorClick;
 });
 
 beforeEach(() => {
 	status = { enabled: false, recoveryCodesRemaining: 0, canManage: true };
 	statusCalls = 0;
+	for (const list of Object.values(calls)) list.length = 0;
+	callOptions.length = 0;
+	beginError = null;
+	confirmError = null;
+	toastMessages.error.length = 0;
+	toastMessages.success.length = 0;
+	copiedText.length = 0;
+	downloads.length = 0;
 });
 
 const { mount, unmount } = await import('svelte');
@@ -63,7 +149,10 @@ const flush = (ms = 80) => new Promise((resolve) => setTimeout(resolve, ms));
 async function mountUi(authProvider = 'local') {
 	const target = document.createElement('div');
 	document.body.appendChild(target);
-	const instance = mount(TwoFactorSettings as never, { target, props: { authProvider } });
+	const instance = mount(TwoFactorSettings as never, {
+		target,
+		props: { authProvider, username: 'alice' }
+	});
 	await flush();
 	return {
 		target,
@@ -72,6 +161,41 @@ async function mountUi(authProvider = 'local') {
 			target.remove();
 		}
 	};
+}
+
+function buttonByText(root: ParentNode, text: string): HTMLButtonElement {
+	const button = Array.from(root.querySelectorAll('button')).find(
+		(candidate) => candidate.textContent?.trim() === text
+	);
+	assert.ok(button, `expected a "${text}" button`);
+	return button;
+}
+
+function dialog(): HTMLElement | null {
+	return document.querySelector<HTMLElement>('[data-testid="two-factor-dialog"]');
+}
+
+function field(testId: string): HTMLInputElement {
+	const input = document.querySelector<HTMLInputElement>(`[data-testid="${testId}"]`);
+	assert.ok(input, `expected the ${testId} field`);
+	return input;
+}
+
+async function type(testId: string, value: string) {
+	const input = field(testId);
+	input.value = value;
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+	await flush(10);
+}
+
+async function submit(testId: string) {
+	field(testId).form?.requestSubmit();
+	await flush();
+}
+
+async function pressEscape() {
+	window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+	await flush();
 }
 
 test('an SSO account is told its identity provider owns two-factor', async () => {
@@ -117,6 +241,131 @@ test('status shows whether it is on, since when, and the recovery codes left', a
 		assert.match(ui.target.textContent ?? '', /Turned on/);
 		assert.match(ui.target.textContent ?? '', /Recovery codes left\s*9/);
 		assert.equal(ui.target.querySelector('[data-testid="two-factor-low-codes"]'), null);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('turning on walks through password, setup key, code and recovery codes', async () => {
+	const ui = await mountUi();
+	try {
+		assert.match(ui.target.textContent ?? '', /Off/);
+		buttonByText(ui.target, 'Turn on two-factor authentication').click();
+		await flush();
+
+		await type('two-factor-password', 'correct horse battery');
+		await submit('two-factor-password');
+		assert.deepEqual(
+			calls.begin.map((r) => (r as { password: string }).password),
+			['correct horse battery']
+		);
+
+		assert.equal(
+			field('two-factor-secret').textContent?.trim(),
+			'JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP',
+			'the setup key is grouped for reading'
+		);
+		const link = document.querySelector<HTMLAnchorElement>(
+			'[data-testid="two-factor-otpauth-link"]'
+		);
+		assert.equal(link?.getAttribute('href'), OTPAUTH);
+		document.querySelector<HTMLButtonElement>('[aria-label="Copy setup key"]')?.click();
+		await flush(10);
+		assert.deepEqual(copiedText, [SECRET], 'the copied key has no spaces');
+
+		await type('two-factor-code', '123 456');
+		await submit('two-factor-code');
+		assert.deepEqual(
+			calls.confirm.map((r) => (r as { totpCode: string }).totpCode),
+			['123 456']
+		);
+
+		const codes = document.querySelector('[data-testid="two-factor-recovery-codes"]');
+		assert.deepEqual(
+			Array.from(codes?.querySelectorAll('li') ?? []).map((li) => li.textContent?.trim()),
+			CODES
+		);
+		assert.match(dialog()?.textContent ?? '', /other sessions were signed out/);
+
+		const done = buttonByText(dialog()!, 'Done');
+		assert.equal(done.disabled, true, 'Done waits until the codes are saved');
+		await pressEscape();
+		assert.ok(dialog(), 'Escape cannot dismiss codes that are shown once');
+
+		buttonByText(dialog()!, 'Download').click();
+		await flush(10);
+		assert.equal(downloads.length, 1);
+		assert.equal(downloads[0].name, 'carbon-panel-recovery-codes.txt');
+		const text = await downloads[0].text;
+		for (const recoveryCode of CODES) assert.ok(text.includes(recoveryCode));
+
+		const saved = field('two-factor-codes-saved');
+		saved.click();
+		await flush(10);
+		assert.equal(done.disabled, false);
+		const before = statusCalls;
+		done.click();
+		await flush();
+		assert.equal(dialog(), null);
+		assert.equal(statusCalls, before + 1, 'status reloads after the change');
+		assert.match(ui.target.textContent ?? '', /On/);
+		assert.match(ui.target.textContent ?? '', /Recovery codes left\s*10/);
+		assertDialogCallsSilent();
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a wrong password keeps the first step and says why', async () => {
+	beginError = new ConnectError('incorrect current password', Code.PermissionDenied);
+	const ui = await mountUi();
+	try {
+		buttonByText(ui.target, 'Turn on two-factor authentication').click();
+		await flush();
+		await type('two-factor-password', 'wrong');
+		await submit('two-factor-password');
+		assert.match(dialog()?.textContent ?? '', /Incorrect current password/);
+		assert.ok(document.querySelector('[data-testid="two-factor-password"]'));
+		assert.equal(document.querySelector('[data-testid="two-factor-secret"]'), null);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a wrong first code stays on the setup step with the field cleared', async () => {
+	confirmError = new ConnectError('invalid two-factor code', Code.PermissionDenied);
+	const ui = await mountUi();
+	try {
+		buttonByText(ui.target, 'Turn on two-factor authentication').click();
+		await flush();
+		await type('two-factor-password', 'correct horse battery');
+		await submit('two-factor-password');
+		await type('two-factor-code', '000000');
+		await submit('two-factor-code');
+		assert.match(dialog()?.textContent ?? '', /Invalid two-factor code/);
+		assert.ok(document.querySelector('[data-testid="two-factor-secret"]'));
+		assert.equal(field('two-factor-code').value, '');
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('an expired setup returns to the password step', async () => {
+	confirmError = new ConnectError(
+		'no two-factor enrollment is in progress; start again',
+		Code.FailedPrecondition
+	);
+	const ui = await mountUi();
+	try {
+		buttonByText(ui.target, 'Turn on two-factor authentication').click();
+		await flush();
+		await type('two-factor-password', 'correct horse battery');
+		await submit('two-factor-password');
+		await type('two-factor-code', '123456');
+		await submit('two-factor-code');
+		assert.match(dialog()?.textContent ?? '', /start again/);
+		assert.ok(document.querySelector('[data-testid="two-factor-password"]'));
+		assert.equal(document.querySelector('[data-testid="two-factor-secret"]'), null);
 	} finally {
 		ui.unmount();
 	}

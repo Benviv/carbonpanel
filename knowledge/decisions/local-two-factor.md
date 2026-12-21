@@ -47,8 +47,8 @@ gets a new `factor_id` that challenges and conditional writes check.
 A session flagged "second factor pending" would put a usable token in the
 client early; a typed error fails closed in callers that ignore it. Database
 challenges would survive restarts, but the panel is one process, so memory and
-an in-process lock suffice. Bcrypt adds nothing for 80-bit recovery codes. No
-QR-code library: the `otpauth://` URI and secret work in any authenticator.
+an in-process lock suffice. Bcrypt adds nothing for 80-bit recovery codes. The
+profile shows the key and `otpauth://` link, no QR code, so no new dependency.
 
 # Consequence
 

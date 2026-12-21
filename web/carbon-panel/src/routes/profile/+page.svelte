@@ -452,7 +452,7 @@ one at https://mozilla.org/MPL/2.0/.
 						</div>
 					{/if}
 
-					<TwoFactorSettings authProvider={user.authProvider} />
+					<TwoFactorSettings authProvider={user.authProvider} username={user.username} />
 				</div>
 			</CarbonTile>
 		</div>
