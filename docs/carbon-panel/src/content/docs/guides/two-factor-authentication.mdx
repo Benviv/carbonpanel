@@ -35,47 +35,69 @@ for your app to show the next code.
 
 Turning two-factor authentication on gives you ten recovery codes, shown once.
 Store them somewhere safe, apart from your authenticator. Each code signs you
-in once in place of an authenticator code. `GetTwoFactorStatus` reports how
-many remain, as does the sign-in response; this release does not show the
-count in the console. Replacing your recovery codes needs your password and a
-current authenticator code, and the old codes stop working.
+in once in place of an authenticator code. The two-factor section of your
+profile shows how many remain and warns when three or fewer are left; through
+the API, `GetTwoFactorStatus` and the sign-in response report the count.
+Replacing your recovery codes needs your password and a current authenticator
+code, and the old codes stop working.
 
 ## Turning it on and off
 
-Turning two-factor authentication on, off, or replacing recovery codes must be
-done from a browser session signed in with your local password. Sessions signed
-in through SSO and API tokens cannot change it.
+Two-factor settings are on your profile page: open the account menu, choose
+**Profile**, then **Manage profile, password and API tokens**. The
+**Two-factor authentication** section is in the **Security and password**
+tile.
 
-At this release, enrollment is available through the `AuthService` API rather
-than a console screen:
+Changing these settings needs a browser session signed in with your local
+password. Sessions signed in through SSO and API tokens cannot change them; the
+section says so when that is the case.
 
-1. `BeginTwoFactorEnrollment` with your current password returns the secret
-   and an `otpauth://` link to add to your authenticator app. Confirm within
-   ten minutes.
-2. `ConfirmTwoFactorEnrollment` with the app's current code turns two-factor
-   authentication on, returns your recovery codes and signs out your other
-   sessions.
-3. `DisableTwoFactor` needs your password and an authenticator or recovery
-   code. `RegenerateRecoveryCodes` needs your password and an authenticator
-   code.
+To turn it on:
 
-See the [API reference](/api/) for the request fields.
+1. Select **Turn on two-factor authentication** and enter your current
+   password.
+2. In your authenticator app, add an account using the setup key shown. On a
+   phone or a computer with an authenticator installed, **Open in
+   authenticator app** adds it directly. Finish within ten minutes, or start
+   again.
+3. Enter the six-digit code the app shows and select **Turn on**.
+4. Copy or download your ten recovery codes, confirm that you saved them, and
+   select **Done**. Your other sessions are signed out; the browser you used
+   stays signed in.
+
+The panel does not show a QR code. Authenticator apps accept the setup key
+typed or pasted in, or the link.
+
+To turn it off, select **Turn off** and enter your password and either an
+authenticator code or a recovery code.
+
+To replace your recovery codes, select **New recovery codes** and enter your
+password and an authenticator code. Your earlier codes stop working.
+
+Scripts can use the same operations through the `AuthService` API:
+`BeginTwoFactorEnrollment`, `ConfirmTwoFactorEnrollment`, `DisableTwoFactor`
+and `RegenerateRecoveryCodes`. See the [API reference](/api/) for the request
+fields.
 
 ## If a user loses their authenticator
 
 A user who still has recovery codes can sign in with one. Turning two-factor
 authentication off then needs their password and a second unused recovery
-code, because the first was spent signing in. Once it is off they can enroll a
+code, because the first was spent signing in: on the profile, select **Turn
+off**, then **Use a recovery code**. Once it is off they can enroll a
 new authenticator; enrollment is refused while the old factor is on. A user
 who signs in with their last recovery code cannot turn it off themselves and
 needs an administrator reset.
 
 If a user has lost both their authenticator and their recovery codes, an
-administrator with the `users:update` permission can reset it with
-`UserService/ResetUserTwoFactor`. This removes the user's second factor, signs
+administrator with the `users:update` permission can reset it. In
+**Settings → Users**, the **Two-factor** column shows who has it on. Select the
+reset action on that user's row and confirm. The same operation is available as
+`UserService/ResetUserTwoFactor`. It removes the user's second factor, signs
 out all of their sessions and records a `user.two_factor_reset` activity entry.
 Confirm the user's identity before resetting. Administrators cannot reset their
-own account this way; they turn it off with their password and a code instead.
+own account this way; they turn it off from their profile with their password
+and a code instead.
 
 If the only administrator is locked out, the panel recovery key is the last
 resort. It resets every account and returns the panel to first-user setup.
