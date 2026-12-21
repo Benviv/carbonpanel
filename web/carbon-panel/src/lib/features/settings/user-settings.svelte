@@ -236,15 +236,20 @@ one at https://mozilla.org/MPL/2.0/.
 
 	let pendingTwoFactorReset = $state<User | null>(null);
 	let resetTwoFactorOpen = $state(false);
+	// One reset at a time: while it runs, the confirmation cannot be sent again
+	// and no other reset can open, so its cleanup cannot close a later one.
+	let resettingTwoFactor = $state(false);
 
 	function resetTwoFactor(user: User) {
+		if (resettingTwoFactor) return;
 		pendingTwoFactorReset = user;
 		resetTwoFactorOpen = true;
 	}
 
 	async function confirmResetTwoFactor() {
 		const user = pendingTwoFactorReset;
-		if (!user) return;
+		if (!user || resettingTwoFactor) return;
+		resettingTwoFactor = true;
 		try {
 			const request = create(ResetUserTwoFactorRequestSchema, { id: user.id });
 			await rpcClient.user.resetUserTwoFactor(request);
@@ -257,7 +262,8 @@ one at https://mozilla.org/MPL/2.0/.
 				);
 			}
 		} finally {
-			pendingTwoFactorReset = null;
+			resettingTwoFactor = false;
+			if (pendingTwoFactorReset === user) pendingTwoFactorReset = null;
 		}
 	}
 
@@ -503,6 +509,7 @@ one at https://mozilla.org/MPL/2.0/.
 											kind="ghost"
 											aria-label={`Reset two-factor authentication for ${user.username}`}
 											title="Reset two-factor authentication"
+											disabled={resettingTwoFactor}
 											onclick={() => resetTwoFactor(user)}
 										>
 											<ShieldOff class="h-4 w-4" />
@@ -1064,6 +1071,7 @@ one at https://mozilla.org/MPL/2.0/.
 	message="Their authenticator and recovery codes stop working and their sessions end. They sign in with only their password until they turn it on again."
 	confirmLabel="Reset two-factor"
 	danger
+	confirming={resettingTwoFactor}
 	onconfirm={confirmResetTwoFactor}
 	onclose={() => (pendingTwoFactorReset = null)}
 >

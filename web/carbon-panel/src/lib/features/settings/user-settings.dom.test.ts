@@ -98,6 +98,8 @@ const createInviteCalls: unknown[] = [];
 const resetTwoFactorCalls: unknown[] = [];
 let updateShouldFail = false;
 let resetTwoFactorShouldFail = false;
+// When set, a reset waits for this before answering, to hold it in flight.
+let resetTwoFactorGate: Promise<void> | null = null;
 
 // Keep the real RPC singleton and auth store, replacing only the methods this
 // test drives so no process-global module mock leaks into later test files.
@@ -138,6 +140,7 @@ Object.assign(userClient, {
 	deleteUser: async () => ({}),
 	resetUserTwoFactor: async (request: unknown) => {
 		resetTwoFactorCalls.push(request);
+		if (resetTwoFactorGate) await resetTwoFactorGate;
 		if (resetTwoFactorShouldFail) throw new Error('two-factor authentication is not enabled');
 		return { message: 'Two-factor authentication reset' };
 	}
@@ -209,6 +212,7 @@ function resetRecorded() {
 	toastMessages.info.length = 0;
 	updateShouldFail = false;
 	resetTwoFactorShouldFail = false;
+	resetTwoFactorGate = null;
 	secondUser.twoFactorEnabled = false;
 }
 
@@ -591,6 +595,50 @@ test('cancelling a two-factor reset sends nothing, and a refusal is reported', a
 		assert.equal(resetTwoFactorCalls.length, 1);
 		assert.deepEqual(toastMessages.error, ['two-factor authentication is not enabled']);
 	} finally {
+		ui.unmount();
+	}
+});
+
+test('a reset in flight cannot be sent twice or reopened', async () => {
+	resetRecorded();
+	secondUser.twoFactorEnabled = true;
+	let release!: () => void;
+	resetTwoFactorGate = new Promise((resolve) => (release = resolve));
+	const ui = mountUi();
+	try {
+		await flush(150);
+		const reset = () =>
+			ui.target.querySelector<HTMLButtonElement>(
+				'[aria-label="Reset two-factor authentication for bob"]'
+			)!;
+		reset().click();
+		await flush(150);
+		const confirm = buttonByText(
+			dialogByTitle('Reset two-factor authentication?')!,
+			'Reset two-factor'
+		);
+		confirm.click();
+		await flush(50);
+		assert.ok(confirm.disabled, 'the confirmation is disabled while the reset runs');
+		confirm.click();
+		await flush(50);
+		assert.equal(resetTwoFactorCalls.length, 1, 'a second click sends nothing');
+
+		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		await flush(150);
+		assert.ok(reset().disabled, 'no reset can open while one runs');
+		reset().click();
+		await flush(150);
+		assert.equal(dialogByTitle('Reset two-factor authentication?'), undefined);
+
+		release();
+		await flush(200);
+		assert.equal(resetTwoFactorCalls.length, 1);
+		assert.deepEqual(toastMessages.success, ['Two-factor authentication reset for bob']);
+		assert.deepEqual(toastMessages.error, []);
+		assert.equal(reset().disabled, false, 'a later reset can open again');
+	} finally {
+		release();
 		ui.unmount();
 	}
 });
