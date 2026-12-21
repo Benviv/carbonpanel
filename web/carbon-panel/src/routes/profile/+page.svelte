@@ -45,6 +45,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { onMount } from 'svelte';
 	import type { ApiToken } from '$lib/proto/carbonpanel/v1/auth_pb';
+	import TwoFactorSettings from '$lib/features/profile/two-factor-settings.svelte';
 
 	const demoMode = isPublicDemoSession();
 	let user = $derived($currentUser);
@@ -460,6 +461,8 @@ one at https://mozilla.org/MPL/2.0/.
 							</p>
 						</div>
 					{/if}
+
+					<TwoFactorSettings authProvider={user.authProvider} username={user.username} />
 				</div>
 			</CarbonTile>
 		</div>

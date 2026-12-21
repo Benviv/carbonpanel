@@ -3,8 +3,7 @@
 const visibleEpics = 4;
 const interval = 15 * 60 * 1000;
 const staleAfter = 3 * interval;
-const counts = document.querySelectorAll("[data-count]");
-const laneNames = { notStarted: "Not started", inProgress: "In progress", done: "Done" };
+const states = ["notStarted", "inProgress", "done"];
 const monthFormatter = new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric", timeZone: "UTC" });
 const timeFormatter = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
@@ -19,23 +18,12 @@ function isCount(value) {
   return Number.isSafeInteger(value) && value >= 0;
 }
 
-function validRelease(snapshot) {
-  const fields = ["notStarted", "inProgress", "done", "remaining", "total"];
-  return fields.every((field) => isCount(snapshot[field])) &&
-    snapshot.remaining === snapshot.notStarted + snapshot.inProgress &&
-    snapshot.total === snapshot.remaining + snapshot.done;
-}
-
 function validDashboard(snapshot) {
   return Array.isArray(snapshot.epics) && snapshot.epics.every(
-    (epic) => typeof epic?.title === "string" && typeof epic.description === "string" && Object.hasOwn(laneNames, epic.status),
+    (epic) => typeof epic?.title === "string" && typeof epic.description === "string" && states.includes(epic.status),
   ) && Array.isArray(snapshot.completion) && snapshot.completion.every(
     (entry) => /^\d{4}-(0[1-9]|1[0-2])$/.test(entry?.month) && isCount(entry.count),
   );
-}
-
-function renderRelease(snapshot) {
-  for (const count of counts) count.textContent = String(snapshot[count.dataset.count]);
 }
 
 function renderEpic(epic) {
@@ -48,11 +36,11 @@ function renderEpic(epic) {
   return item;
 }
 
-function renderChart(target, rows) {
+function renderCompletionChart(rows) {
+  const target = document.querySelector("#epic-completion-chart");
   const scale = Math.max(1, ...rows.map(({ count }) => count));
-  target.replaceChildren(...rows.map(({ label, count, style }) => {
+  target.replaceChildren(...rows.map(({ label, count }) => {
     const row = document.createElement("li");
-    row.className = style;
     const name = document.createElement("span");
     name.textContent = label;
     const bar = document.createElement("meter");
@@ -67,9 +55,24 @@ function renderChart(target, rows) {
   }));
 }
 
+function renderStatusPie(counts) {
+  const legend = document.querySelector("#epic-status-legend");
+  const pie = document.querySelector("#epic-status-chart");
+  const total = counts.notStarted + counts.inProgress + counts.done;
+  for (const state of states) {
+    legend.querySelector(`[data-state="${state}"] dd`).textContent = String(counts[state]);
+  }
+  if (total > 0) {
+    pie.style.setProperty("--planned-share", (100 * counts.notStarted / total) + "%");
+    pie.style.setProperty("--active-end", (100 * (counts.notStarted + counts.inProgress) / total) + "%");
+  }
+  pie.hidden = total === 0;
+  legend.hidden = false;
+}
+
 function renderDashboard(snapshot) {
-  const rows = [];
-  for (const [status, label] of Object.entries(laneNames)) {
+  const counts = {};
+  for (const status of states) {
     const epics = snapshot.epics.filter((epic) => epic.status === status);
     const lane = document.querySelector(`[data-lane="${status}"]`);
     lane.querySelector("[data-epic-count]").textContent = String(epics.length);
@@ -80,32 +83,31 @@ function renderDashboard(snapshot) {
     more.querySelector("ul").replaceChildren(...remaining.map(renderEpic));
     more.hidden = remaining.length === 0;
     lane.querySelector(".roadmap-empty").hidden = epics.length > 0;
-    rows.push({ label, count: epics.length, style: "status-" + status });
+    counts[status] = epics.length;
   }
-  renderChart(document.querySelector("#epic-status-chart"), rows);
-  renderChart(document.querySelector("#epic-completion-chart"), snapshot.completion.map(({ month, count }) => ({
+  renderStatusPie(counts);
+  renderCompletionChart(snapshot.completion.map(({ month, count }) => ({
     label: monthFormatter.format(new Date(month + "-01T00:00:00Z")),
     count,
-    style: "completion-bar",
   })));
 }
 
-function livePanel(path, timeSelector, statusSelector, name, validate, render) {
-  const syncTime = document.querySelector(timeSelector);
-  const syncStatus = document.querySelector(statusSelector);
+function loadDashboard() {
+  const syncTime = document.querySelector("#dashboard-sync");
+  const syncStatus = document.querySelector("#dashboard-status");
   let lastSync;
 
   async function refresh() {
     let requestFailed = false;
     try {
-      const response = await fetch(path, { credentials: "omit", signal: AbortSignal.timeout(8000) });
+      const response = await fetch("/api/roadmap/dashboard", { credentials: "omit", signal: AbortSignal.timeout(8000) });
       if (!response.ok) throw new Error("Data unavailable");
       const snapshot = await response.json();
       if (!snapshot || typeof snapshot.lastSyncedAt !== "string" ||
-          !Number.isFinite(Date.parse(snapshot.lastSyncedAt)) || !validate(snapshot)) {
+          !Number.isFinite(Date.parse(snapshot.lastSyncedAt)) || !validDashboard(snapshot)) {
         throw new Error("Invalid snapshot");
       }
-      render(snapshot);
+      renderDashboard(snapshot);
       lastSync = snapshot.lastSyncedAt;
       syncTime.dateTime = lastSync;
       syncTime.textContent = timeFormatter.format(new Date(lastSync));
@@ -114,9 +116,9 @@ function livePanel(path, timeSelector, statusSelector, name, validate, render) {
     }
 
     const message = !lastSync
-      ? `${name} temporarily unavailable.`
+      ? "Epics and charts are temporarily unavailable."
       : Date.now() - Date.parse(lastSync) >= staleAfter
-        ? `${name} stale. Showing the last successful sync.`
+        ? "Epics and charts are stale. Showing the last successful sync."
         : requestFailed
           ? "Could not refresh. Showing the last successful sync."
           : "";
@@ -128,5 +130,4 @@ function livePanel(path, timeSelector, statusSelector, name, validate, render) {
   setInterval(refresh, interval);
 }
 
-livePanel("/api/roadmap/next-stable", "#last-sync", "#sync-status", "Release data is", validRelease, renderRelease);
-livePanel("/api/roadmap/dashboard", "#dashboard-sync", "#dashboard-status", "Epics and charts are", validDashboard, renderDashboard);
+loadDashboard();

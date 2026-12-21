@@ -42,6 +42,7 @@
 			}
 		</script>
 		<link rel="stylesheet" href="../../web/carbon-panel/src/lib/design-system/tokens.css" />
+		<link rel="stylesheet" href="../../landing/roadmap/status-pie.css" />
 		<link rel="stylesheet" href="./site.css" />
 		<link rel="icon" href="../../landing/assets/favicon.png" />
 		<script src="./site.js" defer></script>
@@ -733,6 +734,20 @@
             surface they actually render over. Status colour never carries
             meaning alone.
           </p>
+
+          <h3 class="table-title" id="status-pie">Status pie</h3>
+          <p>Use a pie to compare mutually exclusive statuses within one set. Show the counts alongside the chart so the proportions are understandable without colour.</p>
+          <div class="carbon-status-pie status-pie-example">
+            <div class="carbon-status-pie__plot" aria-hidden="true"></div>
+            <dl class="carbon-status-pie__legend">
+              <div data-state="notStarted"><dt>Not started</dt><dd>2</dd></div>
+              <div data-state="inProgress"><dt>In progress</dt><dd>6</dd></div>
+              <div data-state="done"><dt>Done</dt><dd>2</dd></div>
+            </dl>
+          </div>
+          <p>Omit the circle when the total is zero. If the data is unavailable, show that state in text and leave the counts unknown.</p>
+
+
         </section>
 
         <section class="section" id="type" aria-labelledby="type-title">
