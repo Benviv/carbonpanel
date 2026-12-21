@@ -87,6 +87,8 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Test snapshot isolation, URL handling and version contract
         run: python3 -m unittest scripts.test_website scripts.test_version_contract scripts.test_maintained_guides scripts.test_landing_page scripts.test_design_system_page
+      - name: Test the public roadmap snapshot boundary
+        run: node --test packaging/website/roadmap-worker/worker.test.mjs
       - name: Validate every version surface on the same commit
         run: python3 scripts/version_bump.py prepare --check
       - name: Build the homepage and exact-peel versioned docs
