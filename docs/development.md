@@ -15,6 +15,39 @@ For a failed queued change, open the **Merge Queue Gate** log to see which
 required job failed. Fix the change and re-enter the queue after checks pass.
 A queue run does not publish artifacts to a registry or deploy the site.
 
+## Checking a change locally
+
+Run the parts of **Merge Queue Gate** that work on a development machine from
+the repository root, in Bash (Git Bash on Windows):
+
+```sh
+make verify-fast  # Go format, vet and lint; knowledge and proto lint; frontend check and lint
+make verify       # the same, then the Go and frontend tests
+```
+
+Without Make, run `bash scripts/verify.sh fast` or `bash scripts/verify.sh full`.
+A clean run prints a start line and a result line. A failed step prints its name
+and output, the remaining steps still run, and the command exits nonzero.
+
+It needs Git, Go and the Bun version in `toolchain-versions.json`. Go builds
+`golangci-lint` and Buf at the versions pinned in `ci.yml` and that file, so the
+first run needs network access and takes longer. The frontend install uses the
+frozen lockfile.
+
+Go format and Go lint report only what the branch adds, including uncommitted
+work, relative to `main` of the `carbon-mine/carbonpanel` remote, or of `origin`
+if there is none. Fetch first. If the pull request targets another branch, name
+it: `VERIFY_BASE=origin/<branch> make verify`. CI has no Go format check. Part
+of `main` is not `gofmt`-clean, so editing an unformatted block can report it,
+and so can renaming an unformatted file until the rename is staged.
+
+A pass does not replace CI. The Go steps cover the operating system they run on;
+CI lints and runs the full suite on Linux, and compiles every package and runs
+some tests for Windows. The Windows, race, browser, vulnerability, protobuf
+compatibility, installer, release, MCP and landing page jobs and the production
+frontend build are not included. On a checkout with CRLF line endings, some
+frontend tests that search source text fail; use a checkout with LF endings.
+
 ## Frontend source layout
 
 - `web/carbon-panel/src/routes/` contains SvelteKit pages, layouts, and route-local views.
