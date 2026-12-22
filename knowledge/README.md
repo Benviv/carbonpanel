@@ -13,6 +13,7 @@ The knowledge base holds durable context. It is not a diary and not a tracker.
 | A decision that constrains future work | a `Decision` concept, or an ADR when project-wide |
 | Status, ownership, sprint | the issue tracker |
 | How to perform a recurring change | a `Workflow` concept |
+| Steps an agent runs that leave evidence, such as verifying a change | a skill in `.agents/skills/`, linking to the rules |
 | A rule that must not be violated | an `Invariant` concept |
 | Which concept governs which path | `code_refs` on the concept |
 
