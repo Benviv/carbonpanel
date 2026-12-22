@@ -15,7 +15,9 @@ one at https://mozilla.org/MPL/2.0/.
 
 import { Aside } from '@astrojs/starlight/components';
 
-Carbon Panel has built-in server backups via the **Backup** task type. Backups run on a schedule (or on demand), safely archive your world data while the server is running, and clean up old backups automatically based on the retention rules you set.
+Use a **Backup** task to archive a Minecraft world on demand or on a schedule. Retention settings control when old archives are removed.
+
+Backups cover the server files your task selects. Before a panel upgrade, also [snapshot the controller database](https://github.com/carbon-mine/carbonpanel/blob/main/docs/runbook-panel-db-restore.md#upgrade-snapshot-named-operator-script).
 
 ## Creating a backup task
 
@@ -29,9 +31,9 @@ Every run is recorded in the task's execution history, including the archive nam
 
 ## What gets backed up
 
-By default (with **Paths to Include** left empty), Carbon Panel backs up the server's **world directory**. On Paper, Spigot, and other Bukkit-based servers, the separate `world_nether` and `world_the_end` dimension folders are included automatically. On vanilla and Forge/Fabric servers, the nether and end already live inside the world folder, so they're covered either way.
+Leave **Paths to Include** empty to back up the server directory, subject to backup exclusions. This includes the world and its dimension files, including separate `world_nether` and `world_the_end` directories when present.
 
-To back up more than the world — or a custom layout — list paths explicitly, comma-separated and relative to the server directory:
+To back up a custom selection, enter comma-separated paths relative to the server directory. This replaces the default selection. Include every world or dimension directory you want to keep:
 
 ```
 world, world_nether, world_the_end, server.properties, config
@@ -40,7 +42,7 @@ world, world_nether, world_the_end, server.properties, config
 Paths that don't exist yet (for example, a dimension that hasn't generated) are skipped and noted in the task output rather than failing the backup.
 
 <Aside type="note">
-If the server is running, Carbon Panel pauses world saving (`save-off`), flushes pending writes to disk (`save-all flush`), creates the archive, and then re-enables saving (`save-on`) — so the backup is consistent and your server keeps running. Servers that are offline can be backed up too; just disable **Require Server Online** in the task's Advanced section.
+For a running server, the task reports **verified quiesced** when it confirms both save pause and flush, or **crash-consistent** when it cannot. It reports failures to resume saving. Turn off **Require Server Online** to back up an offline server.
 </Aside>
 
 ## Backup options
@@ -48,13 +50,11 @@ If the server is running, Carbon Panel pauses world saving (`save-off`), flushes
 | Option | What it does |
 |---|---|
 | **Backup Name** | Filename prefix for the archives. Defaults to the task name. |
-| **Paths to Include** | Comma-separated paths relative to the server directory. Empty = world directory. |
+| **Paths to Include** | Comma-separated paths relative to the server directory. Empty selects the server directory subject to exclusions. |
 | **Compress Archive** | Compresses archive contents. Disable for faster backups that use more disk. |
 | **Retention (days)** | Backups older than this are deleted after each run. `0` = keep forever. |
 | **Min Backups** | Age-based expiry never reduces the backup count below this. The most recent backup is always kept. |
 | **Max Backups** | Hard cap on the number of backups, oldest deleted first. `0` = unlimited. Takes precedence over Min Backups. |
-
-The retention rules combine like this: **Retention (days)** expires old backups, **Min Backups** stops that expiry from leaving you with too few (useful for servers that back up rarely or sit idle), and **Max Backups** is an absolute ceiling on disk usage.
 
 Retention is scoped to the task's backup name, so multiple backup tasks for the same server (e.g. an hourly world backup and a weekly full backup) never prune each other's archives.
 

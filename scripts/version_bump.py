@@ -30,8 +30,8 @@ CHANGELOG = ROOT / "docs/carbon-panel/src/content/docs/changelog.md"
 # a promotion changes the verified identity without invalidating this copy.
 CHANNEL_SECTION = "Release channels"
 CHANNEL_ITEMS = {
-    "Stable": {"aliases": ("`:stable`",), "docs": "https://carbonpanel.dev/docs/"},
-    "Nightly": {"aliases": ("`:nightly`", "`:latest`"), "docs": "https://carbonpanel.dev/docs/nightly/"},
+    "Stable": {"aliases": ("`:stable`", "`:latest`"), "docs": "https://carbonpanel.dev/docs/"},
+    "Nightly": {"aliases": ("`:nightly`",), "docs": "https://carbonpanel.dev/docs/nightly/"},
 }
 MARKDOWN_LINK_RE = re.compile(r"\]\(([^)]+)\)")
 

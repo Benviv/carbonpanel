@@ -111,6 +111,10 @@ func (s *AuthService) Login(ctx context.Context, req *connect.Request[v1.LoginRe
 	}
 
 	user, roles, token, expiresAt, err := s.authManager.Login(ctx, msg.Username, msg.Password)
+	var required *auth.SecondFactorRequiredError
+	if errors.As(err, &required) {
+		return secondFactorRequiredResponse(required), nil
+	}
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalidCredentials) || errors.Is(err, auth.ErrUserNotActive) {
 			// Record the failure against both keys before answering, so a
@@ -356,8 +360,14 @@ func (s *AuthService) GetCurrentUser(ctx context.Context, req *connect.Request[v
 		}
 	}
 
+	protoUser := dbUserToProto(dbUser, roles)
+	if protoUser.TwoFactorEnabled, err = s.store.UserTwoFactorEnabled(ctx, dbUser.ID); err != nil {
+		s.log.Error("Failed to load two-factor status for %s: %v", dbUser.ID, err)
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to get user"))
+	}
+
 	return connect.NewResponse(&v1.GetCurrentUserResponse{
-		User:        dbUserToProto(dbUser, roles),
+		User:        protoUser,
 		Permissions: permissions,
 		CanLinkOidc: s.oidcHandler.CanLinkOIDC(ctx, authUser),
 	}), nil

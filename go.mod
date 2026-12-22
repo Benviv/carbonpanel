@@ -1,6 +1,6 @@
 module github.com/athNdev/carbon-panel
 
-go 1.26.11
+go 1.26.12
 
 require (
 	connectrpc.com/connect v1.21.1

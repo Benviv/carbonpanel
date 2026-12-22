@@ -55,11 +55,26 @@ write was involved.
   managed renderer install, abort/rollback and removal in
   [world_preservation_test.go](../../internal/bluemapdiscovery/world_preservation_test.go);
   remote nodes have no controller fallback.
-- OSS-357 remains **In Progress**: renderer-owned process RAM and on-disk tile
-  storage are unmeasured. No renderer binary, container or real tile dataset is
-  available and live host/deployment work is prohibited. This is an exact
-  blocker, not a passed gate or a universal memory claim.
+- OSS-357 remains **In Progress**. On 2026-11-20, pinned BlueMap v5.29
+  rendered a disposable Java 1.20.4 world with nine MCA region files. A repeat
+  render of that world recorded a container cgroup v2 `memory.peak` of
+  844,165,120 B. The first render's saved web root contained 184 files
+  totalling 21,432,319 B. Its `maps/world/tiles` subtree contained 124 files
+  totalling 14,361,918 B. These are measurements for this fixture.
+  [Rendered output](https://carbonpanel.atlassian.net/browse/OSS-357?focusedCommentId=12002)
+  and [cgroup counters](https://carbonpanel.atlassian.net/browse/OSS-357?focusedCommentId=12017).
+- On 2026-12-10, a separate disposable Chrome run used the production Panel
+  frontend, World View RPCs and proxy, and a real BlueMap webserver serving
+  the saved single-Overworld render. It verified authenticated map access
+  and PNG delivery, coordinate-link prefill, POI and region saves with layer
+  filters, persistence across a Panel overlay dimension change and reload,
+  and actual renderer textures and tiles through the embedded view. The
+  dimension check covered the Panel overlay filter. Renderer dimension
+  switching, terrain regeneration and deployed-channel behavior still need
+  evidence. The live event stream returned 404, leaving live telemetry and
+  player-feed behavior unverified.
 
-All browser evidence is fixture-backed: Connect RPC responses and the map iframe
-are synthetic; no live controller, renderer, Minecraft server, platform API or
-third-party service was contacted.
+Browser evidence for the original acceptance baseline is fixture-backed:
+Connect RPC responses and the map iframe are synthetic. That baseline did not
+contact a live controller, renderer, Minecraft server, platform API or
+third-party service.
