@@ -26,6 +26,23 @@ A queue run does not publish artifacts to a registry or deploy the site.
 - `src/lib/api/` and `src/lib/stores/` own application and RPC adapters.
   `src/lib/proto/` is generated from the repository's protobuf definitions.
 
+## Ruleset files
+
+`.github/rulesets/` records the active GitHub rulesets, including the merge
+queue settings. The files are a record: changing one changes no setting. A
+maintainer changes rulesets in the repository's settings, then runs this with
+the [GitHub CLI](https://cli.github.com/) and commits the result:
+
+```bash
+python3 scripts/check_rulesets.py export
+```
+
+The daily **Ruleset drift** workflow fails when the live rulesets and the files
+differ, and prints the difference. Run `python3 scripts/check_rulesets.py check`
+for the same comparison locally. Neither covers bypass actors, which GitHub shows
+only to accounts that can edit the ruleset: review those in the settings. Classic
+branch protection rules are not covered either.
+
 ## Git and container build inputs
 
 Local data, databases, generated output, keys, and local integration settings
