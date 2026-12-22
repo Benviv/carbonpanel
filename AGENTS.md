@@ -10,9 +10,10 @@ cluster.
 - Backend tests: `go test ./...` (`make test`).
 - Backend static checks: `go vet ./...` and
   `golangci-lint run --new-from-merge-base=origin/main ./...`, which like CI
-  reports only findings on lines the branch changes. Fetch first; in a fork
-  clone, use the remote for `carbon-mine/carbonpanel` instead of `origin`. Use
-  the linter version pinned in `.github/workflows/ci.yml`.
+  reports only findings on lines the branch changes. Fetch first. If the PR
+  targets a branch other than `main`, compare with that branch; in a fork clone,
+  use the remote for `carbon-mine/carbonpanel` instead of `origin`. Use the
+  linter version pinned in `.github/workflows/ci.yml`.
 - Frontend: `cd web/carbon-panel && bun install --frozen-lockfile && bun run check && bun run lint && bun run test`.
 - Production frontend build: `bash scripts/web-build.sh`.
 - Proto lint: `make proto-lint`.
