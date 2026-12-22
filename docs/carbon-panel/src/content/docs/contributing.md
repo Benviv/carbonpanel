@@ -109,6 +109,21 @@ By default the build uses the commits recorded in `docs/website-source.json`, so
 it does not render most page edits. CI runs a few more checks, listed in
 [docs.yml](https://github.com/carbon-mine/carbonpanel/blob/main/.github/workflows/docs.yml).
 
+Because it uses those commits, a broken link in an edited page can pass these
+commands and **Website Checks**. Preview the edit with the development server,
+which needs a copy of the version index:
+
+```bash
+cd docs/carbon-panel
+npm ci
+mkdir -p src/generated
+cp ../version-index.json src/generated/
+npm run dev
+```
+
+Open <http://localhost:4321/docs/> and follow each link you changed; a missing
+page shows a 404. Do not commit `src/generated/`.
+
 ## Pull requests
 
 - Keep commits focused and use an imperative subject line.
