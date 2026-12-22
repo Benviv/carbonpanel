@@ -235,8 +235,9 @@ func (s *Scheduler) SetModuleRecreator(recreate func(ctx context.Context, module
 }
 
 // SetRouteRefresher installs the live proxy-route update run after a staged
-// batch that claimed routing. The batch is not reported as applied when this
-// callback fails.
+// batch that claimed routing, and after a scheduled restart or start that
+// replaced the container. A due batch is not reported as applied when this
+// callback fails; a restart or start only logs the failure.
 func (s *Scheduler) SetRouteRefresher(refresh func(ctx context.Context, serverID string) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1044,6 +1045,7 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 		if err != nil {
 			return "", err
 		}
+		s.refreshRouteAfterReplacement(ctx, server.ID, "restart")
 		return "server restarted with staged configuration", nil
 	}
 
@@ -1096,6 +1098,23 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	return "server restarted successfully", nil
 }
 
+// refreshRouteAfterReplacement points the live proxy route at the container a
+// scheduled restart or start just put in place. Boot start and deep-sleep wake
+// share the replacement step, but cmd/carbon-panel wires their route updates.
+// The replacement already runs, so a failure only warns, as it does after an RPC
+// restart; the reconciler tries again on its next pass.
+func (s *Scheduler) refreshRouteAfterReplacement(ctx context.Context, serverID, operation string) {
+	s.mu.RLock()
+	refresh := s.refreshRoute
+	s.mu.RUnlock()
+	if refresh == nil {
+		return
+	}
+	if err := refresh(ctx, serverID); err != nil && s.log != nil {
+		s.log.Warn("Failed to update proxy route after scheduled %s for server %s: %v", operation, serverID, err)
+	}
+}
+
 func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server, _ *storage.ScheduledTask) (string, error) {
 	transition, err := docker.TryBeginServerTransition(server.ID)
 	if err != nil {
@@ -1125,6 +1144,7 @@ func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server
 		if err != nil {
 			return "", err
 		}
+		s.refreshRouteAfterReplacement(ctx, server.ID, "start")
 		return "server started with staged configuration", nil
 	}
 

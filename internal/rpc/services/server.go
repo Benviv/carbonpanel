@@ -413,8 +413,10 @@ type serverRouter interface {
 // authoritative row instead of trusting the pre-operation snapshot: a routing
 // claim may have rewritten the hostname, listener or status while the
 // container was being manipulated, and replaying the stale snapshot would
-// restore the old route until a later re-read (OSS-508). Reload failures only
-// warn; the reconciler re-programs routes on the next status pass.
+// restore the old route until a later re-read (OSS-508). A row without a
+// hostname is passed on too, because applying it is what removes the route a
+// staged disable left behind. Failures only warn; the reconciler tries again on
+// the next status pass.
 func (s *ServerService) refreshProxyRouteAfterLifecycle(ctx context.Context, server *storage.Server, operation string) {
 	if s.proxy == nil {
 		return
@@ -422,9 +424,6 @@ func (s *ServerService) refreshProxyRouteAfterLifecycle(ctx context.Context, ser
 	routeServer, err := s.store.GetServer(ctx, server.ID)
 	if err != nil {
 		s.log.Warn("Failed to reload server %s before proxy route update after %s: %v", server.ID, operation, err)
-		return
-	}
-	if routeServer.ProxyHostname == "" {
 		return
 	}
 	if err := s.proxy.UpdateServerRoute(routeServer); err != nil {
@@ -4085,6 +4084,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server recreated but status could not be saved: %w", err))
 		}
+		s.refreshProxyRouteAfterLifecycle(ctx, server, "restart")
 		if err := s.store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server restarted but temporary config could not be cleared: %w", err))
 		}
