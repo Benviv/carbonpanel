@@ -10,6 +10,7 @@ Only active rulesets are covered: a disabled one enforces nothing, and GitHub
 promises readers sight of the active ones only.
 """
 import argparse
+import contextlib
 import difflib
 import json
 import os
@@ -17,6 +18,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import uuid
 
 ROOT = Path(__file__).resolve().parent.parent
 RULESET_DIR = ROOT / ".github" / "rulesets"
@@ -136,12 +138,15 @@ def check(directory):
 
 def replace_file(path, text):
     """Write beside the file and swap it in, so a failed write leaves the old one whole."""
-    temporary = path.with_name(f"{path.name}.tmp")
+    # Unique, so overlapping exports do not share it. Not tempfile, whose files are
+    # private to their owner: the swap would carry that mode over.
+    temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         temporary.write_text(text, encoding="utf-8", newline="\n")
         os.replace(temporary, path)
     finally:
-        temporary.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):  # Must not hide a failed write.
+            temporary.unlink()
 
 
 def export():
