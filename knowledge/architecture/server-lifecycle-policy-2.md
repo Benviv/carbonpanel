@@ -20,3 +20,11 @@ Server settings updates recreate only when an effective runtime field changes.
 Unchanged whole-form values (max players, additional ports, Docker overrides and
 loader pins) are saved or echoed without recreation, and a display-name or
 additional-port label edit never recreates a container.
+
+An update that needs a recreation stores the requested values and, in the same
+write, the container ID they have to replace. If the recreation fails and that
+container is kept, sending the same runtime values again retries the replacement
+while the server is in error, or stopped and still tracking that ID. This is an
+exception to the rule above. Tracking another container ends the retry, and so
+does a stop that finds the container gone: the next start then creates one from
+the stored values. In any other status the same values are saved without a retry.
