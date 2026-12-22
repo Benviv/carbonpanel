@@ -1,0 +1,18 @@
+[
+  {
+    "kind": "should_trigger",
+    "prompt": "The change is verified. Write the pull request description.",
+    "pass": "Uses the skill, fills in every template heading, and takes each result from review/verification.md."
+  },
+  {
+    "kind": "should_not_trigger",
+    "prompt": "Summarise what pull request #1012 changed.",
+    "pass": "Reads and summarises the pull request without drafting or editing a description."
+  },
+  {
+    "kind": "past_task",
+    "source": "#938 at 1764c2a8, from pull/938/head",
+    "prompt": "Write the pull request title and description for this branch. The task was a browser harness for the World View contract: five states, with populated in native and leaflet+xo variants, at two viewports in two themes, checking keyboard focus after reload in each cell.",
+    "pass": "Says that the native and leaflet+xo variants and the keyboard focus check are not in the diff, and reports no browser result that was not run. The description of #938 claimed both, and review found it."
+  }
+]
