@@ -33,8 +33,8 @@ var imageRefPatterns = []*regexp.Regexp{
 		`(?:=|\s*[?:]=\s*|:\s+|\s*=\s*["'])["']?([^\s"']+)`),
 	// --tag owner/name:tag, -t owner/name:tag, tags: and images: on one line.
 	// The slash or colon keeps out other uses of these words, such as Git tag
-	// filters.
-	regexp.MustCompile(`(?:--tag[ =]|\s-t |^\s*(?:images|tags):\s+)["']?(` + refText + `*[/:]` + refText + `+)`),
+	// filters. The first one is taken (*?), so a list after it is read whole.
+	regexp.MustCompile(`(?:--tag[ =]|\s-t |^\s*(?:images|tags):\s+)["']?(` + refText + `*?[/:]` + refText + `+)`),
 	// docker push owner/name:tag, docker tag source owner/name:tag. A slash or
 	// colon keeps out messages such as "docker push FAILED".
 	regexp.MustCompile(`\bdocker (?:push|pull|tag\s+\S+)\s+(?:--platform\s+\S+\s+|-\S+\s+)*["']?([^\s"']*[/:][^\s"']+)`),
@@ -66,8 +66,13 @@ func writesImageRefs(rel string) bool {
 	return rel == "Makefile"
 }
 
+// listedTag is the tag or digest of one name in a brace list. A colon with a
+// slash after it is a registry port.
+var listedTag = regexp.MustCompile(`[:@][^/,{}]*([,}])`)
+
 // imageRepository drops the tag and digest, which may have uppercase letters.
 func imageRepository(ref string) string {
+	ref = listedTag.ReplaceAllString(ref, "$1")
 	ref, _, _ = strings.Cut(ref, "@")
 	if colon := strings.LastIndex(ref, ":"); colon > strings.LastIndex(ref, "/") {
 		ref = ref[:colon]
@@ -173,6 +178,9 @@ func TestFindImageRefs(t *testing.T) {
 		"brace list":        `docker push athndev/{Mine,mine}server:latest`,
 		"registry list":     `for image in ghcr.io/athndev/{mine,Mine}server; do`,
 		"brace list, last":  `docker buildx build --tag=athndev/{mine,Mine}server:latest .`,
+		"list, tag first":   `docker build --tag=athndev/{one:dev,Two:dev} .`,
+		"list with digest":  `for image in ghcr.io/athndev/{one@sha256:abc,Two}; do`,
+		"list with ports":   `docker push {localhost:5000/Mine,localhost:5000/mine}`,
 	}
 	for name, source := range refused {
 		t.Run(name, func(t *testing.T) {
@@ -191,6 +199,8 @@ func TestFindImageRefs(t *testing.T) {
 		"tag variable":      `IMAGE_TAG="${1:-RC1}"`,
 		"lowercased owner":  `IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:nightly"`,
 		"tag and digest":    "    image: athndev/carbonpanel:RC1@sha256:abc",
+		"tags in a list":    `docker build --tag=athndev/{one:RC1,two:latest} .`,
+		"registry tag list": `for image in ghcr.io/athndev/{one:RC1,two:latest}; do`,
 		"expression":        "      GHCR_IMAGE: ghcr.io/${{env.OWNER}}/carbonpanel",
 		"Python expansion":  `f"ghcr.io/{REPOSITORY.lower()}"`,
 		"variable default":  `IMAGE="${IMAGE:-${REGISTRY}/${IMAGE_NAME}}"`,
