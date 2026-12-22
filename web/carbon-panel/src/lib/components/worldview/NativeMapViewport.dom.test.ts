@@ -487,6 +487,75 @@ test('the wheel zooms one span step and consumes the page scroll', async () => {
 	}
 });
 
+test('small wheel deltas in one direction add up to a zoom step', async () => {
+	const ui = await open(['overworld']);
+	try {
+		const map = mapElement(ui.target);
+		const wheel = async (deltaY: number, count: number) => {
+			for (let index = 0; index < count; index += 1) {
+				const event = new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true });
+				map.dispatchEvent(event);
+				assert.equal(event.defaultPrevented, true, 'every small delta keeps the page still');
+			}
+			await flush(20);
+		};
+
+		await wheel(-13, 3);
+		assert.equal(selectedSpan(ui.target), 'Auto (256 blocks)', '39 px is below the threshold');
+		await wheel(-1, 1);
+		assert.equal(selectedSpan(ui.target), '128 blocks', 'the 40th pixel zooms in once');
+
+		await wheel(-10, 3);
+		assert.equal(selectedSpan(ui.target), '128 blocks', 'a completed step leaves no remainder');
+		await wheel(-10, 1);
+		assert.equal(selectedSpan(ui.target), '64 blocks', 'the next step needs its own 40 px');
+
+		await wheel(10, 3);
+		assert.equal(selectedSpan(ui.target), '64 blocks', 'zooming out waits for the threshold too');
+		await wheel(10, 1);
+		assert.equal(selectedSpan(ui.target), '128 blocks', 'small deltas also zoom out');
+
+		await wheel(-13, 3);
+		await wheel(-40, 1);
+		assert.equal(selectedSpan(ui.target), '64 blocks', 'overshooting the threshold zooms in once');
+		await wheel(-1, 1);
+		assert.equal(selectedSpan(ui.target), '64 blocks', 'the overshoot is not carried forward');
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test('reversing the wheel discards the unfinished step', async () => {
+	const ui = await open(['overworld']);
+	try {
+		const map = mapElement(ui.target);
+		const wheel = async (deltaY: number) => {
+			map.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true }));
+			await flush(20);
+		};
+
+		await wheel(-30);
+		await wheel(30);
+		assert.equal(selectedSpan(ui.target), 'Auto (256 blocks)', 'neither direction reached a step');
+		await wheel(10);
+		assert.equal(
+			selectedSpan(ui.target),
+			'512 blocks',
+			'the new direction counts from zero, not from the abandoned delta'
+		);
+
+		await wheel(30);
+		await wheel(-30);
+		assert.equal(selectedSpan(ui.target), '512 blocks', 'neither direction reached a step');
+		await wheel(-10);
+		assert.equal(selectedSpan(ui.target), '256 blocks', 'reversing the other way is the same');
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
 test('pinch arithmetic steps only past the distance ratio threshold', () => {
 	assert.equal(pinchZoomStep(100, 100), 0, 'no movement leaves the zoom alone');
 	assert.equal(pinchZoomStep(100, 120), 0, 'finger tremor does not zoom');

@@ -7,6 +7,7 @@ owners: [oss-runtime]
 code_refs:
   - .github/workflows/cd.yml
   - scripts/nightly_recovery.py
+  - scripts/wait_pages_artifact.py
   - scripts/test_nightly_recovery.py
 sources:
   - title: Nightly recovery runbook
@@ -28,6 +29,10 @@ sources:
   staged write; authored cross-page links must resolve under the pinned route
   (site-root paths are rebased by the renderer, while a lone `../` on a nested
   page resolves inside its own directory and fails the check).
+- Forward Pages recovery waits for the named artifact with bounded queries,
+  then rechecks live state and the candidate against current main. Exact-prior
+  Pages restoration rechecks live state and can proceed after main advances or
+  when the artifact REST listing is unavailable.
 - Replay one explicitly selected mutation under the shared Pages lock. Observe
   its exact pre-state or post-state. Keep all immutable references. Before GHCR
   creation the prior Hub and exact Pages can be restored independently. Creation

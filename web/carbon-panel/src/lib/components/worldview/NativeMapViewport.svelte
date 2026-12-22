@@ -566,7 +566,7 @@
 		)
 			return;
 		const direction = event.deltaY < 0 ? 1 : -1;
-		if (wheelDelta !== 0 && Math.sign(wheelDelta) !== direction) wheelDelta = 0;
+		if (wheelDelta !== 0 && Math.sign(wheelDelta) !== Math.sign(event.deltaY)) wheelDelta = 0;
 		wheelDelta += event.deltaY;
 		if (Math.abs(wheelDelta) < wheelStepThreshold) return;
 		wheelDelta = 0;

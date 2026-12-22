@@ -1,0 +1,39 @@
+{
+  "name": "carbonpanel-roadmap",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-21",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    {
+      "pattern": "carbonpanel.dev/roadmap",
+      "zone_name": "carbonpanel.dev"
+    },
+    {
+      "pattern": "carbonpanel.dev/roadmap/*",
+      "zone_name": "carbonpanel.dev"
+    },
+    {
+      "pattern": "carbonpanel.dev/api/roadmap/*",
+      "zone_name": "carbonpanel.dev"
+    }
+  ],
+  "assets": {
+    "directory": "../../../.website-build/roadmap-worker-assets",
+    "html_handling": "force-trailing-slash",
+    "run_worker_first": ["/api/roadmap/*"]
+  },
+  "triggers": {
+    "crons": [
+      "*/15 * * * *"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "ROADMAP_DB",
+      "database_name": "carbonpanel-roadmap",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ]
+}
