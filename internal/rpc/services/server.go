@@ -956,6 +956,16 @@ func (s *ServerService) checkDockerOverridesConfinement(overrides *v1.DockerOver
 	return nil
 }
 
+// checkDockerOverrideLabels rejects label keys in the panel's own namespace.
+// CreateServer and UpdateServer both call it before the overrides are
+// persisted.
+func (s *ServerService) checkDockerOverrideLabels(overrides *v1.DockerOverrides) error {
+	if err := docker.ValidateDockerLabels(overrides.GetLabels()); err != nil {
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return nil
+}
+
 // dbServerToProto converts a database server model to proto server
 func dbServerToProto(server *storage.Server) *v1.Server {
 	if server == nil {
@@ -1517,6 +1527,9 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 	}
 
 	if err := s.checkDockerPrivilegedOverrides(ctx, msg.DockerOverrides); err != nil {
+		return nil, err
+	}
+	if err := s.checkDockerOverrideLabels(msg.DockerOverrides); err != nil {
 		return nil, err
 	}
 
@@ -2492,12 +2505,8 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 			if err := s.checkDockerOverridesConfinement(msg.DockerOverrides, server.DataPath); err != nil {
 				return nil, err
 			}
-
-			// Check that labels do not start with "carbon-panel."
-			for key := range msg.DockerOverrides.Labels {
-				if strings.HasPrefix(key, "carbon-panel.") {
-					return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("docker label keys cannot start with 'carbon-panel.', namespace reserved for internal management"))
-				}
+			if err := s.checkDockerOverrideLabels(msg.DockerOverrides); err != nil {
+				return nil, err
 			}
 
 			server.DockerOverrides = msg.DockerOverrides

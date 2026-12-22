@@ -752,9 +752,12 @@ func ApplyOverrides(overrides *v1.DockerOverrides, config *container.Config, hos
 		hostConfig.MemorySwap = memBytes
 	}
 
-	// Apply additional labels
-	if len(overrides.GetLabels()) > 0 {
-		maps.Copy(config.Labels, overrides.GetLabels())
+	// Apply additional labels. A reserved key can still be on a server stored
+	// before create refused it, so leave it out here as well.
+	for key, value := range overrides.GetLabels() {
+		if !isReservedLabelKey(key) {
+			config.Labels[key] = value
+		}
 	}
 
 	// Apply capabilities
