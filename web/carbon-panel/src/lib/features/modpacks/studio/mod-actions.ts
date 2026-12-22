@@ -66,6 +66,8 @@ export interface ModVersionChoice {
 	id: string;
 	name?: string;
 	version_number?: string;
+	/** Catalog release channel (`release`, `beta`, `alpha`), when reported. */
+	version_type?: string;
 	file_name?: string;
 	fileName?: string;
 	download_url?: string;
@@ -182,6 +184,7 @@ export function mapModVersion(version: ModVersion): ModVersionChoice {
 		id: version.id,
 		name: version.name,
 		version_number: version.versionNumber,
+		version_type: version.versionType,
 		file_name: version.fileName,
 		download_url: version.downloadUrl,
 		file_size: protoInt64ToNumber(version.fileSize),

@@ -5,14 +5,19 @@ on:
     paths:
       - 'landing/**'
       - 'docs/carbon-panel/**'
+      - 'docs/stable-backports/**'
+      - 'docs/nightly-backports/**'
+      - 'scripts/docs_backports.py'
       - 'docs/design-system/**'
       - 'web/carbon-panel/src/lib/**'
-      - 'web/carbon-panel/demo/**'
+      - 'web/carbon-panel/homepage-fragments/**'
       - 'web/carbon-panel/package.json'
       - 'web/carbon-panel/bun.lock'
       - 'web/carbon-panel/src/routes/servers/**'
       - 'web/carbon-panel/src/routes/modpacks/studio/**'
       - 'docs/website-source.json'
+      - 'docs/website-publishing.md'
+      - 'packaging/website/**'
       - 'docs/maintained-guides.json'
       - 'docs/changelog-source.json'
       - 'docs/release-notes/**'
@@ -43,10 +48,23 @@ on:
       - '.github/workflows/docs.yml'
       - '.github/workflows/landing.yml'
   workflow_dispatch:
+    inputs:
+      verify_live_headers:
+        description: Verify the deployed site's response headers
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
+  live-headers:
+    name: Public response headers
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_live_headers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 scripts/check_website_headers.py
   website:
+    if: github.event_name != 'workflow_dispatch' || inputs.verify_live_headers != true
     name: Website Build and Links
     runs-on: ubuntu-latest
     steps:
@@ -69,12 +87,22 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Test snapshot isolation, URL handling and version contract
         run: python3 -m unittest scripts.test_website scripts.test_version_contract scripts.test_maintained_guides scripts.test_landing_page scripts.test_design_system_page
+      - name: Test the public roadmap snapshot boundary
+        run: node --test packaging/website/roadmap-worker/worker.test.mjs
       - name: Validate every version surface on the same commit
         run: python3 scripts/version_bump.py prepare --check
       - name: Build the homepage and exact-peel versioned docs
         run: python3 scripts/build_website.py
       - name: Check every local route, asset and version route
         run: python3 scripts/check_website.py
+      - name: Validate generated OpenAPI documents
+        run: |
+          python3 -m venv "$RUNNER_TEMP/openapi-validator"
+          validator="$RUNNER_TEMP/openapi-validator/bin"
+          "$validator/pip" install 'openapi-spec-validator==0.9.0'
+          mapfile -d '' schemas < <(find .website-build/site -name schemav1.yaml -type f -print0)
+          test "${#schemas[@]}" -gt 0
+          "$validator/openapi-spec-validator" "${schemas[@]}"
       - name: Validate rendered and packaged outputs with the atomic check
         run: python3 scripts/version_bump.py prepare --check --site .website-build/site
       # The switcher/banner regression is a real-browser gate on the SAME exact

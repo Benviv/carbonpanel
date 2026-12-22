@@ -47,13 +47,18 @@ const authClient = rpcClient.auth as unknown as {
 	}>;
 	logout: () => Promise<Record<string, never>>;
 	useRecoveryKey: () => Promise<Record<string, never>>;
+	verifySecondFactor: (request: unknown) => Promise<{
+		token: string;
+		user: { id: string; username: string };
+	}>;
 };
 const realAuthMethods = {
 	getAuthStatus: authClient.getAuthStatus.bind(authClient),
 	login: authClient.login.bind(authClient),
 	getCurrentUser: authClient.getCurrentUser.bind(authClient),
 	logout: authClient.logout.bind(authClient),
-	useRecoveryKey: authClient.useRecoveryKey.bind(authClient)
+	useRecoveryKey: authClient.useRecoveryKey.bind(authClient),
+	verifySecondFactor: authClient.verifySecondFactor.bind(authClient)
 };
 
 const user = { id: 'fixture', username: 'Fixture' };
@@ -100,4 +105,39 @@ test('successful session validation clears a stale first-user setup flag', async
 	const state = get(authStore);
 	assert.equal(state.firstUserSetup, false, 'a validated authenticated session is not setup');
 	assert.equal(state.isAuthenticated, true);
+});
+
+test('a password step that needs a second factor stores no session', async () => {
+	await authStore.logout();
+	const verifyCalls: unknown[] = [];
+	Object.assign(authClient, {
+		login: async () => ({
+			token: '',
+			secondFactorRequired: true,
+			secondFactorChallenge: 'challenge-1'
+		}),
+		verifySecondFactor: async (request: unknown) => {
+			verifyCalls.push(request);
+			return { token: 'second-factor-token', user };
+		}
+	});
+	try {
+		const response = await authStore.login('fixture', 'fixture-password');
+		assert.equal(response.secondFactorRequired, true);
+		let state = get(authStore);
+		assert.equal(state.isAuthenticated, false, 'no session before the second factor');
+		assert.equal(state.token, null);
+
+		await authStore.verifySecondFactor('challenge-1', { totpCode: '123456' });
+		const sent = verifyCalls[0] as { challenge: string; totpCode: string; recoveryCode: string };
+		assert.equal(sent.challenge, 'challenge-1');
+		assert.equal(sent.totpCode, '123456');
+		assert.equal(sent.recoveryCode, '', 'only one kind of code is sent');
+
+		state = get(authStore);
+		assert.equal(state.isAuthenticated, true);
+		assert.equal(state.token, 'second-factor-token');
+	} finally {
+		Object.assign(authClient, { login: async () => ({ token: 'fixture-token', user }) });
+	}
 });

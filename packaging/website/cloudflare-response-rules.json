@@ -1,0 +1,32 @@
+{
+  "phase": "http_response_headers_transform",
+  "rules": [
+    {
+      "ref": "carbonpanel-public-site-baseline",
+      "description": "Carbon Panel public site security response headers",
+      "expression": "(http.host eq \"carbonpanel.dev\" and ssl)",
+      "action": "rewrite",
+      "enabled": true,
+      "action_parameters": {
+        "headers": {
+          "strict-transport-security": {"operation": "set", "value": "max-age=86400"},
+          "x-frame-options": {"operation": "set", "value": "SAMEORIGIN"},
+          "x-content-type-options": {"operation": "set", "value": "nosniff"},
+          "referrer-policy": {"operation": "set", "value": "strict-origin-when-cross-origin"}
+        }
+      }
+    },
+    {
+      "ref": "carbonpanel-homepage-csp",
+      "description": "Carbon Panel homepage content security policy",
+      "expression": "(http.host eq \"carbonpanel.dev\" and ssl and http.request.uri.path in {\"/\" \"/index.html\"})",
+      "action": "rewrite",
+      "enabled": true,
+      "action_parameters": {
+        "headers": {
+          "content-security-policy": {"operation": "set", "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'self'"}
+        }
+      }
+    }
+  ]
+}
