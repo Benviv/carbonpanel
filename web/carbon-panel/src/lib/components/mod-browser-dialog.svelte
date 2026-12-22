@@ -39,7 +39,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		type ModsCatalogPlatform,
 		type ModsCatalogResult,
 		type ModsCatalogVersion
-	} from '$lib/mods/mods-browser-store.svelte';
+	} from '$lib/features/mods/mods-browser-store.svelte';
 	import type {
 		BrowseModResult as RpcBrowseMod,
 		ModVersion as RpcModVersion,
@@ -53,20 +53,20 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		type InstallItem,
 		type ModInstallContext,
 		type PlanDependency
-	} from '$lib/mods/dependency-plan';
-	import ModsCatalogSearchBar from '$lib/mods/ModsCatalogSearchBar.svelte';
-	import ModsCatalogResultCard from '$lib/mods/ModsCatalogResultCard.svelte';
-	import ModsInstallOutcomeList from '$lib/mods/ModsInstallOutcomeList.svelte';
+	} from '$lib/features/mods/dependency-plan';
+	import ModsCatalogSearchBar from '$lib/features/mods/ModsCatalogSearchBar.svelte';
+	import ModsCatalogResultCard from '$lib/features/mods/ModsCatalogResultCard.svelte';
+	import ModsInstallOutcomeList from '$lib/features/mods/ModsInstallOutcomeList.svelte';
 	import {
 		buildFilterVocabulary,
 		matchFilterSuggestions,
 		type FilterSuggestion
-	} from '$lib/mods/filter-vocabulary';
+	} from '$lib/features/mods/filter-vocabulary';
 	import {
 		catalogPlatformsFor,
 		contentDirectoryFor,
 		isPluginLoader
-	} from '$lib/mods/loader-directories';
+	} from '$lib/features/mods/loader-directories';
 
 	interface Props {
 		open: boolean;

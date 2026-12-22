@@ -32,8 +32,8 @@ review_after: 2027-01-23
 - Worlds and databases are the user's data. Re-creating a container is routine;
 - `docker compose down` (without `--volumes`) do not delete worlds or the
 - before the database row. A failed removal keeps the row so the delete
-- Every delete writes a disposition row first and keeps it after the panel
-- row is gone. The row records delete, keep_data, or detach, and it stays
+- A delete owns the server operation before persisting its disposition.
+- It records delete, keep_data, or detach before changing resources and keeps that choice after the panel row is gone.
 - `DeleteServer` with `keep_data` drops the panel record and container and
 - leaves the world directory where it is. Sidecar module records are
 - `DeleteServer` with `detach` leaves the container and the world directory

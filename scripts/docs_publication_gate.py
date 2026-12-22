@@ -1228,9 +1228,11 @@ def verify_rendered_guide_links(get_bytes, live_index, root=None):
                 except Exception as error:
                     problems.append(f"{name} fragment source is unavailable: {error}")
             else:
-                link = ("https://github.com/athNdev/carbonpanel/blob/" + source_revision
-                        + "/" + str(record.get("source_path")))
-                if link not in rendered:
+                source_path = str(record.get("source_path"))
+                if not any(
+                    f"https://github.com/{repository}/blob/{source_revision}/{source_path}" in rendered
+                    for repository in ("carbon-mine/carbonpanel", "athNdev/carbonpanel")
+                ):
                     problems.append(f"{name} rendered guide {path} lacks its exact source link")
     return (not problems), problems
 
@@ -1368,6 +1370,7 @@ def recover_prior_pages(destination, base_url, deployment_sha, root,
     argv = [sys.executable, str(Path(root) / "scripts/build_website.py")]
     if resolved["state"] == "final":
         argv += ["--nightly-revision", resolved["revision"],
+                 "--nightly-ghcr", live["channels"]["nightly"]["image"]["ghcr"],
                  "--nightly-digest", resolved["digest"],
                  "--promotion-state", "final",
                  "--promotion-receipt", resolved["receipt"]]
@@ -1449,7 +1452,7 @@ def build_parser():
     state.add_argument("--verify-stable", action="store_true")
     state.add_argument("--require-nightly-parity", action="store_true")
     state.add_argument("--repository",
-                       default=os.environ.get("GITHUB_REPOSITORY", "athNdev/carbonpanel"))
+                       default=os.environ.get("GITHUB_REPOSITORY", "carbon-mine/carbonpanel"))
     receipt = commands.add_parser("verify-docs-receipt")
     receipt.add_argument("--built", required=True)
     receipt.add_argument("--live", required=True)
@@ -1471,7 +1474,7 @@ def build_parser():
     decision.add_argument("--require-publish", action="store_true")
     recheck = commands.add_parser("recheck-main-tip")
     recheck.add_argument("--repository",
-                         default=os.environ.get("GITHUB_REPOSITORY", "athNdev/carbonpanel"))
+                         default=os.environ.get("GITHUB_REPOSITORY", "carbon-mine/carbonpanel"))
     recheck.add_argument("--expected", required=True)
     stamp = commands.add_parser("stamp-publication-receipt")
     stamp.add_argument("--site", required=True)
@@ -1513,7 +1516,7 @@ def build_parser():
     live_receipt.add_argument("--base-url", default="https://carbonpanel.dev")
     baseline = commands.add_parser("pages-baseline")
     baseline.add_argument("--repository",
-                          default=os.environ.get("GITHUB_REPOSITORY", "athNdev/carbonpanel"))
+                          default=os.environ.get("GITHUB_REPOSITORY", "carbon-mine/carbonpanel"))
     prior = commands.add_parser("fetch-prior-pages")
     prior.add_argument("--site", required=True)
     prior.add_argument("--live-url", default=LIVE_INDEX_URL)
@@ -1545,7 +1548,10 @@ def main():
             if not ok:
                 raise ValueError("Public Nightly is not qualified for a site-only deployment: " + reason)
         stable_inputs = stable_render_inputs(stable) if stable else {}
-        emit({**resolved, **stable_inputs, "verified": True, "reason": ""})
+        emit({**resolved, **stable_inputs,
+              "nightly_ghcr": live["channels"]["nightly"]["image"]["ghcr"],
+              "stable_ghcr": live["channels"]["stable"]["image"]["ghcr"],
+              "verified": True, "reason": ""})
     elif args.command == "verify-docs-receipt":
         ok, problems = verify_docs_receipt(load_json(args.built), load_json(args.live))
         emit({"verified": ok, "problems": problems})
@@ -1664,7 +1670,8 @@ def main():
             raise ValueError("Pages baseline resolution failed: " + reason)
     elif args.command == "fetch-prior-pages":
         api, _ = github_api(args.repository)
-        live = urllib.request.urlopen(args.live_url, timeout=60).read()
+        with urllib.request.urlopen(release.public_site_request(args.live_url), timeout=60) as response:
+            live = response.read()
         if args.run_id:
             listing = json.loads(api(
                 f"https://api.github.com/repos/{args.repository}/actions/runs"

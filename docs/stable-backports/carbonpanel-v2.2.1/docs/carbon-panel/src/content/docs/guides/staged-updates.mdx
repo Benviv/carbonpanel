@@ -1,0 +1,76 @@
+---
+title: Staged updates
+description: Prepare configuration, mod, datapack and module changes and apply them in one window.
+---
+{/* SPDX-License-Identifier: MPL-2.0 */}
+import { Aside } from '@astrojs/starlight/components';
+
+Stage related changes as one batch and apply them in a scheduled window. The running server is untouched until the batch applies.
+
+## What can be staged
+
+- Server configuration fields.
+- Mod installs, replacements and deletes.
+- Datapack installs, replacements and deletes.
+- File changes.
+- A modpack switch.
+- Module configuration and container-spec changes.
+
+Staged file bytes are kept on the server's node under
+`.carbon-panel/staged/<id>/` inside the data root. A staged delete records the
+path and removes nothing until it is applied. Discard deletes the staged bytes.
+
+<Aside type="caution">
+A server on a remote node with unreachable storage refuses to stage instead of
+keeping a controller-local copy. Fix the node storage first, then stage again.
+</Aside>
+
+## One batch per server
+
+1. Edit a supported setting or stage an item from the server tab where you manage it. For settings that require a restart, choose **Schedule changes** from the unsaved changes controls when available.
+2. Pick an available window and confirm. If a batch already exists, use **Add to scheduled batch** where offered. Each server has one open batch.
+3. Open **Scheduled update → Review schedule** above the server tabs. Review the items, change the window, or remove an item. You can cancel the whole batch from the same dialog.
+
+## Choosing when it applies
+
+| Window | When it applies |
+| --- | --- |
+| **Next restart** | With the next server start or restart. |
+| **When empty** | After the server has had no players for the specified number of minutes. A player joining resets the wait. |
+| **Pick a time** | At the date and time you set. |
+
+When **Apply now** is available in the unsaved changes controls, it saves only the eligible edits and does not add them to an existing batch.
+
+Available windows depend on the items in the batch. A section that only offers **Next restart** can join a batch with that window. Use **Review schedule** to change the existing window before adding those changes.
+
+A future timestamp, or an idle stretch that has not finished, stays staged if
+the panel restarts in between. The batch is not lost.
+
+<Aside type="note">
+The idle window uses the same player-count source as [freeze and deep
+sleep](/guides/sleep-and-wake/). It does not fire on server-list pings.
+</Aside>
+
+## How the batch is applied
+
+The panel handles the server's current state deliberately:
+
+| Server state | What happens |
+| --- | --- |
+| Running | The world is saved, then the server restarts once. |
+| Frozen | A real stop and start; the server is left running. |
+| Deep sleep | The batch is committed onto the stopped server. The JVM is not started. |
+| Stopped | The files and configuration are updated without starting the server. |
+
+If applying fails, the previous files and configuration are restored and the
+batch stays open.
+
+## Conflicts
+
+A live configuration field that changed after it was staged stops the publish
+before anything is written. Re-stage that field against the current value, then
+apply again.
+
+## Modpacks and modules
+
+A staged modpack task copies the fetched pack into the staging directory. When the batch applies, a changed module container spec triggers recreation of that module's container.

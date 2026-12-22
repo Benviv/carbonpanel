@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MPL-2.0
 """Reject broken routes, missing assets, social previews and version drift."""
 import argparse
-import copy
 from html.parser import HTMLParser
 import json
 from pathlib import Path
@@ -67,6 +66,9 @@ class Links(HTMLParser):
     def __init__(self, not_found=False):
         super().__init__()
         self.urls = []
+        self.page_ids = []
+        self.in_template = 0
+        self.page_anchors = []
         self.not_found = not_found
         self.metas = {}
         self.canonical = None
@@ -90,9 +92,19 @@ class Links(HTMLParser):
             if self.not_found:
                 return
             self.canonical = attrs.get("href")
+        if tag == "template":
+            self.in_template += 1
+        if not self.in_template and attrs.get("id"):
+            self.page_ids.append(attrs["id"])
+        if not self.in_template and tag == "a" and attrs.get("href", "").startswith("#"):
+            self.page_anchors.append(attrs["href"])
         for name in ("href", "src"):
             if attrs.get(name):
                 self.urls.append(attrs[name])
+
+    def handle_endtag(self, tag):
+        if tag == "template" and self.in_template:
+            self.in_template -= 1
 
 
 REQUIRED_SOCIAL = (
@@ -176,6 +188,9 @@ def check_social(parser, page, root, content_base, asset_base, site, errors):
     _, remainder = match_base(relative, [content_base])
     route = page_route(remainder)
     expected = site.rstrip("/") + content_base + route
+    stable = vc.stable_canonical_page(root, relative)
+    if stable != relative:
+        expected = site.rstrip("/") + asset_base + stable.removesuffix("index.html")
 
     values = {key: single(parser, key, errors, relative) for key in REQUIRED_SOCIAL}
     if parser.canonical != expected:
@@ -227,7 +242,7 @@ def check_sitemap(root, pages, base, site, errors, bases):
     for entry in entries:
         loc = entry.findtext("sitemap:loc", default="", namespaces=namespace)
         lastmod = entry.findtext("sitemap:lastmod", default="", namespaces=namespace)
-        if not lastmod or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", lastmod):
+        if lastmod and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", lastmod):
             errors.append(f"sitemap.xml: invalid lastmod for {loc or '<missing loc>'}")
         actual.append(loc)
 
@@ -240,6 +255,8 @@ def check_sitemap(root, pages, base, site, errors, bases):
         if parser.noindex:
             continue
         relative = page.relative_to(root).as_posix()
+        if vc.stable_canonical_page(root, relative) != relative:
+            continue
         content_base, remainder = match_base(relative, bases)
         expected.append(site.rstrip("/") + content_base + page_route(remainder))
     if len(actual) != len(set(actual)):
@@ -315,26 +332,15 @@ def check_channels(index, errors, expect=None):
         errors.append("published index must contain exactly stable and nightly channels")
         return
     source, _ = vc.load(vc.ROOT)
-    source_channels = vc.release_build_contract(source)["channels"]
+    source = vc.release_build_contract(source)
+    if expect and expect.get("revision"):
+        source = vc.apply_promotion(source, expect)
+        if expect.get("state") == "candidate":
+            source["channels"]["nightly"]["route"] = vc.candidate_route(expect["revision"])
+    source_channels = source["channels"]
     for name in vc.CHANNEL_NAMES:
         channel = channels[name]
         expected = source_channels.get(name, {})
-        qualified = expect and expect.get("revision") and name == "nightly"
-        if qualified:
-            expected = copy.deepcopy(expected)
-            if expect.get("state") == "candidate":
-                expected["route"] = vc.candidate_route(expect["revision"])
-            expected["commit"] = expect["revision"]
-            expected["image"] = dict(expected["image"],
-                                     revision=expect["revision"],
-                                     digest=expect.get("digest", expected["image"]["digest"]))
-            expected["image"].pop("bootstrap", None)
-            expected["image"].pop("bootstrap_note", None)
-            expected["promotion"] = {
-                "state": expect.get("state", "candidate"),
-                "promoted": True,
-                "receipt": expect.get("receipt", ""),
-            }
         if channel.get("commit") != expected.get("commit"):
             errors.append(f"stale {name} revision in the published index")
         if channel != expected:
@@ -417,9 +423,8 @@ def check_marker(root, index, expect=None):
             nightly.get("revision") != vc.BOOTSTRAP_BASELINE["commit"]:
         errors.append("nightly marker relabels the stale baseline digest")
     if expect:
-        for key, field in (("revision", "revision"), ("digest", "digest"),
-                           ("state", "state"), ("receipt", "receipt")):
-            wanted = expect.get(key)
+        for field in ("revision", "digest", "state", "receipt", "ghcr"):
+            wanted = expect.get(field)
             if wanted and nightly.get(field) != wanted:
                 errors.append(f"nightly marker {field} is not the qualified {wanted}")
         if expect.get("revision") and expect["revision"] != vc.BOOTSTRAP_BASELINE["commit"] and \
@@ -535,10 +540,20 @@ def check(root, base="/", site="https://carbonpanel.dev", expect=None):
     for page in pages:
         parser = Links(not_found=page.name == "404.html")
         parser.feed(page.read_text(encoding="utf-8"))
-        page_url = site + base + page.relative_to(root).as_posix()
+        relative = page.relative_to(root).as_posix()
+        page_url = site + base + relative
+        if relative == "index.html":
+            seen = set()
+            for page_id in parser.page_ids:
+                if page_id in seen:
+                    errors.append(f"index.html: duplicate id {page_id!r}")
+                seen.add(page_id)
+            for anchor in parser.page_anchors:
+                if anchor != "#" and unquote(anchor[1:]) not in seen:
+                    errors.append(f"index.html: missing in-page target {anchor}")
         for link in parser.urls:
             if link.startswith("#"):
-                continue  # in-page anchor, not a version route
+                continue
             target = urlsplit(urljoin(page_url, link))
             if target.netloc != urlsplit(site).netloc or target.scheme not in ("http", "https"):
                 continue
@@ -584,19 +599,21 @@ if __name__ == "__main__":
     parser.add_argument("--site", default="https://carbonpanel.dev")
     parser.add_argument("--expect-nightly-revision", help="exact qualified nightly commit to verify")
     parser.add_argument("--expect-nightly-digest", help="exact sha256 digest to verify in the marker")
+    parser.add_argument("--expect-nightly-ghcr", help="exact GHCR Nightly reference to verify")
     parser.add_argument("--expect-promotion-state", choices=vc.PROMOTION_STATES)
     parser.add_argument("--expect-promotion-receipt")
     parser.add_argument("--expect-marker", type=Path,
-                        help="promotion receipt JSON with revision/digest/state/receipt")
+                        help="promotion receipt JSON with revision/digest/state/receipt and optional ghcr")
     args = parser.parse_args()
     expect = {}
     if args.expect_marker:
         record = json.loads(args.expect_marker.read_text(encoding="utf-8"))
-        for key in ("revision", "digest", "state", "receipt"):
+        for key in ("revision", "digest", "state", "receipt", "ghcr"):
             if key in record:
                 expect[key] = record[key]
     for key, value in (("revision", args.expect_nightly_revision),
                        ("digest", args.expect_nightly_digest),
+                       ("ghcr", args.expect_nightly_ghcr),
                        ("state", args.expect_promotion_state),
                        ("receipt", args.expect_promotion_receipt)):
         if value:

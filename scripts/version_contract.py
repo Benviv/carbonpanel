@@ -36,6 +36,19 @@ SCHEMA_VERSION = 3
 CHANNEL_NAMES = ("stable", "nightly")
 CHANNEL_DISPLAY = {"stable": "Stable", "nightly": "Nightly"}
 CHANNEL_ROUTES = {"stable": "/docs/", "nightly": "/docs/nightly/"}
+ORGANIZATION_GHCR = "ghcr.io/carbon-mine/carbonpanel"
+
+
+def stable_canonical_page(root, relative):
+    """Use the matching Stable page as canonical for duplicate docs editions."""
+    variant = re.fullmatch(r"docs/(?:nightly|versions/[^/]+)/(.+\.html)", relative)
+    if variant:
+        stable = f"docs/{variant[1]}"
+        if (root / stable).is_file():
+            return stable
+    return relative
+
+
 REGISTRY_REFS = {
     "stable": {
         # OSS-535: latest follows Nightly. Stable consumers use :stable.
@@ -131,6 +144,10 @@ def apply_promotion(contract, promotion):
     nightly["commit"] = revision
     nightly["image"]["revision"] = revision
     nightly["image"]["digest"] = digest
+    if promotion.get("ghcr"):
+        if promotion["ghcr"] not in (REGISTRY_REFS["nightly"]["ghcr"], f"{ORGANIZATION_GHCR}:nightly"):
+            raise ValueError("Nightly promotion requested an unsupported image")
+        nightly["image"]["ghcr"] = promotion["ghcr"]
     nightly["image"].pop("bootstrap", None)
     nightly["image"].pop("bootstrap_note", None)
     nightly["promotion"] = {
@@ -160,6 +177,11 @@ def release_build_contract(contract, environ=None):
     stable = result["channels"]["stable"]
     stable.update(tag=tag, version=product["semver"], commit=revision)
     stable["image"].update(revision=revision, digest=digest)
+    ghcr = environ.get("CARBONPANEL_STABLE_GHCR")
+    if ghcr:
+        if ghcr not in (REGISTRY_REFS["stable"]["ghcr"], f"{ORGANIZATION_GHCR}:stable"):
+            raise ValueError("Stable release requested an unsupported image")
+        stable["image"]["ghcr"] = ghcr
     return result
 
 
@@ -265,9 +287,10 @@ def validate(contract, catalog, root=ROOT, peel=None):
         if not isinstance(image, dict):
             problems.append(f"{label}.image is required")
             continue
-        for key in ("docker_hub", "ghcr"):
-            if image.get(key) != refs[key]:
-                problems.append(f"{label}.image.{key} must be {refs[key]!r}")
+        if image.get("docker_hub") != refs["docker_hub"]:
+            problems.append(f"{label}.image.docker_hub must be {refs['docker_hub']!r}")
+        if image.get("ghcr") not in (refs["ghcr"], f"{ORGANIZATION_GHCR}:{name}"):
+            problems.append(f"{label}.image.ghcr must use a Carbon Panel package and :{name}")
         if image.get("tag") != refs["tag"]:
             problems.append(f"{label}.image.tag must be {refs['tag']!r}")
         digest = image.get("digest")
