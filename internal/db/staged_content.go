@@ -493,16 +493,18 @@ func ensureOpenBatch(tx *gorm.DB, serverID string, window UpdateWindow) (*Server
 }
 
 // requireBatchAdmission runs after the transaction's first write, so checking
-// ownership and inserting cannot straddle a publish or discard snapshot.
+// ownership and inserting cannot straddle a publish or discard snapshot. A
+// backup restore checks the batch once it owns the server and relies on this
+// refusal to keep that answer true while its operation is active.
 func requireBatchAdmission(tx *gorm.DB, serverID string) error {
 	var active int64
 	if err := tx.Model(&ServerOperation{}).
-		Where("active_server = ? AND kind IN ?", serverID, []string{"apply-batch", "discard-update-batch"}).
+		Where("active_server = ? AND kind IN ?", serverID, []string{"apply-batch", "discard-update-batch", "restore"}).
 		Count(&active).Error; err != nil {
 		return err
 	}
 	if active != 0 {
-		return fmt.Errorf("%w: the batch is being published or discarded; retry after it finishes", ErrUpdateBatchConflict)
+		return fmt.Errorf("%w: the batch is being published or discarded, or a backup is being restored; retry after that operation finishes or is resolved", ErrUpdateBatchConflict)
 	}
 	return nil
 }
