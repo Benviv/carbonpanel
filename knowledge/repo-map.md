@@ -4,7 +4,7 @@ title: Repository map
 description: Top-level directories and the subsystem each one owns.
 status: stable
 owners: [oss-runtime]
-code_refs: [cmd, internal, pkg, proto, web, docs, docker, scripts, oidc, packaging]
+code_refs: [.agents, cmd, internal, pkg, proto, web, docs, docker, scripts, oidc, packaging]
 sources:
   - title: Design specification
     resource: ../DESIGN.md
@@ -16,6 +16,7 @@ sources:
 
 | Path | Owns |
 | --- | --- |
+| `.agents/skills` | Procedures for coding agents, one folder each, with test prompts in `evals.json`. Rules stay in the documents they link to. `AGENTS.md` lists the skills for agents that do not load this folder |
 | `cmd/carbon-panel` | Daemon entrypoint, lifecycle, embedded frontend |
 | `cmd/carbon-fault-harness` | Fault-injection harness for tests |
 | `cmd/carbon-storage` | Worldstore JSON worker and nodestorage accessor mode for remote transport |
