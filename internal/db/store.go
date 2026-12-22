@@ -2055,7 +2055,16 @@ func (s *Store) ListModulesByTemplate(ctx context.Context, templateID string) ([
 	return modules, err
 }
 
+// UpdateModule saves every column except PendingStartContainerID. Callers
+// outside the module lifecycle gate save rows they read earlier, which could
+// otherwise undo what a start recorded in between.
 func (s *Store) UpdateModule(ctx context.Context, module *Module) error {
+	return s.db.WithContext(ctx).Omit("PendingStartContainerID").Save(module).Error
+}
+
+// UpdateModuleStartState saves every column. The caller must hold the server's
+// module lifecycle gate.
+func (s *Store) UpdateModuleStartState(ctx context.Context, module *Module) error {
 	return s.db.WithContext(ctx).Save(module).Error
 }
 
