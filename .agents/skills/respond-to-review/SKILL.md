@@ -24,10 +24,13 @@ Output: no unresolved thread, and one reply per finding that starts with
            reviewThreads(first: 100, after: $endCursor) {
              pageInfo { hasNextPage endCursor }
              nodes { id isResolved isOutdated path line
-               comments(first: 50) { nodes { fullDatabaseId author { login } body } } }
+               comments(first: 100) { totalCount nodes { fullDatabaseId author { login } body } } }
            } } } }' \
      --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)'
    ```
+
+   For a thread whose `totalCount` is over 100, read the rest with
+   `gh api --paginate repos/carbon-mine/carbonpanel/pulls/<number>/comments`.
 
    If your branch is behind `headRefOid`, fast-forward it. If it has commits the
    pull request lacks, keep them. If the two have diverged, stop and ask.
@@ -43,10 +46,11 @@ Output: no unresolved thread, and one reply per finding that starts with
 5. Make all the fixes, look for the same fault in sibling code, and use the
    [verify-change](../verify-change/SKILL.md) skill on the new head. Push once.
 6. Reply to the first comment of each thread, naming the commit for a fix, then
-   resolve the thread. Answer a finding that has no thread with `gh pr comment`.
+   resolve the thread. The `&&` keeps a thread open when its reply fails. Answer
+   a finding that has no thread with `gh pr comment`.
 
    ```sh
-   gh api repos/carbon-mine/carbonpanel/pulls/<number>/comments/<fullDatabaseId>/replies -F body=@<file>
+   gh api repos/carbon-mine/carbonpanel/pulls/<number>/comments/<fullDatabaseId>/replies -F body=@<file> &&
    gh api graphql -f id=<thread id> -f query='
      mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }'
    ```

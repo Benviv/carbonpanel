@@ -19,7 +19,7 @@ import (
 
 var (
 	skillItem    = regexp.MustCompile(`(?m)^- \[[^\]]*\]\(\.agents/skills/(?:.|\n  )*`)
-	markdownLink = regexp.MustCompile(`\]\(([^)#\s]+)#?([^)\s]*)\)`)
+	markdownLink = regexp.MustCompile(`(?m)(?:\]\(|^ *\[[^\]]+\]: +)([^)#\s]*)#?([^)\s]*)`)
 	fencedBlock  = regexp.MustCompile("(?ms)^ *```.*?^ *```")
 	headingLine  = regexp.MustCompile(`(?m)^#+ +(.+)$`)
 	notInSlug    = regexp.MustCompile(`[^a-z0-9 _-]`)
@@ -78,7 +78,11 @@ func checkAgentSkills(root string) []string {
 			if strings.Contains(link[1], "://") {
 				continue
 			}
-			target := fencedBlock.ReplaceAllString(read(filepath.Join(dir, filepath.FromSlash(link[1]))), "")
+			target := text // a link that is only #heading
+			if link[1] != "" {
+				target = read(filepath.Join(dir, filepath.FromSlash(link[1])))
+			}
+			target = fencedBlock.ReplaceAllString(target, "")
 			found := link[2] == ""
 			for _, heading := range headingLine.FindAllStringSubmatch(target, -1) {
 				slug := notInSlug.ReplaceAllString(strings.ToLower(heading[1]), "")
@@ -115,6 +119,9 @@ func TestAgentSkillsCheckCatchesDrift(t *testing.T) {
 		{"no description", skill, "Use when testing the check itself.", "", "frontmatter needs"},
 		{"linked file missing", skill, "../../../GUIDE.md", "GONE.md", "cannot read"},
 		{"linked heading renamed", "GUIDE.md", "## The rules", "## Rules", "has no heading #the-rules"},
+		{"broken link within the skill", skill, "../../../GUIDE.md#the-rules", "#gone", "has no heading #gone"},
+		{"broken link with a title", skill, "GUIDE.md#the-rules", "GONE.md 'Rules'", "cannot read"},
+		{"broken reference link", skill, "(../../../GUIDE.md#the-rules)", "[r]\n\n[r]: ../../../GONE.md", "cannot read"},
 		{"heading only in a code block", "GUIDE.md", "## The rules", "```sh\n# The rules\n```", "has no heading #the-rules"},
 		{"prompts not valid JSON", evals, "[", "", "demo: evals.json: "},
 		{"prompt kind missing", evals, "past_task", "other", "needs a complete prompt"},
