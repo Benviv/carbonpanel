@@ -87,3 +87,6 @@
 
 - query: When is a public demo artifact eligible for promotion?
   expect: decisions/public-demo-browser-gate
+
+- query: Which review questions should I ask of my own diff before opening a pull request?
+  expect: workflows/review-lenses
