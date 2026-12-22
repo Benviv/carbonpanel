@@ -11,6 +11,7 @@ one at https://mozilla.org/MPL/2.0/.
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { formatRpcError } from '$lib/api/rpc-error';
+	import { Code, ConnectError } from '@connectrpc/connect';
 	import { goto } from '$app/navigation';
 	import { asset, resolve } from '$app/paths';
 	import { create } from '@bufbuild/protobuf';
@@ -61,6 +62,13 @@ one at https://mozilla.org/MPL/2.0/.
 	// Recovery state
 	let showRecovery = $state(false);
 	let recoveryKey = $state('');
+
+	// Two-factor step: set after a correct password for an account with an
+	// authenticator. No session exists until the code is verified.
+	let secondFactorChallenge = $state('');
+	let useRecoveryCode = $state(false);
+	let secondFactorCode = $state('');
+	let secondFactorForm = $state<HTMLFormElement>();
 
 	// Invite state
 	let inviteCode = $state('');
@@ -163,19 +171,92 @@ one at https://mozilla.org/MPL/2.0/.
 		});
 	}
 
+	function finishSignIn() {
+		toast.success('Signed in');
+		setTimeout(() => {
+			goto(resolve('/'));
+		}, 100);
+	}
+
 	async function handleLogin() {
 		error = '';
 		loading = true;
 
 		try {
-			await authStore.login(username, password);
-			toast.success('Signed in');
-			setTimeout(() => {
-				goto(resolve('/'));
-			}, 100);
+			const response = await authStore.login(username, password);
+			if (response.secondFactorRequired) {
+				password = '';
+				await startSecondFactor(response.secondFactorChallenge);
+				return;
+			}
+			finishSignIn();
 		} catch (err: unknown) {
 			await showError(formatRpcError(err, 'Invalid username or password'));
 			loading = false;
+		}
+	}
+
+	async function startSecondFactor(challenge: string) {
+		secondFactorChallenge = challenge;
+		useRecoveryCode = false;
+		secondFactorCode = '';
+		loading = false;
+		await tick();
+		secondFactorForm?.querySelector('input')?.focus();
+	}
+
+	function cancelSecondFactor(message = '') {
+		secondFactorChallenge = '';
+		secondFactorCode = '';
+		useRecoveryCode = false;
+		loading = false;
+		error = message;
+	}
+
+	async function toggleRecoveryCode() {
+		useRecoveryCode = !useRecoveryCode;
+		secondFactorCode = '';
+		error = '';
+		await tick();
+		secondFactorForm?.querySelector('input')?.focus();
+	}
+
+	async function handleSecondFactor(e: Event) {
+		e.preventDefault();
+		error = '';
+		loading = true;
+		const code = secondFactorCode.trim();
+		try {
+			await authStore.verifySecondFactor(
+				secondFactorChallenge,
+				useRecoveryCode ? { recoveryCode: code } : { totpCode: code }
+			);
+			finishSignIn();
+		} catch (err: unknown) {
+			// An expired or used-up step, a lockout or disabled local sign-in
+			// cannot be retried with another code: go back to the password.
+			if (
+				err instanceof ConnectError &&
+				(err.code === Code.FailedPrecondition || err.code === Code.ResourceExhausted)
+			) {
+				cancelSecondFactor();
+				await showError(formatRpcError(err, 'Sign in again.'));
+				return;
+			}
+			loading = false;
+			// Only a refused code means the code was wrong. Any other failure, such
+			// as an unreachable server, may not have checked it: keep the step and
+			// the typed code so the user can try again.
+			if (!(err instanceof ConnectError) || err.code !== Code.Unauthenticated) {
+				await showError(formatRpcError(err, 'Sign-in could not be completed. Try again.'));
+				return;
+			}
+			secondFactorCode = '';
+			await showError(
+				useRecoveryCode
+					? 'That recovery code is not valid or has already been used.'
+					: 'That code is not valid. Wait for a new code and try again.'
+			);
 		}
 	}
 
@@ -382,6 +463,77 @@ one at https://mozilla.org/MPL/2.0/.
 					{loading ? 'Creating admin account…' : 'Create admin account'}
 				</CarbonButton>
 			</form>
+		{:else if secondFactorChallenge}
+			<form
+				bind:this={secondFactorForm}
+				onsubmit={handleSecondFactor}
+				class="motion-fade-in space-y-4"
+				aria-labelledby="second-factor-heading"
+				data-testid="auth-second-factor"
+			>
+				<div class="space-y-1">
+					<h2 id="second-factor-heading" class="text-sm font-semibold text-foreground">
+						Two-factor authentication
+					</h2>
+					<p class="text-xs text-muted-foreground">
+						{useRecoveryCode
+							? 'Enter one of your recovery codes. Each code works once.'
+							: 'Enter the 6-digit code from your authenticator app.'}
+					</p>
+				</div>
+				{#if useRecoveryCode}
+					<CarbonTextInput
+						label="Recovery code"
+						autocomplete="off"
+						autocapitalize="characters"
+						spellcheck="false"
+						placeholder="XXXX-XXXX-XXXX-XXXX"
+						data-testid="auth-second-factor-recovery-code"
+						bind:value={secondFactorCode}
+						required
+						disabled={loading}
+					/>
+				{:else}
+					<CarbonTextInput
+						label="Authentication code"
+						autocomplete="one-time-code"
+						inputmode="numeric"
+						pattern="[0-9 ]*"
+						maxlength={7}
+						placeholder="123456"
+						data-testid="auth-second-factor-code"
+						bind:value={secondFactorCode}
+						required
+						disabled={loading}
+					/>
+				{/if}
+				<CarbonButton
+					type="submit"
+					class="w-full justify-center rounded-none"
+					disabled={loading || !secondFactorCode.trim()}
+					{loading}
+				>
+					{loading ? 'Verifying…' : 'Verify'}
+				</CarbonButton>
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<button
+						type="button"
+						class="inline-flex min-h-6 cursor-pointer items-center rounded-none px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+						onclick={toggleRecoveryCode}
+						disabled={loading}
+					>
+						{useRecoveryCode ? 'Use your authenticator app' : 'Use a recovery code'}
+					</button>
+					<button
+						type="button"
+						class="inline-flex min-h-6 cursor-pointer items-center rounded-none px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+						onclick={() => cancelSecondFactor()}
+						disabled={loading}
+					>
+						Back to sign in
+					</button>
+				</div>
+			</form>
 		{:else}
 			{#if showAuthTabs}
 				<CarbonTabs idPrefix="auth" tabs={authTabs} bind:selectedTab={mode} class="mb-6" />
@@ -578,7 +730,7 @@ one at https://mozilla.org/MPL/2.0/.
 					</CarbonButton>
 				</div>
 			</div>
-		{:else if !statusPending && !authStatus.firstUserSetup}
+		{:else if !statusPending && !authStatus.firstUserSetup && !secondFactorChallenge}
 			<div class="mt-6 border-t border-border pt-4 text-center">
 				<button
 					type="button"

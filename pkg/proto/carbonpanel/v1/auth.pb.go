@@ -199,14 +199,20 @@ func (x *LoginRequest) GetPassword() string {
 	return ""
 }
 
-// Session token and user
+// Session token and user. When second_factor_required is set the password
+// was correct but no session exists yet: token, user and expires_at are empty,
+// and sign-in completes through VerifySecondFactor with
+// second_factor_challenge before second_factor_expires_at.
 type LoginResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
-	User          *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
-	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	Token                 string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	User                  *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
+	ExpiresAt             *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	SecondFactorRequired  bool                   `protobuf:"varint,4,opt,name=second_factor_required,json=secondFactorRequired,proto3" json:"second_factor_required,omitempty"`
+	SecondFactorChallenge string                 `protobuf:"bytes,5,opt,name=second_factor_challenge,json=secondFactorChallenge,proto3" json:"second_factor_challenge,omitempty"`
+	SecondFactorExpiresAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=second_factor_expires_at,json=secondFactorExpiresAt,proto3" json:"second_factor_expires_at,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *LoginResponse) Reset() {
@@ -256,6 +262,27 @@ func (x *LoginResponse) GetUser() *User {
 func (x *LoginResponse) GetExpiresAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *LoginResponse) GetSecondFactorRequired() bool {
+	if x != nil {
+		return x.SecondFactorRequired
+	}
+	return false
+}
+
+func (x *LoginResponse) GetSecondFactorChallenge() string {
+	if x != nil {
+		return x.SecondFactorChallenge
+	}
+	return ""
+}
+
+func (x *LoginResponse) GetSecondFactorExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.SecondFactorExpiresAt
 	}
 	return nil
 }
@@ -2056,6 +2083,670 @@ func (x *UseRecoveryKeyResponse) GetMessage() string {
 	return ""
 }
 
+// Second step of a local sign-in. Set exactly one of totp_code (six digits
+// from the authenticator app) and recovery_code. A wrong code fails with
+// unauthenticated; an unknown, expired or exhausted challenge fails with
+// failed_precondition and sign-in restarts at the password.
+type VerifySecondFactorRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Challenge     string                 `protobuf:"bytes,1,opt,name=challenge,proto3" json:"challenge,omitempty"`
+	TotpCode      string                 `protobuf:"bytes,2,opt,name=totp_code,json=totpCode,proto3" json:"totp_code,omitempty"`
+	RecoveryCode  string                 `protobuf:"bytes,3,opt,name=recovery_code,json=recoveryCode,proto3" json:"recovery_code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VerifySecondFactorRequest) Reset() {
+	*x = VerifySecondFactorRequest{}
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifySecondFactorRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifySecondFactorRequest) ProtoMessage() {}
+
+func (x *VerifySecondFactorRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifySecondFactorRequest.ProtoReflect.Descriptor instead.
+func (*VerifySecondFactorRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_auth_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *VerifySecondFactorRequest) GetChallenge() string {
+	if x != nil {
+		return x.Challenge
+	}
+	return ""
+}
+
+func (x *VerifySecondFactorRequest) GetTotpCode() string {
+	if x != nil {
+		return x.TotpCode
+	}
+	return ""
+}
+
+func (x *VerifySecondFactorRequest) GetRecoveryCode() string {
+	if x != nil {
+		return x.RecoveryCode
+	}
+	return ""
+}
+
+// Session token and user for a completed two-factor sign-in
+type VerifySecondFactorResponse struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Token     string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	User      *User                  `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
+	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// A recovery code completed sign-in; it cannot be used again.
+	RecoveryCodeUsed bool `protobuf:"varint,4,opt,name=recovery_code_used,json=recoveryCodeUsed,proto3" json:"recovery_code_used,omitempty"`
+	// Recovery codes the account can still redeem. Unset when the count could
+	// not be read; sign-in has still succeeded.
+	RecoveryCodesRemaining *int32 `protobuf:"varint,5,opt,name=recovery_codes_remaining,json=recoveryCodesRemaining,proto3,oneof" json:"recovery_codes_remaining,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *VerifySecondFactorResponse) Reset() {
+	*x = VerifySecondFactorResponse{}
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifySecondFactorResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifySecondFactorResponse) ProtoMessage() {}
+
+func (x *VerifySecondFactorResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifySecondFactorResponse.ProtoReflect.Descriptor instead.
+func (*VerifySecondFactorResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_auth_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *VerifySecondFactorResponse) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *VerifySecondFactorResponse) GetUser() *User {
+	if x != nil {
+		return x.User
+	}
+	return nil
+}
+
+func (x *VerifySecondFactorResponse) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *VerifySecondFactorResponse) GetRecoveryCodeUsed() bool {
+	if x != nil {
+		return x.RecoveryCodeUsed
+	}
+	return false
+}
+
+func (x *VerifySecondFactorResponse) GetRecoveryCodesRemaining() int32 {
+	if x != nil && x.RecoveryCodesRemaining != nil {
+		return *x.RecoveryCodesRemaining
+	}
+	return 0
+}
+
+// Empty two-factor status request
+type GetTwoFactorStatusRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTwoFactorStatusRequest) Reset() {
+	*x = GetTwoFactorStatusRequest{}
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTwoFactorStatusRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTwoFactorStatusRequest) ProtoMessage() {}
+
+func (x *GetTwoFactorStatusRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTwoFactorStatusRequest.ProtoReflect.Descriptor instead.
+func (*GetTwoFactorStatusRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_auth_proto_rawDescGZIP(), []int{40}
+}
+
+// The caller's two-factor state
+type GetTwoFactorStatusResponse struct {
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	Enabled                bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	EnabledAt              *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=enabled_at,json=enabledAt,proto3,oneof" json:"enabled_at,omitempty"`
+	RecoveryCodesRemaining int32                  `protobuf:"varint,3,opt,name=recovery_codes_remaining,json=recoveryCodesRemaining,proto3" json:"recovery_codes_remaining,omitempty"`
+	// The current session can change two-factor settings: it was signed in
+	// with the local password, not OIDC or an API token.
+	CanManage     bool `protobuf:"varint,4,opt,name=can_manage,json=canManage,proto3" json:"can_manage,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTwoFactorStatusResponse) Reset() {
+	*x = GetTwoFactorStatusResponse{}
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTwoFactorStatusResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTwoFactorStatusResponse) ProtoMessage() {}
+
+func (x *GetTwoFactorStatusResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTwoFactorStatusResponse.ProtoReflect.Descriptor instead.
+func (*GetTwoFactorStatusResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_auth_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *GetTwoFactorStatusResponse) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *GetTwoFactorStatusResponse) GetEnabledAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.EnabledAt
+	}
+	return nil
+}
+
+func (x *GetTwoFactorStatusResponse) GetRecoveryCodesRemaining() int32 {
+	if x != nil {
+		return x.RecoveryCodesRemaining
+	}
+	return 0
+}
+
+func (x *GetTwoFactorStatusResponse) GetCanManage() bool {
+	if x != nil {
+		return x.CanManage
+	}
+	return false
+}
+
+// Start two-factor enrollment; the current password is required again
+type BeginTwoFactorEnrollmentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Password      string                 `protobuf:"bytes,1,opt,name=password,proto3" json:"password,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginTwoFactorEnrollmentRequest) Reset() {
+	*x = BeginTwoFactorEnrollmentRequest{}
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginTwoFactorEnrollmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginTwoFactorEnrollmentRequest) ProtoMessage() {}
+
+func (x *BeginTwoFactorEnrollmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginTwoFactorEnrollmentRequest.ProtoReflect.Descriptor instead.
+func (*BeginTwoFactorEnrollmentRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_auth_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *BeginTwoFactorEnrollmentRequest) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
+// Secret to add to an authenticator app. It does nothing until confirmed.
+type BeginTwoFactorEnrollmentResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Base32 secret for manual entry.
+	Secret string `protobuf:"bytes,1,opt,name=secret,proto3" json:"secret,omitempty"`
+	// otpauth:// URI that authenticator apps accept as a link or pasted text.
+	OtpauthUri  string `protobuf:"bytes,2,opt,name=otpauth_uri,json=otpauthUri,proto3" json:"otpauth_uri,omitempty"`
+	Issuer      string `protobuf:"bytes,3,opt,name=issuer,proto3" json:"issuer,omitempty"`
+	AccountName string `protobuf:"bytes,4,opt,name=account_name,json=accountName,proto3" json:"account_name,omitempty"`
+	// Confirm before this time or start again.
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginTwoFactorEnrollmentResponse) Reset() {
+	*x = BeginTwoFactorEnrollmentResponse{}
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginTwoFactorEnrollmentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginTwoFactorEnrollmentResponse) ProtoMessage() {}
+
+func (x *BeginTwoFactorEnrollmentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginTwoFactorEnrollmentResponse.ProtoReflect.Descriptor instead.
+func (*BeginTwoFactorEnrollmentResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_auth_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *BeginTwoFactorEnrollmentResponse) GetSecret() string {
+	if x != nil {
+		return x.Secret
+	}
+	return ""
+}
+
+func (x *BeginTwoFactorEnrollmentResponse) GetOtpauthUri() string {
+	if x != nil {
+		return x.OtpauthUri
+	}
+	return ""
+}
+
+func (x *BeginTwoFactorEnrollmentResponse) GetIssuer() string {
+	if x != nil {
+		return x.Issuer
+	}
+	return ""
+}
+
+func (x *BeginTwoFactorEnrollmentResponse) GetAccountName() string {
+	if x != nil {
+		return x.AccountName
+	}
+	return ""
+}
+
+func (x *BeginTwoFactorEnrollmentResponse) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+// Confirm enrollment with the authenticator's current code
+type ConfirmTwoFactorEnrollmentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TotpCode      string                 `protobuf:"bytes,1,opt,name=totp_code,json=totpCode,proto3" json:"totp_code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConfirmTwoFactorEnrollmentRequest) Reset() {
+	*x = ConfirmTwoFactorEnrollmentRequest{}
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConfirmTwoFactorEnrollmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConfirmTwoFactorEnrollmentRequest) ProtoMessage() {}
+
+func (x *ConfirmTwoFactorEnrollmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConfirmTwoFactorEnrollmentRequest.ProtoReflect.Descriptor instead.
+func (*ConfirmTwoFactorEnrollmentRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_auth_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *ConfirmTwoFactorEnrollmentRequest) GetTotpCode() string {
+	if x != nil {
+		return x.TotpCode
+	}
+	return ""
+}
+
+// Two-factor is on. The recovery codes are shown only in this response.
+type ConfirmTwoFactorEnrollmentResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RecoveryCodes []string               `protobuf:"bytes,1,rep,name=recovery_codes,json=recoveryCodes,proto3" json:"recovery_codes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConfirmTwoFactorEnrollmentResponse) Reset() {
+	*x = ConfirmTwoFactorEnrollmentResponse{}
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConfirmTwoFactorEnrollmentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConfirmTwoFactorEnrollmentResponse) ProtoMessage() {}
+
+func (x *ConfirmTwoFactorEnrollmentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConfirmTwoFactorEnrollmentResponse.ProtoReflect.Descriptor instead.
+func (*ConfirmTwoFactorEnrollmentResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_auth_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *ConfirmTwoFactorEnrollmentResponse) GetRecoveryCodes() []string {
+	if x != nil {
+		return x.RecoveryCodes
+	}
+	return nil
+}
+
+// Turn two-factor off; needs the password and exactly one of totp_code and
+// recovery_code
+type DisableTwoFactorRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Password      string                 `protobuf:"bytes,1,opt,name=password,proto3" json:"password,omitempty"`
+	TotpCode      string                 `protobuf:"bytes,2,opt,name=totp_code,json=totpCode,proto3" json:"totp_code,omitempty"`
+	RecoveryCode  string                 `protobuf:"bytes,3,opt,name=recovery_code,json=recoveryCode,proto3" json:"recovery_code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DisableTwoFactorRequest) Reset() {
+	*x = DisableTwoFactorRequest{}
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DisableTwoFactorRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DisableTwoFactorRequest) ProtoMessage() {}
+
+func (x *DisableTwoFactorRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DisableTwoFactorRequest.ProtoReflect.Descriptor instead.
+func (*DisableTwoFactorRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_auth_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *DisableTwoFactorRequest) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
+func (x *DisableTwoFactorRequest) GetTotpCode() string {
+	if x != nil {
+		return x.TotpCode
+	}
+	return ""
+}
+
+func (x *DisableTwoFactorRequest) GetRecoveryCode() string {
+	if x != nil {
+		return x.RecoveryCode
+	}
+	return ""
+}
+
+// Two-factor turned off
+type DisableTwoFactorResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DisableTwoFactorResponse) Reset() {
+	*x = DisableTwoFactorResponse{}
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DisableTwoFactorResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DisableTwoFactorResponse) ProtoMessage() {}
+
+func (x *DisableTwoFactorResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DisableTwoFactorResponse.ProtoReflect.Descriptor instead.
+func (*DisableTwoFactorResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_auth_proto_rawDescGZIP(), []int{47}
+}
+
+// Replace recovery codes; needs the password and a current authenticator code
+type RegenerateRecoveryCodesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Password      string                 `protobuf:"bytes,1,opt,name=password,proto3" json:"password,omitempty"`
+	TotpCode      string                 `protobuf:"bytes,2,opt,name=totp_code,json=totpCode,proto3" json:"totp_code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RegenerateRecoveryCodesRequest) Reset() {
+	*x = RegenerateRecoveryCodesRequest{}
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RegenerateRecoveryCodesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RegenerateRecoveryCodesRequest) ProtoMessage() {}
+
+func (x *RegenerateRecoveryCodesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RegenerateRecoveryCodesRequest.ProtoReflect.Descriptor instead.
+func (*RegenerateRecoveryCodesRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_auth_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *RegenerateRecoveryCodesRequest) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
+func (x *RegenerateRecoveryCodesRequest) GetTotpCode() string {
+	if x != nil {
+		return x.TotpCode
+	}
+	return ""
+}
+
+// New recovery codes, shown only in this response. Earlier codes no longer work.
+type RegenerateRecoveryCodesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RecoveryCodes []string               `protobuf:"bytes,1,rep,name=recovery_codes,json=recoveryCodes,proto3" json:"recovery_codes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RegenerateRecoveryCodesResponse) Reset() {
+	*x = RegenerateRecoveryCodesResponse{}
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RegenerateRecoveryCodesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RegenerateRecoveryCodesResponse) ProtoMessage() {}
+
+func (x *RegenerateRecoveryCodesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_auth_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RegenerateRecoveryCodesResponse.ProtoReflect.Descriptor instead.
+func (*RegenerateRecoveryCodesResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_auth_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *RegenerateRecoveryCodesResponse) GetRecoveryCodes() []string {
+	if x != nil {
+		return x.RecoveryCodes
+	}
+	return nil
+}
+
 var File_carbonpanel_v1_auth_proto protoreflect.FileDescriptor
 
 const file_carbonpanel_v1_auth_proto_rawDesc = "" +
@@ -2070,12 +2761,15 @@ const file_carbonpanel_v1_auth_proto_rawDesc = "" +
 	"\x18anonymous_access_enabled\x18\x05 \x01(\bR\x16anonymousAccessEnabled\"F\n" +
 	"\fLoginRequest\x12\x1a\n" +
 	"\busername\x18\x01 \x01(\tR\busername\x12\x1a\n" +
-	"\bpassword\x18\x02 \x01(\tR\bpassword\"\x8a\x01\n" +
+	"\bpassword\x18\x02 \x01(\tR\bpassword\"\xcd\x02\n" +
 	"\rLoginResponse\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12(\n" +
 	"\x04user\x18\x02 \x01(\v2\x14.carbonpanel.v1.UserR\x04user\x129\n" +
 	"\n" +
-	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\x0f\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x124\n" +
+	"\x16second_factor_required\x18\x04 \x01(\bR\x14secondFactorRequired\x126\n" +
+	"\x17second_factor_challenge\x18\x05 \x01(\tR\x15secondFactorChallenge\x12S\n" +
+	"\x18second_factor_expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x15secondFactorExpiresAt\"\x0f\n" +
 	"\rLogoutRequest\"*\n" +
 	"\x0eLogoutResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\"\xc8\x01\n" +
@@ -2201,7 +2895,52 @@ const file_carbonpanel_v1_auth_proto_rawDesc = "" +
 	"\x15UseRecoveryKeyRequest\x12!\n" +
 	"\frecovery_key\x18\x01 \x01(\tR\vrecoveryKey\"2\n" +
 	"\x16UseRecoveryKeyResponse\x12\x18\n" +
-	"\amessage\x18\x01 \x01(\tR\amessage2\xfc\f\n" +
+	"\amessage\x18\x01 \x01(\tR\amessage\"{\n" +
+	"\x19VerifySecondFactorRequest\x12\x1c\n" +
+	"\tchallenge\x18\x01 \x01(\tR\tchallenge\x12\x1b\n" +
+	"\ttotp_code\x18\x02 \x01(\tR\btotpCode\x12#\n" +
+	"\rrecovery_code\x18\x03 \x01(\tR\frecoveryCode\"\xa1\x02\n" +
+	"\x1aVerifySecondFactorResponse\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\x12(\n" +
+	"\x04user\x18\x02 \x01(\v2\x14.carbonpanel.v1.UserR\x04user\x129\n" +
+	"\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12,\n" +
+	"\x12recovery_code_used\x18\x04 \x01(\bR\x10recoveryCodeUsed\x12=\n" +
+	"\x18recovery_codes_remaining\x18\x05 \x01(\x05H\x00R\x16recoveryCodesRemaining\x88\x01\x01B\x1b\n" +
+	"\x19_recovery_codes_remaining\"\x1b\n" +
+	"\x19GetTwoFactorStatusRequest\"\xde\x01\n" +
+	"\x1aGetTwoFactorStatusResponse\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12>\n" +
+	"\n" +
+	"enabled_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampH\x00R\tenabledAt\x88\x01\x01\x128\n" +
+	"\x18recovery_codes_remaining\x18\x03 \x01(\x05R\x16recoveryCodesRemaining\x12\x1d\n" +
+	"\n" +
+	"can_manage\x18\x04 \x01(\bR\tcanManageB\r\n" +
+	"\v_enabled_at\"=\n" +
+	"\x1fBeginTwoFactorEnrollmentRequest\x12\x1a\n" +
+	"\bpassword\x18\x01 \x01(\tR\bpassword\"\xd1\x01\n" +
+	" BeginTwoFactorEnrollmentResponse\x12\x16\n" +
+	"\x06secret\x18\x01 \x01(\tR\x06secret\x12\x1f\n" +
+	"\votpauth_uri\x18\x02 \x01(\tR\n" +
+	"otpauthUri\x12\x16\n" +
+	"\x06issuer\x18\x03 \x01(\tR\x06issuer\x12!\n" +
+	"\faccount_name\x18\x04 \x01(\tR\vaccountName\x129\n" +
+	"\n" +
+	"expires_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"@\n" +
+	"!ConfirmTwoFactorEnrollmentRequest\x12\x1b\n" +
+	"\ttotp_code\x18\x01 \x01(\tR\btotpCode\"K\n" +
+	"\"ConfirmTwoFactorEnrollmentResponse\x12%\n" +
+	"\x0erecovery_codes\x18\x01 \x03(\tR\rrecoveryCodes\"w\n" +
+	"\x17DisableTwoFactorRequest\x12\x1a\n" +
+	"\bpassword\x18\x01 \x01(\tR\bpassword\x12\x1b\n" +
+	"\ttotp_code\x18\x02 \x01(\tR\btotpCode\x12#\n" +
+	"\rrecovery_code\x18\x03 \x01(\tR\frecoveryCode\"\x1a\n" +
+	"\x18DisableTwoFactorResponse\"Y\n" +
+	"\x1eRegenerateRecoveryCodesRequest\x12\x1a\n" +
+	"\bpassword\x18\x01 \x01(\tR\bpassword\x12\x1b\n" +
+	"\ttotp_code\x18\x02 \x01(\tR\btotpCode\"H\n" +
+	"\x1fRegenerateRecoveryCodesResponse\x12%\n" +
+	"\x0erecovery_codes\x18\x01 \x03(\tR\rrecoveryCodes2\xbe\x12\n" +
 	"\vAuthService\x12\\\n" +
 	"\rGetAuthStatus\x12$.carbonpanel.v1.GetAuthStatusRequest\x1a%.carbonpanel.v1.GetAuthStatusResponse\x12D\n" +
 	"\x05Login\x12\x1c.carbonpanel.v1.LoginRequest\x1a\x1d.carbonpanel.v1.LoginResponse\x12G\n" +
@@ -2220,7 +2959,13 @@ const file_carbonpanel_v1_auth_proto_rawDesc = "" +
 	"\x0eCreateAPIToken\x12%.carbonpanel.v1.CreateAPITokenRequest\x1a&.carbonpanel.v1.CreateAPITokenResponse\x12\\\n" +
 	"\rListAPITokens\x12$.carbonpanel.v1.ListAPITokensRequest\x1a%.carbonpanel.v1.ListAPITokensResponse\x12_\n" +
 	"\x0eDeleteAPIToken\x12%.carbonpanel.v1.DeleteAPITokenRequest\x1a&.carbonpanel.v1.DeleteAPITokenResponse\x12_\n" +
-	"\x0eUseRecoveryKey\x12%.carbonpanel.v1.UseRecoveryKeyRequest\x1a&.carbonpanel.v1.UseRecoveryKeyResponseB\xfd\x06\xbaG\xb1\x06\x12\xc2\x05\n" +
+	"\x0eUseRecoveryKey\x12%.carbonpanel.v1.UseRecoveryKeyRequest\x1a&.carbonpanel.v1.UseRecoveryKeyResponse\x12k\n" +
+	"\x12VerifySecondFactor\x12).carbonpanel.v1.VerifySecondFactorRequest\x1a*.carbonpanel.v1.VerifySecondFactorResponse\x12k\n" +
+	"\x12GetTwoFactorStatus\x12).carbonpanel.v1.GetTwoFactorStatusRequest\x1a*.carbonpanel.v1.GetTwoFactorStatusResponse\x12}\n" +
+	"\x18BeginTwoFactorEnrollment\x12/.carbonpanel.v1.BeginTwoFactorEnrollmentRequest\x1a0.carbonpanel.v1.BeginTwoFactorEnrollmentResponse\x12\x83\x01\n" +
+	"\x1aConfirmTwoFactorEnrollment\x121.carbonpanel.v1.ConfirmTwoFactorEnrollmentRequest\x1a2.carbonpanel.v1.ConfirmTwoFactorEnrollmentResponse\x12e\n" +
+	"\x10DisableTwoFactor\x12'.carbonpanel.v1.DisableTwoFactorRequest\x1a(.carbonpanel.v1.DisableTwoFactorResponse\x12z\n" +
+	"\x17RegenerateRecoveryCodes\x12..carbonpanel.v1.RegenerateRecoveryCodesRequest\x1a/.carbonpanel.v1.RegenerateRecoveryCodesResponseB\xfd\x06\xbaG\xb1\x06\x12\xc2\x05\n" +
 	"\x10Carbon Panel API\x12\xa8\x05Carbon Panel server management API. Authenticate using a session token (from Login/OIDC) or an API token (dp_... prefix) in the Authorization header.\n" +
 	"\n" +
 	"## Connect Protocol\n" +
@@ -2252,108 +2997,137 @@ func file_carbonpanel_v1_auth_proto_rawDescGZIP() []byte {
 	return file_carbonpanel_v1_auth_proto_rawDescData
 }
 
-var file_carbonpanel_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
+var file_carbonpanel_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 50)
 var file_carbonpanel_v1_auth_proto_goTypes = []any{
-	(*GetAuthStatusRequest)(nil),       // 0: carbonpanel.v1.GetAuthStatusRequest
-	(*GetAuthStatusResponse)(nil),      // 1: carbonpanel.v1.GetAuthStatusResponse
-	(*LoginRequest)(nil),               // 2: carbonpanel.v1.LoginRequest
-	(*LoginResponse)(nil),              // 3: carbonpanel.v1.LoginResponse
-	(*LogoutRequest)(nil),              // 4: carbonpanel.v1.LogoutRequest
-	(*LogoutResponse)(nil),             // 5: carbonpanel.v1.LogoutResponse
-	(*RegisterRequest)(nil),            // 6: carbonpanel.v1.RegisterRequest
-	(*RegisterResponse)(nil),           // 7: carbonpanel.v1.RegisterResponse
-	(*GetCurrentUserRequest)(nil),      // 8: carbonpanel.v1.GetCurrentUserRequest
-	(*GetCurrentUserResponse)(nil),     // 9: carbonpanel.v1.GetCurrentUserResponse
-	(*ChangePasswordRequest)(nil),      // 10: carbonpanel.v1.ChangePasswordRequest
-	(*ChangePasswordResponse)(nil),     // 11: carbonpanel.v1.ChangePasswordResponse
-	(*GetOIDCLoginURLRequest)(nil),     // 12: carbonpanel.v1.GetOIDCLoginURLRequest
-	(*GetOIDCLoginURLResponse)(nil),    // 13: carbonpanel.v1.GetOIDCLoginURLResponse
-	(*GetAuthConfigRequest)(nil),       // 14: carbonpanel.v1.GetAuthConfigRequest
-	(*GetAuthConfigResponse)(nil),      // 15: carbonpanel.v1.GetAuthConfigResponse
-	(*UpdateAuthSettingsRequest)(nil),  // 16: carbonpanel.v1.UpdateAuthSettingsRequest
-	(*UpdateAuthSettingsResponse)(nil), // 17: carbonpanel.v1.UpdateAuthSettingsResponse
-	(*RegistrationInvite)(nil),         // 18: carbonpanel.v1.RegistrationInvite
-	(*CreateInviteRequest)(nil),        // 19: carbonpanel.v1.CreateInviteRequest
-	(*CreateInviteResponse)(nil),       // 20: carbonpanel.v1.CreateInviteResponse
-	(*ListInvitesRequest)(nil),         // 21: carbonpanel.v1.ListInvitesRequest
-	(*ListInvitesResponse)(nil),        // 22: carbonpanel.v1.ListInvitesResponse
-	(*GetInviteRequest)(nil),           // 23: carbonpanel.v1.GetInviteRequest
-	(*GetInviteResponse)(nil),          // 24: carbonpanel.v1.GetInviteResponse
-	(*DeleteInviteRequest)(nil),        // 25: carbonpanel.v1.DeleteInviteRequest
-	(*DeleteInviteResponse)(nil),       // 26: carbonpanel.v1.DeleteInviteResponse
-	(*ValidateInviteRequest)(nil),      // 27: carbonpanel.v1.ValidateInviteRequest
-	(*ValidateInviteResponse)(nil),     // 28: carbonpanel.v1.ValidateInviteResponse
-	(*ApiToken)(nil),                   // 29: carbonpanel.v1.ApiToken
-	(*CreateAPITokenRequest)(nil),      // 30: carbonpanel.v1.CreateAPITokenRequest
-	(*CreateAPITokenResponse)(nil),     // 31: carbonpanel.v1.CreateAPITokenResponse
-	(*ListAPITokensRequest)(nil),       // 32: carbonpanel.v1.ListAPITokensRequest
-	(*ListAPITokensResponse)(nil),      // 33: carbonpanel.v1.ListAPITokensResponse
-	(*DeleteAPITokenRequest)(nil),      // 34: carbonpanel.v1.DeleteAPITokenRequest
-	(*DeleteAPITokenResponse)(nil),     // 35: carbonpanel.v1.DeleteAPITokenResponse
-	(*UseRecoveryKeyRequest)(nil),      // 36: carbonpanel.v1.UseRecoveryKeyRequest
-	(*UseRecoveryKeyResponse)(nil),     // 37: carbonpanel.v1.UseRecoveryKeyResponse
-	(*User)(nil),                       // 38: carbonpanel.v1.User
-	(*timestamppb.Timestamp)(nil),      // 39: google.protobuf.Timestamp
-	(*Permission)(nil),                 // 40: carbonpanel.v1.Permission
+	(*GetAuthStatusRequest)(nil),               // 0: carbonpanel.v1.GetAuthStatusRequest
+	(*GetAuthStatusResponse)(nil),              // 1: carbonpanel.v1.GetAuthStatusResponse
+	(*LoginRequest)(nil),                       // 2: carbonpanel.v1.LoginRequest
+	(*LoginResponse)(nil),                      // 3: carbonpanel.v1.LoginResponse
+	(*LogoutRequest)(nil),                      // 4: carbonpanel.v1.LogoutRequest
+	(*LogoutResponse)(nil),                     // 5: carbonpanel.v1.LogoutResponse
+	(*RegisterRequest)(nil),                    // 6: carbonpanel.v1.RegisterRequest
+	(*RegisterResponse)(nil),                   // 7: carbonpanel.v1.RegisterResponse
+	(*GetCurrentUserRequest)(nil),              // 8: carbonpanel.v1.GetCurrentUserRequest
+	(*GetCurrentUserResponse)(nil),             // 9: carbonpanel.v1.GetCurrentUserResponse
+	(*ChangePasswordRequest)(nil),              // 10: carbonpanel.v1.ChangePasswordRequest
+	(*ChangePasswordResponse)(nil),             // 11: carbonpanel.v1.ChangePasswordResponse
+	(*GetOIDCLoginURLRequest)(nil),             // 12: carbonpanel.v1.GetOIDCLoginURLRequest
+	(*GetOIDCLoginURLResponse)(nil),            // 13: carbonpanel.v1.GetOIDCLoginURLResponse
+	(*GetAuthConfigRequest)(nil),               // 14: carbonpanel.v1.GetAuthConfigRequest
+	(*GetAuthConfigResponse)(nil),              // 15: carbonpanel.v1.GetAuthConfigResponse
+	(*UpdateAuthSettingsRequest)(nil),          // 16: carbonpanel.v1.UpdateAuthSettingsRequest
+	(*UpdateAuthSettingsResponse)(nil),         // 17: carbonpanel.v1.UpdateAuthSettingsResponse
+	(*RegistrationInvite)(nil),                 // 18: carbonpanel.v1.RegistrationInvite
+	(*CreateInviteRequest)(nil),                // 19: carbonpanel.v1.CreateInviteRequest
+	(*CreateInviteResponse)(nil),               // 20: carbonpanel.v1.CreateInviteResponse
+	(*ListInvitesRequest)(nil),                 // 21: carbonpanel.v1.ListInvitesRequest
+	(*ListInvitesResponse)(nil),                // 22: carbonpanel.v1.ListInvitesResponse
+	(*GetInviteRequest)(nil),                   // 23: carbonpanel.v1.GetInviteRequest
+	(*GetInviteResponse)(nil),                  // 24: carbonpanel.v1.GetInviteResponse
+	(*DeleteInviteRequest)(nil),                // 25: carbonpanel.v1.DeleteInviteRequest
+	(*DeleteInviteResponse)(nil),               // 26: carbonpanel.v1.DeleteInviteResponse
+	(*ValidateInviteRequest)(nil),              // 27: carbonpanel.v1.ValidateInviteRequest
+	(*ValidateInviteResponse)(nil),             // 28: carbonpanel.v1.ValidateInviteResponse
+	(*ApiToken)(nil),                           // 29: carbonpanel.v1.ApiToken
+	(*CreateAPITokenRequest)(nil),              // 30: carbonpanel.v1.CreateAPITokenRequest
+	(*CreateAPITokenResponse)(nil),             // 31: carbonpanel.v1.CreateAPITokenResponse
+	(*ListAPITokensRequest)(nil),               // 32: carbonpanel.v1.ListAPITokensRequest
+	(*ListAPITokensResponse)(nil),              // 33: carbonpanel.v1.ListAPITokensResponse
+	(*DeleteAPITokenRequest)(nil),              // 34: carbonpanel.v1.DeleteAPITokenRequest
+	(*DeleteAPITokenResponse)(nil),             // 35: carbonpanel.v1.DeleteAPITokenResponse
+	(*UseRecoveryKeyRequest)(nil),              // 36: carbonpanel.v1.UseRecoveryKeyRequest
+	(*UseRecoveryKeyResponse)(nil),             // 37: carbonpanel.v1.UseRecoveryKeyResponse
+	(*VerifySecondFactorRequest)(nil),          // 38: carbonpanel.v1.VerifySecondFactorRequest
+	(*VerifySecondFactorResponse)(nil),         // 39: carbonpanel.v1.VerifySecondFactorResponse
+	(*GetTwoFactorStatusRequest)(nil),          // 40: carbonpanel.v1.GetTwoFactorStatusRequest
+	(*GetTwoFactorStatusResponse)(nil),         // 41: carbonpanel.v1.GetTwoFactorStatusResponse
+	(*BeginTwoFactorEnrollmentRequest)(nil),    // 42: carbonpanel.v1.BeginTwoFactorEnrollmentRequest
+	(*BeginTwoFactorEnrollmentResponse)(nil),   // 43: carbonpanel.v1.BeginTwoFactorEnrollmentResponse
+	(*ConfirmTwoFactorEnrollmentRequest)(nil),  // 44: carbonpanel.v1.ConfirmTwoFactorEnrollmentRequest
+	(*ConfirmTwoFactorEnrollmentResponse)(nil), // 45: carbonpanel.v1.ConfirmTwoFactorEnrollmentResponse
+	(*DisableTwoFactorRequest)(nil),            // 46: carbonpanel.v1.DisableTwoFactorRequest
+	(*DisableTwoFactorResponse)(nil),           // 47: carbonpanel.v1.DisableTwoFactorResponse
+	(*RegenerateRecoveryCodesRequest)(nil),     // 48: carbonpanel.v1.RegenerateRecoveryCodesRequest
+	(*RegenerateRecoveryCodesResponse)(nil),    // 49: carbonpanel.v1.RegenerateRecoveryCodesResponse
+	(*User)(nil),                               // 50: carbonpanel.v1.User
+	(*timestamppb.Timestamp)(nil),              // 51: google.protobuf.Timestamp
+	(*Permission)(nil),                         // 52: carbonpanel.v1.Permission
 }
 var file_carbonpanel_v1_auth_proto_depIdxs = []int32{
-	38, // 0: carbonpanel.v1.LoginResponse.user:type_name -> carbonpanel.v1.User
-	39, // 1: carbonpanel.v1.LoginResponse.expires_at:type_name -> google.protobuf.Timestamp
-	38, // 2: carbonpanel.v1.RegisterResponse.user:type_name -> carbonpanel.v1.User
-	38, // 3: carbonpanel.v1.GetCurrentUserResponse.user:type_name -> carbonpanel.v1.User
-	40, // 4: carbonpanel.v1.GetCurrentUserResponse.permissions:type_name -> carbonpanel.v1.Permission
-	15, // 5: carbonpanel.v1.UpdateAuthSettingsResponse.config:type_name -> carbonpanel.v1.GetAuthConfigResponse
-	39, // 6: carbonpanel.v1.RegistrationInvite.expires_at:type_name -> google.protobuf.Timestamp
-	39, // 7: carbonpanel.v1.RegistrationInvite.created_at:type_name -> google.protobuf.Timestamp
-	18, // 8: carbonpanel.v1.CreateInviteResponse.invite:type_name -> carbonpanel.v1.RegistrationInvite
-	18, // 9: carbonpanel.v1.ListInvitesResponse.invites:type_name -> carbonpanel.v1.RegistrationInvite
-	18, // 10: carbonpanel.v1.GetInviteResponse.invite:type_name -> carbonpanel.v1.RegistrationInvite
-	39, // 11: carbonpanel.v1.ApiToken.expires_at:type_name -> google.protobuf.Timestamp
-	39, // 12: carbonpanel.v1.ApiToken.last_used_at:type_name -> google.protobuf.Timestamp
-	39, // 13: carbonpanel.v1.ApiToken.created_at:type_name -> google.protobuf.Timestamp
-	29, // 14: carbonpanel.v1.CreateAPITokenResponse.api_token:type_name -> carbonpanel.v1.ApiToken
-	29, // 15: carbonpanel.v1.ListAPITokensResponse.api_tokens:type_name -> carbonpanel.v1.ApiToken
-	0,  // 16: carbonpanel.v1.AuthService.GetAuthStatus:input_type -> carbonpanel.v1.GetAuthStatusRequest
-	2,  // 17: carbonpanel.v1.AuthService.Login:input_type -> carbonpanel.v1.LoginRequest
-	4,  // 18: carbonpanel.v1.AuthService.Logout:input_type -> carbonpanel.v1.LogoutRequest
-	6,  // 19: carbonpanel.v1.AuthService.Register:input_type -> carbonpanel.v1.RegisterRequest
-	8,  // 20: carbonpanel.v1.AuthService.GetCurrentUser:input_type -> carbonpanel.v1.GetCurrentUserRequest
-	10, // 21: carbonpanel.v1.AuthService.ChangePassword:input_type -> carbonpanel.v1.ChangePasswordRequest
-	12, // 22: carbonpanel.v1.AuthService.GetOIDCLoginURL:input_type -> carbonpanel.v1.GetOIDCLoginURLRequest
-	14, // 23: carbonpanel.v1.AuthService.GetAuthConfig:input_type -> carbonpanel.v1.GetAuthConfigRequest
-	16, // 24: carbonpanel.v1.AuthService.UpdateAuthSettings:input_type -> carbonpanel.v1.UpdateAuthSettingsRequest
-	19, // 25: carbonpanel.v1.AuthService.CreateInvite:input_type -> carbonpanel.v1.CreateInviteRequest
-	21, // 26: carbonpanel.v1.AuthService.ListInvites:input_type -> carbonpanel.v1.ListInvitesRequest
-	23, // 27: carbonpanel.v1.AuthService.GetInvite:input_type -> carbonpanel.v1.GetInviteRequest
-	25, // 28: carbonpanel.v1.AuthService.DeleteInvite:input_type -> carbonpanel.v1.DeleteInviteRequest
-	27, // 29: carbonpanel.v1.AuthService.ValidateInvite:input_type -> carbonpanel.v1.ValidateInviteRequest
-	30, // 30: carbonpanel.v1.AuthService.CreateAPIToken:input_type -> carbonpanel.v1.CreateAPITokenRequest
-	32, // 31: carbonpanel.v1.AuthService.ListAPITokens:input_type -> carbonpanel.v1.ListAPITokensRequest
-	34, // 32: carbonpanel.v1.AuthService.DeleteAPIToken:input_type -> carbonpanel.v1.DeleteAPITokenRequest
-	36, // 33: carbonpanel.v1.AuthService.UseRecoveryKey:input_type -> carbonpanel.v1.UseRecoveryKeyRequest
-	1,  // 34: carbonpanel.v1.AuthService.GetAuthStatus:output_type -> carbonpanel.v1.GetAuthStatusResponse
-	3,  // 35: carbonpanel.v1.AuthService.Login:output_type -> carbonpanel.v1.LoginResponse
-	5,  // 36: carbonpanel.v1.AuthService.Logout:output_type -> carbonpanel.v1.LogoutResponse
-	7,  // 37: carbonpanel.v1.AuthService.Register:output_type -> carbonpanel.v1.RegisterResponse
-	9,  // 38: carbonpanel.v1.AuthService.GetCurrentUser:output_type -> carbonpanel.v1.GetCurrentUserResponse
-	11, // 39: carbonpanel.v1.AuthService.ChangePassword:output_type -> carbonpanel.v1.ChangePasswordResponse
-	13, // 40: carbonpanel.v1.AuthService.GetOIDCLoginURL:output_type -> carbonpanel.v1.GetOIDCLoginURLResponse
-	15, // 41: carbonpanel.v1.AuthService.GetAuthConfig:output_type -> carbonpanel.v1.GetAuthConfigResponse
-	17, // 42: carbonpanel.v1.AuthService.UpdateAuthSettings:output_type -> carbonpanel.v1.UpdateAuthSettingsResponse
-	20, // 43: carbonpanel.v1.AuthService.CreateInvite:output_type -> carbonpanel.v1.CreateInviteResponse
-	22, // 44: carbonpanel.v1.AuthService.ListInvites:output_type -> carbonpanel.v1.ListInvitesResponse
-	24, // 45: carbonpanel.v1.AuthService.GetInvite:output_type -> carbonpanel.v1.GetInviteResponse
-	26, // 46: carbonpanel.v1.AuthService.DeleteInvite:output_type -> carbonpanel.v1.DeleteInviteResponse
-	28, // 47: carbonpanel.v1.AuthService.ValidateInvite:output_type -> carbonpanel.v1.ValidateInviteResponse
-	31, // 48: carbonpanel.v1.AuthService.CreateAPIToken:output_type -> carbonpanel.v1.CreateAPITokenResponse
-	33, // 49: carbonpanel.v1.AuthService.ListAPITokens:output_type -> carbonpanel.v1.ListAPITokensResponse
-	35, // 50: carbonpanel.v1.AuthService.DeleteAPIToken:output_type -> carbonpanel.v1.DeleteAPITokenResponse
-	37, // 51: carbonpanel.v1.AuthService.UseRecoveryKey:output_type -> carbonpanel.v1.UseRecoveryKeyResponse
-	34, // [34:52] is the sub-list for method output_type
-	16, // [16:34] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	50, // 0: carbonpanel.v1.LoginResponse.user:type_name -> carbonpanel.v1.User
+	51, // 1: carbonpanel.v1.LoginResponse.expires_at:type_name -> google.protobuf.Timestamp
+	51, // 2: carbonpanel.v1.LoginResponse.second_factor_expires_at:type_name -> google.protobuf.Timestamp
+	50, // 3: carbonpanel.v1.RegisterResponse.user:type_name -> carbonpanel.v1.User
+	50, // 4: carbonpanel.v1.GetCurrentUserResponse.user:type_name -> carbonpanel.v1.User
+	52, // 5: carbonpanel.v1.GetCurrentUserResponse.permissions:type_name -> carbonpanel.v1.Permission
+	15, // 6: carbonpanel.v1.UpdateAuthSettingsResponse.config:type_name -> carbonpanel.v1.GetAuthConfigResponse
+	51, // 7: carbonpanel.v1.RegistrationInvite.expires_at:type_name -> google.protobuf.Timestamp
+	51, // 8: carbonpanel.v1.RegistrationInvite.created_at:type_name -> google.protobuf.Timestamp
+	18, // 9: carbonpanel.v1.CreateInviteResponse.invite:type_name -> carbonpanel.v1.RegistrationInvite
+	18, // 10: carbonpanel.v1.ListInvitesResponse.invites:type_name -> carbonpanel.v1.RegistrationInvite
+	18, // 11: carbonpanel.v1.GetInviteResponse.invite:type_name -> carbonpanel.v1.RegistrationInvite
+	51, // 12: carbonpanel.v1.ApiToken.expires_at:type_name -> google.protobuf.Timestamp
+	51, // 13: carbonpanel.v1.ApiToken.last_used_at:type_name -> google.protobuf.Timestamp
+	51, // 14: carbonpanel.v1.ApiToken.created_at:type_name -> google.protobuf.Timestamp
+	29, // 15: carbonpanel.v1.CreateAPITokenResponse.api_token:type_name -> carbonpanel.v1.ApiToken
+	29, // 16: carbonpanel.v1.ListAPITokensResponse.api_tokens:type_name -> carbonpanel.v1.ApiToken
+	50, // 17: carbonpanel.v1.VerifySecondFactorResponse.user:type_name -> carbonpanel.v1.User
+	51, // 18: carbonpanel.v1.VerifySecondFactorResponse.expires_at:type_name -> google.protobuf.Timestamp
+	51, // 19: carbonpanel.v1.GetTwoFactorStatusResponse.enabled_at:type_name -> google.protobuf.Timestamp
+	51, // 20: carbonpanel.v1.BeginTwoFactorEnrollmentResponse.expires_at:type_name -> google.protobuf.Timestamp
+	0,  // 21: carbonpanel.v1.AuthService.GetAuthStatus:input_type -> carbonpanel.v1.GetAuthStatusRequest
+	2,  // 22: carbonpanel.v1.AuthService.Login:input_type -> carbonpanel.v1.LoginRequest
+	4,  // 23: carbonpanel.v1.AuthService.Logout:input_type -> carbonpanel.v1.LogoutRequest
+	6,  // 24: carbonpanel.v1.AuthService.Register:input_type -> carbonpanel.v1.RegisterRequest
+	8,  // 25: carbonpanel.v1.AuthService.GetCurrentUser:input_type -> carbonpanel.v1.GetCurrentUserRequest
+	10, // 26: carbonpanel.v1.AuthService.ChangePassword:input_type -> carbonpanel.v1.ChangePasswordRequest
+	12, // 27: carbonpanel.v1.AuthService.GetOIDCLoginURL:input_type -> carbonpanel.v1.GetOIDCLoginURLRequest
+	14, // 28: carbonpanel.v1.AuthService.GetAuthConfig:input_type -> carbonpanel.v1.GetAuthConfigRequest
+	16, // 29: carbonpanel.v1.AuthService.UpdateAuthSettings:input_type -> carbonpanel.v1.UpdateAuthSettingsRequest
+	19, // 30: carbonpanel.v1.AuthService.CreateInvite:input_type -> carbonpanel.v1.CreateInviteRequest
+	21, // 31: carbonpanel.v1.AuthService.ListInvites:input_type -> carbonpanel.v1.ListInvitesRequest
+	23, // 32: carbonpanel.v1.AuthService.GetInvite:input_type -> carbonpanel.v1.GetInviteRequest
+	25, // 33: carbonpanel.v1.AuthService.DeleteInvite:input_type -> carbonpanel.v1.DeleteInviteRequest
+	27, // 34: carbonpanel.v1.AuthService.ValidateInvite:input_type -> carbonpanel.v1.ValidateInviteRequest
+	30, // 35: carbonpanel.v1.AuthService.CreateAPIToken:input_type -> carbonpanel.v1.CreateAPITokenRequest
+	32, // 36: carbonpanel.v1.AuthService.ListAPITokens:input_type -> carbonpanel.v1.ListAPITokensRequest
+	34, // 37: carbonpanel.v1.AuthService.DeleteAPIToken:input_type -> carbonpanel.v1.DeleteAPITokenRequest
+	36, // 38: carbonpanel.v1.AuthService.UseRecoveryKey:input_type -> carbonpanel.v1.UseRecoveryKeyRequest
+	38, // 39: carbonpanel.v1.AuthService.VerifySecondFactor:input_type -> carbonpanel.v1.VerifySecondFactorRequest
+	40, // 40: carbonpanel.v1.AuthService.GetTwoFactorStatus:input_type -> carbonpanel.v1.GetTwoFactorStatusRequest
+	42, // 41: carbonpanel.v1.AuthService.BeginTwoFactorEnrollment:input_type -> carbonpanel.v1.BeginTwoFactorEnrollmentRequest
+	44, // 42: carbonpanel.v1.AuthService.ConfirmTwoFactorEnrollment:input_type -> carbonpanel.v1.ConfirmTwoFactorEnrollmentRequest
+	46, // 43: carbonpanel.v1.AuthService.DisableTwoFactor:input_type -> carbonpanel.v1.DisableTwoFactorRequest
+	48, // 44: carbonpanel.v1.AuthService.RegenerateRecoveryCodes:input_type -> carbonpanel.v1.RegenerateRecoveryCodesRequest
+	1,  // 45: carbonpanel.v1.AuthService.GetAuthStatus:output_type -> carbonpanel.v1.GetAuthStatusResponse
+	3,  // 46: carbonpanel.v1.AuthService.Login:output_type -> carbonpanel.v1.LoginResponse
+	5,  // 47: carbonpanel.v1.AuthService.Logout:output_type -> carbonpanel.v1.LogoutResponse
+	7,  // 48: carbonpanel.v1.AuthService.Register:output_type -> carbonpanel.v1.RegisterResponse
+	9,  // 49: carbonpanel.v1.AuthService.GetCurrentUser:output_type -> carbonpanel.v1.GetCurrentUserResponse
+	11, // 50: carbonpanel.v1.AuthService.ChangePassword:output_type -> carbonpanel.v1.ChangePasswordResponse
+	13, // 51: carbonpanel.v1.AuthService.GetOIDCLoginURL:output_type -> carbonpanel.v1.GetOIDCLoginURLResponse
+	15, // 52: carbonpanel.v1.AuthService.GetAuthConfig:output_type -> carbonpanel.v1.GetAuthConfigResponse
+	17, // 53: carbonpanel.v1.AuthService.UpdateAuthSettings:output_type -> carbonpanel.v1.UpdateAuthSettingsResponse
+	20, // 54: carbonpanel.v1.AuthService.CreateInvite:output_type -> carbonpanel.v1.CreateInviteResponse
+	22, // 55: carbonpanel.v1.AuthService.ListInvites:output_type -> carbonpanel.v1.ListInvitesResponse
+	24, // 56: carbonpanel.v1.AuthService.GetInvite:output_type -> carbonpanel.v1.GetInviteResponse
+	26, // 57: carbonpanel.v1.AuthService.DeleteInvite:output_type -> carbonpanel.v1.DeleteInviteResponse
+	28, // 58: carbonpanel.v1.AuthService.ValidateInvite:output_type -> carbonpanel.v1.ValidateInviteResponse
+	31, // 59: carbonpanel.v1.AuthService.CreateAPIToken:output_type -> carbonpanel.v1.CreateAPITokenResponse
+	33, // 60: carbonpanel.v1.AuthService.ListAPITokens:output_type -> carbonpanel.v1.ListAPITokensResponse
+	35, // 61: carbonpanel.v1.AuthService.DeleteAPIToken:output_type -> carbonpanel.v1.DeleteAPITokenResponse
+	37, // 62: carbonpanel.v1.AuthService.UseRecoveryKey:output_type -> carbonpanel.v1.UseRecoveryKeyResponse
+	39, // 63: carbonpanel.v1.AuthService.VerifySecondFactor:output_type -> carbonpanel.v1.VerifySecondFactorResponse
+	41, // 64: carbonpanel.v1.AuthService.GetTwoFactorStatus:output_type -> carbonpanel.v1.GetTwoFactorStatusResponse
+	43, // 65: carbonpanel.v1.AuthService.BeginTwoFactorEnrollment:output_type -> carbonpanel.v1.BeginTwoFactorEnrollmentResponse
+	45, // 66: carbonpanel.v1.AuthService.ConfirmTwoFactorEnrollment:output_type -> carbonpanel.v1.ConfirmTwoFactorEnrollmentResponse
+	47, // 67: carbonpanel.v1.AuthService.DisableTwoFactor:output_type -> carbonpanel.v1.DisableTwoFactorResponse
+	49, // 68: carbonpanel.v1.AuthService.RegenerateRecoveryCodes:output_type -> carbonpanel.v1.RegenerateRecoveryCodesResponse
+	45, // [45:69] is the sub-list for method output_type
+	21, // [21:45] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_carbonpanel_v1_auth_proto_init() }
@@ -2367,13 +3141,15 @@ func file_carbonpanel_v1_auth_proto_init() {
 	file_carbonpanel_v1_auth_proto_msgTypes[16].OneofWrappers = []any{}
 	file_carbonpanel_v1_auth_proto_msgTypes[19].OneofWrappers = []any{}
 	file_carbonpanel_v1_auth_proto_msgTypes[30].OneofWrappers = []any{}
+	file_carbonpanel_v1_auth_proto_msgTypes[39].OneofWrappers = []any{}
+	file_carbonpanel_v1_auth_proto_msgTypes[41].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_carbonpanel_v1_auth_proto_rawDesc), len(file_carbonpanel_v1_auth_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   38,
+			NumMessages:   50,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

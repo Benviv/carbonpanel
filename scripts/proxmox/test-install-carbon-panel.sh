@@ -386,7 +386,7 @@ printf 'keep-data\n' >"$NAT/data/persist.txt"
 DOCKER_STUB_SYSTEMD_UNIT=1 run_expect_fail "native install refused on update" bash "$INSTALLER" update --dir "$NAT"
 grep -Fq 'Native systemd evidence' "$TMPROOT/last.out" || fail "native evidence must be reported"
 grep -Fq 'docs/getting-started/prebuilt-binaries/' "$TMPROOT/last.out" || fail "native controller guide must be referenced"
-grep -Fq 'https://github.com/athNdev/carbonpanel/releases' "$TMPROOT/last.out" || fail "application Releases link must be referenced"
+grep -Fq 'https://github.com/carbon-mine/carbonpanel/releases' "$TMPROOT/last.out" || fail "application Releases link must be referenced"
 grep -Fq 'will not install, migrate' "$TMPROOT/last.out" || fail "no auto-install/migrate"
 if grep -Fq 'run install first' "$TMPROOT/last.out"; then fail "misleading message"; fi
 if [ -s "$DOCKER_STUB_LOG" ]; then fail "native refusal must not reach Docker"; fi
