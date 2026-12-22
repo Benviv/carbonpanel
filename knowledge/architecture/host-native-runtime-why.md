@@ -28,7 +28,7 @@ privilege decision explicit and testable without a live host.
   rootful unit re-qualification is in `node-runtime-requalification-20261119.md`
   and the exact rootless boot in
   `node-rootless-qualification-20261119.md` (all under `security-runtime-plans/`).
-  Reproducible fixture scripts are under `qualfixtures/rootless/`. Both modes
+  Reproducible fixture scripts are under `scripts/review/fixtures/rootless/`. Both modes
   boot on clean disposable systemd fixtures; no live-host, install, gameplay or
   deployment success may be claimed from fixtures.
 

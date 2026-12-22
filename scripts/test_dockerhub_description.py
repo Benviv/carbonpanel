@@ -64,6 +64,15 @@ def legacy_index():
 
 
 class DockerHubDescriptionTests(unittest.TestCase):
+    def test_public_index_requests_identify_the_publication_client(self):
+        def opener(request, timeout):
+            self.assertEqual(request.full_url, description.LIVE_INDEX_URL)
+            self.assertIn("CarbonPanel-Publication", request.get_header("User-agent"))
+            self.assertIsNone(request.get_header("Authorization"))
+            return io.BytesIO(b'{"schema_version": 3}')
+
+        self.assertEqual(description.fetch_live_index(opener=opener), {"schema_version": 3})
+
     def test_generation_is_deterministic_and_within_the_docker_hub_limit(self):
         with tempfile.TemporaryDirectory() as folder:
             first = Path(folder) / "first.md"
@@ -103,9 +112,9 @@ class DockerHubDescriptionTests(unittest.TestCase):
             text = body.read_text(encoding="utf-8")
             # Visible Stable marker: heading, dynamic release link, copyable pull block.
             self.assertIn("## Current Stable", text)
-            self.assertIn("[" + stable["version"] + "](https://github.com/athNdev/carbonpanel/releases/tag/"
+            self.assertIn("[" + stable["version"] + "](https://github.com/carbon-mine/carbonpanel/releases/tag/"
                           + stable["tag"] + ")", text)
-            self.assertIn("```sh\ndocker pull atharvnaphade/carbonpanel:stable\n```", text)
+            self.assertIn("```sh\ndocker pull carbonmine/carbon-panel:stable\n```", text)
             self.assertIn("`latest` follows Stable.", text)
             self.assertIn("Use a version tag such as `" + stable["version"] + "` to pin an exact release.", text)
             # Machine-readable proof metadata remains in the body.
@@ -122,18 +131,18 @@ class DockerHubDescriptionTests(unittest.TestCase):
             target = Path(folder) / "body.md"
             generate_to(target)
             body = target.read_text(encoding="utf-8")
-            self.assertIn("https://github.com/athNdev/carbonpanel/blob/main/README.md", body)
-            self.assertIn("https://github.com/athNdev/carbonpanel/tree/showcase-assets/assets/showcase", body)
+            self.assertIn("https://github.com/carbon-mine/carbonpanel/blob/main/README.md", body)
+            self.assertIn("https://github.com/carbon-mine/carbonpanel/tree/showcase-assets/assets/showcase", body)
             self.assertIn("https://carbonpanel.dev/docs/", body)
             self.assertIn("https://carbonpanel.dev/docs/nightly/", body)
-            self.assertIn("https://github.com/athNdev/carbonpanel/releases", body)
-            self.assertIn("https://github.com/athNdev/carbonpanel/blob/main/docs/carbon-panel/src/content/docs/guides/mcp-server.mdx", body)
-            self.assertIn("https://hub.docker.com/r/atharvnaphade/carbonpanel", body)
-            self.assertIn("https://github.com/athNdev/carbonpanel/blob/main/docs/releases.md", body)
+            self.assertIn("https://github.com/carbon-mine/carbonpanel/releases", body)
+            self.assertIn("https://github.com/carbon-mine/carbonpanel/blob/main/docs/carbon-panel/src/content/docs/guides/mcp-server.mdx", body)
+            self.assertIn("https://hub.docker.com/r/carbonmine/carbon-panel", body)
+            self.assertIn("https://github.com/carbon-mine/carbonpanel/blob/main/docs/releases.md", body)
             self.assertIn("## Release channels", body)
-            self.assertIn("`:stable` follows tested releases", body)
-            self.assertIn("`:nightly` and `:latest` follow qualified main builds", body)
-            self.assertIn("contain changes ahead of Stable", body)
+            self.assertIn("`:stable` and `:latest` follow tested releases", body)
+            self.assertIn("`:nightly` follows qualified main builds", body)
+            self.assertIn("contain changes ahead of Stable", " ".join(body.split()))
             self.assertNotIn("there is no `:stable` tag", body)
             self.assertNotIn("## AI assistant integration (MCP)", body)
             self.assertNotIn("The verified stable is", body)
@@ -154,7 +163,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
             hub_section = description.split_sections(
                 target.read_text(encoding="utf-8"))["Release channels"]
             self.assertEqual(hub_section, description.absolute_links(
-                readme_section, "athNdev/carbonpanel", "main"))
+                readme_section, "carbon-mine/carbonpanel", "main"))
 
     def test_channel_links_are_derived_from_the_shared_readme_section(self):
         readme = README.read_text(encoding="utf-8")
@@ -177,6 +186,27 @@ class DockerHubDescriptionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn("Release channels", result.stderr)
 
+    def test_both_overviews_share_the_public_quick_start(self):
+        readme = README.read_text(encoding="utf-8")
+        source = description.split_sections(readme)["Quick start"]
+        for destination in ("atharvnaphade/carbonpanel", "carbonmine/carbon-panel"):
+            with self.subTest(destination=destination), patch.dict(
+                os.environ, {"DOCKERHUB_DESCRIPTION_REPOSITORY": destination}
+            ):
+                config = description.load_config(CONFIG)
+                body = description.build_body(config, readme, description.resolve_stable(VERSION_INDEX))
+                overview = description.split_sections(body)
+                self.assertEqual(overview["Quick start"], description.absolute_links(
+                    source, "carbon-mine/carbonpanel", "main"
+                ))
+                self.assertLess(body.index("## Quick start"), body.index("## Modpack Studio"))
+                for reference in ("carbonmine/carbon-panel:stable", "carbonmine/carbon-panel:nightly",
+                                  "ghcr.io/carbon-mine/carbonpanel:stable", "ghcr.io/carbon-mine/carbonpanel:nightly"):
+                    self.assertIn(reference, overview["Quick start"])
+                self.assertNotIn("controller-ct-v0.1.0", body)
+                self.assertIn("docker pull carbonmine/carbon-panel:stable", overview["Current Stable"])
+                self.assertNotIn("docker pull atharvnaphade/carbonpanel", body)
+
     def test_relative_links_become_absolute_and_images_use_raw_host(self):
         text = """\
 [docs](docs/releases.md#upgrade)
@@ -188,10 +218,10 @@ class DockerHubDescriptionTests(unittest.TestCase):
 [kept](docs/not-converted.md)
 ```
 """
-        result = description.absolute_links(text, "athNdev/carbonpanel", "main")
-        self.assertIn("[docs](https://github.com/athNdev/carbonpanel/blob/main/docs/releases.md#upgrade)", result)
-        self.assertIn("![shot](https://raw.githubusercontent.com/athNdev/carbonpanel/main/assets/shot.png)", result)
-        self.assertIn("[license](https://github.com/athNdev/carbonpanel/blob/main/LICENSE.MPL-2.0)", result)
+        result = description.absolute_links(text, "carbon-mine/carbonpanel", "main")
+        self.assertIn("[docs](https://github.com/carbon-mine/carbonpanel/blob/main/docs/releases.md#upgrade)", result)
+        self.assertIn("![shot](https://raw.githubusercontent.com/carbon-mine/carbonpanel/main/assets/shot.png)", result)
+        self.assertIn("[license](https://github.com/carbon-mine/carbonpanel/blob/main/LICENSE.MPL-2.0)", result)
         self.assertIn("[external](https://example.org/a)", result)
         self.assertIn("[anchor](#quick-start)", result)
         self.assertIn("[kept](docs/not-converted.md)", result)
@@ -267,8 +297,8 @@ class DockerHubDescriptionTests(unittest.TestCase):
             self.assertEqual(summary["stable_version"], "2.0.1")
             self.assertEqual(summary["stable_commit"], "1" * 40)
             self.assertIn("## Current Stable", text)
-            self.assertIn("[2.0.1](https://github.com/athNdev/carbonpanel/releases/tag/carbonpanel-v2.0.1)", text)
-            self.assertIn("```sh\ndocker pull atharvnaphade/carbonpanel:stable\n```", text)
+            self.assertIn("[2.0.1](https://github.com/carbon-mine/carbonpanel/releases/tag/carbonpanel-v2.0.1)", text)
+            self.assertIn("```sh\ndocker pull carbonmine/carbon-panel:stable\n```", text)
             self.assertIn("latest` follows Stable", text)
             # Machine-readable proof metadata stays present for the promoted identity.
             self.assertIn("<!-- stable-proof version=2.0.1 tag=carbonpanel-v2.0.1 commit=" + "1" * 40
@@ -290,7 +320,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
             text = body.read_text(encoding="utf-8")
             self.assertEqual(summary["stable_source"], "live published version index")
             self.assertEqual(summary["stable_version"], "2.0.1")
-            self.assertIn("[2.0.1](https://github.com/athNdev/carbonpanel/releases/tag/carbonpanel-v2.0.1)", text)
+            self.assertIn("[2.0.1](https://github.com/carbon-mine/carbonpanel/releases/tag/carbonpanel-v2.0.1)", text)
             self.assertNotIn(LEGACY_VERSION, text)
             # A lagging live index must not silently move the body backwards.
             stale = Path(folder) / "stale.json"
@@ -336,7 +366,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
             summary = json.loads(generate_to(body, index=index).stdout)
             text = body.read_text(encoding="utf-8")
             self.assertEqual(summary["stable_version"], "3.0.0")
-            self.assertIn("[3.0.0](https://github.com/athNdev/carbonpanel/releases/tag/carbonpanel-v3.0.0)", text)
+            self.assertIn("[3.0.0](https://github.com/carbon-mine/carbonpanel/releases/tag/carbonpanel-v3.0.0)", text)
             self.assertIn("<!-- stable-proof version=3.0.0 tag=carbonpanel-v3.0.0 commit=" + "3" * 40, text)
             self.assertNotIn(LEGACY_VERSION, text)
             self.assertLessEqual(summary["bytes"], 25000)
@@ -363,7 +393,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
                 return False
         def opener(request, timeout=None):
             url = request.full_url if hasattr(request, "full_url") else request
-            self.assertIn("api.github.com/repos/athNdev/carbonpanel/git/ref/heads/main", url)
+            self.assertIn("api.github.com/repos/carbon-mine/carbonpanel/git/ref/heads/main", url)
             if hasattr(request, "header_items"):
                 self.assertNotIn("Authorization", dict(request.header_items()))
             return Response(json.dumps({"object": {"sha": "a" * 40}}).encode("utf-8"))
@@ -376,11 +406,11 @@ class DockerHubDescriptionTests(unittest.TestCase):
                 with patch.dict(os.environ, {}, clear=False):
                     os.environ.pop("GH_TOKEN", None)
                     self.assertEqual(description.resolve_main_sha(
-                        "athNdev/carbonpanel", "schedule", "", opener=opener), "a" * 40)
+                        "carbon-mine/carbonpanel", "schedule", "", opener=opener), "a" * 40)
                     self.assertEqual(description.resolve_main_sha(
-                        "athNdev/carbonpanel", "workflow_run", "b" * 40, opener=opener), "a" * 40)
+                        "carbon-mine/carbonpanel", "workflow_run", "b" * 40, opener=opener), "a" * 40)
                     self.assertEqual(description.resolve_main_sha(
-                        "athNdev/carbonpanel", "push", "c" * 40, opener=opener), "c" * 40)
+                        "carbon-mine/carbonpanel", "push", "c" * 40, opener=opener), "c" * 40)
             finally:
                 os.chdir(previous)
 
@@ -398,7 +428,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
             return Response(json.dumps({"object": {"sha": "d" * 40}}).encode("utf-8"))
         with patch.dict(os.environ, {"GH_TOKEN": token}):
             self.assertEqual(description.resolve_main_sha(
-                "athNdev/carbonpanel", "schedule", "", opener=opener), "d" * 40)
+                "carbon-mine/carbonpanel", "schedule", "", opener=opener), "d" * 40)
 
     def test_resolve_main_reports_http_error_without_leaking_token(self):
         import urllib.error
@@ -408,7 +438,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
             raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, None)
         with patch.dict(os.environ, {"GH_TOKEN": token}):
             with self.assertRaises(description.DescriptionError) as raised:
-                description.resolve_main_sha("athNdev/carbonpanel", "schedule", "", opener=opener)
+                description.resolve_main_sha("carbon-mine/carbonpanel", "schedule", "", opener=opener)
         message = str(raised.exception)
         self.assertIn("HTTP 403", message)
         self.assertNotIn(token, message)

@@ -13,7 +13,7 @@ code_refs:
   - internal/scheduler
 sources:
   - title: Fail-closed node resolution change
-    resource: https://github.com/athNdev/carbon-panel/pull/225
+    resource: https://github.com/carbon-mine/carbonpanel/pull/225
 ---
 
 # Symptom
