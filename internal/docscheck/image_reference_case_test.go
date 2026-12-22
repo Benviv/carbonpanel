@@ -12,6 +12,10 @@ import (
 	"testing"
 )
 
+// refText matches one character of a reference, or a whole brace list such as
+// {a,b}, so that the comma in the list does not end the reference.
+const refText = `(?:\{[^{}\s]*\}|[^\s"',])`
+
 // Docker refuses a repository name with an uppercase letter, but the GitHub
 // owner and product names may have them, so a rename can write a reference that
 // fails only when an image is built, pushed or pulled. These patterns find the
@@ -28,13 +32,14 @@ var imageRefPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b(?:[A-Z_]*_)?(?:IMAGE|IMAGE_NAME|REGISTRY|DOCKER_HUB_PREFIX)` +
 		`(?:=|\s*[?:]=\s*|:\s+|\s*=\s*["'])["']?([^\s"']+)`),
 	// --tag owner/name:tag, -t owner/name:tag, tags: and images: on one line.
-	// The slash keeps out other uses of these words, such as Git tag filters.
-	regexp.MustCompile(`(?:--tag[ =]|\s-t |^\s*(?:images|tags):\s+)["']?([^\s"',]*/[^\s"',]+)`),
+	// The slash or colon keeps out other uses of these words, such as Git tag
+	// filters.
+	regexp.MustCompile(`(?:--tag[ =]|\s-t |^\s*(?:images|tags):\s+)["']?(` + refText + `*[/:]` + refText + `+)`),
 	// docker push owner/name:tag, docker tag source owner/name:tag. A slash or
 	// colon keeps out messages such as "docker push FAILED".
 	regexp.MustCompile(`\bdocker (?:push|pull|tag\s+\S+)\s+(?:--platform\s+\S+\s+|-\S+\s+)*["']?([^\s"']*[/:][^\s"']+)`),
 	// ghcr.io/owner/name:tag, wherever it is written
-	regexp.MustCompile(`\b((?:ghcr|docker|quay)\.io/[^\s"',]+)`),
+	regexp.MustCompile(`\b((?:ghcr|docker|quay)\.io/` + refText + `+)`),
 }
 
 var (
@@ -42,7 +47,9 @@ var (
 	imageBlock = regexp.MustCompile(`^(\s*)(?:images|tags):\s*[|>][+-]?\s*$`)
 
 	shellDefault = regexp.MustCompile(`\$\{\w+:?-([^{}]*)\}`)
-	expansion    = regexp.MustCompile(`\$\{\{.*?\}\}|\$\$?\{[^{}]*\}|\$\([^()]*\)|\$\$?(?:\w+|[*@])|\{[^{}]*\}`)
+	// The last two forms are Python expressions. A comma with no space or call
+	// is a shell brace list, whose names are literal, so it stays.
+	expansion = regexp.MustCompile(`\$\{\{.*?\}\}|\$\$?\{[^{}]*\}|\$\([^()]*\)|\$\$?(?:\w+|[*@])|\{[^{},]*\}|\{[^{}]*[\s(][^{}]*\}`)
 )
 
 // writesImageRefs selects the tracked workflows, Compose files, Makefile and
@@ -94,7 +101,7 @@ func findImageRefs(source string) []imageRef {
 		}
 
 		if block >= 0 && len(line)-len(strings.TrimLeft(line, " ")) > block {
-			if ref := strings.TrimSpace(line); strings.Contains(ref, "/") {
+			if ref := strings.TrimSpace(line); strings.ContainsAny(ref, "/:") {
 				refs = append(refs, imageRef{i + 1, imageRepository(ref)})
 			}
 			continue
@@ -159,6 +166,13 @@ func TestFindImageRefs(t *testing.T) {
 		"pull a platform":   `docker pull -q --platform "linux/$platform" "athNdev/x@${child}"`,
 		"docker tag":        `docker tag "$built" "athNdev/carbonpanel:dev"`,
 		"registry host":     `echo ghcr.io/athNdev/carbonpanel@$DIGEST`,
+		"local build tag":   "          tags: Carbonpanel-release:candidate",
+		"local -t":          `docker build -t Carbonpanel:dev .`,
+		"local --tag":       `docker buildx build --tag="Carbonpanel:dev" .`,
+		"local in block":    "          tags: |\n            Carbonpanel-release:candidate",
+		"brace list":        `docker push athndev/{Mine,mine}server:latest`,
+		"registry list":     `for image in ghcr.io/athndev/{mine,Mine}server; do`,
+		"brace list, last":  `docker buildx build --tag=athndev/{mine,Mine}server:latest .`,
 	}
 	for name, source := range refused {
 		t.Run(name, func(t *testing.T) {
@@ -185,6 +199,10 @@ func TestFindImageRefs(t *testing.T) {
 		"GitHub repository": `REPOSITORY = "athNdev/carbonpanel"`,
 		"Python expression": `HERO_IMAGE = ROOT / "hero.png"`,
 		"Python annotation": "    image: Path",
+		"Python name":       `f"ghcr.io/{REPOSITORY}"`,
+		"Python call":       `f"ghcr.io/{REPOSITORY.replace('_', '-')}"`,
+		"Git tags on lines": "    tags: |\n      Release-*",
+		"metadata tag rule": "          tags: |\n            type=raw,value=RC1\n            type=schedule,pattern={{date 'HH:mm'}}",
 		"message":           `echo "docker push FAILED for $x"`,
 		"comment":           "# docker push athNdev/mineserver:dev",
 	}
