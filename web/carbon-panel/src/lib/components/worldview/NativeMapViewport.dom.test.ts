@@ -513,6 +513,12 @@ test('small wheel deltas in one direction add up to a zoom step', async () => {
 		assert.equal(selectedSpan(ui.target), '64 blocks', 'zooming out waits for the threshold too');
 		await wheel(10, 1);
 		assert.equal(selectedSpan(ui.target), '128 blocks', 'small deltas also zoom out');
+
+		await wheel(-13, 3);
+		await wheel(-40, 1);
+		assert.equal(selectedSpan(ui.target), '64 blocks', 'overshooting the threshold zooms in once');
+		await wheel(-1, 1);
+		assert.equal(selectedSpan(ui.target), '64 blocks', 'the overshoot is not carried forward');
 	} finally {
 		ui.close();
 		globalThis.fetch = originalFetch;
