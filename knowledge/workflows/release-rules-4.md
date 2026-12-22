@@ -38,3 +38,9 @@ sources:
   disposable VM must prove a fresh standard-user profile and a working listener
   control before zero test events can be accepted. See the
   [evidence decision](../decisions/windows-clean-profile-evidence.md).
+
+- The required Merge Queue Gate evaluates ordinary PR CI and the exact combined
+  merge-group commit. The queue reruns integration checks while Windows, race
+  and browser jobs stay on ordinary PR and main CI. Only the explicit
+  queue-only skipped jobs are accepted as skips. Merge-group results never
+  qualify for main-push publication.

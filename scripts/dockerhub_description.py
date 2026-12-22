@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from scripts import release as release_contract
+from scripts.registry_mirror import DOCKER_TARGET
 
 LIVE_INDEX_URL = "https://carbonpanel.dev/version-index.json"
 
@@ -62,9 +63,6 @@ docker pull {repository}:stable
 `latest` follows Stable. Use a version tag such as `{version}` to pin an exact release.
 
 [Full README](https://github.com/{github_repository}/blob/{ref}/README.md) · [Showcase captures](https://github.com/{github_repository}/tree/{showcase_ref}/assets/showcase) · [Documentation](https://carbonpanel.dev/docs/) · [MCP guide]({mcp_guide_url}) · [Docker image](https://hub.docker.com/r/{repository})
-
-> Condensed Docker-focused view. The full README carries the complete feature,
-> MCP and development detail.
 """
 
 REQUIRED_KEYS = (
@@ -107,6 +105,11 @@ def load_config(path):
             raise DescriptionError("description config key must be a non-empty string: " + key)
     if not HUB_REPO_RE.fullmatch(config["repository"]):
         raise DescriptionError("invalid Docker Hub repository: " + config["repository"])
+    target = os.environ.get("DOCKERHUB_DESCRIPTION_REPOSITORY")
+    if target:
+        if target not in ("atharvnaphade/carbonpanel", "carbonmine/carbon-panel"):
+            raise DescriptionError("unsupported Docker Hub description destination")
+        config["repository"] = target
     if not HUB_REPO_RE.fullmatch(config["github_repository"]):
         raise DescriptionError("invalid GitHub repository: " + config["github_repository"])
     if not config["mcp_guide_url"].startswith("https://"):
@@ -200,7 +203,7 @@ def fetch_live_index(opener=None, url=LIVE_INDEX_URL, timeout=30):
     """Fetch the published version index that reconciles carbonpanel.dev."""
     opener = opener or urllib.request.urlopen
     try:
-        with opener(url, timeout=timeout) as response:
+        with opener(release_contract.public_site_request(url), timeout=timeout) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
         raise DescriptionError("live version index returned HTTP " + str(error.code)
@@ -464,7 +467,7 @@ def build_body(config, readme_text, stable):
         tag=stable["tag"],
         commit=stable["commit"],
         digest=stable["digest"],
-        repository=config["repository"],
+        repository=DOCKER_TARGET.removeprefix("docker.io/"),
         github_repository=config["github_repository"],
         ref=config["ref"],
         showcase_ref=config["showcase_ref"],

@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from scripts.build_website import (
     build_sitemap,
     export_snapshot,
@@ -21,7 +22,7 @@ from scripts.build_website import (
     render_astro_config,
     scoped_links,
 )
-from scripts import changelog_page
+from scripts import changelog_page, docs_backports
 from scripts import maintained_guides
 from scripts import version_contract as vc
 from scripts.check_website import (
@@ -56,6 +57,89 @@ class DesignPageParser(HTMLParser):
 
 
 class WebsiteTests(unittest.TestCase):
+    def test_stable_docs_backport_only_applies_to_matching_release(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            snapshot = Path(temporary)
+            stable_tag = "carbonpanel-v2.2.1"
+            stable_commit = vc.git_peel(vc.ROOT, stable_tag)
+            export_snapshot(vc.ROOT, stable_commit, snapshot)
+            compose = snapshot / "docker-compose.yml"
+            api = snapshot / docs_backports.CONTENT / "api.mdx"
+            original_compose, original_api = compose.read_bytes(), api.read_bytes()
+            for channel, tag in (("nightly", None), ("stable", "carbonpanel-v2.3.0")):
+                docs_backports.apply(vc.ROOT, snapshot, {"channel": channel, "tag": tag})
+                self.assertEqual(compose.read_bytes(), original_compose)
+            docs_backports.apply(vc.ROOT, snapshot, {"channel": "stable", "tag": stable_tag})
+            self.assertIn("image: carbonmine/carbon-panel:2.2.1", compose.read_text(encoding="utf-8"))
+            guide = snapshot / docs_backports.CONTENT / "getting-started/docker-compose.mdx"
+            self.assertIn("## Choose a network mode", guide.read_text(encoding="utf-8"))
+            self.assertEqual(api.read_bytes(), original_api)
+            presentation = changelog_page.presentation_fingerprint()["inputs"]
+            self.assertIn("docker-compose.yml", presentation["stable_docs_backports"][stable_tag])
+
+    def test_current_install_examples_use_carbon_mine_registries(self):
+        docs = vc.ROOT / "docs/carbon-panel/src/content/docs"
+        compose = (vc.ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("image: carbonmine/carbon-panel:stable", compose)
+        for path in (docs / "getting-started/docker-compose.mdx",
+                     docs / "getting-started/proxmox.mdx"):
+            guide = path.read_text(encoding="utf-8")
+            self.assertIn("carbonmine/carbon-panel", guide)
+            self.assertIn("ghcr.io/carbon-mine/carbonpanel", guide)
+            self.assertNotIn("atharvnaphade/carbonpanel", guide)
+            self.assertNotIn("ghcr.io/athndev/carbonpanel", guide)
+
+    def test_nightly_docs_backport_only_applies_to_matching_commit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pin = "a" * 40
+            page = docs_backports.CONTENT / "configuration.mdx"
+            target = root / "snapshot" / page
+            target.parent.mkdir(parents=True)
+            target.write_text("original", encoding="utf-8")
+            overlay = root / docs_backports.NIGHTLY_DIRECTORY / pin / page
+            overlay.parent.mkdir(parents=True)
+            overlay.write_text("copyable example", encoding="utf-8")
+
+            for context in ({"channel": "stable", "commit": pin},
+                            {"channel": "nightly", "commit": "b" * 40}):
+                docs_backports.apply(root, root / "snapshot", context)
+                self.assertEqual(target.read_text(encoding="utf-8"), "original")
+
+            alias = "c" * 40
+            manifest = root / docs_backports.NIGHTLY_DIRECTORY / docs_backports.NIGHTLY_ALIASES
+            manifest.write_text(json.dumps({alias: pin}), encoding="utf-8")
+            for revision in (pin, alias):
+                target.write_text("original", encoding="utf-8")
+                docs_backports.apply(root, root / "snapshot", {"channel": "nightly", "commit": revision})
+                self.assertEqual(target.read_text(encoding="utf-8"), "copyable example")
+            fingerprint = docs_backports.fingerprint(root, channel="nightly")
+            self.assertIn(page.as_posix(), fingerprint[pin])
+            self.assertEqual(fingerprint[alias], {"shares_backport_with": pin})
+            manifest.write_text(json.dumps({alias: "d" * 40}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "existing backport"):
+                docs_backports.apply(root, root / "snapshot", {"channel": "nightly", "commit": alias})
+
+    def test_stable_docs_backport_engine_changes_presentation_fingerprint(self):
+        original = changelog_page.presentation_fingerprint()
+        with tempfile.TemporaryDirectory() as temporary:
+            engine = Path(temporary) / "docs_backports.py"
+            engine.write_bytes(Path(docs_backports.__file__).read_bytes() + b"\n# change\n")
+            with patch.object(docs_backports, "__file__", str(engine)):
+                modified = changelog_page.presentation_fingerprint()
+        self.assertNotEqual(original["fingerprint"], modified["fingerprint"])
+        self.assertEqual(original["inputs"]["stable_docs_backports"], modified["inputs"]["stable_docs_backports"])
+
+    def test_stable_docs_backport_refuses_product_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tag = "carbonpanel-v2.2.1"
+            path = root / docs_backports.DIRECTORY / tag / "proto/buf.yaml"
+            path.parent.mkdir(parents=True)
+            path.write_text("unexpected product content", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "outside the docs and examples"):
+                docs_backports.apply(root, root, {"channel": "stable", "tag": tag})
+
     def test_snapshot_uses_committed_docs_and_examples_not_working_tree(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -103,13 +187,17 @@ class WebsiteTests(unittest.TestCase):
     def test_subpath_links_and_source_links(self):
         source = '[Config](/configuration/) <iframe src="/api-reference.html"></iframe> ' + \
                  '[External](https://example.com/) git clone https://example.com/repo ' + \
-                 'https://github.com/athNdev/carbonpanel/blob/main/README.md'
+                 'https://github.com/athNdev/carbonpanel/blob/main/README.md ' + \
+                 'git clone https://github.com/athndev/carbonpanel.git ' + \
+                 'https://raw.githubusercontent.com/athNdev/carbonpanel/main/README.md'
         result = scoped_links(source, "/docs/", "a" * 40)
         self.assertIn("](/docs/configuration/)", result)
         self.assertIn('src="/docs/api-reference.html"', result)
         self.assertIn("[External](https://example.com/)", result)
         self.assertIn("git clone https://example.com/repo", result)
-        self.assertIn("/blob/" + "a" * 40 + "/README.md", result)
+        self.assertIn("https://github.com/carbon-mine/carbonpanel/blob/" + "a" * 40 + "/README.md", result)
+        self.assertIn("git clone https://github.com/carbon-mine/carbonpanel.git", result)
+        self.assertIn("https://raw.githubusercontent.com/carbon-mine/carbonpanel/main/README.md", result)
         external = "https://github.com/another/project/blob/main/README.md"
         self.assertEqual(scoped_links(external, "/docs/", "a" * 40), external)
 
@@ -177,10 +265,10 @@ class WebsiteTests(unittest.TestCase):
             design = output / "design-system"
             page = (design / "index.html").read_text(encoding="utf-8")
             self.assertIn('href="./tokens.css"', page)
-            self.assertIn("github.com/athNdev/carbonpanel/blob/main/docs/design-system/README.md", page)
+            self.assertIn("github.com/carbon-mine/carbonpanel/blob/main/docs/design-system/README.md", page)
             self.assertNotIn("../../web/carbon-panel/", page)
             self.assertIn('property="og:image"', page)
-            self.assertIn('content="https://carbonpanel.dev/assets/og-design-system.png?v=20261201"', page)
+            self.assertIn('content="https://carbonpanel.dev/assets/og-design-system.png?v=20261219"', page)
             self.assertEqual(
                 (design / "tokens.css").read_bytes(),
                 (root / "web/carbon-panel/src/lib/design-system/tokens.css").read_bytes())
@@ -567,7 +655,9 @@ class ChannelChangelogTests(unittest.TestCase):
         """Channel state stays with the verified promotion authority, not this gate."""
         payload = changelog_page.presentation_fingerprint()["inputs"]
         self.assertEqual(set(payload), {"declaration", "notes", "generator_sha256",
-                                        "banner_sha256"})
+                                        "banner_sha256", "stable_docs_backports",
+                                        "nightly_docs_backports", "docs_backport_engine_sha256",
+                                        "yaml_example_sha256"})
         self.assertNotIn("index", payload)
         self.assertNotIn("version", payload)
 
