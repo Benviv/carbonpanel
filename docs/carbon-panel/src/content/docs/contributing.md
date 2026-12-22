@@ -121,8 +121,11 @@ cp ../version-index.json src/generated/
 npm run dev
 ```
 
-Open <http://localhost:4321/docs/> and follow each link you changed; a missing
-page shows a 404. Do not commit `src/generated/`.
+Open <http://localhost:4321/docs/> and follow each link you changed. A missing
+page shows a 404, but a missing section does not, so check that the link lands on
+the right heading. Write links to other pages without `/docs/`, as in `/api/`:
+publishing adds the prefix, so `/docs/api/` works in the preview and breaks on
+the site. Do not commit `src/generated/`.
 
 ## Pull requests
 
