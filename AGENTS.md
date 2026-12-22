@@ -43,6 +43,25 @@ reviewed head, routes and states, viewport and theme coverage, screenshot links,
 and fixture limits in the PR receipt. Refresh the evidence before merging if
 the head changes.
 
+## Skills
+
+Step-by-step procedures for work that repeats. Some agents load these
+themselves. If yours does not, open the file when its description matches. The
+text after each link is the skill's own description; change both together.
+
+- [verify-change](.agents/skills/verify-change/SKILL.md): Use when a change is
+  finished and before its pull request opens, and again after every later
+  commit. Runs the checks for the areas changed, proves new tests can fail,
+  answers the review lenses, and records the evidence for one commit. Not for
+  looking up a command.
+- [open-pr](.agents/skills/open-pr/SKILL.md): Use to write, open or update a
+  pull request title and description. Fills the template from recorded evidence
+  for the exact commit, and says what was not verified.
+- [respond-to-review](.agents/skills/respond-to-review/SKILL.md): Use when a
+  pull request has review comments from a person or a bot. Checks each finding
+  against the code, fixes by cause in one push, and leaves every thread answered
+  as fixed, declined or deferred, and resolved.
+
 ## Project boundaries
 
 - Keep developer workstation configuration, credentials, generated state, and
