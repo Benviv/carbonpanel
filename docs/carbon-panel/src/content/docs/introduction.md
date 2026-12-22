@@ -38,7 +38,7 @@ See [Modpack Studio](/guides/modpack-studio/).
 uploads archives, and manages the world's `datapacks/` folder. See
 [Server datapacks](/guides/server-datapacks/).
 
-**Prepare changes, not surprises.** Staged updates collect configuration, mods,
+**Schedule changes.** Staged updates collect configuration, mods,
 datapacks and module changes and apply them together at the next restart, a UTC
 time, or an idle window. See [Staged updates](/guides/staged-updates/).
 
@@ -54,25 +54,8 @@ retention rules, with a documented restore path. See
 single sign-on, API tokens and an audit log. See
 [Configure sign-in](/guides/oidc/keycloak/).
 
-**Automate it.** Every operation is available over Connect RPC, with an
-interactive API reference generated from the same application snapshot as these
-docs. See [API reference](/api/).
+**Automate routine work.** Use the [Connect RPC reference](/api/) for the documented build.
 
 ## Where to go next
 
-| You want to... | Start here |
-| --- | --- |
-| Install the panel | [Docker Compose](/getting-started/docker-compose/) |
-| Configure it | [Configuration](/configuration/) |
-| Build a modpack | [Modpack Studio](/guides/modpack-studio/) |
-| Add datapacks to one server | [Server datapacks](/guides/server-datapacks/) |
-| Stage updates | [Staged updates](/guides/staged-updates/) |
-| Save CPU or memory when idle | [Sleep and wake](/guides/sleep-and-wake/) |
-| Route players | [Proxy routing](/guides/proxy-routing/) |
-| Back up a server | [Server backups](/guides/backups/) |
-| Set up single sign-on | [OIDC guides](/guides/oidc/keycloak/) |
-| Call the API | [API reference](/api/) |
-
-Carbon Panel is under active development. The docs display the exact application
-commit they describe on [Documentation version](/versions/). Check it against
-your installation when following a guide.
+[Install with Docker Compose](/getting-started/docker-compose/), [configure the panel](/configuration/), or [create a server](/guides/server-setup/). Use the [documentation version](/versions/) to match a guide to your installation.

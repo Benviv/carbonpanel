@@ -8,8 +8,13 @@ cluster.
 ## Build and verification
 
 - Backend tests: `go test ./...` (`make test`).
-- Backend static checks: `go vet ./...`.
-- Frontend: `cd web/carbon-panel && bun install --frozen-lockfile && bun run check && bun run test`.
+- Backend static checks: `go vet ./...` and
+  `golangci-lint run --new-from-merge-base=origin/main ./...`, which like CI
+  reports only findings on lines the branch changes. Fetch first. If the PR
+  targets a branch other than `main`, compare with that branch; in a fork clone,
+  use the remote for `carbon-mine/carbonpanel` instead of `origin`. Use the
+  linter version pinned in `.github/workflows/ci.yml`.
+- Frontend: `cd web/carbon-panel && bun install --frozen-lockfile && bun run check && bun run lint && bun run test`.
 - Production frontend build: `bash scripts/web-build.sh`.
 - Proto lint: `make proto-lint`.
 
@@ -22,7 +27,8 @@ entry point over representative pre-existing data and refusal cases, inspect
 promised rendered output, and require applicable checks to pass on that head.
 Record head, commands, results and receipt in the PR. Name fixture-only limits
 plainly; isolate unrelated failures. Claim live acceptance only from the
-intended channel, and move Jira to Done after that evidence exists.
+intended channel, and move Jira to Done after that evidence exists. See
+[Merging to main](docs/development.md#merging-to-main) for the merge queue.
 
 **Visual review.** For any PR that changes user-visible UI, exercise the affected
 routes and workflows in a browser at the exact PR head. This includes changes
@@ -53,8 +59,10 @@ the head changes.
 
 - Keep changes portable across supported operating systems and deployment
   modes; use configuration instead of machine-specific paths or addresses.
-- Update Compose, Docker, Helm, Terraform, and release documentation when their
-  behavior changes.
+- Update Compose, Docker, and release documentation when their behavior changes.
+- When documentation and code disagree, follow the code and report the conflict.
+  Code that breaks a project boundary above or an `Invariant` concept is a bug
+  to report, not behavior to follow.
 - Keep generated files reproducible from the checked-in source and pinned tool
   versions where feasible.
 - Never commit secrets, local databases, server worlds, or build artifacts.
