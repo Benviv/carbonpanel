@@ -103,7 +103,7 @@ test('component still gates submission on the explicit replace intent', () => {
 	// Source-level guard: the editor must import the seam and spread its output,
 	// not hand the redacted form fields straight back to updateNode.
 	const source = fs.readFileSync(
-		path.resolve(import.meta.dirname, '../components/node-settings.svelte'),
+		path.resolve(import.meta.dirname, '../features/settings/node-settings.svelte'),
 		'utf-8'
 	);
 	assert.match(source, /buildTlsUpdate\(editingNode, tlsReplaceIntent\)/);

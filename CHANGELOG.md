@@ -5,6 +5,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Local accounts can require a second sign-in step: a six-digit code from an authenticator app, or one of ten single-use recovery codes. After the password, the sign-in page asks for the code, and wrong codes count towards the same lockout as wrong passwords. Turning it on signs out the account's other sessions. Users turn it on by scanning a QR code or entering a setup key, turn it off, and replace their recovery codes from the Security and password section of their profile. Administrators can see who has it on in Settings → Users and reset a user who lost both their authenticator and their recovery codes. Two-factor authentication is optional and off until a user turns it on; sign-in through SSO and API tokens are unaffected. See the [two-factor authentication guide](https://carbonpanel.dev/docs/guides/two-factor-authentication/).
+
+### Fixed
+
+- Adding or editing a Docker node now refuses non-standard numeric host spellings such as `tcp://0x7f000001:2375`, `tcp://2130706433:2375` or `tcp://127.1:2375` with a message asking for a normal address like `10.0.0.5`. Previously the same host could be accepted on one platform and refused on another, depending on the system resolver. Hostnames and standard IP addresses are unaffected.
+- A failed local sign-in now takes the same time whether or not the username exists, so response timing no longer reveals which accounts are registered. Previously an unknown username was refused almost instantly while an existing one took a password check. The error message is unchanged.
+- `-config` now accepts the path to a configuration file as well as a directory containing `config.yaml`. Previously a file path was treated as a directory to search, so the panel could not find the file and silently started on its defaults, listening on every interface and using the default Docker socket. When `-config` is given and nothing is found at that path, the panel now stops with an error instead of starting on defaults. A `-config` directory must contain `config.yaml` itself: other names such as `config.yml` or `config.json` are no longer read from it, and a path that is not a regular file (for example a named pipe) is refused instead of blocking startup. Without `-config`, the panel still searches the working directory, `./config` and `/etc/carbon-panel`, and the startup log names the file it loaded.
+
 ## [2.2.1] - 2026-12-05
 
 ### Fixed
@@ -81,7 +91,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2.0.1] - 2026-11-20
 
-- The Carbon Panel 2.x release adds the World Library, player management and World View. Review the [2.0.1 release notes](https://github.com/athNdev/carbonpanel/releases/tag/carbonpanel-v2.0.1) before upgrading from 1.0.40.
+- The Carbon Panel 2.x release adds the World Library, player management and World View. Review the [2.0.1 release notes](https://github.com/carbon-mine/carbonpanel/releases/tag/carbonpanel-v2.0.1) before upgrading from 1.0.40.
 
 ## [3.0.0-alpha.1] - 2026-11-13
 
@@ -181,14 +191,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Web UI with Carbon Design System.
 - Docker-based server isolation.
 
-[Unreleased]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.2.1...HEAD
-[2.2.1]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.2.0...carbonpanel-v2.2.1
-[2.2.0]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.1.0...carbonpanel-v2.2.0
-[2.1.0]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.0.1...carbonpanel-v2.1.0
-[2.0.1]: https://github.com/athNdev/carbonpanel/compare/v1.0.40...carbonpanel-v2.0.1
-[1.0.40]: https://github.com/athNdev/carbonpanel/releases/tag/v1.0.40
-[3.0.0-alpha.1]: https://github.com/athNdev/carbonpanel/commit/5bbc06fefe5fc0c600672ef8401f9bf7e4495a01
-[3.0.0-beta.4]: https://github.com/athNdev/carbonpanel/commit/896ea7a1859c7e96e9f496d3964bcabe100a1049
+[Unreleased]: https://github.com/carbon-mine/carbonpanel/compare/carbonpanel-v2.2.1...HEAD
+[2.2.1]: https://github.com/carbon-mine/carbonpanel/compare/carbonpanel-v2.2.0...carbonpanel-v2.2.1
+[2.2.0]: https://github.com/carbon-mine/carbonpanel/compare/carbonpanel-v2.1.0...carbonpanel-v2.2.0
+[2.1.0]: https://github.com/carbon-mine/carbonpanel/compare/carbonpanel-v2.0.1...carbonpanel-v2.1.0
+[2.0.1]: https://github.com/carbon-mine/carbonpanel/compare/v1.0.40...carbonpanel-v2.0.1
+[1.0.40]: https://github.com/carbon-mine/carbonpanel/releases/tag/v1.0.40
+[3.0.0-alpha.1]: https://github.com/carbon-mine/carbonpanel/commit/5bbc06fefe5fc0c600672ef8401f9bf7e4495a01
+[3.0.0-beta.4]: https://github.com/carbon-mine/carbonpanel/commit/896ea7a1859c7e96e9f496d3964bcabe100a1049
 [3.0.0-beta.3]: https://github.com/discohaus/discopanel/releases/tag/v3.0.0-beta.3
 [2.0.15]: https://github.com/discohaus/discopanel/releases/tag/v2.0.15
-[1.0.38]: https://github.com/athNdev/carbonpanel/commit/fed0ca10b6ca2c78645f3003b6bbe75a313ffd2b
+[1.0.38]: https://github.com/carbon-mine/carbonpanel/commit/fed0ca10b6ca2c78645f3003b6bbe75a313ffd2b
