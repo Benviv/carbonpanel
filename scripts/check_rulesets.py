@@ -12,6 +12,7 @@ promises readers sight of the active ones only.
 import argparse
 import difflib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -133,6 +134,16 @@ def check(directory):
     return 1 if blocks else 0
 
 
+def replace_file(path, text):
+    """Write beside the file and swap it in, so a failed write leaves the old one whole."""
+    temporary = path.with_name(f"{path.name}.tmp")
+    try:
+        temporary.write_text(text, encoding="utf-8", newline="\n")
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def export():
     """Rewrite the recorded files. Takes no directory, because it removes stale files."""
     live = live_files()
@@ -140,7 +151,7 @@ def export():
         raise RulesetError("no active live rulesets, so nothing was recorded or removed")
     RULESET_DIR.mkdir(parents=True, exist_ok=True)
     for name, text in live.items():
-        (RULESET_DIR / name).write_text(text, encoding="utf-8", newline="\n")
+        replace_file(RULESET_DIR / name, text)
     for path in sorted(RULESET_DIR.glob("*.json")):
         if path.name not in live:
             path.unlink()

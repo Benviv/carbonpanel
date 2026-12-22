@@ -139,6 +139,18 @@ class RulesetCheckTest(unittest.TestCase):
         self.assertIn("Removed main.json", output)
         self.assertEqual([path.name for path in self.directory.iterdir()], ["main-merge-queue.json"])
 
+    def test_an_interrupted_write_leaves_every_file_as_it_was(self):
+        def cut_short(path, text, **_):
+            path.write_bytes(text[:20].encode())
+            raise OSError("disk full")
+
+        before = {path.name: path.read_bytes() for path in self.directory.iterdir()}
+        self.live.pop()
+        self.live[0]["target"] = "tag"
+        with patch.object(Path, "write_text", cut_short):
+            self.assertEqual(self.run_command("export")[0], 2)
+        self.assertEqual({path.name: path.read_bytes() for path in self.directory.iterdir()}, before)
+
     def test_unreliable_reads_exit_2_and_leave_the_files_alone(self):
         before = check_rulesets.recorded_files(self.directory)
         clash = {**copy.deepcopy(RULESETS[1]), "id": 33, "name": "Main!"}
