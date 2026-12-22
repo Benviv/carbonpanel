@@ -292,9 +292,15 @@ func dockerOverridesEqual(current, requested *v1.DockerOverrides) bool {
 // persists the requested runtime values before Docker replaces the container, so
 // a failed recreation leaves the desired state ahead of the running container. An
 // operator retry of the same request must therefore try the replacement again
-// instead of treating those values as unchanged.
+// instead of treating those values as unchanged. A stop records its own status,
+// so a stopped server is matched by the container it was waiting to replace.
 func recreationRetryRequired(server *storage.Server, msg *v1.UpdateServerRequest) bool {
-	if server == nil || msg == nil || server.Status != storage.StatusError {
+	if server == nil || msg == nil {
+		return false
+	}
+	stoppedWhilePending := server.Status == storage.StatusStopped &&
+		server.ContainerID != "" && server.ContainerID == server.PendingRecreationContainerID
+	if server.Status != storage.StatusError && !stoppedWhilePending {
 		return false
 	}
 	clearNeedsRetry := msg.GetClearAdditionalPorts() && len(server.AdditionalPorts) > 0
@@ -2227,10 +2233,10 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 			return nil, err
 		}
 	}
-	// A failed recreation leaves the requested values already stored and the
-	// row in StatusError. The retry has no changed field for the normal
-	// admission gate above, so re-confirm the stopped window here before any
-	// write. A container that started in the meantime refuses the retry.
+	// A failed recreation leaves the requested values already stored. The
+	// retry has no changed field for the normal admission gate above, so
+	// re-confirm the stopped window here before any write. A container that
+	// started in the meantime refuses the retry.
 	if recreationRetryRequired(server, msg) {
 		if err := s.confirmPendingRecreationCanProceed(ctx, server); err != nil {
 			return nil, err
@@ -2576,7 +2582,11 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		}
 	}
 
-	// Save server updates first
+	// Save server updates first, together with the container they still have to
+	// replace.
+	if needsRecreation {
+		server.PendingRecreationContainerID = server.ContainerID
+	}
 	if err := s.store.UpdateServer(ctx, server); err != nil {
 		s.log.Error("Failed to update server: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
