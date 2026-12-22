@@ -59,6 +59,29 @@ frontend tests that search source text fail; use a checkout with LF endings.
 - `src/lib/api/` and `src/lib/stores/` own application and RPC adapters.
   `src/lib/proto/` is generated from the repository's protobuf definitions.
 
+## Ruleset files
+
+`.github/rulesets/` records the active rulesets returned by the repository API,
+including the merge queue settings and any applicable inherited rulesets.
+A maintainer changes rulesets in the repository's settings, then runs this with
+the [GitHub CLI](https://cli.github.com/) and commits the result:
+
+```bash
+python3 scripts/check_rulesets.py export
+```
+
+The daily **Ruleset drift** workflow fails when the live rulesets and the files
+differ, and prints the difference. Run `python3 scripts/check_rulesets.py check`
+for the same comparison locally. Neither covers bypass actors, which GitHub shows
+only to accounts that can edit the ruleset: review those in the settings. Classic
+branch protection rules are not covered either.
+
+A previously recorded ruleset that becomes inactive appears as missing. Check
+the **Ruleset drift** run in the Actions tab for the result.
+[GitHub's scheduled workflow notifications](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#actor-for-scheduled-workflows)
+follow the account that last changed the schedule and its Actions notification
+preferences.
+
 ## Git and container build inputs
 
 Local data, databases, generated output, keys, and local integration settings
