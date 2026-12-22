@@ -23,9 +23,14 @@ REPOSITORY = "carbon-mine/carbonpanel"
 PAGE_SIZE = 100
 # Fields that change without a settings change, or that depend on who asks.
 VOLATILE_FIELDS = ("_links", "created_at", "current_user_can_bypass", "node_id", "updated_at")
-# Lists whose order has no meaning. Any other list keeps its order, because some
-# are matched in order, such as the file patterns of a required reviewer.
-UNORDERED_LISTS = ("exclude", "include", "required_status_checks", "rules")
+# Sort only the known schema paths that represent sets. Other lists keep their
+# order, including required-reviewer file patterns and fields added by GitHub.
+UNORDERED_LIST_PATHS = {
+    ("conditions", "ref_name", "exclude"),
+    ("conditions", "ref_name", "include"),
+    ("rules",),
+    ("rules", "parameters", "required_status_checks"),
+}
 # GitHub returns this one only to callers who can edit the ruleset, "to prevent
 # leaking sensitive information", so it is neither recorded nor compared.
 HIDDEN_FIELD = "bypass_actors"
@@ -49,12 +54,12 @@ def github(path):
         raise RulesetError(f"gh api {path} failed: {error}") from error
 
 
-def ordered(value, name=None):
+def ordered(value, path=()):
     if isinstance(value, dict):
-        return {key: ordered(item, key) for key, item in value.items()}
+        return {key: ordered(item, (*path, key)) for key, item in value.items()}
     if isinstance(value, list):
-        items = [ordered(item) for item in value]
-        if name in UNORDERED_LISTS:
+        items = [ordered(item, path) for item in value]
+        if path in UNORDERED_LIST_PATHS:
             items.sort(key=lambda item: json.dumps(item, sort_keys=True))
         return items
     return value

@@ -6,7 +6,7 @@ name: Ruleset drift
 
 on:
   schedule:
-    - cron: '43 5 * * *'
+    - cron: '47 5 * * *'
   workflow_dispatch:
 
 permissions:

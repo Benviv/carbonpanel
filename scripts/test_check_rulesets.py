@@ -101,6 +101,13 @@ class RulesetCheckTest(unittest.TestCase):
         reviewer["file_patterns"].reverse()
         self.assert_drift("main.json: live settings differ")
 
+    def test_an_unrecognized_nested_list_keeps_its_order(self):
+        selector = {"include": ["first", "second"]}
+        self.live[1]["future_selector"] = selector
+        self.assertEqual(self.run_command("export")[0], 0)
+        selector["include"].reverse()
+        self.assert_drift("main.json: live settings differ")
+
     def test_file_layout_is_not_drift_and_a_broken_file_is_an_error(self):
         path = self.directory / "main.json"
         path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8"))), encoding="utf-8")
