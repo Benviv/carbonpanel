@@ -24,12 +24,13 @@ For Minecraft-specific settings such as server properties, JVM flags and loader 
 
 ## Config file
 
-Carbon Panel checks these locations for `config.yaml` in order:
+Without `-config`, Carbon Panel checks these locations for `config.yaml` in order:
 
-1. The directory passed with `-config`.
-2. The working directory.
-3. The `config/` subdirectory in the working directory.
-4. `/etc/carbon-panel/`.
+1. The working directory.
+2. The `config/` subdirectory in the working directory.
+3. `/etc/carbon-panel/`.
+
+`-config` names a configuration file, or a directory containing `config.yaml`. When it is given, the panel reads only that location and stops with an error if nothing is found there. The startup log names the file that was loaded.
 
 In Compose, [mount the file at `/app/config.yaml`](/getting-started/docker-compose/#configure-the-panel). Without a config file, the panel uses its defaults.
 

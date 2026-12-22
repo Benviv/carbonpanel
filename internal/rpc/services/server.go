@@ -2891,15 +2891,6 @@ func (s *ServerService) DeleteServer(ctx context.Context, req *connect.Request[v
 	} else if keepData {
 		mode = storage.DispositionKeepData
 	}
-	disposition, err := s.store.BeginServerDisposition(ctx, &storage.ServerDisposition{
-		ServerID: server.ID, Name: server.Name, NodeID: server.NodeID,
-		ContainerID: server.ContainerID, DataPath: server.DataPath, Port: server.Port,
-		Mode: mode,
-	})
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record deletion disposition: %w", err))
-	}
-
 	peerIP := req.Peer().Addr
 
 	// One journal row covers every destructive step of a delete: modules, the
@@ -2908,6 +2899,16 @@ func (s *ServerService) DeleteServer(ctx context.Context, req *connect.Request[v
 	// are touched. A server whose container is already gone still takes the
 	// lock, so its world cannot be removed while another job owns it.
 	if err := s.runJournaledMutation(ctx, server, "delete", requestID, func() error {
+		// Startup resumes these records, so only the admitted operation can
+		// create or update one. Persist its choice before touching any resource.
+		disposition, err := s.store.BeginServerDisposition(ctx, &storage.ServerDisposition{
+			ServerID: server.ID, Name: server.Name, NodeID: server.NodeID,
+			ContainerID: server.ContainerID, DataPath: server.DataPath, Port: server.Port,
+			Mode: mode,
+		})
+		if err != nil {
+			return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record deletion disposition: %w", err))
+		}
 		// A restart can observe that the world disposition was already recorded
 		// and only the panel row remains. Do not delete the world again.
 		if disposition.Phase != storage.DispositionDataSettled {

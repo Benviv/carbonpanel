@@ -153,7 +153,8 @@ class CopyablePromptTests(unittest.TestCase):
             self.assertIn(phrase, prompt, f"copyable prompt is missing: {phrase}")
 
     def test_two_reachable_url_cases_are_distinct(self):
-        configs = [json.loads(block) for block in fenced_blocks(GUIDE.read_text(encoding="utf-8"), "json")]
+        guide = GUIDE.read_text(encoding="utf-8")
+        configs = [json.loads(block) for block in fenced_blocks(guide, "json")]
         configs = [config for config in configs if "mcpServers" in config]
         self.assertGreaterEqual(len(configs), 2)
         host = next(c for c in configs if c["mcpServers"]["carbon-panel"]["command"] != "docker")
@@ -166,8 +167,20 @@ class CopyablePromptTests(unittest.TestCase):
             container["mcpServers"]["carbon-panel"]["env"]["CARBONPANEL_URL"],
             "http://carbon-panel:8080",
         )
-        self.assertIn("--network", container["mcpServers"]["carbon-panel"]["args"])
-        self.assertIn("sha256:<64_HEX_DIGEST>", json.dumps(container))
+        self.assertEqual(
+            container["mcpServers"]["carbon-panel"]["args"],
+            [
+                "run", "-i", "--rm",
+                "--network", "<COMPOSE_NETWORK>",
+                "-e", "CARBONPANEL_URL",
+                "-e", "CARBONPANEL_TOKEN",
+                "<VERIFIED_MCP_OCI_REFERENCE>",
+            ],
+        )
+        self.assertIn(
+            "digest-pinned package listed in the MCP Registry after you verify an anonymous pull",
+            " ".join(guide.split()),
+        )
         self.assertEqual(host["mcpServers"]["carbon-panel"]["args"], [])
         for config in configs:
             self.assertNotIn("http://localhost:8080", json.dumps(config))

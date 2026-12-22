@@ -2357,13 +2357,19 @@ CHANNEL_REGISTRIES = ("docker_hub", "ghcr")
 # - one exact published release image version tag exists in both registries.
 # - no minor rolling tags from future releases.
 # - nightly alias is independent.
-ALLOWED_DOCKERHUB_APP_TAGS = frozenset({"stable", "nightly", "latest"})
-DOCKER_HUB_CHANNEL_TAGS = ALLOWED_DOCKERHUB_APP_TAGS  # compatibility alias
+DOCKER_HUB_CHANNEL_TAGS = frozenset({"stable", "nightly", "latest"})
+ALLOWED_DOCKERHUB_APP_TAGS = DOCKER_HUB_CHANNEL_TAGS  # Legacy name for channel aliases only.
 IMMUTABLE_REGISTRIES = ("ghcr",)
 
 
+def protected_dockerhub_tag(tag):
+    """Protect channel aliases and the immutable image names used by product releases."""
+    # The image is staged before the GitHub release record becomes public.
+    return tag in DOCKER_HUB_CHANNEL_TAGS or PRODUCT_TAG.fullmatch(PRODUCT_PREFIX + tag) is not None
+
+
 def dockerhub_cleanup_candidates(tags):
-    """Return Docker Hub app-repo tags that are outside the OSS-535 allowlist.
+    """Return Docker Hub app-repo tags outside the channel and release namespaces.
 
     Read-only planning helper. It never calls registries or deletes tags.
     """
@@ -2373,7 +2379,7 @@ def dockerhub_cleanup_candidates(tags):
         if not isinstance(tag, str) or not tag or tag in seen:
             continue
         seen.add(tag)
-        if tag not in ALLOWED_DOCKERHUB_APP_TAGS:
+        if not protected_dockerhub_tag(tag):
             candidates.append(tag)
     return candidates
 
@@ -2387,7 +2393,9 @@ def dockerhub_cleanup_candidates_cli(args):
     if not isinstance(source, list):
         raise ValueError("Provide a JSON list of tag names or an object with tags")
     candidates = dockerhub_cleanup_candidates(source)
-    values = {"allowed": sorted(ALLOWED_DOCKERHUB_APP_TAGS), "candidates": candidates,
+    allowed = DOCKER_HUB_CHANNEL_TAGS.union(
+        tag for tag in source if isinstance(tag, str) and protected_dockerhub_tag(tag))
+    values = {"allowed": sorted(allowed), "candidates": candidates,
               "candidate_count": len(candidates)}
     print(json.dumps(values, indent=2))
     write_output({"candidates": json.dumps(candidates), "candidate_count": str(len(candidates))})

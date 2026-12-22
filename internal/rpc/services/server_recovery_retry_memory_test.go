@@ -81,12 +81,12 @@ func TestUpdateServerRetriesIdenticalMemoryAfterFailedRecreation(t *testing.T) {
 
 // recoveryDockerAPI is a mutable stopped/running container fixture. It records
 // every create request so a regression can prove whether a Save reached Docker,
-// and can delay the first create long enough for the caller's context to expire.
+// and can withhold the first create response to simulate an ambiguous outcome.
 type recoveryDockerAPI struct {
-	mu               sync.Mutex
-	creates          []map[string]any
-	status           string
-	delayFirstCreate time.Duration
+	mu          sync.Mutex
+	creates     []map[string]any
+	status      string
+	firstCreate func(context.Context)
 }
 
 func newRecoveryDockerAPI(t *testing.T) (*httptest.Server, *recoveryDockerAPI) {
@@ -116,17 +116,11 @@ func newRecoveryDockerAPI(t *testing.T) (*httptest.Server, *recoveryDockerAPI) {
 			fake.mu.Lock()
 			fake.creates = append(fake.creates, body)
 			attempt := len(fake.creates)
-			delay := time.Duration(0)
-			if attempt == 1 {
-				delay = fake.delayFirstCreate
-			}
+			firstCreate := fake.firstCreate
 			fake.mu.Unlock()
-			if delay > 0 {
-				select {
-				case <-r.Context().Done():
-					return
-				case <-time.After(delay):
-				}
+			if attempt == 1 && firstCreate != nil {
+				firstCreate(r.Context())
+				return
 			}
 			w.WriteHeader(http.StatusCreated)
 			_, _ = fmt.Fprintf(w, `{"Id":"replacement-%d"}`, attempt)
@@ -148,10 +142,10 @@ func (f *recoveryDockerAPI) setStatus(status string) {
 	f.status = status
 }
 
-func (f *recoveryDockerAPI) setDelayFirstCreate(delay time.Duration) {
+func (f *recoveryDockerAPI) setFirstCreate(fn func(context.Context)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.delayFirstCreate = delay
+	f.firstCreate = fn
 }
 
 func (f *recoveryDockerAPI) createCount() int {
@@ -199,23 +193,40 @@ func newRecoveryMemoryService(t *testing.T, id string, status storage.ServerStat
 func TestUpdateServerRetriesIdenticalMemoryAfterUncertainRecreateTimeout(t *testing.T) {
 	ctx := context.Background()
 	svc, server, fake := newRecoveryMemoryService(t, "oss526-memory-timeout", storage.StatusStopped, 2048)
-	fake.setDelayFirstCreate(300 * time.Millisecond)
-
-	timedCtx, cancel := context.WithTimeout(ctx, 120*time.Millisecond)
-	defer cancel()
+	watchdog, stopWatchdog := context.WithTimeout(ctx, 15*time.Second)
+	defer stopWatchdog()
+	timedCtx, cancel := context.WithCancelCause(watchdog)
+	defer cancel(nil)
+	createCanceled := make(chan struct{})
+	fake.setFirstCreate(func(requestCtx context.Context) {
+		// Expire the caller only after the daemon has received the create.
+		cancel(context.DeadlineExceeded)
+		select {
+		case <-requestCtx.Done():
+			close(createCanceled)
+		case <-watchdog.Done():
+		}
+	})
 	_, err := svc.UpdateServer(timedCtx, connect.NewRequest(&v1.UpdateServerRequest{
 		Id:     server.ID,
 		Memory: 4096,
 	}))
 	require.Error(t, err, "an unconfirmed replacement must not report a successful Save")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Equal(t, connect.CodeInternal, connect.CodeOf(err))
+	require.Equal(t, 1, fake.createCount(), "the daemon must have received the first create")
+	select {
+	case <-createCanceled:
+	case <-watchdog.Done():
+		t.Fatal("first create did not observe the caller deadline")
+	}
+	require.NoError(t, watchdog.Err(), "the watchdog must not provide the caller deadline")
 
 	pending, err := svc.store.GetServer(ctx, server.ID)
 	require.NoError(t, err)
 	require.Equal(t, storage.StatusError, pending.Status, "the failed replacement stays explicitly pending")
 	require.Equal(t, 4096, pending.Memory, "the desired value is retained for the retry")
 	require.Equal(t, "observed", pending.ContainerID, "the old container identity is still authoritative")
-	require.Equal(t, 1, fake.createCount())
 
 	_, err = svc.UpdateServer(ctx, connect.NewRequest(&v1.UpdateServerRequest{
 		Id:     server.ID,

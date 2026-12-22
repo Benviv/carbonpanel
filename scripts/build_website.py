@@ -137,6 +137,7 @@ def publish_design_system(root, output):
         "./README.md", "https://github.com/carbon-mine/carbonpanel/blob/main/docs/design-system/README.md")
     page = page.replace("../../landing/index.html", "../").replace(
         "../../landing/assets/", "../assets/").replace(
+        "../../landing/roadmap/", "../roadmap/").replace(
         "../carbon-panel/src/content/docs/index.mdx", "../docs/").replace(
         "../carbon-panel/src/content/docs/getting-started/docker-compose.mdx",
         "../docs/getting-started/docker-compose/")
