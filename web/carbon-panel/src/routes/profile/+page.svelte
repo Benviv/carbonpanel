@@ -43,6 +43,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 	import { onMount } from 'svelte';
 	import type { ApiToken } from '$lib/proto/carbonpanel/v1/auth_pb';
+	import TwoFactorSettings from '$lib/features/profile/two-factor-settings.svelte';
 
 	let user = $derived($currentUser);
 	let passwordForm = $state({
@@ -450,6 +451,8 @@ one at https://mozilla.org/MPL/2.0/.
 							</p>
 						</div>
 					{/if}
+
+					<TwoFactorSettings authProvider={user.authProvider} username={user.username} />
 				</div>
 			</CarbonTile>
 		</div>

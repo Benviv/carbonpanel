@@ -94,7 +94,10 @@ def validate(declaration, root=_ROOT, revision=None, pinned_pages=None):
         raise ValueError("maintained guides declaration must be a JSON object")
     if declaration.get("schema_version") != 1:
         problems.append("maintained guides schema_version must be 1")
-    if declaration.get("repository") != "https://github.com/athNdev/carbonpanel":
+    if declaration.get("repository") not in (
+        "https://github.com/carbon-mine/carbonpanel",
+        "https://github.com/athNdev/carbonpanel",
+    ):
         problems.append("maintained guides repository must be the public first-party repository")
 
     compatibility = declaration.get("compatibility")
