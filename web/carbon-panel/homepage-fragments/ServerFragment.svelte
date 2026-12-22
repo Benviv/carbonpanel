@@ -50,7 +50,6 @@
 		busy = true;
 		status = action === 'stop' ? ServerStatus.STOPPING : ServerStatus.STARTING;
 		publishWorldState();
-		showActivity = true;
 		activity = [action === 'start' ? 'Starting container…' : 'Saving world and player data…'];
 		message =
 			action === 'stop'
@@ -154,7 +153,7 @@
 		<details class="server-activity" bind:open={showActivity}>
 			<summary>
 				Activity<span>
-					{busy ? 'In progress' : status === ServerStatus.RUNNING ? '3 online' : 'Stopped'}
+					{busy ? message : status === ServerStatus.RUNNING ? '3 online' : 'Stopped'}
 				</span>
 			</summary>
 			<ol>

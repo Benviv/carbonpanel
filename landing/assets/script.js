@@ -19,6 +19,7 @@ if (heroCarousel) {
   const carouselBar = heroCarousel.querySelector(".hero-carousel-lines");
   const slides = Array.from(heroCarousel.querySelectorAll(".hero-slide"));
   const buttons = Array.from(heroCarousel.querySelectorAll("[data-hero-slide]"));
+  const pauseButton = heroCarousel.querySelector("[data-hero-pause]");
   const creditEl = heroCarousel.querySelector("[data-hero-credit]");
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const slideDuration = 12_000;
@@ -27,17 +28,24 @@ if (heroCarousel) {
   let timer = 0;
   let barHovered = false;
   let barFocused = false;
+  let userPaused = false;
+  let selection = 0;
+  const autoPaused = () =>
+    userPaused || barHovered || barFocused || reduceMotion.matches || document.hidden;
 
+  const imageLoads = new WeakMap();
   const hydrateSlide = (img) => {
-    if (!img || img.dataset.hydrated) return Promise.resolve();
-    img.dataset.hydrated = "1";
+    if (!img) return Promise.resolve();
+    if (imageLoads.has(img)) return imageLoads.get(img);
     if (img.dataset.srcset) img.srcset = img.dataset.srcset;
     if (img.dataset.src) img.src = img.dataset.src;
     if (img.complete) return Promise.resolve();
-    return new Promise((resolve) => {
+    const loaded = new Promise((resolve) => {
       img.addEventListener("load", resolve, { once: true });
       img.addEventListener("error", resolve, { once: true });
     });
+    imageLoads.set(img, loaded);
+    return loaded;
   };
 
   const warmSlides = () => {
@@ -46,10 +54,13 @@ if (heroCarousel) {
     });
   };
 
-  const setSlide = async (index, restartAuto = true) => {
+  const setSlide = async (index, { automatic = false } = {}) => {
+    const request = ++selection;
+    clearTimeout(timer);
     const nextIndex = ((index % slides.length) + slides.length) % slides.length;
     const nextImg = slides[nextIndex];
     if (nextImg) await hydrateSlide(nextImg);
+    if (request !== selection || (automatic && autoPaused())) return;
     activeIndex = nextIndex;
     slides.forEach((img, i) => {
       img.classList.toggle("is-active", i === activeIndex);
@@ -69,7 +80,7 @@ if (heroCarousel) {
     if (creditEl) {
       creditEl.textContent = slides[activeIndex]?.dataset.slideCredit || "";
     }
-    if (restartAuto) scheduleNext();
+    scheduleNext();
   };
 
   const stopAuto = () => {
@@ -80,28 +91,29 @@ if (heroCarousel) {
 
   const scheduleNext = () => {
     clearTimeout(timer);
-    if (barHovered || barFocused || reduceMotion.matches || document.hidden) {
+    if (autoPaused()) {
       heroCarousel.dataset.carouselAuto = "paused";
       return;
     }
     heroCarousel.dataset.carouselAuto = "running";
-    timer = setTimeout(() => void setSlide(activeIndex + 1, true), slideDuration);
+    timer = setTimeout(() => void setSlide(activeIndex + 1, { automatic: true }), slideDuration);
   };
 
   buttons.forEach((btn) => {
     btn.addEventListener("click", () => {
-      void setSlide(Number(btn.dataset.heroSlide), true);
+      void setSlide(Number(btn.dataset.heroSlide));
     });
     btn.addEventListener("keydown", (e) => {
+      const focusedIndex = Number(btn.dataset.heroSlide);
       if (e.key === "ArrowRight") {
         e.preventDefault();
-        const next = (activeIndex + 1) % slides.length;
-        void setSlide(next, true);
+        const next = (focusedIndex + 1) % slides.length;
+        void setSlide(next);
         buttons[next]?.focus();
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        const prev = (activeIndex - 1 + slides.length) % slides.length;
-        void setSlide(prev, true);
+        const prev = (focusedIndex - 1 + slides.length) % slides.length;
+        void setSlide(prev);
         buttons[prev]?.focus();
       }
     });
@@ -132,11 +144,25 @@ if (heroCarousel) {
     });
   }
 
+  const syncPauseButton = () => {
+    if (!pauseButton) return;
+    pauseButton.hidden = reduceMotion.matches;
+    pauseButton.textContent = userPaused ? "Play scenery" : "Pause scenery";
+  };
+
+  pauseButton?.addEventListener("click", () => {
+    userPaused = !userPaused;
+    syncPauseButton();
+    scheduleNext();
+  });
+  syncPauseButton();
+
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) stopAuto();
     else scheduleNext();
   });
   reduceMotion.addEventListener("change", () => {
+    syncPauseButton();
     if (reduceMotion.matches) stopAuto();
     else scheduleNext();
   });

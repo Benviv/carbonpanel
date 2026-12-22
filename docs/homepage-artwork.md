@@ -23,6 +23,12 @@ from Google's font distribution. Their SIL Open Font Licences are in
 `landing/assets/fonts/`. Panel fragments use the existing vendored Inter and
 JetBrains Mono files with their original attribution.
 
+## Responsive tint
+
+At stacked widths, a copy-sized tint combines with the full-bleed scrim.
+Keep the text contrast consistent across all four scenes and feather the
+copy tint gradually into the visible artwork at tablet widths.
+
 ## Social cards and README banner
 
 `landing/assets/og.png` (1200 × 630), the dedicated documentation/design-system
