@@ -43,3 +43,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: bash scripts/review/test-ownership.sh
       - run: bash scripts/review/test-bluemap-ownership.sh
+      # The manual-review checklist is only useful while it matches the panel,
+      # so its rot guard runs with the other review-fixture contracts.
+      - run: node --test scripts/manual-review/checklist-rot-guard.test.mjs
