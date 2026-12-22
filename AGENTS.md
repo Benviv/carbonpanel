@@ -17,6 +17,9 @@ cluster.
 - Frontend: `cd web/carbon-panel && bun install --frozen-lockfile && bun run check && bun run lint && bun run test`.
 - Production frontend build: `bash scripts/web-build.sh`.
 - Proto lint: `make proto-lint`.
+- Merge gate checks that run locally, in one command: `make verify-fast`, or
+  `make verify` with the tests. See
+  [checking a change locally](docs/development.md#checking-a-change-locally).
 
 Run the narrowest relevant checks while iterating, then run the checks for every
 affected surface before merging. Add regression coverage for fixed bugs at the
