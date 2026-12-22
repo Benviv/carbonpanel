@@ -4,7 +4,7 @@ title: Homepage UI fragments
 description: Render real panel feature components as isolated, browser-local homepage examples.
 status: stable
 owners: [oss-runtime]
-code_refs: [web/carbon-panel/demo, web/carbon-panel/src/lib/components/fragments, landing/index.html, scripts/build_website.py]
+code_refs: [web/carbon-panel/homepage-fragments, web/carbon-panel/src/lib/components/fragments, landing/index.html, scripts/build_website.py]
 sources:
   - title: Website publishing and fragment build
     resource: ../../docs/website-publishing.md
@@ -12,7 +12,9 @@ sources:
 
 The homepage hero links to the full browser-local demo at
 `https://demo.carbonpanel.dev/` on its own origin. The in-page controls still
-open the embedded server example.
+open the embedded server example. Captions identify controls users can try.
+Lifecycle actions update the activity summary in place. The log opens only
+when a visitor expands it.
 
 # Parts
 

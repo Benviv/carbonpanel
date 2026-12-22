@@ -324,6 +324,7 @@ describe('studio mod management', () => {
 				id: 'v1',
 				name: 'QA Mod',
 				version_number: '1.0.0',
+				version_type: 'release',
 				file_name: 'qa-1.0.0.jar',
 				download_url: 'https://cdn.test/qa-1.0.0.jar',
 				file_size: 9007199254740991,

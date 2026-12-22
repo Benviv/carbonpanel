@@ -3,14 +3,16 @@
 
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 import urllib.error
 
 from scripts import nightly_recovery as recovery
+from scripts import wait_pages_artifact as artifact
 
 PRIOR = "a" * 40
 DOCS = "b" * 40
@@ -23,6 +25,120 @@ CONFIG = {
     "docs": {"commit": DOCS, "digest": DOCS_IMAGE},
     "candidate": {"commit": TARGET, "digest": TARGET_IMAGE, "build_run": 2},
 }
+
+
+class ArtifactWaitTests(unittest.TestCase):
+    def test_query_timeout_retries_and_then_settles_the_exact_artifact(self):
+        name = "github-pages-prior"
+        timeout = subprocess.TimeoutExpired("gh", artifact.QUERY_TIMEOUT_SECONDS)
+        listed = subprocess.CompletedProcess("gh", 0, stdout="2\n")
+        with (
+            patch.object(artifact.subprocess, "run", side_effect=[timeout, listed]) as query,
+            patch.object(artifact.time, "sleep") as sleep,
+        ):
+            self.assertEqual(artifact.wait_for_artifact(name, repository="example/panel", run_id="73"), 0)
+        endpoint = "repos/example/panel/actions/runs/73/artifacts?name=github-pages-prior"
+        self.assertEqual(query.call_args_list, [
+            call(["gh", "api", endpoint, "--jq", ".total_count"],
+                 capture_output=True, text=True, timeout=30, check=False),
+        ] * 2)
+        self.assertEqual(sleep.call_args_list, [call(10), call(20)])
+
+    def test_never_visible_stops_after_the_last_query_without_settling(self):
+        results = [
+            subprocess.CompletedProcess("gh", 1, stdout="3"),
+            subprocess.CompletedProcess("gh", 0, stdout="invalid count"),
+            subprocess.CompletedProcess("gh", 0, stdout="0"),
+        ] * 2
+        with (
+            patch.object(artifact.subprocess, "run", side_effect=results) as query,
+            patch.object(artifact.time, "sleep") as sleep,
+        ):
+            self.assertEqual(artifact.wait_for_artifact("github-pages", repository="example/panel", run_id="73"), 1)
+        self.assertEqual(query.call_count, 6)
+        self.assertEqual(sleep.call_args_list, [call(10)] * 5)
+
+    def test_main_advance_during_artifact_settlement_refuses_forward_deployment(self):
+        plan = {"config": CONFIG, "images": {}}
+        for phase in ("stage", "docs"):
+            initial, _, expected_action = recovery.TRANSITIONS[phase]
+            args = SimpleNamespace(phase=phase, run="73")
+            main = {"sha": TARGET}
+
+            def settle(_seconds):
+                main["sha"] = "d" * 40
+
+            with (
+                self.subTest(phase=phase),
+                patch.object(recovery, "qualify_images", return_value={}),
+                patch.object(recovery, "observe", return_value=(initial, {}, {})),
+                patch.object(recovery, "check_stable"),
+                patch.object(recovery, "require_pages_settled"),
+                patch.object(recovery, "verify_ci"),
+                patch.object(recovery, "api", side_effect=lambda _path: main.copy()) as git_api,
+                patch.object(artifact, "visible_count", return_value=1),
+                patch.object(artifact.time, "sleep", side_effect=settle) as sleep,
+            ):
+                self.assertEqual(recovery.phase_check(args, plan, None, None)[1], expected_action)
+                self.assertEqual(artifact.wait_for_artifact("github-pages", repository="example/panel", run_id="73"), 0)
+                with self.assertRaisesRegex(ValueError, "Candidate is no longer main HEAD"):
+                    recovery.phase_check(args, plan, None, None)
+            self.assertEqual(sleep.call_args_list, [call(20)])
+            self.assertEqual(git_api.call_args_list, [call("commits/main")] * 2)
+
+    def test_recovery_compensation_remains_available_after_main_advances(self):
+        args = SimpleNamespace(phase="restore-docs", run="73")
+        initial, expected, action = recovery.TRANSITIONS[args.phase]
+        plan = {"config": CONFIG, "images": {}}
+        with (
+            patch.object(recovery, "qualify_images", return_value={}),
+            patch.object(recovery, "observe", return_value=(initial, {}, {})),
+            patch.object(recovery, "check_stable"),
+            patch.object(recovery, "require_pages_settled"),
+            patch.object(recovery, "api", return_value={"sha": "d" * 40}) as git_api,
+        ):
+            self.assertEqual(recovery.phase_check(args, plan, None, None), (initial, action, expected))
+        git_api.assert_not_called()
+
+    def test_workflow_gates_the_fresh_recheck_and_deploy_on_artifact_settlement(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/cd.yml"
+        source = workflow.read_text(encoding="utf-8")
+        job = source.split("\n  recover-nightly:\n", 1)[1]
+        upload = job.index("id: recovery_upload")
+        wait = job.index("id: recovery_artifact_wait")
+        recheck = job.index("id: pages_recheck")
+        deploy = job.index("name: Deploy the selected Pages artifact")
+        self.assertEqual([upload, wait, recheck, deploy], sorted([upload, wait, recheck, deploy]))
+        self.assertIn("steps.recovery_upload.outcome == 'success'", job[wait:recheck])
+        self.assertIn(
+            """contains(fromJSON('["stage","final"]'), steps.decision.outputs.action)""",
+            job[wait:recheck],
+        )
+        self.assertIn("python3 scripts/wait_pages_artifact.py --name github-pages", job[wait:recheck])
+        self.assertIn("steps.recovery_upload.outcome == 'success'", job[recheck:deploy])
+        self.assertIn(
+            "(steps.decision.outputs.action == 'prior' || steps.recovery_artifact_wait.outcome == 'success')",
+            job[recheck:deploy],
+        )
+        self.assertIn("python3 -m scripts.nightly_recovery decide", job[recheck:deploy])
+        self.assertIn("steps.pages_recheck.outcome == 'success'", job[deploy:])
+        self.assertIn("steps.pages_recheck.outputs.action != ''", job[deploy:])
+        self.assertIn("steps.pages_recheck.outputs.action == steps.decision.outputs.action", job[deploy:])
+
+    def test_ordinary_nightly_uses_the_same_bounded_waits_and_compensates_final_timeout(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/cd.yml"
+        source = workflow.read_text(encoding="utf-8")
+        for step, name in (
+            ("probe_artifact_wait", "github-pages-nightly-probe"),
+            ("final_artifact_wait", "github-pages"),
+            ("rollback_artifact_wait", "github-pages-prior"),
+        ):
+            with self.subTest(step=step):
+                body = source.split(f"id: {step}", 1)[1].split("\n      - name:", 1)[0]
+                self.assertIn(f"python3 scripts/wait_pages_artifact.py --name {name}", body)
+        rollback = source.split("id: rollback\n", 1)[1].split("\n        env:", 1)[0]
+        self.assertIn("always() && steps.stage_decision.outputs.action == 'stage'", rollback)
+        self.assertIn("steps.final_artifact_wait.outcome == 'failure'", rollback)
 
 
 class RegistryFixture:
