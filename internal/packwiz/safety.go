@@ -152,7 +152,24 @@ func (m *Manager) httpGetSafe(rawURL string) (*http.Response, error) {
 		return nil
 	}
 
-	req, err := http.NewRequest(http.MethodGet, parsed.String(), nil)
+	var scheme string
+	switch parsed.Scheme {
+	case "https":
+		scheme = "https"
+	case "http":
+		scheme = "http"
+	default:
+		return nil, utils.ErrInvalidScheme
+	}
+	safeURL := &url.URL{
+		Scheme:   scheme,
+		Host:     parsed.Host,
+		Path:     parsed.Path,
+		RawPath:  parsed.RawPath,
+		RawQuery: parsed.RawQuery,
+	}
+
+	req, err := http.NewRequest(http.MethodGet, safeURL.String(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("invalid download URL %s", utils.RedactURL(rawURL))
 	}

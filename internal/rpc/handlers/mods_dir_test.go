@@ -241,6 +241,7 @@ func TestInstallModRefusesAnUnreachableRemoteNode(t *testing.T) {
 }
 
 func TestPackwizBakeWritesTheMappedRoot(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	store := setupTestStore(t)
 	dir := t.TempDir()
 	mount := filepath.Join(dir, "mount")

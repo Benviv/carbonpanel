@@ -390,22 +390,17 @@ func (m *Manager) CreatePack(p *Pack) (*Pack, error) {
 	}
 	p.UpdatedAt = time.Now()
 
-	pDir, err := m.resolvePackDir(p.ID)
+	baseRoot, err := os.OpenRoot(m.baseDir)
 	if err != nil {
+		return nil, fmt.Errorf("failed to open pack base directory: %w", err)
+	}
+	defer func() { _ = baseRoot.Close() }()
+	if err := validPackID(p.ID); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(pDir, 0755); err != nil {
+	if err := baseRoot.MkdirAll(filepath.Join(p.ID, "mods"), 0755); err != nil {
 		return nil, fmt.Errorf("failed to create pack directory: %w", err)
 	}
-	root, err := os.OpenRoot(pDir)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open pack directory: %w", err)
-	}
-	if err := root.MkdirAll("mods", 0755); err != nil {
-		_ = root.Close()
-		return nil, fmt.Errorf("failed to create pack directory: %w", err)
-	}
-	_ = root.Close()
 
 	if err := m.writePackFiles(p); err != nil {
 		return nil, err
@@ -437,11 +432,12 @@ func (m *Manager) DeletePack(id string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	pDir, err := m.resolvePackDir(id)
+	baseRoot, err := os.OpenRoot(m.baseDir)
 	if err != nil {
 		return err
 	}
-	return os.RemoveAll(pDir)
+	defer func() { _ = baseRoot.Close() }()
+	return baseRoot.RemoveAll(id)
 }
 
 func (m *Manager) AddMod(packID string, mod ModItem) error {

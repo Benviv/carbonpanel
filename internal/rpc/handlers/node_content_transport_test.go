@@ -92,6 +92,7 @@ func TestModInstallTransportWritesOnlyThroughAccessor(t *testing.T) {
 }
 
 func TestPackwizBakeTransportWritesOnlyThroughAccessor(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	store := setupTestStore(t)
 	dir := t.TempDir()
 	controller := filepath.Join(dir, "controller", "srv-data")
