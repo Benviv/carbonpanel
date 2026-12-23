@@ -109,6 +109,10 @@ func TestBindWorldProcessExitBeforeNetherPromotion(t *testing.T) {
 	require.Equal(t, server.ContainerID, observer.containerID)
 	require.Equal(t, 1, summary.NeedsReview)
 	svc := newWorldRPCService(t, store, libraryRoot, &worldTestLifecycle{})
+	_, recoverErr := svc.binder.Recover(ctx, server.ID, server.DataPath, server.NodeID, 1)
+	require.ErrorIs(t, recoverErr, worldlib.ErrUncertainOutcome)
+	require.ErrorContains(t, recoverErr, storage.ErrServerOperationActive.Error())
+	require.ErrorContains(t, recoverErr, op.ID)
 	RecoverWorldBindings(ctx, store, svc.binder, nil)
 	for _, key := range []string{requestID, "fresh-family-swap"} {
 		out, err := svc.BindWorld(ctx, connect.NewRequest(&v1.BindWorldRequest{
@@ -123,8 +127,11 @@ func TestBindWorldProcessExitBeforeNetherPromotion(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, ops, 1)
 	require.Equal(t, op.ID, ops[0].ID)
+	require.Equal(t, "world-bind", ops[0].Kind)
 	require.Equal(t, storage.ServerOperationExecuting, ops[0].Phase)
 	require.Equal(t, &server.ID, ops[0].ActiveServer)
+	require.Contains(t, ops[0].LastError, "world bind was interrupted; confirm the live level family on the node before starting the server.")
+	require.ErrorIs(t, store.AssertNoServerOperation(ctx, server.ID), storage.ErrServerOperationActive)
 	require.Zero(t, countWorldEvents(t, store, activity.EventWorldBind, server.ID, ""))
 	binding, err := store.GetWorldBinding(ctx, server.ID, "world")
 	require.NoError(t, err)
