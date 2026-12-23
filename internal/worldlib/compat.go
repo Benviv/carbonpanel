@@ -330,10 +330,7 @@ func (w *worldFS) readFile(name string) ([]byte, error) {
 			if err != nil {
 				return nil, fmt.Errorf("worldlib: %s: %w", name, err)
 			}
-			prefix := filepath.Clean(rootAbs)
-			if !strings.HasSuffix(prefix, string(os.PathSeparator)) {
-				prefix += string(os.PathSeparator)
-			}
+			prefix := strings.TrimSuffix(filepath.Clean(rootAbs), string(os.PathSeparator)) + string(os.PathSeparator)
 			if !strings.HasPrefix(target, prefix) {
 				return nil, fmt.Errorf("worldlib: %s escapes world root", name)
 			}
@@ -871,10 +868,7 @@ func inspectDatapacks(w *worldFS, target Target, now time.Time) (Finding, bool) 
 			if err != nil {
 				continue
 			}
-			prefix := filepath.Clean(rootAbs)
-			if !strings.HasSuffix(prefix, string(os.PathSeparator)) {
-				prefix += string(os.PathSeparator)
-			}
+			prefix := strings.TrimSuffix(filepath.Clean(rootAbs), string(os.PathSeparator)) + string(os.PathSeparator)
 			if !strings.HasPrefix(target, prefix) {
 				continue
 			}
