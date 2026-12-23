@@ -25,27 +25,30 @@ local non-interference, command/exit behavior and cancellation.
 
 A START hook that observes a live container does not start it again. A start
 records the container ID in `PendingStartContainerID` before it starts the
-container, and the setup it owes is the proxy route, the running status and the
-init command. The ID is cleared:
+container. It then owes three steps, in this order: the running status and start
+time, the proxy route, and the init command. The ID is cleared:
 
-- in the write that records the module as running, after the route was tried, if
-  the module has no init command;
-- otherwise after the init command was tried once, whether or not it succeeded;
+- after the route was tried, if the module has no init command;
+- otherwise after the init command, and the restart that may follow it, were
+  tried once, whether or not they succeeded;
 - when the panel stops the container.
 
-If the panel exits or a step fails before then, the next START hook that observes
-that container alive takes the server's module lifecycle gate and replays the
-route, the running status and the init command, with its full delay. If the
-container exited while the hook waited for the gate, the hook starts it again.
-With nothing pending it only corrects the recorded container ID and status.
+If the panel exits before then, or the container start or the running write
+fails, the next START hook that observes that container alive takes the server's
+module lifecycle gate and replays all three steps, with the init command's full
+delay. If the start is still pending once the hook holds the gate and the
+container has exited meanwhile, the hook starts it again. With nothing pending it
+only corrects the recorded container ID and status.
 
-An init command is not repeated while this panel is still due to run it: a hook
-leaves it to that run, a later start takes it over, and a stop cancels it. It is
-repeated if the panel exits while the command is running, or cannot record that
-it ran. Every full start of a module, including auto-start on each server start,
-already runs its init command again, so a command has to tolerate that. An init
-command that is due while the container is not `running`, for example paused or
-with its health check still starting, is left pending for the next START hook.
+A hook does not repeat an init command that this panel is still due to run. A
+later start that succeeds takes the command over, and a stop cancels it. A replay
+runs the command a second time only if the panel exited after the command began,
+or could not record that it had been tried. Every full start of a module,
+including auto-start on each server start, already runs its init command again,
+so a command has to tolerate that. An init command that cannot be tried when it
+is due stays pending for the next START hook: the container is not `running`, for
+example paused or with its health check still starting, or its row, its node or
+the lifecycle gate is unavailable.
 
 Only `UpdateModuleStartState`, called under the gate, sets the ID; `UpdateModule`
 leaves it alone because its callers may hold an older row. Reconciliation

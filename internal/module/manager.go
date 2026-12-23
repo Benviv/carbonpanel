@@ -48,7 +48,8 @@ type Manager struct {
 	hookSem chan struct{}
 
 	// initRuns maps a module ID to the row of the start whose init command this
-	// process is still due to run. The pointer identifies that one start.
+	// process is still due to run. The pointer identifies that one start, and a
+	// later start that succeeds replaces it.
 	initRuns sync.Map
 }
 
@@ -470,8 +471,6 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
 		return fmt.Errorf("failed to update module status: %w", err)
 	}
-	// This start runs its own init command, in place of an earlier start's.
-	m.initRuns.Delete(module.ID)
 
 	// Start the container
 	if err := dockerCli.StartContainer(ctx, module.ContainerID); err != nil {
@@ -511,26 +510,23 @@ func hasProxyPort(module *storage.Module) bool {
 }
 
 // finishModuleStart does what a start owes once the container is up. The start
-// stays pending until the route is added and the init command has been run, so
-// a panel that exits before then leaves the rest to the next START hook. The
+// stays pending until the route and the init command have each been tried, so a
+// panel that exits before then leaves the rest to the next START hook. The
 // caller holds the server's module lifecycle gate.
 func (m *Manager) finishModuleStart(ctx context.Context, module *storage.Module, server *storage.Server) error {
+	// Update status and timestamps
+	now := time.Now()
+	module.Status = storage.ModuleStatusRunning
+	module.LastStarted = &now
+	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
+		return fmt.Errorf("failed to update module status: %w", err)
+	}
+
 	// Update proxy route if enabled (handles primary and additional ports)
 	if server != nil && server.ProxyHostname != "" {
 		if err := m.proxyManager.AddModuleRoute(module, server); err != nil {
 			m.logger.Error("Failed to add proxy route for module %s: %v", module.Name, err)
 		}
-	}
-
-	// Update status and timestamps
-	now := time.Now()
-	module.Status = storage.ModuleStatusRunning
-	module.LastStarted = &now
-	if module.InitCommand == "" {
-		module.PendingStartContainerID = ""
-	}
-	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
-		return fmt.Errorf("failed to update module status: %w", err)
 	}
 
 	m.logger.Info("Started module: %s", module.Name)
@@ -539,9 +535,20 @@ func (m *Manager) finishModuleStart(ctx context.Context, module *storage.Module,
 	if module.InitCommand != "" {
 		m.initRuns.Store(module.ID, module)
 		go m.runInitCommand(module)
+	} else {
+		m.settleModuleStart(ctx, module)
 	}
 
 	return nil
+}
+
+// settleModuleStart records that a start owes nothing more, even if the caller
+// has gone away. If the write fails the start stays pending, and the next START
+// hook repeats its setup.
+func (m *Manager) settleModuleStart(ctx context.Context, module *storage.Module) {
+	if err := m.store.ClearModulePendingStart(context.WithoutCancel(ctx), module.ID, module.ContainerID); err != nil {
+		m.logger.Error("Failed to record the finished start of module %s: %v", module.Name, err)
+	}
 }
 
 // resumeModuleStart finishes a start that left the live container without the
@@ -597,9 +604,10 @@ func (m *Manager) moduleStartInterrupted(module *storage.Module) bool {
 }
 
 // runInitCommand executes the init command of one start after an optional
-// delay. The start stays pending until the command has been tried once. If it
-// cannot be tried, or the panel exits first, the next START hook tries again,
-// so a command the panel exits in the middle of runs a second time.
+// delay. The start stays pending until the command, and the restart that may
+// follow it, have been tried once. If that is not recorded, because the command
+// could not be tried yet, the panel exited or the write failed, the next START
+// hook runs the command, for a second time if it had already begun.
 func (m *Manager) runInitCommand(module *storage.Module) {
 	ctx := context.Background()
 	defer m.initRuns.CompareAndDelete(module.ID, module)
@@ -644,11 +652,7 @@ func (m *Manager) runInitCommand(module *storage.Module) {
 		m.logger.Error("Init command: %v", err)
 		return
 	}
-	defer func() {
-		if err := m.store.ClearModulePendingStart(ctx, module.ID, module.ContainerID); err != nil {
-			m.logger.Error("Init command: failed to record it for module %s: %v", module.Name, err)
-		}
-	}()
+	defer m.settleModuleStart(ctx, module)
 	output, err := dockerCli.Exec(ctx, module.ContainerID, []string{"sh", "-c", module.InitCommand})
 	if err != nil {
 		m.logger.Error("Init command: failed for module %s: %v", module.Name, err)
