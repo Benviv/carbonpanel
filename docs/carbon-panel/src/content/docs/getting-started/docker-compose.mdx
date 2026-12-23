@@ -88,6 +88,20 @@ Set individual settings under `environment`. To use a config file, create `confi
 
 Local sign-in is enabled by default. To enable self-registration, set `CARBONPANEL_AUTH_LOCAL_ALLOW_REGISTRATION=true` in the service's environment. See [Configuration](/configuration/) for the file format and [OIDC administrator linking](/guides/oidc/admin-linking/) before adding single sign-on to an existing installation.
 
+## Container health check
+
+The image has no shell or `wget`. To let Docker report the panel's health, add this to the `carbon-panel` service. The command reads the same configuration as the panel, so it follows a changed port.
+
+```yaml
+healthcheck:
+  test: ["CMD", "/app/carbon-panel", "-healthcheck"]
+  interval: 30s
+  timeout: 5s
+  start_period: 30s
+```
+
+This checks that the process is serving. It does not check Docker or your Minecraft servers.
+
 ## Stopping, upgrades and rollback
 
 Use `docker compose stop carbon-panel` to stop the panel, or `docker compose down` to remove its container. Both leave the host bind mounts in place. Avoid the volume-removal option for ordinary shutdown, since it removes named volumes you may add to the project.

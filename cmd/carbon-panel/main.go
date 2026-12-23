@@ -86,6 +86,8 @@ func main() {
 	operationID := flag.String("operation-id", "", "Operation id for -operations resolve")
 	operationNote := flag.String("operation-note", "", "Note stored when -operations resolve releases a lock")
 	operationsForce := flag.Bool("force", false, "With -operations resolve, release an active staged discard without reconciling its batch; startup reconciliation will then not run for it")
+	healthcheckProbe := flag.Bool("healthcheck", false,
+		"Request /healthz from the panel running with this configuration, then exit: 0 when it answers 200, 1 otherwise. For container health checks; the image has no shell or wget")
 	serverID := flag.String("server-id", "", "Server id for -operations release-port")
 	flag.Parse()
 	if *showVersion {
@@ -113,6 +115,14 @@ func main() {
 	if err := cfg.Validate(); err != nil {
 		fmt.Fprintf(os.Stderr, "Configuration validation failed: %v\n", err)
 		os.Exit(1)
+	}
+
+	if *healthcheckProbe {
+		if err := runHealthcheck(cfg.Server.Host, cfg.Server.Port); err != nil {
+			fmt.Fprintf(os.Stderr, "Health check failed: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	// Init logger
