@@ -257,6 +257,15 @@ func compensateRecoveredPublication(ctx context.Context, store *storage.Store, s
 			return fmt.Errorf("restage runtime %s after uncertain publication: %w", runtimeRow.ID, err)
 		}
 	}
+	routings, err := store.ListBatchRoutingStatus(ctx, batch.ID, storage.StagedStatusApplied)
+	if err != nil {
+		return err
+	}
+	for _, routingRow := range routings {
+		if _, err := store.RevertStagedRoutingApplyToStaged(ctx, routingRow.ID); err != nil {
+			return fmt.Errorf("restage routing %s after uncertain publication: %w", routingRow.ID, err)
+		}
+	}
 	return nil
 }
 
