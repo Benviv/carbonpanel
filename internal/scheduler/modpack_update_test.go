@@ -16,6 +16,7 @@ import (
 	"time"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -448,4 +449,16 @@ func TestModpackUpdate_SwitchFromDirectToStaged(t *testing.T) {
 	f.setStaged(task, false)
 	direct := f.run(task, storage.ExecutionStatusCompleted, []string{})
 	require.Contains(t, direct.Output, "is up to date at commit")
+
+	// A refused sync leaves no record of the commit that was live before it.
+	f.push(`{"version": "1.1.0"}`)
+	f.run(task, storage.ExecutionStatusCompleted, []string{})
+	f.push(`{"version": "1.2.0"}`)
+	held, err := docker.TryBeginServerTransition(f.server.ID)
+	require.NoError(t, err)
+	t.Cleanup(held.Release)
+	f.run(task, storage.ExecutionStatusFailed, []string{})
+	delivered, err := deliveredModpackCommit(context.Background(), f.cacheDir, task.ID)
+	require.NoError(t, err)
+	require.Empty(t, delivered)
 }

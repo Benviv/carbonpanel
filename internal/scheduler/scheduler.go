@@ -1924,6 +1924,12 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			return updateSummary, err
 		}
 
+		// A sync that fails may have replaced part of the live pack, so the
+		// earlier record no longer holds.
+		if err := forgetDeliveredModpack(ctx, cacheDir, task.ID); err != nil {
+			s.log.Warn("ModpackTask %s: %v", task.Name, err)
+		}
+
 		// Sync files into the world on the node's storage (excluding internal
 		// directories). The copy holds the lifecycle transition and releases it
 		// before a restart, which claims that transition itself.

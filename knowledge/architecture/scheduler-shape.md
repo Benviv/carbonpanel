@@ -51,8 +51,8 @@ streamed through the WebSocket hub.
 - A scheduled stop and a live modpack file sync take that same transition.
   The sync releases it before a restart claims it again.
 - A modpack task that stages into the batch reports "up to date" only for a
-  commit its Git clone records as delivered by that task. After a refusal or a
-  panel stop, its next run stages the latest commit without a new push.
+  commit its Git clone records as delivered by that task. A commit whose
+  staging was refused or interrupted stays due without a new push.
 - Validate cron expressions before persisting them.
 - Scheduled start and restart verify live host memory and the configured node
   limit before starting, stopping or recreating a container. Running/starting

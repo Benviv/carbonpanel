@@ -181,10 +181,10 @@ func defaultGitFetch(ctx context.Context, dir, branch string) ([]byte, error) {
 // deliveredModpackRef names the commit that a task last staged into the batch or
 // synced into the live tree. The clone's HEAD moves to a commit before its files
 // are delivered, so HEAD alone cannot tell a later run that staging was refused
-// or that the panel stopped in between. The ref is written only after a
-// delivery, so a stop at any earlier point leaves the commit due. Tasks of one
-// server share the clone and may use different subfolders, so each task has its
-// own ref.
+// or that the panel stopped in between. The ref is removed before a delivery and
+// written after it, so for a task that stages, a stop at any point before that
+// leaves the commit due. Tasks of one server share the clone and may use
+// different subfolders, so each task has its own ref.
 func deliveredModpackRef(taskID string) string {
 	return "refs/carbon-panel/delivered/" + taskID
 }
