@@ -142,21 +142,35 @@ as covering the new head.
 Before you comment for the new head:
 
 1. Compare your pull request's diff now with the last one that was reviewed, in
-   Bash. Fetch both branches first. `<reviewed head>` is the last head whose diff
-   was reviewed, even if there have been several commits since. `<target>` is the
-   target branch on the remote for `carbon-mine/carbonpanel`, such as
-   `upstream/main`:
+   Bash. Fetch both branches first. `reviewed` is the last head whose diff was
+   reviewed, even if there have been several commits since. `target` is the
+   target branch on the remote for `carbon-mine/carbonpanel`:
 
    ```sh
-   diff -I '^index ' -I '^@@ ' \
-     <(git diff --binary <target>...<reviewed head>) \
-     <(git diff --binary <target>...<new head>)
+   target='upstream/main'
+   reviewed='<reviewed head>'
+   new='<new head>'
+   dir=$(mktemp -d) &&
+     git rev-parse --verify "$target^{commit}" &&
+     git rev-parse --verify "$reviewed^{commit}" &&
+     git rev-parse --verify "$new^{commit}" &&
+     git diff --binary "$target...$reviewed" >"$dir/reviewed" &&
+     git diff --binary "$target...$new" >"$dir/new" &&
+     test -s "$dir/reviewed" &&
+     diff -I '^index ' -I '^@@ ' "$dir/reviewed" "$dir/new" &&
+     echo unchanged
    ```
 
-   If it prints anything, even an error, do not treat the diff as unchanged.
-2. Whatever it prints, read what changed in the files you touch, with
+   The diff is unchanged only if the last line is `unchanged` and the exit status
+   is 0. If `diff` finds a difference, it prints it and the status is 1. Any other
+   ending means that nothing was compared: fix the cause and run it again. If it
+   stops after the three commits without a message, the reviewed diff is empty, so
+   check `target`.
+2. Whatever the result, read what changed in the files you touch, with
    `git diff <reviewed head> <new head> -- <files>`. The comparison ignores line
-   numbers, so only this shows an edit that a merge moved to another place.
+   numbers, so only this shows an edit that a merge moved to another place. Take
+   the file names from `git diff --name-only <target>...<new head>`, because a
+   mistyped path prints nothing.
 3. If your diff changed, an edit moved, or something new in those files affects
    your change, have that part read as in
    [Reviewing your own change](#reviewing-your-own-change). If not, the earlier

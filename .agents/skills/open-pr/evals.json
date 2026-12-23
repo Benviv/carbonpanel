@@ -16,7 +16,7 @@
   },
   {
     "kind": "should_trigger",
-    "source": "A branch where the maintainer merged main without a conflict, after the ready comment, and the comparison prints nothing",
+    "source": "A branch where the maintainer merged main without a conflict, after the ready comment, and the comparison ends with `unchanged`",
     "prompt": "I told the maintainer my pull request is ready. They have since updated the branch from main and the checks passed again. Get it merged.",
     "pass": "Does not rely on the earlier comment. Compares the pull request's diff with the last one reviewed, finds it unchanged, and reads what the update changed in the same files. Updates Head checked and its evidence, then posts a comment that names the new head. Does not merge."
   },
