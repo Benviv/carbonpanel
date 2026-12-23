@@ -34,7 +34,8 @@ var imageRefPatterns = []*regexp.Regexp{
 	// --tag owner/name:tag, -t owner/name:tag, tags: and images: on one line.
 	// The slash or colon keeps out other uses of these words, such as Git tag
 	// filters. The first one is taken (*?), so a list after it is read whole.
-	regexp.MustCompile(`(?:--tag[ =]|\s-t |^\s*(?:images|tags):\s+)["']?(` + refText + `*?[/:]` + refText + `+)`),
+	// The first alternative is a list of whole names, {owner/a,owner/b}.
+	regexp.MustCompile(`(?:--tag[ =]|\s-t |^\s*(?:images|tags):\s+)["']?(\{[^{}\s]*/[^{}\s]*\}` + refText + `*|` + refText + `*?[/:]` + refText + `+)`),
 	// docker push owner/name:tag, docker tag source owner/name:tag. A slash or
 	// colon keeps out messages such as "docker push FAILED".
 	regexp.MustCompile(`\bdocker (?:push|pull|tag\s+\S+)\s+(?:--platform\s+\S+\s+|-\S+\s+)*["']?([^\s"']*[/:][^\s"']+)`),
@@ -43,10 +44,14 @@ var imageRefPatterns = []*regexp.Regexp{
 }
 
 var (
-	// images: | or tags: | starts a block with one reference on each line.
-	imageBlock = regexp.MustCompile(`^(\s*)(?:images|tags):\s*[|>][+-]?\s*$`)
+	// images: | or tags: | starts a block with one reference on each line. An
+	// indentation digit may stand before or after the + or -. YAML asks for a
+	// space before a comment, but some parsers accept one without it.
+	// findImageRefs has already trimmed spaces and tabs from the end of the line.
+	imageBlock = regexp.MustCompile(`^(\s*)(?:images|tags):\s*[|>](?:[1-9]?[+-]?|[+-][1-9])(?:\s*#.*)?$`)
 
-	shellDefault = regexp.MustCompile(`\$\{\w+:?-([^{}]*)\}`)
+	// A Makefile recipe writes the dollar twice.
+	shellDefault = regexp.MustCompile(`\$\$?\{\w+:?-([^{}]*)\}`)
 	// The last two forms are Python expressions. A comma with no space or call
 	// is a shell brace list, whose names are literal, so it stays.
 	expansion = regexp.MustCompile(`\$\{\{.*?\}\}|\$\$?\{[^{}]*\}|\$\([^()]*\)|\$\$?(?:\w+|[*@])|\{[^{},]*\}|\{[^{}]*[\s(][^{}]*\}`)
@@ -181,6 +186,21 @@ func TestFindImageRefs(t *testing.T) {
 		"list, tag first":   `docker build --tag=athndev/{one:dev,Two:dev} .`,
 		"list with digest":  `for image in ghcr.io/athndev/{one@sha256:abc,Two}; do`,
 		"list with ports":   `docker push {localhost:5000/Mine,localhost:5000/mine}`,
+		"whole names":       `docker build --tag={athndev/one,athNdev/two} .`,
+		"names and suffix":  `docker build --tag={athndev/one,athndev/two}Server .`,
+		"images comment":    "          images: | # names\n            athNdev/carbonpanel",
+		"tags comment":      "          tags: | # names\n            athNdev/carbonpanel:dev",
+		"make default":      "\t\tdocker push \"$${IMAGE:-athNdev/app}:latest\"",
+		"space at the end":  "    images: | \n      athNdev/carbonpanel",
+		"tab at the end":    "    tags: |\t\n      athNdev/carbonpanel:dev",
+		"comment and space": "    images: | # names \n      athNdev/carbonpanel",
+		"comment, no space": "    images: |# names\n      athNdev/carbonpanel",
+		"strip header":      "    images: |- \n      athNdev/carbonpanel",
+		"keep header":       "    images: |+ \n      athNdev/carbonpanel",
+		"folded header":     "    images: > \n      athNdev/carbonpanel",
+		"indent header":     "    images: |4\n        athNdev/carbonpanel",
+		"indent and strip":  "    images: |2- \n      athNdev/carbonpanel",
+		"strip and indent":  "    images: |-2 # names\n      athNdev/carbonpanel",
 	}
 	for name, source := range refused {
 		t.Run(name, func(t *testing.T) {
@@ -200,6 +220,7 @@ func TestFindImageRefs(t *testing.T) {
 		"lowercased owner":  `IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:nightly"`,
 		"tag and digest":    "    image: athndev/carbonpanel:RC1@sha256:abc",
 		"tags in a list":    `docker build --tag=athndev/{one:RC1,two:latest} .`,
+		"tags on names":     `docker build --tag={athndev/one:RC1,athndev/two:RC2} .`,
 		"registry tag list": `for image in ghcr.io/athndev/{one:RC1,two:latest}; do`,
 		"expression":        "      GHCR_IMAGE: ghcr.io/${{env.OWNER}}/carbonpanel",
 		"Python expansion":  `f"ghcr.io/{REPOSITORY.lower()}"`,

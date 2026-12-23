@@ -15,9 +15,13 @@ Output: `review/verification.md`, which git ignores. The
 2. Write the criteria before running anything: one row for each thing the task
    says the change must do, including what it must refuse and how it treats
    existing data. Take them from the task, not from the tests you wrote.
-3. Run the [checks](../../../CONTRIBUTING.md#checks-to-run) for every area the
-   diff touches. If none covers a path, find the `ci.yml` job that does, or
-   record the path as not checked.
+3. Fetch `main` from `carbon-mine/carbonpanel`, and the target branch if it is
+   another one; then set `VERIFY_BASE` to it. Run `make verify`, or
+   `make verify-fast` and the tests for every area the diff touches. For those
+   areas, also run the "Also run" column in
+   [CONTRIBUTING.md](../../../CONTRIBUTING.md#checks-to-run). If nothing you ran
+   covers a path, find the `ci.yml` job that does, or record the path as not
+   checked.
    - Judge each check by its exit code, not its last line; a pipe can hide it.
      One that was missing, skipped, timed out or run on part of the code is not
      a pass. Record what ran.
