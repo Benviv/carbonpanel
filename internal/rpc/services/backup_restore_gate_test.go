@@ -10,7 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -49,31 +49,33 @@ func TestRestoreRefusedWhileOpenBatchExists(t *testing.T) {
 	}
 }
 
-// onFirstQuery runs fn once, right after the store's first read of table. It
-// places a concurrent write at a fixed point of a restore without timing.
-func onFirstQuery(t *testing.T, store *storage.Store, table string, fn func()) {
+// beforeFirstQuery runs fn once, right before the store's first read of table.
+// It places a concurrent write at a fixed point of a restore without timing.
+func beforeFirstQuery(t *testing.T, store *storage.Store, table string, fn func()) {
 	t.Helper()
-	var once sync.Once
-	if err := store.DB().Callback().Query().After("gorm:query").Register("test:first-query-"+table, func(tx *gorm.DB) {
-		if tx.Statement.Table == table {
-			once.Do(fn)
+	var done atomic.Bool
+	if err := store.DB().Callback().Query().Before("gorm:query").Register("test:first-query-"+table, func(tx *gorm.DB) {
+		// fn may read the same table, so mark it done before it runs.
+		if tx.Statement.Table == table && done.CompareAndSwap(false, true) {
+			fn()
 		}
 	}); err != nil {
 		t.Fatalf("register query hook: %v", err)
 	}
 }
 
-// TestRestoreRefusesBatchStagedBeforeOwnership stages config after the restore
-// first found no open batch and before it owns the server. The task execution
-// check sits between those two steps.
+// TestRestoreRefusesBatchStagedBeforeOwnership stages config at the last moment
+// before the restore owns the server: just before the first read of the
+// transaction that records its operation. Only a batch check made after that
+// transaction can see the change.
 func TestRestoreRefusesBatchStagedBeforeOwnership(t *testing.T) {
 	svc, store, serverID, serverDataDir := restoreFixture(t)
 	ctx := restoreContext(t)
 	restoreBackupRecord(t, store, ctx, "b-late-batch", serverID, "motd=Restored\n")
 
 	var staged *storage.StagedConfigChange
-	stageErr := errors.New("the restore never reached the task execution check")
-	onFirstQuery(t, store, "task_executions", func() {
+	stageErr := errors.New("the restore never recorded its operation")
+	beforeFirstQuery(t, store, "server_operations", func() {
 		if err := store.AssertNoServerOperation(ctx, serverID); err != nil {
 			stageErr = err
 			return
@@ -117,7 +119,7 @@ func TestStagingRefusedWhileRestoreOwnsServer(t *testing.T) {
 	restoreBackupRecord(t, store, ctx, "b-owned", serverID, "motd=Restored\n")
 
 	var ownedErr, stageErr error
-	onFirstQuery(t, store, "world_bindings", func() {
+	beforeFirstQuery(t, store, "world_bindings", func() {
 		ownedErr = store.AssertNoServerOperation(ctx, serverID)
 		_, stageErr = store.StageConfigChange(ctx, serverID, map[string]any{"motd": "staged"}, storage.StagedApplyOnRestart, "")
 	})
