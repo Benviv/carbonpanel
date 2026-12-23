@@ -1,0 +1,211 @@
+---
+title: AI assistant integration (MCP)
+description: Connect an AI assistant to a self-hosted Carbon Panel with a pinned MCP image and an expiring API token.
+---
+{/*
+SPDX-License-Identifier: MPL-2.0
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+*/}
+
+:::caution[Public installation pending]
+The public registry listing and an anonymous GHCR pull must both be available
+before you can use the official setup template below. Check the exact registry
+name `io.github.athNdev/carbon-panel`.
+:::
+
+Carbon Panel includes a read-first Model Context Protocol (MCP) stdio gateway.
+The gateway's OCI package has its own version and release workflow.
+[Distribution decision](https://github.com/athNdev/carbonpanel/blob/main/docs/adr/0034-mcp-server-distribution.md)
+
+The gateway mounts the generated **218-tool combined catalogue**. The
+controller has 256 declared RPCs across 28 proto services and
+246 mounted/reachable RPCs across 27 services. The strict gate verifies the
+207 supported operations. The audit matrix documents 77 excluded operations
+and their equivalents where available.
+
+Use `get_server` for per-server status and cached CPU, memory, disk, TPS and
+player telemetry when the controller has a sample. It requires `servers/read`
+on that server.
+
+`list_staged_config_changes` requires `server_config/read` on the selected
+server. It returns rollout status and scheduling metadata, with an optional
+status filter and a result limit of 1 to 100. It omits saved config payloads.
+This tool requires a controller with `StagedConfigService`.
+
+## Choose the panel build first
+
+Connect to your existing authentication-enabled panel and record its version
+and commit for the compatibility check. For a new panel, install a separate
+Stable instance and create the first administrator account before connecting
+MCP. Preserve any existing panel, worlds and database.
+[Docker Compose](../../getting-started/docker-compose/) · [Prebuilt binaries](../../getting-started/prebuilt-binaries/)
+
+Choose any panel upgrade or channel change separately and follow the panel
+upgrade procedure with backups.
+
+## Pin the official artifact
+
+Look up the exact registry name and version, copy the OCI package identifier
+with its `sha256` digest, and confirm you can pull that digest anonymously.
+The manifest in the source tree carries a placeholder digest for the
+publication workflow. [Official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.athNdev%2Fcarbon-panel)
+
+## Create a dedicated API token
+
+The gateway verifies that panel authentication is enabled and checks the API
+token's identity at startup. Create a dedicated account with `servers:read` on
+the servers you want to list. Grant `files:read` for file calls and
+`backups:read` for backup calls on those servers as needed. An API token
+inherits its owner's grants, so mint an expiring `dp_` token from that
+account.
+
+Supply the token through the client's secret store or private environment
+configuration as `CARBONPANEL_TOKEN`. Keep the value out of shell arguments,
+logs and source control.
+
+## Client configuration
+
+Use a Docker runtime that can launch Linux containers from your MCP client.
+
+- **Windows** uses Docker Desktop with the WSL 2 backend and Linux containers.
+- **macOS** uses Docker Desktop. The digest selects a Linux image for Apple
+  Silicon or Intel.
+- **Linux** uses Docker Engine. Run `docker` from the same account as the MCP
+  client and restrict access to any client configuration containing a token.
+
+Use a controller URL reachable from the MCP container. This example starts
+the official image on a shared Compose bridge network. Replace the network,
+token placeholders with your own values. Set `<VERIFIED_MCP_OCI_REFERENCE>` to the digest-pinned package listed in the MCP Registry after you verify an anonymous pull.
+
+```json
+{
+  "mcpServers": {
+    "carbon-panel": {
+      "command": "docker",
+      "args": [
+        "run", "-i", "--rm",
+        "--network", "<COMPOSE_NETWORK>",
+        "-e", "CARBONPANEL_URL",
+        "-e", "CARBONPANEL_TOKEN",
+        "<VERIFIED_MCP_OCI_REFERENCE>"
+      ],
+      "env": {
+        "CARBONPANEL_URL": "http://carbon-panel:8080",
+        "CARBONPANEL_TOKEN": "dp_<DEDICATED_EXPIRING_API_TOKEN>"
+      }
+    }
+  }
+}
+```
+
+Use `docker compose config` to identify the service and bridge network for
+your installation. The shipped Compose example uses host networking by
+default. For a host-networked or remote panel with an existing HTTPS address,
+use that address if reachable from the container and omit the shared network
+argument. Container loopback reaches only the MCP process's own container.
+
+The gateway runs as a non-root stdio process with JSON-RPC on stdout,
+diagnostics on stderr and a clean exit on stdin EOF. It needs no panel data
+mounts or Docker socket mount.
+
+### Development with a locally built binary
+
+For repository development, build `./cmd/carbonpanel-mcp` from the checkout.
+The binary starts stdio with no arguments. When it runs on the same host as a
+panel listening on port 8080, use the host's loopback address.
+
+```json
+{
+  "mcpServers": {
+    "carbon-panel": {
+      "command": "<PATH_TO_MCP_BINARY>",
+      "args": [],
+      "env": {
+        "CARBONPANEL_URL": "http://127.0.0.1:8080",
+        "CARBONPANEL_TOKEN": "dp_<DEDICATED_EXPIRING_API_TOKEN>"
+      }
+    }
+  }
+}
+```
+
+## Compatibility matrix
+
+The table records RPC presence in Stable `v1.0.40` (`f88748be…`) and the
+pinned post-stable source at `fa23a8d73c181f9907633024d9023aead928324e`.
+A listed tool requires both a compatible controller and an authorized token.
+
+| MCP tool | Backing RPC | `v1.0.40` | Pinned post-stable build |
+| --- | --- | --- | --- |
+| `list_servers` | `ServerService/ListServers` | Present | Present |
+| `get_server` | `ServerService/GetServer` | Present | Present |
+| `list_files` | `FileService/ListFiles` | Present | Present |
+| `get_file` | `FileService/GetFile` | Present | Present |
+| `list_backups` | `BackupService/ListBackups` | Present | Present |
+| `list_players` | `PlayerService/ListPlayers` | Absent | Present |
+| `get_player` | `PlayerService/GetPlayer` | Absent | Present |
+| `list_world_entries` | `WorldService/ListWorldEntries` | Absent | Present |
+| `list_world_view_targets` | `WorldViewService/ListWorldViewTargets` | Absent | Present |
+| `get_world_view_status` | `WorldViewService/GetWorldViewStatus` | Absent | Present |
+
+The checked-in fixtures exercise the five Stable-era read tools and the
+missing-procedure response. Hosted CI also drives the compiled binary through
+authentication, `tools/list` and `list_servers` against an isolated mock
+controller. See the runbook for the additional evidence required to qualify a
+public digest and a specific controller build.
+[Binary smoke run](https://github.com/athNdev/carbonpanel/actions/runs/44689211233/job/136130719518) · [Distribution smoke runbook](https://github.com/athNdev/carbonpanel/blob/main/docs/runbook-mcp-smoke.md)
+
+## Packwiz Studio inventory
+
+For the Studio authoring library, `packwiz_list_packs` lists pack summaries and
+`packwiz_get_pack` shows metadata and content for an exact pack ID. Both tools
+require the global `modpacks/read` grant on a controller containing the
+generated `PackwizService`. The first `main` build that mounts it is
+`eb7c2dbef6033fb988e3d1eefc3d3a2c155b99f3`. The service is absent from `v1.0.40`
+and from the earlier post-stable build listed above.
+
+Each call returns up to 50 entries. Use `next_offset` to request the next page.
+Pack details include mods, datapacks, resource packs and shaders. The response
+omits download URLs, file names, folders and raw pack options. The gateway
+rejects controller responses over 4 MiB. Use Modpack Studio for edits, imports,
+exports and provider update checks.
+
+## Check the connection
+
+1. From the MCP container's network, check `GET /healthz`, `GET /readyz`
+   and `GET /health/detail`. Report each observed status. A stored
+   `Running` state alone cannot verify that a player can join.
+2. Start the pinned gateway and call `tools/list`, then `list_servers`.
+   Record the result with the installed controller build.
+3. If you have read access to a known server, optionally call `get_server`,
+   `list_files`, `get_file` with a server-relative path, or `list_backups`.
+   Keep the check read-only.
+
+## Capability errors
+
+When the controller reports a missing procedure, the gateway returns
+`isError: true`. The `structuredContent` identifies the affected tool and
+the catalog's minimum panel build.
+
+```json
+{
+  "status": "error",
+  "error": {
+    "kind": "capability_unavailable",
+    "code": "unimplemented",
+    "message": "The controller reported an unimplemented procedure.",
+    "tool": "list_players",
+    "procedure": "/carbonpanel.v1.PlayerService/ListPlayers",
+    "minimum_panel_build": "post-v1.0.40+fa23a8d73c181f9907633024d9023aead928324e"
+  }
+}
+```
+
+Record the installed controller build separately. A missing domain record uses
+`error.kind: not_found`, and an authorization denial uses
+`error.kind: permission_denied`.
+
+The published site's documentation version identifies the commit its pages
+describe. [Documentation version](../../versions/)

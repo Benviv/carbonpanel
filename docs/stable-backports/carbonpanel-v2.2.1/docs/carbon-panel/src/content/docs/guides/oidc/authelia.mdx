@@ -1,0 +1,108 @@
+---
+title: Authelia (OIDC)
+description: Set up Carbon Panel with Authelia as an OpenID Connect identity provider.
+---
+{/*
+SPDX-License-Identifier: MIT AND MPL-2.0
+This file includes DiscoPanel material under the MIT License,
+Copyright (c) 2025 Nicholas W. Heyer. The MIT license text is in LICENSE
+and still applies to that inherited material.
+Maintainer changes are licensed under the Mozilla Public License, v. 2.0.
+If a copy of the MPL was not distributed with this file, You can obtain
+one at https://mozilla.org/MPL/2.0/.
+*/}
+
+
+import { Aside } from '@astrojs/starlight/components';
+import YamlExample from '../../../../components/YamlExample.astro';
+import composeFile from '../../../../../../../oidc/authelia/docker-compose.yaml?raw';
+import configYml from '../../../../../../../oidc/authelia/config/configuration.yml?raw';
+import usersYml from '../../../../../../../oidc/authelia/config/users_database.yml?raw';
+
+This guide walks through running Carbon Panel with [Authelia](https://www.authelia.com/) as an OIDC identity provider using a ready-made Docker Compose stack. Authelia provides a file-based user store, so no external database is needed.
+
+<Aside>
+Authelia is typically deployed behind a reverse proxy like Traefik. The included configuration uses self-signed TLS certificates and the `traefik.me` wildcard domain for development. See the [Authelia docs](https://www.authelia.com/integration/proxies/) for production proxy integration.
+</Aside>
+
+## Prerequisites
+
+- Docker and Docker Compose
+
+## Docker Compose
+
+This example uses development credentials and self-signed TLS. Generate the test certificate with OpenSSL. Compose mounts it as a trusted certificate in the panel. Trust it in your test browser before signing in.
+
+The sample builds Carbon Panel from source and uses host networking, port `8080`, the container name `carbon-panel` and `/tmp/carbon-panel` for sample data. Use an isolated Linux Docker host without an existing installation.
+
+In a [Carbon Panel 2.2.1 checkout](https://github.com/carbon-mine/carbonpanel/tree/carbonpanel-v2.2.1), save the example below as `oidc/authelia/docker-compose.yaml`. Then run these commands from the checkout root:
+
+```bash
+cd oidc/authelia
+./gen-dev-tls.sh
+docker compose config --quiet
+docker compose up -d --build
+```
+
+<YamlExample code={composeFile} title="oidc/authelia/docker-compose.yaml" />
+
+Open `http://localhost:8080` and create the first local administrator if needed. [Link your local administrator to SSO](/guides/oidc/admin-linking/) before using that account with the provider. When changing hosts, update the callback URL in Compose and at the provider.
+
+### Key environment variables
+
+| Variable | Purpose |
+|---|---|
+| `CARBONPANEL_AUTH_OIDC_ENABLED` | Enables OIDC authentication |
+| `CARBONPANEL_AUTH_OIDC_ISSUER_URI` | Authelia's OIDC issuer URL — must match the `session.cookies` domain in `configuration.yml` |
+| `CARBONPANEL_AUTH_OIDC_CLIENT_ID` | Must match the `client_id` in `configuration.yml` |
+| `CARBONPANEL_AUTH_OIDC_CLIENT_SECRET` | The **plaintext** secret — the hashed version is stored in `configuration.yml` |
+| `CARBONPANEL_AUTH_OIDC_REDIRECT_URL` | The callback URL — update `localhost:8080` to your public domain |
+| `CARBONPANEL_AUTH_OIDC_ROLE_CLAIM` | Reads Authelia group membership from the `groups` claim |
+| `CARBONPANEL_AUTH_OIDC_ROLE_MAPPING` | Maps provider groups to Panel roles. Review membership before assigning `admin`. |
+
+## Authelia configuration
+
+<YamlExample code={configYml} title="oidc/authelia/config/configuration.yml" />
+
+### Notable sections
+
+- **`identity_providers.oidc.clients`**: the Carbon Panel OIDC client — `client_secret` is a PBKDF2-SHA512 hash of the plaintext secret
+- **`claims_policies.carbon-panel`**: puts `groups` directly in the ID token so Carbon Panel can map group membership without a separate UserInfo call
+- **`identity_providers.oidc.jwks`**: an RSA key pair used for signing tokens — generate your own for production
+- **`session.cookies.domain`**: set to `traefik.me` for development — change to your actual domain
+
+## User database
+
+Authelia stores users in `config/users_database.yml`. Each key under `users` is a username. The development example contains one administrator. Replace the sample password hash before production use.
+
+<YamlExample code={usersYml} title="oidc/authelia/config/users_database.yml" />
+
+### Generating password hashes
+
+To add or change users, generate an Argon2id hash:
+
+```bash
+docker run --rm authelia/authelia:latest \
+  authelia crypto hash generate argon2 \
+  --password 'your-password-here'
+```
+
+## Default credentials
+
+| Service | URL | Username | Password |
+|---|---|---|---|
+| Carbon Panel | [http://localhost:8080](http://localhost:8080) | — | Log in via OIDC |
+| Authelia login portal | [https://authelia.traefik.me:9091](https://authelia.traefik.me:9091) | `admin` | `admin` |
+
+## Production notes
+
+<Aside type="caution">
+The included configuration uses development secrets and self-signed certificates. Before deploying to production:
+</Aside>
+
+- **Use a trusted TLS certificate**: configure the provider or reverse proxy with a trusted certificate and remove the development certificate mount from the panel service
+- **Change all secrets**: the HMAC secret, session secret, storage encryption key, JWT reset secret, and the OIDC client secret (both the hash in `configuration.yml` and the plaintext in the compose file)
+- **Generate new JWKS keys**: replace the RSA key pair in `configuration.yml`
+- **Update the session domain**: change `traefik.me` to your actual domain
+- **Update redirect URIs**: change `localhost` entries to your actual domain
+- Keep a working local administrator sign-in for recovery.

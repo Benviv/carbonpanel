@@ -33,6 +33,25 @@ test('memory_limit_unsupported is advisory even if memoryEnforced is true', () =
 	);
 });
 
+test('telemetry chooses the qualified amount, the advisory request, or the legacy allocation', () => {
+	const mib = 1024 ** 2;
+	const limits = { requestedMemoryBytes: 64n << 20n, effectiveMemoryBytes: 80n << 20n };
+	assert.equal(memoryLimitCopy({ ...limits, memoryEnforced: true }, 32).bytes, 80 * mib);
+	assert.equal(memoryLimitCopy(limits, 32).bytes, 64 * mib);
+	const warned = memoryLimitCopy(
+		{ ...limits, memoryEnforced: true, warnings: [MEMORY_LIMIT_UNSUPPORTED] },
+		32
+	);
+	assert.equal(warned.kind, 'advisory');
+	assert.equal(warned.bytes, 64 * mib);
+	assert.equal(memoryLimitCopy(undefined, 32, 64n).bytes, 64 * mib);
+	assert.equal(memoryLimitCopy(undefined, 32, 0n).bytes, 32 * mib);
+	assert.equal(memoryLimitCopy(undefined, 32).bytes, 32 * mib);
+	const missing = memoryLimitCopy({ memoryEnforced: true, effectiveMemoryBytes: 0n }, 32, 64n);
+	assert.equal(missing.bytes, 0);
+	assert.equal(missing.label, 'Memory limit unavailable');
+});
+
 test('rootless_cgroup_unqualified is advisory, not enforced', () => {
 	assert.equal(
 		memoryLimitCopy({ memoryEnforced: true, warnings: [ROOTLESS_CGROUP_UNQUALIFIED] }).kind,
@@ -67,8 +86,8 @@ test('filling the memory budget does not imply world disk is bounded', () => {
 	const memory = memoryLimitCopy({
 		memoryEnforced: true,
 		warnings: [],
-		requestedMemoryBytes: 2 << 30,
-		effectiveMemoryBytes: 2 << 30
+		requestedMemoryBytes: 2n << 30n,
+		effectiveMemoryBytes: 2n << 30n
 	});
 	const disk = worldDiskCopy({
 		memoryEnforced: true,

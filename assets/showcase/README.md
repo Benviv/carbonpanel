@@ -5,7 +5,7 @@
 The README renders these images from the dedicated `showcase-assets` branch so
 the URLs are stable:
 
-`https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/<name>.png`
+`https://raw.githubusercontent.com/carbon-mine/carbonpanel/showcase-assets/assets/showcase/<name>.png`
 
 The branch is seeded with the last known-good real captures before any README
 link changes. The README no longer links to PNGs tracked on main; generated

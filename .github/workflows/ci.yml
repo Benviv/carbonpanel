@@ -14,12 +14,42 @@ on:
   # not only main, and they still need CI. Filtering to main meant those PRs
   # ran no checks at all.
   pull_request:
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: Classify pull request CI scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      presentation_only: ${{ steps.scope.outputs.presentation_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Scope only verified presentation changes
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            python3 scripts/ci_scope.py
+          else
+            echo "presentation_only=false" >> "$GITHUB_OUTPUT"
+          fi
+
   release-tools:
     name: Release tooling contracts
     runs-on: ubuntu-latest
@@ -32,10 +62,10 @@ jobs:
           # tags by default even with full history, so request them explicitly.
           fetch-depth: 0
           fetch-tags: true
-      - run: python3 -m unittest scripts.test_release scripts.test_docs_publication_gate scripts.test_go_mod_download scripts.test_runtime_artifacts scripts.test_historical_version_proposal scripts.test_acceptance_matrix
+      - run: python3 -m unittest scripts.test_release scripts.test_docs_publication_gate scripts.test_go_mod_download scripts.test_runtime_artifacts scripts.test_historical_version_proposal scripts.test_acceptance_matrix scripts.test_ci_scope scripts.test_race_ci
       - run: python3 -m unittest scripts.test_validate_mcp_server_json
       # Offline only: this PR test never authenticates or writes Docker Hub.
-      - run: python3 -m unittest scripts.test_dockerhub_description scripts.test_version_bump_channels scripts.test_dockerhub_publication_guard scripts.test_dockerhub_tag_cleanup
+      - run: python3 -m unittest scripts.test_dockerhub_description scripts.test_version_bump_channels scripts.test_dockerhub_publication_guard scripts.test_dockerhub_tag_cleanup scripts.test_registry_mirror
 
   proxmox-installer:
     name: Proxmox installer fixtures
@@ -82,7 +112,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: 'go.mod' # pinned to Go 1.26.11 by the repository
+          go-version-file: 'go.mod' # pinned to Go 1.26.12 by the repository
           cache: true
 
       # Reused verbatim from the publication lane. No continue-on-error: the
@@ -103,6 +133,8 @@ jobs:
         run: python3 scripts/test_mcp_real_binary.py --binary "$RUNNER_TEMP/carbonpanel-mcp" --evidence validation/mcp/mcp-real-binary-smoke.json
 
   test-windows-compile:
+    needs: scope
+    if: github.event_name != 'merge_group' && needs.scope.outputs.presentation_only != 'true'
     name: Windows Compile Test
     runs-on: ubuntu-latest
 
@@ -125,6 +157,8 @@ jobs:
           CGO_ENABLED: '0'
 
   test-windows-files:
+    needs: scope
+    if: github.event_name != 'merge_group' && needs.scope.outputs.presentation_only != 'true'
     name: Windows Runtime Tests
     runs-on: windows-latest
 
@@ -190,6 +224,14 @@ jobs:
           only-new-issues: 'false'
           args: --new-from-rev=${{ github.event.pull_request.base.sha }}
 
+      - name: golangci-lint (changed lines vs queued base)
+        if: github.event_name == 'merge_group'
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: v2.13.2
+          only-new-issues: 'false'
+          args: --new-from-rev=${{ github.event.merge_group.base_sha }}
+
       # A push has no pull_request base. github.event.before is the previous
       # tip of main, so gate only commits introduced by this push.
       - name: golangci-lint (changed lines since previous main commit)
@@ -200,11 +242,10 @@ jobs:
           only-new-issues: 'false'
           args: --new-from-rev=${{ github.event.before }}
 
-      # New branches, tags and non-push/non-PR events have no usable base
-      # commit. Preserve the current behavior instead of passing an empty or
-      # all-zero revision to --new-from-rev.
+      # A first push may have no usable prior commit. Preserve the existing
+      # fallback without passing an empty or all-zero revision.
       - name: golangci-lint (changed lines only, no usable base)
-        if: github.event_name != 'pull_request' && (github.event.before == '' || github.event.before == '0000000000000000000000000000000000000000')
+        if: github.event_name == 'push' && (github.event.before == '' || github.event.before == '0000000000000000000000000000000000000000')
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.13.2
@@ -271,17 +312,16 @@ jobs:
   # internal/rpc/... is included because the async remote-download/extraction
   # progress trackers live there and raced undetected until MINE-149.
   test-race:
-    name: Go Race Detector
+    needs: scope
+    if: github.event_name != 'merge_group' && needs.scope.outputs.presentation_only != 'true'
+    name: ${{ matrix.lane == 'full' && 'Go Race Detector' || format('Go Race Detector / {0}', matrix.lane) }}
     runs-on: ubuntu-latest
-    # internal/rpc/services is the long pole under -race: green runs measured
-    # 738-947s earlier, 1365s on 2026-12-09, and the package timed out at the
-    # 1500s (25m) per-binary cap twice on 2026-12-09 (main c37ce2b75 run
-    # 48238977624 and PR #929 run 48241970349 attempt 1). The per-binary
-    # timeout is now 35m, leaving ~1.5x headroom over the slowest green run,
-    # and the job limit is 60m to absorb setup and the rest of the package
-    # set. Keep every package and test unchanged. If internal/rpc/services
-    # passes 30m, the next step is to shard that package rather than raise
-    # this budget again.
+    # PRs partition the expensive services test binary. Main retains the
+    # original uncached package run, including same-process interactions.
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(github.event_name == 'pull_request' && '["packages","services-1","services-2"]' || '["full"]') }}
     timeout-minutes: 60
 
     steps:
@@ -302,7 +342,9 @@ jobs:
         run: python3 scripts/go_mod_download.py
 
       - name: Run race detector
-        run: go test -race -timeout 35m -count=1 ./internal/rpc/... ./internal/auth/ ./internal/reconciler/ ./internal/scheduler/ ./internal/docker/ ./internal/activity/ ./internal/metrics/ ./internal/proxy/ ./internal/db/ ./internal/ws/ ./internal/s3/ ./internal/snapshot/ ./internal/module/
+        env:
+          RACE_LANE: ${{ matrix.lane }}
+        run: python3 scripts/race_ci.py "$RACE_LANE"
 
   lint-proto:
     name: Proto Lint
@@ -330,6 +372,7 @@ jobs:
           fetch-depth: 0
 
       - name: Fetch base branch for Buf
+        if: github.event_name != 'merge_group'
         run: git fetch origin main
 
       - name: Set up buf
@@ -339,7 +382,14 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: buf breaking
+        if: github.event_name != 'merge_group'
         run: buf breaking --against '.git#branch=origin/main'
+
+      - name: buf breaking against queued base
+        if: github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: buf breaking --against ".git#ref=$BASE_SHA"
 
   test-frontend:
     name: Frontend Quality & Build Gate
@@ -380,6 +430,7 @@ jobs:
   # uses the repository's existing owned review-browser harness and an owned
   # runner-temp browser cache (no global install or GC).
   test-frontend-a11y:
+    if: github.event_name != 'merge_group'
     name: Frontend Accessibility Journey (Chromium)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -452,6 +503,7 @@ jobs:
   # with the locked review driver and an owned runner-temp browser cache. This
   # is a smoke check, not a claim of full cross-engine coverage.
   test-frontend-a11y-cross-engine:
+    if: github.event_name != 'merge_group'
     name: Frontend Route Accessibility Smoke (Firefox/WebKit)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -491,11 +543,11 @@ jobs:
 
       - name: Smoke packaged routes in Firefox
         working-directory: scripts/manual-review/e2e
-        run: node a11y-check.mjs --engine=firefox
+        run: node a11y-check.mjs --engine=firefox ${{ github.event_name == 'pull_request' && '--packaged-routes-only' || '' }}
 
       - name: Smoke packaged routes in WebKit
         working-directory: scripts/manual-review/e2e
-        run: node a11y-check.mjs --engine=webkit
+        run: node a11y-check.mjs --engine=webkit ${{ github.event_name == 'pull_request' && '--packaged-routes-only' || '' }}
 
   test-landing:
     name: Landing Page Checks
@@ -534,3 +586,59 @@ jobs:
       # use remains an interactive, human-owned verification step.
       - name: MCP stdio capability smoke
         run: node scripts/mcp-smoke.mjs
+
+  # Require this single, unfiltered check on main. Recheck the combined source
+  # tree on the queue while keeping platform, race and browser depth on the PR.
+  merge-queue-gate:
+    name: Merge Queue Gate
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    needs:
+      - scope
+      - release-tools
+      - proxmox-installer
+      - test-backend
+      - mcp-coverage
+      - test-windows-compile
+      - test-windows-files
+      - lint-backend
+      - govulncheck
+      - test-race
+      - lint-proto
+      - proto-breaking
+      - test-frontend
+      - test-frontend-a11y
+      - test-frontend-a11y-cross-engine
+      - test-landing
+      - knowledge
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every applicable CI result
+        env:
+          CI_RESULTS: ${{ toJSON(needs) }}
+          CI_EVENT: ${{ github.event_name }}
+          PRESENTATION_ONLY: ${{ needs.scope.outputs.presentation_only }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          results = json.loads(os.environ["CI_RESULTS"])
+          allowed_skips = {
+              "test-windows-compile",
+              "test-windows-files",
+              "test-race",
+              "test-frontend-a11y",
+              "test-frontend-a11y-cross-engine",
+          } if os.environ["CI_EVENT"] == "merge_group" else set()
+          if os.environ["CI_EVENT"] == "pull_request" and os.environ["PRESENTATION_ONLY"] == "true":
+              allowed_skips.update(("test-windows-compile", "test-windows-files", "test-race"))
+          failed = {
+              job: status["result"]
+              for job, status in results.items()
+              if status["result"] != "success"
+              and not (job in allowed_skips and status["result"] == "skipped")
+          }
+          if not results or failed:
+              raise SystemExit(f"Unsuccessful or missing CI results: {failed}")
+          PY

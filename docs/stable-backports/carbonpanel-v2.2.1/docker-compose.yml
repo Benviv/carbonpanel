@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MIT AND MPL-2.0
+# This file includes DiscoPanel material under the MIT License,
+# Copyright (c) 2025 Nicholas W. Heyer. The MIT license text is in LICENSE
+# and still applies to that inherited material.
+# Maintainer changes are licensed under the Mozilla Public License, v. 2.0.
+# If a copy of the MPL was not distributed with this file, You can obtain
+# one at https://mozilla.org/MPL/2.0/.
+
+
+services:
+  carbon-panel:
+    # Image and lifecycle
+    image: carbonmine/carbon-panel:2.2.1
+    container_name: carbon-panel
+    restart: unless-stopped
+
+    # Networking
+    # Host networking binds directly to the Docker host. Use network_mode: host
+    # or published ports, never both. For bridge mode, remove network_mode and
+    # uncomment the web port. Add the proxy port only if hostname routing is on.
+    network_mode: host
+    # ports:
+    #   - "8080:8080"
+    #   - "25565:25565/tcp"
+
+    # Lets the panel reach the host gateway from a container network.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    # Persistent storage and Docker access
+    # Keep the data bind mount writable. Change the host paths on the left,
+    # and keep the container paths on the right.
+    # docker compose down leaves these host bind mounts in place.
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/carbon-panel/data:/app/data
+      - /opt/carbon-panel/backups:/app/backups
+      - /tmp/carbon-panel:/app/tmp
+      # Optional: create config.yaml before mounting it.
+      # - ./config.yaml:/app/config.yaml:ro
+
+    # Panel settings
+    environment:
+      - TZ=UTC
+      # Optional: change the panel port. In bridge mode, update the port
+      # mapping's container port to match.
+      # - CARBONPANEL_SERVER_PORT=8081
+
+      # Authentication: local login is enabled by default.
+      # - CARBONPANEL_AUTH_LOCAL_ALLOW_REGISTRATION=true
+      # For single sign-on examples, see oidc/ in the repository.

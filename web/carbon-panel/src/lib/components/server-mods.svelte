@@ -20,7 +20,7 @@ one at https://mozilla.org/MPL/2.0/.
 		canManageContent,
 		contentDirectoryFor,
 		contentNounFor
-	} from '$lib/mods/loader-directories';
+	} from '$lib/features/mods/loader-directories';
 	import { summarizeModUpdateCheck } from '$lib/utils/mod-update-summary';
 	import { uploadFile, cancelUpload, type UploadProgress } from '$lib/utils/chunked-upload';
 	import ModBrowserDialog from '$lib/components/mod-browser-dialog.svelte';

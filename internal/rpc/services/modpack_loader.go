@@ -161,7 +161,9 @@ func (s *ServerService) backfillModpackLoader(ctx context.Context, server *stora
 		return
 	}
 	server.ModpackLoader = loader
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	// The caller read this row outside the lifecycle transition, so a save of
+	// the whole row could undo a container replacement that finished since.
+	if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"modpack_loader": loader}); err != nil {
 		s.log.Warn("Failed to backfill modpack loader for server %s: %v", server.ID, err)
 	}
 }

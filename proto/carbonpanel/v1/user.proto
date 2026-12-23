@@ -30,6 +30,9 @@ service UserService {
   // Begin explicit local-admin OIDC identity linking. The authenticated local
   // admin receives a short-lived single-use link token for the OIDC login URL.
   rpc BeginOIDCLink(BeginOIDCLinkRequest) returns (BeginOIDCLinkResponse);
+  // Remove another user's two-factor authentication and sign them out, for a
+  // user who lost both their authenticator and their recovery codes
+  rpc ResetUserTwoFactor(ResetUserTwoFactorRequest) returns (ResetUserTwoFactorResponse);
 }
 
 // Begin an explicit OIDC link for the calling local admin. There are no
@@ -100,5 +103,15 @@ message DeleteUserRequest {
 
 // Deletion confirmation
 message DeleteUserResponse {
+  string message = 1;
+}
+
+// User whose two-factor authentication to remove
+message ResetUserTwoFactorRequest {
+  string id = 1;
+}
+
+// Two-factor reset confirmation
+message ResetUserTwoFactorResponse {
   string message = 1;
 }

@@ -1,0 +1,27 @@
+---
+// SPDX-License-Identifier: MPL-2.0
+import { Code } from '@astrojs/starlight/components';
+import { parseDocument, visit } from 'yaml';
+
+interface Props {
+  code: string;
+  title: string;
+}
+
+const { code, title } = Astro.props;
+const document = parseDocument(code);
+if (document.errors.length) {
+  throw new Error(`Invalid YAML example in ${title}: ${document.errors[0].message}`);
+}
+
+// Parse YAML so a hash inside a scalar remains part of the sample.
+document.commentBefore = null;
+document.comment = null;
+visit(document, {
+  Node(_, node) {
+    node.commentBefore = null;
+    node.comment = null;
+  },
+});
+---
+<Code code={document.toString({ lineWidth: 0 })} lang="yaml" title={title} />

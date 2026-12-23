@@ -11,15 +11,56 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 )
+
+func validateTarMemberName(name string) error {
+	if name == "" || strings.ContainsRune(name, '\x00') {
+		return ErrPathEscapes
+	}
+	if strings.Contains(name, `\`) {
+		return ErrPathEscapes
+	}
+	if strings.HasPrefix(name, "/") {
+		return ErrAbsolutePath
+	}
+	if len(name) >= 2 && name[1] == ':' &&
+		((name[0] >= 'a' && name[0] <= 'z') || (name[0] >= 'A' && name[0] <= 'Z')) {
+		return ErrAbsolutePath
+	}
+	rel := filepath.FromSlash(name)
+	if filepath.IsAbs(rel) || filepath.VolumeName(rel) != "" {
+		return ErrAbsolutePath
+	}
+	for _, seg := range strings.Split(name, "/") {
+		if seg == ".." {
+			return ErrPathEscapes
+		}
+	}
+	clean := path.Clean(name)
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return ErrPathEscapes
+	}
+	return nil
+}
 
 // ExtractTarGz unpacks a gzipped tar into dest.
 // Only directories and regular files are written. Symlink, hard-link, and
 // device entries are rejected. Every target must pass ResolveInRoot.
 func ExtractTarGz(r io.Reader, dest string) error {
-	if dest == "" {
+	if strings.TrimSpace(dest) == "" {
 		return ErrEmptyRoot
+	}
+	absDest, err := filepath.Abs(dest)
+	if err != nil {
+		return err
+	}
+	cleanDest := filepath.Clean(absDest)
+	destPrefix := cleanDest
+	if !strings.HasSuffix(destPrefix, string(os.PathSeparator)) {
+		destPrefix += string(os.PathSeparator)
 	}
 	gz, err := gzip.NewReader(r)
 	if err != nil {
@@ -44,15 +85,27 @@ func ExtractTarGz(r io.Reader, dest string) error {
 		default:
 			return fmt.Errorf("files: rejected tar entry %q", hdr.Name)
 		}
-		target, err := ResolveInRoot(dest, filepath.FromSlash(hdr.Name))
+		if err := validateTarMemberName(hdr.Name); err != nil {
+			return fmt.Errorf("files: %s: %w", hdr.Name, err)
+		}
+		target, err := ResolveInRoot(cleanDest, filepath.FromSlash(hdr.Name))
 		if err != nil {
 			return fmt.Errorf("files: %s: %w", hdr.Name, err)
 		}
 		if kind == tar.TypeDir {
+			if target == cleanDest {
+				continue
+			}
+			if !strings.HasPrefix(target, destPrefix) {
+				return fmt.Errorf("files: %s: %w", hdr.Name, ErrPathEscapes)
+			}
 			if err := os.MkdirAll(target, 0o755); err != nil {
 				return err
 			}
 			continue
+		}
+		if target == cleanDest || !strings.HasPrefix(target, destPrefix) {
+			return fmt.Errorf("files: %s: %w", hdr.Name, ErrPathEscapes)
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err

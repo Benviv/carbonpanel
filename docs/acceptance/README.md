@@ -114,7 +114,7 @@ or on a following line; one blank line is allowed. Narrative text after the URL
 is refused, and the URL must be the final content. An accepted minimal form is:
 
 ```text
-Completion Evidence: https://github.com/athNdev/carbonpanel/commit/<sha>
+Completion Evidence: https://github.com/carbon-mine/carbonpanel/commit/<sha>
 ```
 
 A marker line followed by the URL on a following line, with one blank line allowed
@@ -123,7 +123,7 @@ not covered by these docs. A `## Completion Evidence` heading followed only by
 bulleted URLs is likewise refused. For example, this is refused:
 
 ```text
-Completion Evidence: https://github.com/athNdev/carbonpanel/commit/<sha> — see notes
+Completion Evidence: https://github.com/carbon-mine/carbonpanel/commit/<sha> — see notes
 ```
 
 A description with no `Completion Evidence:` marker is refused as well. Reopening

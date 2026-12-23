@@ -33,6 +33,8 @@ func allModels() []any {
 		&UserRole{},
 		&Session{},
 		&APIToken{},
+		&UserTOTP{},
+		&UserRecoveryCode{},
 		&RegistrationInvite{},
 		&ScheduledTask{},
 		&TaskExecution{},

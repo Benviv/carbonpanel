@@ -20,7 +20,7 @@ both aliases and the canonical docs agree, use the normal channel workflow.
    Hub index and all child manifests, including its attestations. For example,
    run `skopeo copy --all --preserve-digests` from
    `docker://atharvnaphade/carbonpanel@<digest>` to
-   `docker://ghcr.io/athndev/carbonpanel:sha-<commit>` after checking that
+   `docker://ghcr.io/carbon-mine/carbonpanel:sha-<commit>` after checking that
    the destination tag is definitively absent. Reuse a verified matching tag
    and stop on any conflicting or unknown tag. The recovery workflow reads
    immutable references and writes only the Nightly aliases and Pages.

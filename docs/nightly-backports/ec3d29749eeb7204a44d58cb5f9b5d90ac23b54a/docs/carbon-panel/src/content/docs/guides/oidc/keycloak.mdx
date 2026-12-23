@@ -1,0 +1,87 @@
+---
+title: Keycloak (OIDC)
+description: Set up Carbon Panel with Keycloak as an OpenID Connect identity provider.
+---
+{/*
+SPDX-License-Identifier: MIT AND MPL-2.0
+This file includes DiscoPanel material under the MIT License,
+Copyright (c) 2025 Nicholas W. Heyer. The MIT license text is in LICENSE
+and still applies to that inherited material.
+Maintainer changes are licensed under the Mozilla Public License, v. 2.0.
+If a copy of the MPL was not distributed with this file, You can obtain
+one at https://mozilla.org/MPL/2.0/.
+*/}
+
+
+import { Code, Aside } from '@astrojs/starlight/components';
+import YamlExample from '../../../../components/YamlExample.astro';
+import composeFile from '../../../../../../../oidc/keycloak/docker-compose.yaml?raw';
+import realmJson from '../../../../../../../oidc/keycloak/config/realm.json?raw';
+
+This guide walks through running Carbon Panel with [Keycloak](https://www.keycloak.org/) as an OIDC identity provider using a ready-made Docker Compose stack. The included realm config pre-creates a client, roles, groups, protocol mappers, and a default admin user so everything works out of the box.
+
+## Prerequisites
+
+- Docker and Docker Compose
+
+## Docker Compose
+
+This example uses development credentials and HTTP. Carbon Panel waits for Keycloak's health check before starting.
+
+The sample builds Carbon Panel from source and uses host networking, port `8080`, the container name `carbon-panel` and `/tmp/carbon-panel` for sample data. Use an isolated Linux Docker host without an existing installation.
+
+From the root of a full Carbon Panel checkout, run:
+
+```bash
+cd oidc/keycloak
+docker compose config --quiet
+docker compose up -d --build
+```
+
+<YamlExample code={composeFile} title="oidc/keycloak/docker-compose.yaml" />
+
+Open `http://localhost:8080` and create the first local administrator if needed. [Link your local administrator to SSO](/guides/oidc/admin-linking/) before using that account with the provider. When changing hosts, update the callback URL in Compose and at the provider.
+
+### Key environment variables
+
+| Variable | Purpose |
+|---|---|
+| `CARBONPANEL_AUTH_OIDC_ENABLED` | Enables OIDC authentication |
+| `CARBONPANEL_AUTH_OIDC_ISSUER_URI` | Keycloak realm URL — change if hosting on another machine or using a different realm name |
+| `CARBONPANEL_AUTH_OIDC_CLIENT_ID` | Must match the `clientId` in the realm config |
+| `CARBONPANEL_AUTH_OIDC_CLIENT_SECRET` | Must match the `secret` in the realm config — **change this for production** |
+| `CARBONPANEL_AUTH_OIDC_REDIRECT_URL` | The callback URL — update `localhost:8080` to your public domain |
+| `CARBONPANEL_AUTH_OIDC_ROLE_CLAIM` | Set to `groups` to read Keycloak group membership as Carbon Panel roles |
+
+## Realm configuration
+
+Keycloak imports the included realm JSON on first start. Edit the JSON before starting a fresh deployment. For an existing realm, update the active settings in the Keycloak console. For example, change the callback in **Clients → CARBONPANEL → Valid redirect URIs** and match it in the panel configuration.
+
+The fixture configures:
+
+- **Client** (`CARBONPANEL`): confidential client with standard (authorization code) flow
+- **Roles**: `admin` and `user` realm roles
+- **Groups**: `admin` and `user` groups mapped to their respective roles — new users are added to the `user` group by default
+- **Protocol mappers**: a `groups` mapper that puts group membership into the `groups` claim on all tokens, and a `realm-roles` mapper for the `roles` claim
+- **Default user**: `admin` / `admin` with both `admin` and `user` groups
+
+<Code code={realmJson} lang="json" title="oidc/keycloak/config/realm.json" />
+
+## Default credentials
+
+| Service | URL | Username | Password |
+|---|---|---|---|
+| Carbon Panel | [http://localhost:8080](http://localhost:8080) | — | Log in via OIDC |
+| Keycloak Admin Console | [http://localhost:8180/admin](http://localhost:8180/admin) | `admin` | `admin` |
+| Keycloak OIDC user | — | `admin` | `admin` |
+
+## Production notes
+
+<Aside type="caution">
+The included configuration uses development secrets and has no TLS. Before deploying to production:
+</Aside>
+
+- **Change the development credentials**: update the administrator and PostgreSQL credentials. Keep `CARBONPANEL_AUTH_OIDC_CLIENT_SECRET` in sync with the secret set in the active Keycloak client. For a new realm, set the client secret in the seed JSON before first start.
+- **Enable TLS**: put Keycloak behind a reverse proxy with a real certificate and update `CARBONPANEL_AUTH_OIDC_ISSUER_URI` to `https://`
+- **Update redirect URIs**: set the exact HTTPS callback in both the Compose file and the active Keycloak client. For a new realm, set it in the seed JSON before first start.
+- **Disable local auth** (optional): set `CARBONPANEL_AUTH_LOCAL_ENABLED=false` if you want OIDC-only login

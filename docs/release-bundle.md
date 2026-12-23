@@ -22,4 +22,4 @@ matches the controller platform; remote Linux storage workers are supplied by
 the controller's matching Linux container image.
 
 Documentation: https://carbonpanel.dev/docs/
-Release and checksum instructions: https://github.com/athNdev/carbonpanel/blob/main/docs/releases.md
+Release and checksum instructions: https://github.com/carbon-mine/carbonpanel/blob/main/docs/releases.md

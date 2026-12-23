@@ -81,7 +81,7 @@ test('every server-detail tab uses ServerTabPanel', () => {
 		['server-configuration', source('components/server-configuration.svelte')],
 		['server-mods', source('components/server-mods.svelte')],
 		['server-datapacks', source('components/server-datapacks.svelte')],
-		['server-files', source('components/files/server-files.svelte')],
+		['server-files', source('features/files/server-files.svelte')],
 		['server-modules', source('components/server-ui/ServerModules.svelte')],
 		['server-tasks', source('components/server-tasks.svelte')],
 		['server-backups', source('components/server-backups.svelte')],
@@ -98,7 +98,7 @@ test('working panes fill instead of capping at a fixed height', () => {
 		['server-console', source('components/server-console.svelte')],
 		['server-mods', source('components/server-mods.svelte')],
 		['server-datapacks', source('components/server-datapacks.svelte')],
-		['server-files', source('components/files/server-files.svelte')],
+		['server-files', source('features/files/server-files.svelte')],
 		['server-modules', source('components/server-ui/ServerModules.svelte')],
 		['server-tasks', source('components/server-tasks.svelte')],
 		['server-backups', source('components/server-backups.svelte')],
@@ -112,7 +112,7 @@ test('working panes fill instead of capping at a fixed height', () => {
 		assert.ok(!src.includes('max-h-[800px]'), `${name} reintroduced the 800px cap`);
 	}
 	assert.ok(
-		!source('components/files/server-files.svelte').includes('innerHeight'),
+		!source('features/files/server-files.svelte').includes('innerHeight'),
 		'server-files reintroduced a viewport-minus-offset height'
 	);
 });

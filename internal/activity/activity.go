@@ -119,6 +119,18 @@ const (
 	// actor is intentionally empty because system paths never impersonate a
 	// user.
 	EventModuleHostExtensionProvisionDenied = "module.host_extension.provision_denied"
+
+	// Two-factor sign-in changes. Subject type is "user" and subject id the
+	// account whose second factor changed. Secrets, authenticator codes and
+	// recovery codes are never copied into properties. A two-factor sign-in
+	// itself is recorded as EventAuthLogin or EventAuthLoginFailed with a
+	// "factor" property.
+	EventTwoFactorEnable                  = "auth.two_factor.enable"
+	EventTwoFactorDisable                 = "auth.two_factor.disable"
+	EventTwoFactorRecoveryCodesRegenerate = "auth.two_factor.recovery_codes_regenerate"
+	// EventUserTwoFactorReset records an administrator removing another
+	// user's second factor.
+	EventUserTwoFactorReset = "user.two_factor_reset"
 )
 
 // Entry is a single audit record.
