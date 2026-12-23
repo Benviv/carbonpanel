@@ -159,8 +159,8 @@ func isWindowsAbsolutePath(value string) bool {
 // test can still exercise clone/stage/sync end to end without production
 // ever accepting a local path (which would be a host-read primitive).
 //
-// Every other git invocation in the modpack flow (rev-parse, diff, reset) takes
-// no user-controlled argument, so it needs no seam.
+// Every other git invocation in the modpack flow (rev-parse, diff, reset and the
+// ref commands below) takes no user-controlled argument, so it needs no seam.
 var (
 	cloneFn = defaultGitClone
 	fetchFn = defaultGitFetch
@@ -176,6 +176,42 @@ func defaultGitFetch(ctx context.Context, dir, branch string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", "-C", dir, "fetch", "origin", "--", branch)
 	cmd.Env = hardenedGitEnv(os.Environ())
 	return cmd.CombinedOutput()
+}
+
+// unstagedModpackRef names the mark that a stage-into-batch task keeps in the
+// clone while it still has a fetched commit to stage. The clone's HEAD moves to
+// a commit before its files are staged, so HEAD alone cannot tell a later run
+// that staging was refused. A ref survives a panel restart and goes wherever
+// the clone goes. Tasks of one server share the clone and may use different
+// subfolders, so each task has its own mark.
+func unstagedModpackRef(taskID string) string {
+	return "refs/carbon-panel/unstaged/" + taskID
+}
+
+func markModpackUnstaged(ctx context.Context, cacheDir, taskID, revision string) error {
+	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "update-ref", unstagedModpackRef(taskID), revision).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("record the unstaged modpack commit: %w: %s", err, out)
+	}
+	return nil
+}
+
+// hasUnstagedModpack reports whether the task still has a commit to stage. The
+// clone may have moved past the marked commit since, for another task.
+func hasUnstagedModpack(ctx context.Context, cacheDir, taskID string) (bool, error) {
+	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "for-each-ref", unstagedModpackRef(taskID)).Output()
+	if err != nil {
+		return false, fmt.Errorf("read the unstaged modpack commit: %w", err)
+	}
+	return len(out) != 0, nil
+}
+
+func clearModpackUnstaged(ctx context.Context, cacheDir, taskID string) error {
+	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "update-ref", "-d", unstagedModpackRef(taskID)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("clear the unstaged modpack commit: %w: %s", err, out)
+	}
+	return nil
 }
 
 // ValidateModpackUpdateConfigJSON parses a modpack-update task config JSON and

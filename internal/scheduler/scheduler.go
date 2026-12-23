@@ -1805,6 +1805,14 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		if headOut, err := cmdHead.Output(); err == nil {
 			remoteHash = strings.TrimSpace(string(headOut))
 		}
+		if cfg.StageIntoBatch {
+			if err := markModpackUnstaged(ctx, cacheDir, task.ID, "HEAD"); err != nil {
+				// Without the mark the next run would take this clone as
+				// staged. Clone again instead.
+				_ = os.RemoveAll(cacheDir)
+				return "", err
+			}
+		}
 		hasUpdates = true
 		updateSummary = fmt.Sprintf("Initial modpack clone successful from %s on branch %s", cfg.GitURL, branch)
 	} else {
@@ -1822,7 +1830,16 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		remoteHash = strings.TrimSpace(string(remoteOut))
 
 		if currentHash == remoteHash && currentHash != "" {
-			return fmt.Sprintf("Modpack is up to date at commit %s (no updates)", currentHash[:min(8, len(currentHash))]), nil
+			unstaged := false
+			if cfg.StageIntoBatch {
+				var err error
+				if unstaged, err = hasUnstagedModpack(ctx, cacheDir, task.ID); err != nil {
+					return "", err
+				}
+			}
+			if !unstaged {
+				return fmt.Sprintf("Modpack is up to date at commit %s (no updates)", currentHash[:min(8, len(currentHash))]), nil
+			}
 		}
 
 		// Inspect changed files between current commit and new FETCH_HEAD
@@ -1839,6 +1856,11 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		}
 
 		// Pull latest changes
+		if cfg.StageIntoBatch {
+			if err := markModpackUnstaged(ctx, cacheDir, task.ID, "FETCH_HEAD"); err != nil {
+				return "", err
+			}
+		}
 		cmdReset := exec.CommandContext(ctx, "git", "-C", cacheDir, "reset", "--hard", "FETCH_HEAD")
 		if out, err := cmdReset.CombinedOutput(); err != nil {
 			return string(out), fmt.Errorf("git reset to FETCH_HEAD failed: %w: %s", err, string(out))
@@ -1848,6 +1870,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		updateSummary = fmt.Sprintf("Updated modpack from commit %s to %s",
 			currentHash[:min(8, len(currentHash))],
 			remoteHash[:min(8, len(remoteHash))])
+		if currentHash == remoteHash {
+			updateSummary = fmt.Sprintf("Modpack commit %s was fetched earlier but this task had not staged it", remoteHash[:min(8, len(remoteHash))])
+		}
 	}
 
 	if hasUpdates {
@@ -1862,6 +1887,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			}
 			if _, err := staging.StageModpackTree(ctx, s.store, server, srcDir, label, s.storageResolver); err != nil {
 				return updateSummary, fmt.Errorf("stage modpack into batch: %w", err)
+			}
+			if err := clearModpackUnstaged(ctx, cacheDir, task.ID); err != nil {
+				s.log.Warn("ModpackTask %s: the next run will stage this commit again: %v", task.Name, err)
 			}
 			return updateSummary + "; staged into the open batch", nil
 		}

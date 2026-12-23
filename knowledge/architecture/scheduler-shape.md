@@ -50,6 +50,9 @@ streamed through the WebSocket hub.
   delete, restore, or migration journal row still owns that server.
 - A scheduled stop and a live modpack file sync take that same transition.
   The sync releases it before a restart claims it again.
+- A modpack task that stages into the batch marks its fetched commit as
+  unstaged in the Git clone until staging succeeds. After a refusal, its next
+  run stages the latest commit even when nothing new was pushed.
 - Validate cron expressions before persisting them.
 - Scheduled start and restart verify live host memory and the configured node
   limit before starting, stopping or recreating a container. Running/starting
