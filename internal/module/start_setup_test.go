@@ -54,6 +54,11 @@ type startSetupFixture struct {
 	failExec atomic.Bool
 	// failNextInspect makes the daemon fail once to report the container's state.
 	failNextInspect atomic.Bool
+	// onRequest, if set, is called with the path of each request to the daemon.
+	onRequest func(path string)
+	// onStopped, if set, is called once the daemon has stopped the container. The
+	// daemon then answers only after the caller has left.
+	onStopped func()
 	// onRoute, if set, is called while the module's route is being added.
 	onRoute func()
 	// routesAtClear is the number of routes when the pending ID was cleared.
@@ -78,6 +83,9 @@ func newStartSetupFixture(t *testing.T) *startSetupFixture {
 	f.daemon.setContainerStateLocked(startSetupContainer, "exited", false)
 	engine := f.daemon.handler()
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.onRequest != nil {
+			f.onRequest(r.URL.Path)
+		}
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/"+startSetupContainer+"/exec") {
 			body, _ := io.ReadAll(r.Body)
 			// A stop first asks the sidecar to stop itself; that is not setup.
@@ -119,6 +127,20 @@ func newStartSetupFixture(t *testing.T) *startSetupFixture {
 			http.Error(w, `{"message":"cannot stop container"}`, http.StatusInternalServerError)
 			return
 		}
+		if f.onStopped != nil && strings.HasSuffix(r.URL.Path, "/stop") {
+			engine(httptest.NewRecorder(), r)
+			f.onStopped()
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+				t.Error("the caller did not leave during the stop")
+			}
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/kill") {
+			http.Error(w, `{"message":"container is not running"}`, http.StatusConflict)
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/start") {
 			f.pendingAtStart = f.row(t).PendingStartContainerID
 			if f.failStartReply.Load() {
@@ -158,11 +180,11 @@ func newStartSetupFixture(t *testing.T) *startSetupFixture {
 
 	if err := errors.Join(
 		f.store.DB().Callback().Update().Before("gorm:update").Register("fixture:fail_running_write", func(tx *gorm.DB) {
-			row, ok := tx.Statement.Dest.(*storage.Module)
-			if ok && row.Status == storage.ModuleStatusRunning && f.failRunningWrite.Load() {
+			columns, _ := tx.Statement.Dest.(map[string]any)
+			if _, start := columns["last_started"]; start && columns["status"] == storage.ModuleStatusRunning && f.failRunningWrite.Load() {
 				_ = tx.AddError(errors.New("database is unavailable"))
 			}
-			if columns, ok := tx.Statement.Dest.(map[string]any); ok && columns["pending_start_container_id"] == "" {
+			if columns["pending_start_container_id"] == "" {
 				f.routesAtClear = len(f.proxy.GetRoutes())
 			}
 		}),
@@ -243,6 +265,17 @@ func (f *startSetupFixture) setState(from, to string) {
 	f.daemon.mu.Lock()
 	defer f.daemon.mu.Unlock()
 	f.daemon.inspect[startSetupContainer] = strings.Replace(f.daemon.inspect[startSetupContainer], from, to, 1)
+}
+
+// exitUnseen makes the container exit during a refused stop, with the inspect
+// that follows failing.
+func (f *startSetupFixture) exitUnseen() {
+	f.onRequest = func(path string) {
+		if strings.HasSuffix(path, "/kill") {
+			f.failNextInspect.Store(true)
+			f.setState(`"Status":"running","Running":true`, `"Status":"exited","Running":false`)
+		}
+	}
 }
 
 func (f *startSetupFixture) row(t *testing.T) *storage.Module {
@@ -413,8 +446,8 @@ func TestStartHookFinishesInterruptedStart(t *testing.T) {
 		{"stop refused", func(t *testing.T, f *startSetupFixture) {
 			f.failStart(t)
 			f.failStop.Store(true)
-			if err := f.manager.StopModule(ctx, f.module.ID); err != nil {
-				t.Fatal(err)
+			if err := f.manager.StopModule(ctx, f.module.ID); err == nil {
+				t.Fatal("a stop that Docker refused reported success")
 			}
 		}},
 	} {
@@ -549,18 +582,354 @@ func TestStopCancelsADueInitCommand(t *testing.T) {
 	f.requireFinished(t)
 }
 
-func TestRefusedStopKeepsADueInitCommand(t *testing.T) {
+// A stop that Docker refused leaves the container running, and one whose result
+// the daemon cannot report may have. Neither may be reported or recorded as a
+// stop, nor drop the command that is due.
+func TestRefusedStopIsReportedAndKeepsADueInitCommand(t *testing.T) {
+	for _, state := range []string{"running", "paused", "restarting", "unreported", "undefined"} {
+		f := newStartSetupFixture(t)
+		f.startWithInitDue(t)
+		f.failStop.Store(true)
+		f.onRequest = func(path string) {
+			if strings.HasSuffix(path, "/kill") { // the last attempt to stop it
+				f.failNextInspect.Store(state == "unreported")
+				f.setState(`"Status":"running"`, `"Status":"`+state+`"`)
+			}
+		}
+		if err := f.manager.StopModule(context.Background(), f.module.ID); err == nil || !strings.Contains(err.Error(), "cannot stop container") {
+			t.Fatalf("%s: StopModule = %v, want Docker's refusal", state, err)
+		}
+		want := storage.ModuleStatusRunning
+		if state == "unreported" || state == "undefined" {
+			want = storage.ModuleStatusStopping
+		}
+		if row := f.row(t); row.Status != want || row.PendingStartContainerID != startSetupContainer || f.failNextInspect.Load() {
+			t.Fatalf("%s: module after a refused stop = status %s, pending %q; want %s with the start still pending", state, row.Status, row.PendingStartContainerID, want)
+		}
+		f.setState(`"Status":"`+state+`"`, `"Status":"running"`)
+		if _, err := f.manager.ReconcileModule(context.Background(), f.module.ID); err != nil || f.row(t).Status != storage.ModuleStatusRunning {
+			t.Fatalf("%s: ReconcileModule = %v, status %s; want the live container recorded", state, err, f.row(t).Status)
+		}
+		if ran := f.runNow(t, f.lastRun(t)); ran != 1 {
+			t.Fatalf("commands after a refused stop = %d, want the one that was due", ran)
+		}
+		if pending := f.row(t).PendingStartContainerID; pending != "" {
+			t.Fatalf("pending = %q, want the start settled", pending)
+		}
+	}
+}
+
+// A shutdown stops one module after another, so a daemon that let the kill time
+// out must not be asked about the container as well.
+func TestStopDoesNotAskADaemonThatTimedOut(t *testing.T) {
 	f := newStartSetupFixture(t)
 	f.startWithInitDue(t)
 	f.failStop.Store(true)
+	var killed atomic.Bool
+	f.onRequest = func(path string) {
+		if strings.HasSuffix(path, "/kill") {
+			killed.Store(true)
+			time.Sleep(11 * time.Second) // the client gives up after 10
+		} else if killed.Load() {
+			t.Errorf("request after the kill timed out: %s", path)
+		}
+	}
+	if err := f.manager.StopModule(context.Background(), f.module.ID); err == nil || !killed.Load() {
+		t.Fatalf("StopModule = %v, killed %v; want the timeout reported", err, killed.Load())
+	}
+	if row := f.row(t); row.Status != storage.ModuleStatusStopping || row.PendingStartContainerID != startSetupContainer {
+		t.Fatalf("module = status %s, pending %q; want it stopping with the start still pending", row.Status, row.PendingStartContainerID)
+	}
+}
+
+// A stop that was not confirmed may have worked. Reconciliation has to find that
+// out by itself, also if a module it depends on was deleted: an export and some
+// hooks need the status "stopped".
+func TestUnconfirmedStopIsSettledByReconciliation(t *testing.T) {
+	ctx := context.Background()
+	f := newStartSetupFixture(t)
+	f.startWithInitDue(t)
+	f.failStop.Store(true)
+	f.exitUnseen()
+	row := f.row(t)
+	row.Dependencies = []*v1.ModuleDependency{{ModuleId: "deleted"}}
+	if err := f.store.UpdateModule(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.manager.StopModule(ctx, f.module.ID); err == nil || f.row(t).Status != storage.ModuleStatusStopping {
+		t.Fatalf("StopModule = %v, status %s; want the stop unconfirmed", err, f.row(t).Status)
+	}
+	if _, err := f.manager.ReconcileModule(ctx, f.module.ID); err != nil || f.row(t).Status != storage.ModuleStatusStopped {
+		t.Fatalf("ReconcileModule = %v, status %s; want the exit recorded", err, f.row(t).Status)
+	}
+
+	// Nor may the deleted module matter if the container ran on and exited later.
+	// While it runs, the module still waits for a dependency that is stopped.
+	other := *row
+	other.ID, other.Name, other.ContainerID, other.Ports, other.Dependencies = "other", "other", "", nil, nil
+	other.Status = storage.ModuleStatusStopped
+	if err := f.store.DB().Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	row = f.row(t)
+	row.Status = storage.ModuleStatusRunning
+	row.Dependencies = []*v1.ModuleDependency{{ModuleId: other.ID}}
+	if err := f.store.UpdateModule(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	f.setState(`"Status":"exited","Running":false`, `"Status":"running","Running":true`)
+	if outcome, err := f.manager.ReconcileModule(ctx, f.module.ID); err != nil || outcome != ReconcileWaiting {
+		t.Fatalf("ReconcileModule = %s, %v; want %s", outcome, err, ReconcileWaiting)
+	}
+	f.setState(`"Status":"running","Running":true`, `"Status":"exited","Running":false`)
+	if err := f.store.DeleteModule(ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.manager.ReconcileModule(ctx, f.module.ID); err != nil || f.row(t).Status != storage.ModuleStatusStopped {
+		t.Fatalf("ReconcileModule = %v, status %s; want the later exit recorded", err, f.row(t).Status)
+	}
+
+	// An action that changes the status meanwhile knows better.
+	f.set(t, "status", storage.ModuleStatusStopping)
+	f.onRequest = func(path string) {
+		if strings.HasSuffix(path, "/json") {
+			f.set(t, "status", storage.ModuleStatusStarting)
+		}
+	}
+	if _, err := f.manager.ReconcileModule(ctx, f.module.ID); err != nil || f.row(t).Status != storage.ModuleStatusStarting {
+		t.Fatalf("ReconcileModule = %v, status %s; want the start's status kept", err, f.row(t).Status)
+	}
+}
+
+// A module without a container cannot be stopping: nothing would settle that. One
+// that is to run stays so, and reconciliation brings it back.
+func TestFailedCreationLeavesNoModuleStopping(t *testing.T) {
+	ctx := context.Background()
+	for name, act := range map[string]func(*Manager, context.Context, string) error{
+		"start": (*Manager).StartModule, "recreate": (*Manager).RecreateModule,
+	} {
+		for recorded, want := range map[storage.ModuleStatus]storage.ModuleStatus{
+			storage.ModuleStatusStopping: storage.ModuleStatusStopped,
+			storage.ModuleStatusRunning:  storage.ModuleStatusRunning,
+		} {
+			f := newStartSetupFixture(t)
+			f.set(t, "status", recorded)
+			f.daemon.containers = nil
+			delete(f.daemon.inspect, startSetupContainer)
+			f.failServerRead.Store(true)
+			if err := act(f.manager, ctx, f.module.ID); err == nil {
+				t.Fatalf("%s of a %s module succeeded without its server row", name, recorded)
+			}
+			if row := f.row(t); row.ContainerID != "" || row.Status != want {
+				t.Fatalf("%s of a %s module = container %q, status %s; want none, %s", name, recorded, row.ContainerID, row.Status, want)
+			}
+		}
+	}
+}
+
+// Docker can report an error for a removal that it finishes. A module that the
+// user deleted must not come back in a new container then.
+func TestReconcileDoesNotBringBackADeletedModule(t *testing.T) {
+	ctx := context.Background()
+	f := newStartSetupFixture(t)
+	f.set(t, "init_command", "")
+	if err := f.manager.StartModule(ctx, f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.failStop.Store(true)
+	f.onRequest = func(path string) {
+		if strings.HasSuffix(path, "/containers/"+startSetupContainer) { // the removal
+			f.daemon.mu.Lock()
+			f.daemon.containers = nil
+			delete(f.daemon.inspect, startSetupContainer)
+			f.daemon.mu.Unlock()
+			panic(http.ErrAbortHandler)
+		}
+	}
+	if err := f.manager.DeleteModule(ctx, f.module.ID); err == nil {
+		t.Fatal("DeleteModule succeeded although the daemon dropped the connection")
+	}
+	f.daemon.nextCreateID = "setup-sidecar-new"
+	outcome, err := f.manager.ReconcileModule(ctx, f.module.ID)
+	creates, _, _ := f.daemon.snapshot()
+	if row := f.row(t); err != nil || outcome != ReconcileStopped || creates != 0 || row.Status != storage.ModuleStatusStopped {
+		t.Fatalf("ReconcileModule = %s, %v, status %s after %d creates; want it stopped", outcome, err, row.Status, creates)
+	}
+}
+
+// A container that is gone cannot be running, whatever the stop reported.
+func TestRefusedStopOfAMissingContainerIsAStop(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.startWithInitDue(t)
+	f.failStop.Store(true)
+	f.onRequest = func(path string) {
+		if strings.HasSuffix(path, "/kill") {
+			f.daemon.mu.Lock()
+			defer f.daemon.mu.Unlock()
+			delete(f.daemon.inspect, startSetupContainer)
+		}
+	}
 	if err := f.manager.StopModule(context.Background(), f.module.ID); err != nil {
 		t.Fatal(err)
 	}
-	if ran := f.runNow(t, f.lastRun(t)); ran != 1 {
-		t.Fatalf("commands after a refused stop = %d, want the one that was due", ran)
+	if row := f.row(t); row.Status != storage.ModuleStatusStopped || row.PendingStartContainerID != "" {
+		t.Fatalf("module = status %s, pending %q; want it stopped", row.Status, row.PendingStartContainerID)
 	}
-	if pending := f.row(t).PendingStartContainerID; pending != "" {
-		t.Fatalf("pending = %q, want the start settled", pending)
+}
+
+// Only a request to stop or restart the module reports a refused stop. The
+// actions that go on without one still have to finish.
+func TestActionsGoOnAfterARefusedStop(t *testing.T) {
+	ctx := context.Background()
+	start := func(t *testing.T) *startSetupFixture {
+		f := newStartSetupFixture(t)
+		f.set(t, "init_command", "")
+		if err := f.manager.StartModule(ctx, f.module.ID); err != nil {
+			t.Fatal(err)
+		}
+		f.failStop.Store(true)
+		return f
+	}
+
+	t.Run("restart", func(t *testing.T) {
+		f := start(t)
+		if err := f.manager.RestartModule(ctx, f.module.ID); err == nil || !strings.Contains(err.Error(), "cannot stop container") {
+			t.Fatalf("RestartModule = %v, want Docker's refusal", err)
+		}
+		f.requireStarts(t, 2)
+		if row := f.row(t); row.Status != storage.ModuleStatusRunning || row.PendingStartContainerID != "" || len(f.proxy.GetRoutes()) != 1 {
+			t.Fatalf("module = status %s, pending %q, %d routes; want it running with its route", row.Status, row.PendingStartContainerID, len(f.proxy.GetRoutes()))
+		}
+	})
+
+	t.Run("restart of a container that exits after all", func(t *testing.T) {
+		f := start(t)
+		f.exitUnseen()
+		if err := f.manager.RestartModule(ctx, f.module.ID); err != nil {
+			t.Fatalf("RestartModule = %v, want the restart that happened reported", err)
+		}
+		status, err := f.cli.GetContainerStatus(ctx, startSetupContainer)
+		if err != nil || status != storage.StatusRunning || f.row(t).Status != storage.ModuleStatusRunning {
+			t.Fatalf("container = %s, %v, module %s; want both running again", status, err, f.row(t).Status)
+		}
+	})
+
+	t.Run("restart of a container that exits a little later", func(t *testing.T) {
+		f := start(t)
+		f.onRequest = func(path string) {
+			if strings.HasSuffix(path, "/kill") {
+				time.AfterFunc(300*time.Millisecond, func() {
+					f.setState(`"Status":"running","Running":true`, `"Status":"exited","Running":false`)
+				})
+			}
+		}
+		if err := f.manager.RestartModule(ctx, f.module.ID); err != nil {
+			t.Fatalf("RestartModule = %v, want the restart that happened reported", err)
+		}
+	})
+
+	t.Run("restart that waited while the container was replaced", func(t *testing.T) {
+		f := start(t)
+		f.set(t, "container_id", "setup-sidecar-old")
+		replaced := false
+		if err := f.store.DB().Callback().Query().After("gorm:query").Register("fixture:replace", func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*storage.Module); ok && !replaced {
+				replaced = true
+				f.set(t, "container_id", startSetupContainer)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.manager.RestartModule(ctx, f.module.ID); err == nil || !strings.Contains(err.Error(), "cannot stop container") {
+			t.Fatalf("RestartModule = %v, want Docker's refusal for the new container", err)
+		}
+	})
+
+	t.Run("restart that cannot start either", func(t *testing.T) {
+		f := start(t)
+		f.failStartReply.Store(true)
+		err := f.manager.RestartModule(ctx, f.module.ID)
+		if err == nil || !strings.Contains(err.Error(), "cannot stop container") || !strings.Contains(err.Error(), "the reply was lost") {
+			t.Fatalf("RestartModule = %v, want both of Docker's errors", err)
+		}
+	})
+
+	t.Run("restart whose caller leaves", func(t *testing.T) {
+		f := start(t)
+		left, leave := context.WithCancel(ctx)
+		defer leave()
+		f.onRequest = func(path string) {
+			if strings.HasSuffix(path, "/kill") {
+				leave()
+			}
+		}
+		if err := f.manager.RestartModule(left, f.module.ID); err == nil || strings.Contains(err.Error(), "failed to get module") {
+			t.Fatalf("RestartModule = %v, want it to end with the stop", err)
+		}
+		f.requireStarts(t, 1)
+	})
+
+	t.Run("recreate", func(t *testing.T) {
+		f := start(t)
+		f.daemon.nextCreateID = "setup-sidecar-new"
+		f.onRequest = func(path string) {
+			if strings.HasSuffix(path, "/containers/"+startSetupContainer) { // its removal
+				f.daemon.mu.Lock()
+				defer f.daemon.mu.Unlock()
+				f.daemon.containers = nil
+			}
+		}
+		if err := f.manager.RecreateModule(ctx, f.module.ID); err != nil {
+			t.Fatal(err)
+		}
+		_, deletes, _ := f.daemon.snapshot()
+		if row := f.row(t); deletes != 1 || row.ContainerID != "setup-sidecar-new" || row.Status != storage.ModuleStatusRunning {
+			t.Fatalf("module = container %q, status %s after %d deletes; want the new container running", row.ContainerID, row.Status, deletes)
+		}
+	})
+
+	t.Run("delete", func(t *testing.T) {
+		f := start(t)
+		if err := f.manager.DeleteModule(ctx, f.module.ID); err != nil {
+			t.Fatal(err)
+		}
+		_, deletes, _ := f.daemon.snapshot()
+		if _, err := f.store.GetModule(ctx, f.module.ID); err == nil || deletes == 0 {
+			t.Fatalf("GetModule = %v after %d deletes, want the module and its container gone", err, deletes)
+		}
+	})
+
+	for name, stopAll := range map[string]func(*startSetupFixture) error{
+		"shutdown": func(f *startSetupFixture) error {
+			f.manager.running = true
+			return f.manager.Stop()
+		},
+		"server stop": func(f *startSetupFixture) error {
+			f.manager.stopLifecycleModules(ctx, f.module.ServerID)
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := start(t)
+			f.set(t, "follow_server_lifecycle", true)
+			second := *f.row(t)
+			second.ID, second.Name, second.ContainerID, second.Ports = "mod-second", "second", "second-sidecar", nil
+			if err := f.store.DB().Create(&second).Error; err != nil {
+				t.Fatal(err)
+			}
+			asked := map[string]bool{}
+			f.onRequest = func(path string) {
+				if strings.HasSuffix(path, "/stop") {
+					asked[containerIDFromPath(path)] = true
+				}
+			}
+			if err := stopAll(f); err != nil {
+				t.Fatal(err)
+			}
+			if !asked[startSetupContainer] || !asked["second-sidecar"] {
+				t.Fatalf("stopped %v, want both modules asked to stop", asked)
+			}
+		})
 	}
 }
 
@@ -661,7 +1030,350 @@ func TestStartReadsTheServerOnlyForARoute(t *testing.T) {
 	f.waitForInitRun(t)
 }
 
-// Status polls and settings updates save whole rows they read earlier. Such a
+// A settings update does not wait for the lifecycle gate, so an action that
+// began earlier must not undo it.
+func TestLifecycleWritesKeepSettingsSavedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	refuse := func(f *startSetupFixture, what string) error {
+		if err := f.manager.StartModule(ctx, f.module.ID); err == nil {
+			return errors.New("a start reported success " + what)
+		}
+		return nil
+	}
+	for name, act := range map[string]func(f *startSetupFixture) error{
+		"start": func(f *startSetupFixture) error { return f.manager.StartModule(ctx, f.module.ID) },
+		"start that fails": func(f *startSetupFixture) error {
+			f.failStartReply.Store(true)
+			if err := refuse(f, "although Docker refused it"); err != nil {
+				return err
+			}
+			if row, err := f.store.GetModule(ctx, f.module.ID); err != nil || row.Status != storage.ModuleStatusError {
+				return errors.New("the failed start was not recorded")
+			}
+			return nil
+		},
+		"replay": func(f *startSetupFixture) error {
+			f.failRunningWrite.Store(true)
+			if err := refuse(f, "although its final write failed"); err != nil {
+				return err
+			}
+			f.failRunningWrite.Store(false)
+			return f.manager.resumeModuleStart(ctx, f.cli, f.module.ID)
+		},
+		"stop": func(f *startSetupFixture) error { return f.manager.StopModule(ctx, f.module.ID) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newStartSetupFixture(t)
+			// Without a command, nothing runs on after the call returns.
+			f.set(t, "init_command", "")
+			// Each read of the module has to find the value saved after the one
+			// before it, whatever the action wrote in between.
+			saved := 1000
+			f.set(t, "memory", saved)
+			if err := f.store.DB().Callback().Query().After("gorm:query").Register("fixture:save_after_read", func(tx *gorm.DB) {
+				if row, ok := tx.Statement.Dest.(*storage.Module); ok {
+					if row.Memory != saved {
+						t.Errorf("memory = %d, want %d, the last value saved", row.Memory, saved)
+					}
+					saved++
+					f.set(t, "memory", saved)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := act(f); err != nil {
+				t.Fatal(err)
+			}
+			f.row(t)
+		})
+	}
+}
+
+// A settings update that read the row before the container existed saves it
+// without a container ID. The start that runs meanwhile has to record it again.
+func TestStartRestoresTheContainerIDAStaleSaveDropped(t *testing.T) {
+	f := newStartSetupFixture(t)
+	stale := f.row(t)
+	stale.ContainerID = ""
+	f.onRequest = func(path string) {
+		if strings.HasSuffix(path, "/start") && !strings.Contains(path, "/exec/") {
+			if err := f.store.UpdateModule(context.Background(), stale); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if err := f.manager.StartModule(context.Background(), f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.requireFinished(t)
+	if got := f.row(t).ContainerID; got != startSetupContainer {
+		t.Fatalf("container ID = %q, want the running container recorded", got)
+	}
+}
+
+// A migration moves a server's module rows to its new node without waiting for
+// the lifecycle gate, and leaves the containers where they are. If it does so
+// during an action, the row must still name the node of the container that the
+// action leaves behind, or nothing can stop that container any more.
+func TestServerMoveDuringAnActionLeavesTheContainerInReach(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		// request is the daemon request during which the server moves.
+		request string
+		act     func(f *startSetupFixture) error
+		fails   bool
+	}{
+		{"start", "/start", func(f *startSetupFixture) error { return f.manager.StartModule(ctx, f.module.ID) }, false},
+		{"start that fails", "/start", func(f *startSetupFixture) error {
+			f.failStartReply.Store(true)
+			return f.manager.StartModule(ctx, f.module.ID)
+		}, true},
+		{"create", "/containers/create", func(f *startSetupFixture) error {
+			f.daemon.nextCreateID = "setup-sidecar-new"
+			return f.manager.CreateAndStartModule(ctx, f.module.ID, true)
+		}, false},
+		{"stop", "/stop", func(f *startSetupFixture) error { return f.manager.StopModule(ctx, f.module.ID) }, false},
+		{"refused stop", "/stop", func(f *startSetupFixture) error {
+			f.setState(`"Status":"exited","Running":false`, `"Status":"running","Running":true`)
+			f.failStop.Store(true)
+			defer f.failStop.Store(false)
+			return f.manager.StopModule(ctx, f.module.ID)
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newStartSetupFixture(t)
+			f.set(t, "init_command", "")
+			moved := false
+			f.onRequest = func(path string) {
+				if moved || !strings.HasSuffix(path, tc.request) {
+					return
+				}
+				moved = true
+				if err := f.store.MoveServerModulesToNode(ctx, f.module.ServerID, "elsewhere"); err != nil {
+					t.Error(err)
+				}
+			}
+			if err := tc.act(f); (err != nil) != tc.fails || !moved {
+				t.Fatalf("result = %v, moved %v", err, moved)
+			}
+			want := startSetupContainer
+			if tc.name == "create" {
+				want = f.daemon.nextCreateID
+			}
+			if row := f.row(t); row.NodeID != f.module.NodeID || row.ContainerID != want {
+				t.Fatalf("container %q on node %q, want %q on %q", row.ContainerID, row.NodeID, want, f.module.NodeID)
+			}
+			before := f.daemon.stopCount()
+			if err := f.manager.StopModule(ctx, f.module.ID); err != nil || f.daemon.stopCount() != before+1 {
+				t.Fatalf("StopModule = %v after %d stops, want the container stopped", err, f.daemon.stopCount()-before)
+			}
+		})
+	}
+}
+
+// If the caller of a stop has left, only the stop of that container is recorded.
+// A move of the server or another container saved meanwhile must stay.
+func TestStopWhoseCallerLeftKeepsANewerContainer(t *testing.T) {
+	for name, want := range map[string]storage.Module{
+		"server moved":      {NodeID: "elsewhere", Status: storage.ModuleStatusStopped},
+		"another container": {NodeID: "local", ContainerID: "newer", Status: storage.ModuleStatusRunning},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newStartSetupFixture(t)
+			f.failStart(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			f.onStopped = func() {
+				if want.ContainerID == "" {
+					if err := f.store.MoveServerModulesToNode(context.Background(), f.module.ServerID, want.NodeID); err != nil {
+						t.Error(err)
+					}
+				} else {
+					f.set(t, "container_id", want.ContainerID)
+					f.set(t, "status", want.Status)
+				}
+				cancel()
+			}
+			if err := f.manager.StopModule(ctx, f.module.ID); err != nil {
+				t.Error(err)
+			}
+			if row := f.row(t); row.NodeID != want.NodeID || row.ContainerID != want.ContainerID || row.Status != want.Status {
+				t.Fatalf("container %q on node %q, status %s; want it as it was saved during the stop", row.ContainerID, row.NodeID, row.Status)
+			}
+		})
+	}
+}
+
+// Reconciliation reads the module without the lifecycle gate before it clears a
+// container that is gone. That must undo neither a settings update nor a move of
+// the server's modules saved after the read.
+func TestReconcileKeepsWhatWasSavedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	for _, moved := range []bool{false, true} {
+		f := newStartSetupFixture(t)
+		f.set(t, "init_command", "")
+		f.set(t, "status", storage.ModuleStatusRunning)
+		f.daemon.containers = nil
+		delete(f.daemon.inspect, startSetupContainer)
+		f.daemon.nextCreateID = "setup-sidecar-new"
+		saved, reads := 0, 0
+		if err := f.store.DB().Callback().Query().After("gorm:query").Register("fixture:save_after_read", func(tx *gorm.DB) {
+			row, ok := tx.Statement.Dest.(*storage.Module)
+			if !ok || row.ContainerID != startSetupContainer {
+				return
+			}
+			reads++
+			if !moved {
+				saved = 1000 + reads
+				f.set(t, "memory", saved)
+			} else if reads == 2 {
+				if err := f.store.MoveServerModulesToNode(ctx, f.module.ServerID, "elsewhere"); err != nil {
+					t.Error(err)
+				}
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.manager.ReconcileModule(ctx, f.module.ID)
+		row := f.row(t)
+		if moved {
+			// The other node does not exist here, so nothing can be created on it.
+			if creates, _, _ := f.daemon.snapshot(); err == nil || row.NodeID != "elsewhere" || creates != 0 {
+				t.Fatalf("ReconcileModule = %v, node %q after %d creates; want the module left on its new node", err, row.NodeID, creates)
+			}
+		} else if err != nil || reads != 2 { // the second read is the one before the write
+			t.Fatalf("ReconcileModule = %v after %d reads of the old container ID, want 2", err, reads)
+		} else if row.Memory != saved || row.ContainerID != "setup-sidecar-new" {
+			t.Fatalf("memory %d, container %q; want memory %d and a new container", row.Memory, row.ContainerID, saved)
+		}
+	}
+}
+
+// Only a daemon that says the container does not exist allows a new one.
+func TestStartReplacesOnlyAMissingContainer(t *testing.T) {
+	ctx := context.Background()
+	f := newStartSetupFixture(t)
+	f.failNextInspect.Store(true)
+	if err := f.manager.StartModule(ctx, f.module.ID); err == nil {
+		t.Error("a start that could not read the container's state reported success")
+	}
+	creates, deletes, _ := f.daemon.snapshot()
+	if id := f.row(t).ContainerID; id != startSetupContainer || creates != 0 || deletes != 0 || f.daemon.startCount() != 0 {
+		t.Fatalf("container %q after %d creates, %d deletes and %d starts; want it left alone", id, creates, deletes, f.daemon.startCount())
+	}
+
+	f.daemon.mu.Lock()
+	f.daemon.containers = nil
+	delete(f.daemon.inspect, startSetupContainer)
+	f.daemon.imagePresent = true
+	f.daemon.nextCreateID = "setup-sidecar-new"
+	f.daemon.mu.Unlock()
+	f.set(t, "init_command", "")
+	if err := f.manager.StartModule(ctx, f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	if creates, _, _ := f.daemon.snapshot(); creates != 1 || f.row(t).ContainerID != "setup-sidecar-new" {
+		t.Fatalf("container %q after %d creates, want the missing container replaced", f.row(t).ContainerID, creates)
+	}
+}
+
+// A failed inspect during a restart says nothing about the container, so the
+// restart keeps it and fails. The module stays stopped until the next start,
+// which needs no repair.
+func TestRestartWithAFailedInspectLeavesTheModuleStopped(t *testing.T) {
+	ctx := context.Background()
+	f := newStartSetupFixture(t)
+	f.set(t, "init_command", "")
+	if err := f.manager.StartModule(ctx, f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.onRequest = func(path string) {
+		if strings.HasSuffix(path, "/stop") {
+			f.failNextInspect.Store(true)
+		}
+	}
+	if err := f.manager.RestartModule(ctx, f.module.ID); err == nil {
+		t.Fatal("a restart that could not read the container's state reported success")
+	}
+	f.onRequest = nil
+	f.setState(`"Status":"running","Running":true`, `"Status":"exited","Running":false`)
+	if outcome, err := f.manager.ReconcileModule(ctx, f.module.ID); err != nil || outcome != ReconcileInSync {
+		t.Fatalf("ReconcileModule = %s, %v; want %s", outcome, err, ReconcileInSync)
+	}
+	creates, deletes, _ := f.daemon.snapshot()
+	if row := f.row(t); row.Status != storage.ModuleStatusStopped || row.ContainerID != startSetupContainer || creates != 0 || deletes != 0 {
+		t.Fatalf("module = status %s, container %q after %d creates and %d deletes; want it stopped with its container", row.Status, row.ContainerID, creates, deletes)
+	}
+	f.requireStarts(t, 1)
+	if err := f.manager.StartModule(ctx, f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.requireStarts(t, 2)
+}
+
+// A caller can leave after Docker stopped the container and before it answers.
+// The row must still record the stop, but not one that Docker refused.
+func TestStopIsRecordedAfterItsCallerLeft(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		f := newStartSetupFixture(t)
+		f.failStart(t)
+		f.failStop.Store(refused)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		if refused {
+			f.onRequest = func(path string) {
+				if strings.HasSuffix(path, "/stop") {
+					cancel()
+				}
+			}
+		} else {
+			f.onStopped = cancel
+		}
+		if err := f.store.DB().Callback().Update().Before("gorm:update").Register("fixture:write_deadline", func(tx *gorm.DB) {
+			if _, limited := tx.Statement.Context.Deadline(); !limited && ctx.Err() != nil && tx.Statement.Context.Err() == nil {
+				t.Error("a write for a caller that left has no time limit")
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.manager.StopModule(ctx, f.module.ID); (err != nil) != refused {
+			t.Errorf("refused %v: StopModule = %v", refused, err)
+		}
+		wantStatus, wantPending := storage.ModuleStatusStopped, ""
+		if refused {
+			wantStatus, wantPending = storage.ModuleStatusStopping, startSetupContainer
+		}
+		if row := f.row(t); ctx.Err() == nil || row.Status != wantStatus || row.PendingStartContainerID != wantPending {
+			t.Errorf("refused %v: module = status %s, pending %q; want %s, %q", refused, row.Status, row.PendingStartContainerID, wantStatus, wantPending)
+		}
+	}
+}
+
+// While the caller waits, a busy database must not cut the record of a stop
+// short, and a write that failed is the caller's to retry.
+func TestStopWaitsForItsRecordWhileTheCallerDoes(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		f := newStartSetupFixture(t)
+		writes := 0
+		if err := f.store.DB().Callback().Update().Before("gorm:update").Register("fixture:write_deadline", func(tx *gorm.DB) {
+			writes++
+			if _, limited := tx.Statement.Context.Deadline(); limited {
+				t.Error("a write has a time limit the caller did not set")
+			}
+			if fails && writes == 2 {
+				_ = tx.AddError(errors.New("database is unavailable"))
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.manager.StopModule(context.Background(), f.module.ID); (err != nil) != fails || writes != 2 {
+			t.Fatalf("StopModule = %v after %d writes, want 2", err, writes)
+		}
+	}
+}
+
+// Settings updates save whole rows they read earlier. Such a
 // save must neither drop an outstanding start nor bring back a finished one.
 func TestStaleModuleSaveKeepsStartState(t *testing.T) {
 	ctx := context.Background()
@@ -772,5 +1484,31 @@ func TestStartHookLeavesAContainerItCannotInspect(t *testing.T) {
 	}
 	f.requireStarts(t, 1)
 	f.hook(t)
+	f.requireFinished(t)
+}
+
+// The hook reads the state of a container that exited, and the start then reads
+// it again. A failure of that second read must not replace the container.
+func TestStartHookLeavesAnExitedContainerItCannotInspectAgain(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.failStart(t)
+	if err := f.hookDuring(t, func() {
+		f.setState(`"Status":"running","Running":true`, `"Status":"exited","Running":false`)
+		var inspects atomic.Int32
+		f.onRequest = func(path string) {
+			if strings.HasSuffix(path, "/containers/"+startSetupContainer+"/json") && inspects.Add(1) == 2 {
+				f.failNextInspect.Store(true)
+			}
+		}
+	}); err == nil {
+		t.Error("the hook reported success without knowing the container's state")
+	}
+	creates, deletes, _ := f.daemon.snapshot()
+	if id := f.row(t).ContainerID; id != startSetupContainer || creates != 0 || deletes != 0 {
+		t.Fatalf("container %q after %d creates and %d deletes, want it left alone", id, creates, deletes)
+	}
+	f.requireStarts(t, 1)
+	f.hook(t)
+	f.requireStarts(t, 2)
 	f.requireFinished(t)
 }

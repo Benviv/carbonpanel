@@ -36,7 +36,9 @@ fixture covers the refusal and ID-only removal paths.
 
 Old unmarked sessions require a deliberate migration; they are never silently
 removed. New dual sessions require an equivalent revision-bound marker and
-matching container labels; teardown checks both immutable container IDs before
+matching container labels. Their health and admin bootstrap requests are
+bounded and go directly to loopback, bypassing host proxy and curl settings.
+Teardown checks both immutable container IDs before
 removing either. Dual reset validates both instance paths before stopping
 anything, then deletes only the marked session's a/b instance data after
 revalidating ownership. Source checkouts and neighboring sessions survive;

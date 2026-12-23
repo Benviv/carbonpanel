@@ -150,6 +150,16 @@ func TestDecideModule(t *testing.T) {
 			want:   actionAdopt,
 		},
 		{
+			name:   "a container that exited after a stop that was not confirmed is adopted",
+			mod:    &storage.Module{Status: storage.ModuleStatusStopping, ContainerID: "same"},
+			parent: running, obs: ModuleObservation{Exists: true, ContainerID: "same"}, want: actionAdopt,
+		},
+		{
+			name:   "a failed start keeps its error",
+			mod:    &storage.Module{Status: storage.ModuleStatusError, ContainerID: "same"},
+			parent: running, obs: ModuleObservation{Exists: true, ContainerID: "same"}, want: actionNone,
+		},
+		{
 			name:   "an agreeing observation needs no work",
 			mod:    &storage.Module{Status: storage.ModuleStatusRunning, ContainerID: "same"},
 			parent: running,

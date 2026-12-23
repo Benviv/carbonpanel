@@ -1007,8 +1007,9 @@ type Module struct {
 	Status      ModuleStatus `json:"status" gorm:"not null;default:stopped"`
 	// PendingStartContainerID is the container whose start is not finished: its
 	// proxy route or init command may be missing. It counts only while
-	// ContainerID equals it. UpdateModuleStartState writes it, and
-	// ClearModulePendingStart clears it.
+	// ContainerID equals it. UpdateModuleStartState sets it for a start and
+	// clears it for a stop. ClearModulePendingStart clears it once the start is
+	// finished, and RecordModuleStopped for a stop whose caller has left.
 	PendingStartContainerID string `json:"-" gorm:"column:pending_start_container_id"`
 
 	// Instance configuration (JSON - merged with template defaults)

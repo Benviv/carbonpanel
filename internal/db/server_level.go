@@ -32,6 +32,11 @@ func (cfg *ServerConfig) ActualLevelName() string {
 	return "world"
 }
 
+// PlainLevelName validates a save-folder name as a single local path
+// component. It returns an empty string for names that are empty, relative,
+// option-like, or contain path separators or line breaks.
+func PlainLevelName(name string) string { return plainLevelName(name) }
+
 // The local save folder is a single path component.
 func plainLevelName(name string) string {
 	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, "-") ||
