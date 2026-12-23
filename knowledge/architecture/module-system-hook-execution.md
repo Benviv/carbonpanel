@@ -41,8 +41,8 @@ With nothing pending it only corrects the recorded container ID and status.
 
 An init command that cannot be tried when due, for example because the container
 is paused or its health check is still starting, stays pending. A stop cancels a
-command that is due; a later start that succeeds takes it over. If the later one
-fails after it set the ID, the earlier command still runs but the ID stays set.
+command that is due; a later start that succeeds takes it over. If a later start
+of the same container fails, the earlier command still runs but the ID stays set.
 
 A replay runs the command again if an earlier start's command already ran, the
 panel exited after it began, or its result was not recorded. A command has to

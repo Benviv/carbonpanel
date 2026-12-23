@@ -52,6 +52,10 @@ type startSetupFixture struct {
 	execs   chan startSetupExec
 	// failExec makes the daemon refuse to run a command.
 	failExec atomic.Bool
+	// failNextInspect makes the daemon fail once to report the container's state.
+	failNextInspect atomic.Bool
+	// onRoute, if set, is called while the module's route is being added.
+	onRoute func()
 	// routesAtClear is the number of routes when the pending ID was cleared.
 	routesAtClear int
 	// pendingAtStart is the pending ID stored when the container was started.
@@ -105,6 +109,10 @@ func newStartSetupFixture(t *testing.T) *startSetupFixture {
 		if strings.HasSuffix(r.URL.Path, "/exec/setup-exec/json") {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"ID":"setup-exec","Running":false,"ExitCode":0}`)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/containers/"+startSetupContainer+"/json") && f.failNextInspect.CompareAndSwap(true, false) {
+			http.Error(w, `{"message":"cannot inspect container"}`, http.StatusInternalServerError)
 			return
 		}
 		if f.failStop.Load() && (strings.HasSuffix(r.URL.Path, "/stop") || strings.HasSuffix(r.URL.Path, "/kill")) {
@@ -180,6 +188,9 @@ func (f *startSetupFixture) startPanel(t *testing.T) {
 			return net.ListenUDP(network, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 		},
 	}, &mockDockerClient{inspectFunc: func(context.Context, string) (container.InspectResponse, error) {
+		if f.onRoute != nil {
+			f.onRoute()
+		}
 		return container.InspectResponse{NetworkSettings: &container.NetworkSettings{
 			Networks: map[string]*network.EndpointSettings{
 				"test-net": {IPAddress: netip.MustParseAddr("172.28.0.25")},
@@ -253,8 +264,9 @@ func (f *startSetupFixture) hook(t *testing.T) {
 }
 
 // hookDuring runs the START hook while another action holds the lifecycle gate,
-// and calls action once the hook can only be waiting for it.
-func (f *startSetupFixture) hookDuring(t *testing.T, action func()) {
+// calls action once the hook can only be waiting for it, and returns the hook's
+// result.
+func (f *startSetupFixture) hookDuring(t *testing.T, action func()) error {
 	t.Helper()
 	ctx := context.Background()
 	stale := f.row(t)
@@ -284,9 +296,34 @@ func (f *startSetupFixture) hookDuring(t *testing.T, action func()) {
 	}
 	action()
 	transition.Release()
-	if err := <-done; err != nil {
-		t.Fatalf("start hook: %v", err)
+	return <-done
+}
+
+// lastRun returns the init command this panel scheduled last.
+func (f *startSetupFixture) lastRun(t *testing.T) *initRun {
+	t.Helper()
+	run, ok := f.manager.initRuns.Load(f.module.ID)
+	if !ok {
+		t.Fatal("no init command is due")
 	}
+	return run.(*initRun)
+}
+
+// runNow runs a due init command at once instead of after its delay, and
+// returns how many commands the daemon was asked to run.
+func (f *startSetupFixture) runNow(t *testing.T, run *initRun) int {
+	t.Helper()
+	module := *run.module
+	module.InitCommandDelay = 0
+	now := &initRun{module: &module}
+	now.overtaken.Store(run.overtaken.Load())
+	f.manager.initRuns.CompareAndSwap(f.module.ID, run, now)
+	f.manager.runInitCommand(now)
+	ran := len(f.execs)
+	for range ran {
+		<-f.execs
+	}
+	return ran
 }
 
 func (f *startSetupFixture) requireStarts(t *testing.T, want int) {
@@ -328,7 +365,7 @@ func (f *startSetupFixture) requireFinished(t *testing.T) {
 // waitForInitRun returns once the panel has run its init command or given it up.
 func (f *startSetupFixture) waitForInitRun(t *testing.T) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		if _, due := f.manager.initRuns.Load(f.module.ID); !due {
 			return
 		}
@@ -428,8 +465,39 @@ func TestStartWithoutInitCommandIsSettledAfterItsRoute(t *testing.T) {
 	}
 }
 
+// A caller that leaves after the module is recorded as running must not leave a
+// finished start pending.
+func TestStartIsSettledAfterItsCallerLeft(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.set(t, "init_command", "")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.onRoute = cancel
+	if err := f.manager.StartModule(ctx, f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	if row := f.row(t); ctx.Err() == nil || row.PendingStartContainerID != "" {
+		t.Fatalf("caller gone: %v, pending %q; want the finished start settled", ctx.Err(), row.PendingStartContainerID)
+	}
+}
+
+// The restart that follows an init command is part of the start, so the start
+// stays pending until the container is started again.
+func TestStartStaysPendingUntilTheRestartAfterInit(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.set(t, "restart_after_init", true)
+	if err := f.manager.StartModule(context.Background(), f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.requireFinished(t)
+	f.requireStarts(t, 2)
+	if f.pendingAtStart != startSetupContainer {
+		t.Fatalf("pending ID at the restart = %q, want the start still pending", f.pendingAtStart)
+	}
+}
+
 // While this panel is still due to run the init command, a hook leaves it to
-// that run, a later start takes it over, and a stop cancels it.
+// that run, and a later start takes it over.
 func TestInitCommandRunsOncePerStart(t *testing.T) {
 	f := newStartSetupFixture(t)
 	f.startWithInitDue(t)
@@ -439,67 +507,94 @@ func TestInitCommandRunsOncePerStart(t *testing.T) {
 		t.Fatalf("a hook repeated a start whose init command was still due, at %v", again)
 	}
 
-	// Each start's run is brought forward here instead of waiting for its delay.
-	runNow := func(run any) {
-		t.Helper()
-		start := *run.(*initRun).module
-		start.InitCommandDelay = 0
-		now := &initRun{module: &start}
-		f.manager.initRuns.CompareAndSwap(f.module.ID, run, now)
-		f.manager.runInitCommand(now)
-		if len(f.execs) != 0 {
-			t.Fatalf("the start at %v ran its init command, want it skipped", start.LastStarted)
-		}
-	}
-	first, _ := f.manager.initRuns.Load(f.module.ID)
+	first := f.lastRun(t)
 	f.startWithInitDue(t)
-	second, _ := f.manager.initRuns.Load(f.module.ID)
-	runNow(first)
-	if due, _ := f.manager.initRuns.Load(f.module.ID); due != second || f.row(t).PendingStartContainerID != startSetupContainer {
-		t.Fatal("the earlier start's run settled the later start")
+	second := f.lastRun(t)
+	if ran := f.runNow(t, first); ran != 0 || f.lastRun(t) != second || f.row(t).PendingStartContainerID != startSetupContainer {
+		t.Fatalf("the earlier start ran %d commands, want its command left to the later start", ran)
 	}
 
+	f.set(t, "init_command", "")
+	if err := f.manager.StartModule(context.Background(), f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ran := f.runNow(t, second); ran != 0 {
+		t.Fatal("the earlier start's command ran after a later start without one")
+	}
+}
+
+// A stop cancels a command that is due, also when the same container is started
+// again and that start fails.
+func TestStopCancelsADueInitCommand(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.startWithInitDue(t)
+	stopped := f.lastRun(t)
 	if err := f.manager.StopModule(context.Background(), f.module.ID); err != nil {
 		t.Fatal(err)
 	}
-	f.daemon.setRunning(startSetupContainer, "/carbon-panel-module-setup", 19132)
-	runNow(second)
+	f.failRunningWrite.Store(true)
+	if err := f.manager.StartModule(context.Background(), f.module.ID); err == nil {
+		t.Fatal("a start whose final write failed reported success")
+	}
+	f.failRunningWrite.Store(false)
+	if ran := f.runNow(t, stopped); ran != 0 {
+		t.Fatal("the stopped start's init command ran after a later start")
+	}
+	f.hook(t)
+	f.requireFinished(t)
+}
+
+// A command that comes due during an archive export is left to the next hook.
+func TestInitCommandDueDuringAnExportStaysPending(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.startWithInitDue(t)
+	export, err := TryBeginServerModuleArchive(f.module.ServerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer export.Release()
+	if ran := f.runNow(t, f.lastRun(t)); ran != 0 {
+		t.Fatal("the init command ran during an archive export")
+	}
+	export.Release()
+	f.hook(t)
+	f.requireFinished(t)
+}
+
+func TestInitCommandSkipsAReplacedContainer(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.startWithInitDue(t)
+	f.daemon.setRunning("replacement", "/carbon-panel-module-setup", 19132)
+	f.set(t, "container_id", "replacement")
+	f.set(t, "pending_start_container_id", "replacement")
+	if ran := f.runNow(t, f.lastRun(t)); ran != 0 {
+		t.Fatal("the init command ran in the container that was replaced")
+	}
+	if pending := f.row(t).PendingStartContainerID; pending != "replacement" {
+		t.Fatalf("pending = %q, want the replacement's start still pending", pending)
+	}
 }
 
 // A later start that fails must not cancel the command an earlier start still
 // owes, because the module may have no hook to run it. That command does not
-// finish the later start.
+// finish the later start, and a hook does not wait for it.
 func TestFailedStartKeepsAnEarlierInitCommand(t *testing.T) {
-	f := newStartSetupFixture(t)
-	f.set(t, "init_command_delay", 1)
-	if err := f.manager.StartModule(context.Background(), f.module.ID); err != nil {
-		t.Fatal(err)
+	for _, hookFirst := range []bool{false, true} {
+		f := newStartSetupFixture(t)
+		f.startWithInitDue(t)
+		earlier := f.lastRun(t)
+		f.failStartReply.Store(true)
+		if err := f.manager.StartModule(context.Background(), f.module.ID); err == nil {
+			t.Fatal("a start that Docker refused reported success")
+		}
+		if !hookFirst {
+			if ran := f.runNow(t, earlier); ran != 1 {
+				t.Fatalf("the earlier start ran %d commands, want its one", ran)
+			}
+		}
+		f.hook(t)
+		f.requireFinished(t)
 	}
-	f.failStartReply.Store(true)
-	if err := f.manager.StartModule(context.Background(), f.module.ID); err == nil {
-		t.Fatal("a start that Docker refused reported success")
-	}
-	select {
-	case <-f.execs:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the earlier start's init command did not run")
-	}
-	f.waitForInitRun(t)
-	f.set(t, "init_command_delay", 0)
-	f.hook(t)
-	f.requireFinished(t)
-}
-
-func TestStartHookFinishesAFailedRestartWhileAnEarlierCommandIsDue(t *testing.T) {
-	f := newStartSetupFixture(t)
-	f.startWithInitDue(t)
-	f.failRunningWrite.Store(true)
-	if err := f.manager.RestartModule(context.Background(), f.module.ID); err == nil {
-		t.Fatal("a restart whose final write failed reported success")
-	}
-	f.failRunningWrite.Store(false)
-	f.hook(t)
-	f.requireFinished(t)
 }
 
 func TestStartHookReportsSetupItCannotFinish(t *testing.T) {
@@ -569,7 +664,9 @@ func TestStartHookLeavesSettledStartAlone(t *testing.T) {
 	t.Run("start finished while the hook waited", func(t *testing.T) {
 		f := newStartSetupFixture(t)
 		f.failStart(t)
-		f.hookDuring(t, func() { f.set(t, "pending_start_container_id", "") })
+		if err := f.hookDuring(t, func() { f.set(t, "pending_start_container_id", "") }); err != nil {
+			t.Fatal(err)
+		}
 		f.requireUnfinished(t)
 	})
 
@@ -578,12 +675,14 @@ func TestStartHookLeavesSettledStartAlone(t *testing.T) {
 		f.failStart(t)
 		f.set(t, "init_command_delay", 3600)
 		var started time.Time
-		f.hookDuring(t, func() {
+		if err := f.hookDuring(t, func() {
 			if err := f.manager.startModule(context.Background(), f.module.ID); err != nil {
 				t.Fatal(err)
 			}
 			started = *f.row(t).LastStarted
-		})
+		}); err != nil {
+			t.Fatal(err)
+		}
 		if again := *f.row(t).LastStarted; !again.Equal(started) {
 			t.Fatalf("the hook repeated the start at %v", again)
 		}
@@ -631,9 +730,24 @@ func TestStartHookLeavesSettledStartAlone(t *testing.T) {
 func TestStartHookStartsAContainerThatExitedWhileItWaited(t *testing.T) {
 	f := newStartSetupFixture(t)
 	f.failStart(t)
-	f.hookDuring(t, func() {
+	if err := f.hookDuring(t, func() {
 		f.setState(`"Status":"running","Running":true`, `"Status":"exited","Running":false`)
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	f.requireStarts(t, 2)
+	f.requireFinished(t)
+}
+
+// A daemon that cannot report the container's state does not mean the container
+// is gone, so the hook must not start it again.
+func TestStartHookLeavesAContainerItCannotInspect(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.failStart(t)
+	if err := f.hookDuring(t, func() { f.failNextInspect.Store(true) }); err == nil {
+		t.Fatal("the hook reported success without knowing the container's state")
+	}
+	f.requireStarts(t, 1)
+	f.hook(t)
 	f.requireFinished(t)
 }

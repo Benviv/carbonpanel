@@ -625,7 +625,6 @@ func (m *Manager) moduleStartInterrupted(module *storage.Module) bool {
 func (m *Manager) runInitCommand(run *initRun) {
 	ctx := context.Background()
 	module := run.module
-	defer m.initRuns.CompareAndDelete(module.ID, run)
 
 	if module.InitCommandDelay > 0 {
 		m.logger.Info("Init command: waiting %ds before executing for module %s", module.InitCommandDelay, module.Name)
@@ -638,19 +637,21 @@ func (m *Manager) runInitCommand(run *initRun) {
 	// restart so the fence covers the whole writer action.
 	transition, err := beginServerModuleMutation(ctx, module.ServerID)
 	if err != nil {
+		m.initRuns.CompareAndDelete(module.ID, run)
 		m.logger.Warn("Init command: module %s lifecycle gate unavailable: %v", module.Name, err)
 		return
 	}
 	defer transition.Release()
+	defer m.initRuns.CompareAndDelete(module.ID, run)
 
-	// During the wait a stop may have cancelled this run, or a later start may
-	// have scheduled its own.
+	// During the wait a stop may have cancelled this run, a later start may have
+	// scheduled its own, or the container may have been replaced.
 	current, err := m.store.GetModule(ctx, module.ID)
 	if err != nil {
 		m.logger.Error("Init command: failed to get module %s: %v", module.ID, err)
 		return
 	}
-	if last, _ := m.initRuns.Load(module.ID); last != run || !moduleStartPending(current) {
+	if last, _ := m.initRuns.Load(module.ID); last != run || !moduleStartPending(current) || current.ContainerID != module.ContainerID {
 		m.logger.Info("Init command: the start of module %s was stopped or superseded, skipping", module.Name)
 		return
 	}
@@ -920,6 +921,7 @@ func (m *Manager) stopModule(ctx context.Context, moduleID string) error {
 		m.logger.Error("Failed to stop module container: %v", err)
 	} else {
 		module.PendingStartContainerID = ""
+		m.initRuns.Delete(module.ID)
 	}
 
 	// Update status
