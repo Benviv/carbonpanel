@@ -44,8 +44,11 @@ var imageRefPatterns = []*regexp.Regexp{
 }
 
 var (
-	// images: | or tags: | starts a block with one reference on each line.
-	imageBlock = regexp.MustCompile(`^(\s*)(?:images|tags):\s*[|>][+-]?(?:\s+#.*)?$`)
+	// images: | or tags: | starts a block with one reference on each line. An
+	// indentation digit may stand before or after the + or -. YAML asks for a
+	// space before a comment, but some parsers accept one without it.
+	// findImageRefs has already trimmed spaces and tabs from the end of the line.
+	imageBlock = regexp.MustCompile(`^(\s*)(?:images|tags):\s*[|>](?:[1-9]?[+-]?|[+-][1-9])(?:\s*#.*)?$`)
 
 	// A Makefile recipe writes the dollar twice.
 	shellDefault = regexp.MustCompile(`\$\$?\{\w+:?-([^{}]*)\}`)
@@ -188,6 +191,16 @@ func TestFindImageRefs(t *testing.T) {
 		"images comment":    "          images: | # names\n            athNdev/carbonpanel",
 		"tags comment":      "          tags: | # names\n            athNdev/carbonpanel:dev",
 		"make default":      "\t\tdocker push \"$${IMAGE:-athNdev/app}:latest\"",
+		"space at the end":  "    images: | \n      athNdev/carbonpanel",
+		"tab at the end":    "    tags: |\t\n      athNdev/carbonpanel:dev",
+		"comment and space": "    images: | # names \n      athNdev/carbonpanel",
+		"comment, no space": "    images: |# names\n      athNdev/carbonpanel",
+		"strip header":      "    images: |- \n      athNdev/carbonpanel",
+		"keep header":       "    images: |+ \n      athNdev/carbonpanel",
+		"folded header":     "    images: > \n      athNdev/carbonpanel",
+		"indent header":     "    images: |4\n        athNdev/carbonpanel",
+		"indent and strip":  "    images: |2- \n      athNdev/carbonpanel",
+		"strip and indent":  "    images: |-2 # names\n      athNdev/carbonpanel",
 	}
 	for name, source := range refused {
 		t.Run(name, func(t *testing.T) {
