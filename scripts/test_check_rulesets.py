@@ -5,6 +5,7 @@ import contextlib
 import copy
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -36,6 +37,12 @@ RULESETS = [
         "node_id": "RRS_b", "_links": {}, "created_at": "x", "updated_at": "y",
     },
 ]
+
+
+def cut_short(path, text, **_):
+    """Stand in for Path.write_text when the disk fills part-way."""
+    path.write_bytes(text[:20].encode())
+    raise OSError("disk full")
 
 
 class RulesetCheckTest(unittest.TestCase):
@@ -138,6 +145,37 @@ class RulesetCheckTest(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertIn("Removed main.json", output)
         self.assertEqual([path.name for path in self.directory.iterdir()], ["main-merge-queue.json"])
+
+    def test_an_interrupted_write_leaves_every_file_as_it_was(self):
+        before = {path.name: path.read_bytes() for path in self.directory.iterdir()}
+        self.live.pop()
+        self.live[0]["target"] = "tag"
+        with patch.object(Path, "write_text", cut_short):
+            self.assertEqual(self.run_command("export")[0], 2)
+        self.assertEqual({path.name: path.read_bytes() for path in self.directory.iterdir()}, before)
+
+    def test_a_failed_cleanup_does_not_hide_the_write_error(self):
+        with patch.object(Path, "write_text", cut_short), \
+                patch.object(Path, "unlink", side_effect=PermissionError("file in use")):
+            code, output = self.run_command("export")
+        self.assertEqual(code, 2)
+        self.assertIn("disk full", output)
+        self.assertEqual(len(list(self.directory.iterdir())), 3)
+        self.assertEqual(self.run_command("check")[0], 0)
+
+    def test_overlapping_exports_do_not_take_each_others_files(self):
+        replace = os.replace
+
+        def overlap(source, target):
+            with patch.object(os, "replace", replace):
+                self.assertEqual(self.run_command("export")[0], 0)
+            replace(source, target)
+
+        with patch.object(os, "replace", overlap):
+            code, output = self.run_command("export")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(sorted(path.name for path in self.directory.iterdir()),
+                         ["main-merge-queue.json", "main.json"])
 
     def test_unreliable_reads_exit_2_and_leave_the_files_alone(self):
         before = check_rulesets.recorded_files(self.directory)
