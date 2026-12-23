@@ -104,6 +104,13 @@ func (s *Store) DB() *gorm.DB {
 	return s.db
 }
 
+// Transaction binds store operations and any accompanying writes to one commit.
+func (s *Store) Transaction(ctx context.Context, fn func(*Store) error) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(&Store{db: tx, cfg: s.cfg})
+	})
+}
+
 func (s *Store) Close() error {
 	sqlDB, err := s.db.DB()
 	if err != nil {

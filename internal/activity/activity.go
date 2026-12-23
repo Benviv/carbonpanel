@@ -57,6 +57,11 @@ const (
 	EventTaskTrigger = "task.trigger"
 	EventTaskCancel  = "task.cancel"
 
+	// These events describe committed changes to the live config row during a
+	// due batch. A revert restores the prior values and makes the item retryable.
+	EventStagedConfigApply  = "staged_config.apply"
+	EventStagedConfigRevert = "staged_config.revert"
+
 	// EventServerCommand records one attempted console command, including a
 	// failed send. Properties carry only the command verb (bounded to 64
 	// bytes), the original command's byte length, the silent flag and the
@@ -146,8 +151,8 @@ type Entry struct {
 	RequestID  string
 }
 
-// Log appends one audit record. Failures are returned; callers log and
-// continue — auditing must never break the operation being audited.
+// Log appends one audit record and returns any write error. Best-effort callers
+// can log and continue. Transactional callers return the error to abort the commit.
 func Log(db *gorm.DB, e Entry) error {
 	return db.Create(&storage.ActivityLog{
 		ID:         uuid.New().String(),

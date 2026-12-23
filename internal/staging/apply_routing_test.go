@@ -166,3 +166,31 @@ func TestCommitNextRestartRefusesDisabledStagedListener(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, storage.StagedStatusStaged, row.Status)
 }
+
+func TestCompensateRecoveredPublicationRestagesAppliedRouting(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newStageStore(t)
+	createStageListener(t, store, "primary", 25565)
+	createStageListener(t, store, "secondary", 25566)
+	server := newRoutingStageServer(t, store, "routing-recovery", "play.example.com", "primary")
+
+	staged, err := store.StageServerRoutingUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		"proxy_hostname":    "recovered.example.com",
+		"proxy_listener_id": "secondary",
+	}, storage.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	_, _, err = store.ApplyStagedRoutingChange(ctx, staged.ID)
+	require.NoError(t, err)
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+
+	require.NoError(t, compensateRecoveredPublication(ctx, store, server, batch, nil))
+	restored, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "play.example.com", restored.ProxyHostname)
+	assert.Equal(t, "primary", restored.ProxyListenerID)
+	row, err := store.GetStagedRoutingChange(ctx, staged.ID)
+	require.NoError(t, err)
+	assert.Equal(t, storage.StagedStatusStaged, row.Status)
+}
