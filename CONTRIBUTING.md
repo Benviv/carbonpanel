@@ -21,26 +21,48 @@ private addresses and world data out of them.
 
 ## Checks to run
 
-Run the checks for every area you changed. If this list and
-[ci.yml](.github/workflows/ci.yml) differ, follow `ci.yml`.
+Fetch `main` from `carbon-mine/carbonpanel`. In a fork clone, that is a separate
+remote: add it if you have not, or `make verify` compares with your fork's
+`main`. Then run one of these from the repository root, in Bash (Git Bash on
+Windows):
 
-| Area | Commands |
-| --- | --- |
-| Go | `go vet ./...`<br>`go test ./...`<br>`golangci-lint run --new-from-merge-base=origin/main ./...` |
-| Console, in `web/carbon-panel` | `bun install --frozen-lockfile`<br>`bun run check`<br>`bun run lint`<br>`bun run test`<br>`bun run build` |
-| Protobuf | `buf lint`, or `make proto-lint` to run it in Docker<br>`buf breaking --against '.git#branch=origin/main'` |
-| `knowledge/` | `go run ./cmd/knowledge-lint -root .` |
-| Website and docs site | See [Documentation](https://carbonpanel.dev/docs/contributing/#documentation) on the contributing page |
+```sh
+make verify-fast  # formatting, static checks and lint
+make verify       # the same, then the Go and console tests
+```
 
-Use the `golangci-lint` and Buf versions pinned in `ci.yml`. Two commands compare
-your branch with `origin/main`, so fetch first. In a fork clone, replace `origin`
-with your remote for `carbon-mine/carbonpanel`. `golangci-lint` reports only
-findings on lines you changed; if your pull request targets another branch, give
-it that branch instead. `buf breaking` always compares with `main`.
+If your pull request targets another branch, fetch that and set `VERIFY_BASE` to
+it, as in `VERIFY_BASE=<remote>/<branch> make verify`.
+[Checking a change locally](docs/development.md#checking-a-change-locally) says
+what the command needs, how to run it without Make and what it leaves out.
 
-CI also runs Windows, race detector and browser jobs, among others. The
-**Merge Queue Gate** check passes when every CI job that applies to the change
-passes. Some paths start other workflows that are not part of that check.
+After `make verify-fast`, also run the tests for every area you changed. After
+either, run what the last column lists for those areas. Use the middle column to
+run one check again by itself.
+
+| Area | In `make verify` | Also run |
+| --- | --- | --- |
+| Go | `go vet ./...`<br>`golangci-lint run --new-from-merge-base=origin/main ./...`<br>`go test ./...` | |
+| Console, in `web/carbon-panel` | `bun install --frozen-lockfile`<br>`bun run check`<br>`bun run lint`<br>`bun run test` | `bun run build` |
+| Protobuf | `buf lint`, or `make proto-lint` to run it in Docker | `buf breaking --against '.git#branch=origin/main'` |
+| `knowledge/` | `go run ./cmd/knowledge-lint -root .` | |
+| Documentation and skills | `go test ./internal/docscheck` | |
+| Website and docs site | | See [Documentation](https://carbonpanel.dev/docs/contributing/#documentation) on the contributing page |
+
+If this list and [ci.yml](.github/workflows/ci.yml) differ, follow `ci.yml`. The
+exception is the Go format step, which CI does not have: run `gofmt -w` on the
+files it names.
+
+When you run `golangci-lint` or Buf directly, use the versions pinned in
+`ci.yml`, and in a fork clone replace `origin` with your remote for
+`carbon-mine/carbonpanel`. `golangci-lint` reports only findings on lines you
+changed; if your pull request targets another branch, give it that branch
+instead. `buf breaking` always compares with `main`.
+
+CI also runs Windows, race detector, browser, vulnerability and MCP jobs, among
+others. The **Merge Queue Gate** check passes when every CI job that applies to
+the change passes. Some paths start other workflows that are not part of that
+check.
 
 ## Pull requests
 
