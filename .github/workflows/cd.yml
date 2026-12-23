@@ -514,6 +514,13 @@ jobs:
         with:
           ref: ${{ steps.pinned.outputs.sha }}
           fetch-depth: 0
+      - name: Checkout the workflow revision for the artifact waiter
+        if: steps.pinned.outputs.stable == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .trusted-release
+          persist-credentials: false
       - name: Assert checked-out HEAD equals the pinned revision
         if: steps.pinned.outputs.stable == 'true'
         env:
@@ -796,8 +803,8 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-nightly-probe
+          retention-days: 90
           path: .website-build/site
-          retention-days: 30
           include-hidden-files: true
       - name: Wait until the probe Pages artifact is visible to the artifacts API
         id: probe_artifact_wait
@@ -807,7 +814,7 @@ jobs:
         run: |
           # The REST listing precedes the artifact service used by deploy-pages.
           # Wait for visibility and allow that service time to catch up.
-          python3 scripts/wait_pages_artifact.py --name github-pages-nightly-probe
+          python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages-nightly-probe
       - name: Deploy the off-path Nightly candidate probe
         id: deploy
         if: steps.probe_artifact_wait.outcome == 'success'
@@ -953,8 +960,8 @@ jobs:
         if: steps.browser_ui.outcome == 'success'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
+          retention-days: 90
           path: .website-build/site
-          retention-days: 30
           include-hidden-files: true
       - name: Wait until the final canonical artifact is visible to the artifacts API
         id: final_artifact_wait
@@ -962,7 +969,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/wait_pages_artifact.py --name github-pages
+          python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages
       - name: Deploy the final canonical artifact
         id: final_deploy
         if: steps.final_artifact_wait.outcome == 'success'
@@ -1117,8 +1124,8 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-prior
+          retention-days: 90
           path: .website-build/prior-site
-          retention-days: 30
           include-hidden-files: true
       - name: Wait until the prior docs artifact is visible to the artifacts API
         id: rollback_artifact_wait
@@ -1126,7 +1133,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/wait_pages_artifact.py --name github-pages-prior
+          python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages-prior
       - name: Deploy the exact prior docs bytes
         id: rollback_deploy
         if: always() && steps.rollback_artifact_wait.outcome == 'success'
@@ -1341,7 +1348,7 @@ jobs:
         with:
           path: .nightly-recovery/${{ steps.decision.outputs.pages_tree }}
           include-hidden-files: true
-          retention-days: 30
+          retention-days: 90
       # Verified restoration can proceed when the artifact REST listing is unavailable.
       - name: Wait for the forward recovery Pages artifact to settle
         id: recovery_artifact_wait
