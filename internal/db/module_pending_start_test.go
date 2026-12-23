@@ -7,7 +7,10 @@ package db
 
 import (
 	"context"
+	"errors"
 	"testing"
+
+	"gorm.io/gorm"
 )
 
 // TestModuleUpgradeAddsPendingStartContainerID opens a module row saved before
@@ -60,4 +63,19 @@ func TestModuleUpgradeAddsPendingStartContainerID(t *testing.T) {
 		t.Fatal(err)
 	}
 	requirePending("")
+}
+
+// A start or stop of a module that was deleted meanwhile must not bring its row
+// back.
+func TestUpdateModuleStartStateNeedsTheRow(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	module := &Module{ID: "gone", Name: "Geyser", ServerID: "srv", TemplateID: "tpl", ContainerID: "existing"}
+	if err := store.UpdateModuleStartState(ctx, module); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("update of a missing module = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
+	if modules, err := store.ListModules(ctx); err != nil || len(modules) != 0 {
+		t.Fatalf("modules = %d, %v; want none", len(modules), err)
+	}
 }

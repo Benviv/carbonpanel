@@ -58,10 +58,7 @@ func ExtractTarGz(r io.Reader, dest string) error {
 		return err
 	}
 	cleanDest := filepath.Clean(absDest)
-	destPrefix := cleanDest
-	if !strings.HasSuffix(destPrefix, string(os.PathSeparator)) {
-		destPrefix += string(os.PathSeparator)
-	}
+	destPrefix := strings.TrimSuffix(cleanDest, string(os.PathSeparator)) + string(os.PathSeparator)
 	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return err

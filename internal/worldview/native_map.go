@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"sort"
 	"strconv"
 	"time"
 
@@ -95,6 +96,11 @@ func (m *NativeMap) tryWork() bool {
 
 func (m *NativeMap) inspect(ctx context.Context, server *storage.Server, ref *v1.WorldRef, budget *nativeInventoryBudget) (nativeScope, error) {
 	scope, err := resolveNativeScope(ctx, m.store, server, ref)
+	if errors.Is(err, errNativeWorldMismatch) {
+		if level, ok := requestedSiblingLevel(server, ref); ok {
+			scope, err = resolveNativeScopeAtLevel(ctx, m.store, server, level)
+		}
+	}
 	if err != nil {
 		return nativeScope{}, err
 	}
@@ -122,7 +128,16 @@ func (m *NativeMap) inspect(ctx context.Context, server *storage.Server, ref *v1
 		err = errNativeSourceAbsent
 	} else {
 		defer func() { _ = acc.Close() }()
-		_, err = readNativeLevel(ctx, acc, scope.level)
+		if scope.sibling {
+			// A sibling is only a world when it has the same save-folder
+			// shape discovery advertises: level.dat plus its own region/.
+			if info, statErr := acc.Stat(path.Join(scope.level, "region")); statErr != nil || !info.IsDir() {
+				err = errNativeSourceAbsent
+			}
+		}
+		if err == nil {
+			_, err = readNativeLevel(ctx, acc, scope.level)
+		}
 	}
 	if ctx.Err() != nil {
 		if budget != nil && time.Since(started) >= limit {
@@ -134,6 +149,72 @@ func (m *NativeMap) inspect(ctx context.Context, server *storage.Server, ref *v1
 		return nativeScope{}, err
 	}
 	return scope, nil
+}
+
+// maxSiblingEntriesScanned bounds directory scans during inventory discovery.
+const maxSiblingEntriesScanned = 64
+
+// siblingLevels lists immediate child overworld-shaped save folders (a
+// directory with level.dat and top-level region/) using the node's confined
+// accessor and the caller's inventory budget. It skips the configured primary
+// so the inventory cannot duplicate it. Results are sorted deterministically.
+func (m *NativeMap) siblingLevels(ctx context.Context, server *storage.Server, budget *nativeInventoryBudget) []string {
+	if m == nil || m.storage == nil {
+		return nil
+	}
+	started := time.Now()
+	limit := nativeTimeout
+	if budget != nil {
+		if budget.remaining <= 0 || budget.timeLeft <= 0 {
+			return nil
+		}
+		if budget.timeLeft < limit {
+			limit = budget.timeLeft
+		}
+		budget.remaining--
+		defer func() { budget.timeLeft -= time.Since(started) }()
+	}
+	scope, primary, err := resolveNativeStorage(ctx, m.store, server)
+	if err != nil {
+		return nil
+	}
+	if !m.tryWork() {
+		return nil
+	}
+	defer func() { <-m.slots }()
+
+	ctx, stop := context.WithDeadline(ctx, started.Add(limit))
+	defer stop()
+	acc, err := m.storage.ForNode(ctx, scope.node, scope.dataRoot)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = acc.Close() }()
+	entries, err := acc.ReadDir(".")
+	if err != nil {
+		return nil
+	}
+	levels := make([]string, 0, len(entries))
+	scanned := 0
+	for _, entry := range entries {
+		if ctx.Err() != nil || scanned >= maxSiblingEntriesScanned {
+			break
+		}
+		name := entry.Name()
+		if !entry.IsDir() || name == primary || storage.PlainLevelName(name) != name {
+			continue
+		}
+		scanned++
+		if info, err := acc.Stat(path.Join(name, "level.dat")); err != nil || info.IsDir() {
+			continue
+		}
+		if info, err := acc.Stat(path.Join(name, "region")); err != nil || !info.IsDir() {
+			continue
+		}
+		levels = append(levels, name)
+	}
+	sort.Strings(levels)
+	return levels
 }
 
 // readNativeLevel validates the active level for qualification and every
@@ -192,7 +273,7 @@ func (m *NativeMap) serveAsset(w http.ResponseWriter, r *http.Request, server *s
 
 	ctx, stop := context.WithTimeout(r.Context(), nativeTimeout)
 	defer stop()
-	scope, err := resolveNativeScope(ctx, m.store, server, nil)
+	scope, err := resolveNativeScopeAtLevel(ctx, m.store, server, issued.level)
 	if err != nil || scope != issued {
 		http.Error(w, "world changed or is temporarily unavailable; reopen the map", http.StatusConflict)
 		return
@@ -375,7 +456,7 @@ func (m *NativeMap) currentNativeServer(ctx context.Context, scope nativeScope) 
 	if err != nil {
 		return nil
 	}
-	current, err := resolveNativeScope(ctx, m.store, server, nil)
+	current, err := resolveNativeScopeAtLevel(ctx, m.store, server, scope.level)
 	if err != nil || current != scope || ctx.Err() != nil {
 		return nil
 	}

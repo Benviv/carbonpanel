@@ -1735,13 +1735,11 @@ func (m *Manager) ExportPackwizZip(packID string, w io.Writer, opts ...ExportOpt
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	pDir, err := m.resolvePackDir(packID)
+	root, pDir, err := m.openPackRoot(packID)
 	if err != nil {
 		return fmt.Errorf("pack not found: %w", err)
 	}
-	if _, err := os.Stat(pDir); err != nil {
-		return fmt.Errorf("pack not found: %w", err)
-	}
+	defer func() { _ = root.Close() }()
 
 	zw := zip.NewWriter(w)
 	defer func() { _ = zw.Close() }()
@@ -1750,7 +1748,7 @@ func (m *Manager) ExportPackwizZip(packID string, w io.Writer, opts ...ExportOpt
 		if err != nil {
 			return err
 		}
-		if info.IsDir() {
+		if info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return nil
 		}
 
@@ -1758,20 +1756,20 @@ func (m *Manager) ExportPackwizZip(packID string, w io.Writer, opts ...ExportOpt
 		if err != nil {
 			return err
 		}
-		rel = filepath.ToSlash(rel)
+		relSlash := filepath.ToSlash(rel)
 
 		// Core packwiz files and mods/ always ship; only overrides are filtered.
-		isCore := rel == "pack.toml" || rel == "index.toml" || strings.HasPrefix(rel, "mods/")
-		if !isCore && !shouldBundleOverride(rel, o.Overrides) {
+		isCore := relSlash == "pack.toml" || relSlash == "index.toml" || strings.HasPrefix(relSlash, "mods/")
+		if !isCore && !shouldBundleOverride(relSlash, o.Overrides) {
 			return nil
 		}
 
-		zf, err := zw.Create(rel)
+		zf, err := zw.Create(relSlash)
 		if err != nil {
 			return err
 		}
 
-		f, err := os.Open(path)
+		f, err := root.Open(rel)
 		if err != nil {
 			return err
 		}
@@ -2068,18 +2066,35 @@ func (m *Manager) ClonePack(packID, newName string) (*Pack, error) {
 	}
 	copy(clonedPack.Mods, pack.Mods)
 
-	srcDir := m.packDir(packID)
-	destDir := m.packDir(newID)
-	if err := os.MkdirAll(destDir, 0755); err != nil {
+	srcRoot, srcDir, err := m.openPackRoot(packID)
+	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = srcRoot.Close() }()
 
-	// Copy overrides
+	baseRoot, err := os.OpenRoot(m.baseDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = baseRoot.Close() }()
+	if err := validPackID(newID); err != nil {
+		return nil, err
+	}
+	if err := baseRoot.MkdirAll(newID, 0755); err != nil {
+		return nil, err
+	}
+	destRoot, err := baseRoot.OpenRoot(newID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = destRoot.Close() }()
+
+	// Copy overrides strictly through os.Root, skipping symlinks.
 	if err := filepath.Walk(srcDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
-		if info.IsDir() {
+		if info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return nil
 		}
 		rel, err := filepath.Rel(srcDir, path)
@@ -2089,15 +2104,16 @@ func (m *Manager) ClonePack(packID, newName string) (*Pack, error) {
 		if rel == "pack.toml" || rel == "index.toml" || strings.HasPrefix(filepath.ToSlash(rel), "mods/") {
 			return nil
 		}
-		target := filepath.Join(destDir, rel)
-		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-			return err
+		if dir := filepath.Dir(rel); dir != "." {
+			if err := destRoot.MkdirAll(dir, 0755); err != nil {
+				return err
+			}
 		}
-		data, err := os.ReadFile(path)
+		data, err := srcRoot.ReadFile(rel)
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(target, data, 0644); err != nil {
+		if err := destRoot.WriteFile(rel, data, 0644); err != nil {
 			return err
 		}
 		return nil
@@ -2120,14 +2136,15 @@ func (m *Manager) ListPackFiles(packID string) ([]PackFileInfo, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	pDir := m.packDir(packID)
-	if _, err := os.Stat(pDir); err != nil {
+	root, pDir, err := m.openPackRoot(packID)
+	if err != nil {
 		return nil, fmt.Errorf("pack not found: %w", err)
 	}
+	defer func() { _ = root.Close() }()
 
 	var files []PackFileInfo
-	err := filepath.Walk(pDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
+	err = filepath.Walk(pDir, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return nil
 		}
 		rel, err := filepath.Rel(pDir, path)

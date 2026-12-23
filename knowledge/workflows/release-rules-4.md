@@ -20,6 +20,8 @@ sources:
   changes do not start this workflow. After merge, `cd.yml` builds the image
   for the current main tip once its CI passes, so a superseded commit is built
   only as part of a later one.
+- Workflows name each `scripts/` test they run; nothing discovers them. A new
+  one runs in CI only after a workflow names it.
 - Ignore policy changes run a Git sentinel matrix and compare actual clean and
   cluttered Docker contexts, including required worker and backup sources.
 - Validation retains the full lint debt and structured vulnerability scan

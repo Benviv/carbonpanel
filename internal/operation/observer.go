@@ -53,15 +53,15 @@ func (n *nodeDockerObserver) Observe(ctx context.Context, serverID, containerID 
 
 func (d *dockerObserver) Observe(ctx context.Context, serverID, containerID string) (Observed, error) {
 	summary, err := d.client.ResolveContainer(ctx, serverID)
-	if errors.Is(err, docker.ErrContainerNotResolved) {
-		return Observed{}, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, docker.ErrContainerNotResolved) {
 		return Observed{}, err
 	}
-	return Observed{
-		Exists:      true,
-		Running:     summary.State == "running",
-		ContainerID: summary.ID,
-	}, nil
+	nodeID, generation := d.client.NodeEndpoint()
+	observed := Observed{NodeID: nodeID, EndpointGeneration: generation, Daemon: d.client}
+	if err == nil {
+		observed.Exists = true
+		observed.Running = summary.State == "running"
+		observed.ContainerID = summary.ID
+	}
+	return observed, nil
 }

@@ -162,17 +162,6 @@ write_compose() {
   escaped="${base//\\/\\\\}"
   escaped="${escaped//\"/\\\"}"
 
-  health() {
-    cat <<'EOF'
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
-      interval: 3s
-      timeout: 3s
-      retries: 40
-      start_period: 10s
-EOF
-  }
-
   {
     printf 'name: %s\n\nservices:\n' "$project"
     printf '  panel-a:\n'
@@ -190,7 +179,6 @@ EOF
 
     printf '      TZ: UTC\n'
     printf '    extra_hosts:\n      - "host.docker.internal:host-gateway"\n'
-    health
 
     if [ "$instances" = "2" ]; then
       printf '\n  panel-b:\n'
@@ -208,7 +196,6 @@ EOF
 
       printf '      TZ: UTC\n'
       printf '    extra_hosts:\n      - "host.docker.internal:host-gateway"\n'
-      health
     fi
   } > "$(compose_file "$dir")"
 }
@@ -218,30 +205,30 @@ compose() {
   docker compose -f "$(compose_file "$dir")" -p "$(project_name "$sha")" "$@"
 }
 
+# Keep review health and credentials on the host's loopback even when
+# the reviewer has a curl config file or a proxy in their environment.
+loopback_curl() { curl --disable --noproxy '*' -fsS "$@"; }
+healthy() { loopback_curl --max-time 3 -o /dev/null "http://127.0.0.1:$1/healthz" 2>/dev/null; }
+
 wait_healthy() {
-  local container="$1" deadline=$(( $(date +%s) + 240 ))
+  local port="$1" deadline=$(( $(date +%s) + 240 ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
-    local status
-    status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container" 2>/dev/null || echo missing)"
-    [ "$status" = "healthy" ] && return 0
+    healthy "$port" && return 0
     sleep 2
   done
   return 1
 }
 
 bootstrap_admin() {
-  local container="$1" port="$2"
+  local port="$1"
   local payload response
   payload="{\"username\":\"$ADMIN_USER\",\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}"
-  response="$(docker exec "$container" wget -qO- \
-    --header="Content-Type: application/json" \
-    --post-data="$payload" \
-    "http://127.0.0.1:8080/carbonpanel.v1.AuthService/Register" 2>/dev/null || true)"
+  loopback_curl --max-time 10 -o /dev/null -H "Content-Type: application/json" --data "$payload" \
+    "http://127.0.0.1:$port/carbonpanel.v1.AuthService/Register" 2>/dev/null || true
   # Registration may fail because the account already exists; prove login.
-  response="$(docker exec "$container" wget -qO- \
-    --header="Content-Type: application/json" \
-    --post-data="{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASSWORD\"}" \
-    "http://127.0.0.1:8080/carbonpanel.v1.AuthService/Login" 2>/dev/null || true)"
+  response="$(loopback_curl --max-time 10 -H "Content-Type: application/json" \
+    --data "{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASSWORD\"}" \
+    "http://127.0.0.1:$port/carbonpanel.v1.AuthService/Login" 2>/dev/null || true)"
   printf '%s' "$response" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{if(!JSON.parse(s).token)throw Error()}catch(e){process.exitCode=1}})' ||
     die "admin bootstrap and login failed on :$port"
   log "admin $ADMIN_USER verified on :$port"
@@ -260,7 +247,7 @@ cmd_up() {
   done
   [ "$instances" = "1" ] || [ "$instances" = "2" ] || die "--instances must be 1 or 2"
 
-  need docker; need git; need node
+  need docker; need git; need node; need curl
   docker compose version >/dev/null 2>&1 || die "docker compose plugin required"
   docker info >/dev/null 2>&1 || die "Docker daemon not reachable inside WSL"
 
@@ -284,16 +271,13 @@ cmd_up() {
   log "starting $(project_name "$sha") from ${sha:0:12}"
   compose "$sha" "$dir" up -d $recreate
 
-  local suffix container
+  local suffix container port
   for suffix in a b; do
     [ "$suffix" = "b" ] && [ "$instances" = "1" ] && continue
     container="$(project_name "$sha")-$suffix"
-    if wait_healthy "$container"; then
-      if [ "$suffix" = "b" ]; then
-        bootstrap_admin "$container" "$BASE_PORT_B"
-      else
-        bootstrap_admin "$container" "$BASE_PORT_A"
-      fi
+    port=$BASE_PORT_A; [ "$suffix" = "b" ] && port=$BASE_PORT_B
+    if wait_healthy "$port"; then
+      bootstrap_admin "$port"
     else
       die "$container did not become healthy; inspect: docker logs $container"
     fi
@@ -320,7 +304,10 @@ cmd_status() {
     container="$(project_name "$sha")-$suffix"
     docker inspect "$container" >/dev/null 2>&1 || continue
     port=$BASE_PORT_A; [ "$suffix" = "b" ] && port=$BASE_PORT_B
-    health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container")"
+    health="$(docker inspect --format '{{.State.Status}}' "$container")"
+    if [ "$health" = "running" ]; then
+      if healthy "$port"; then health="healthy"; else health="unhealthy"; fi
+    fi
     printf '%-4s %-38s %-10s %s\n' "$suffix" "http://localhost:$port" "$health" "$container"
   done
   printf '\nlogin    %s / %s\n' "$ADMIN_USER" "$ADMIN_PASSWORD"
