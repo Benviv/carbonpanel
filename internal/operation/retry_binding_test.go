@@ -78,12 +78,31 @@ func newFakeDaemon(t *testing.T, id, container string) *fakeDaemon {
 	return d
 }
 
+// retryStore runs beforeRelease once, just before the first release is written.
+type retryStore struct {
+	*db.Store
+	once          sync.Once
+	beforeRelease func()
+	refused       int // releases the store did not write
+}
+
+func (s *retryStore) RecoverServerOperation(ctx context.Context, id, from, detail string, binding db.ServerBinding) error {
+	if s.beforeRelease != nil {
+		s.once.Do(s.beforeRelease)
+	}
+	err := s.Store.RecoverServerOperation(ctx, id, from, detail, binding)
+	if err != nil {
+		s.refused++
+	}
+	return err
+}
+
 // retryFixture is an interrupted operation on node-1 with a real store, client
 // pool and locator. recorded is the daemon the operation was recorded against,
 // moved is that same daemon at another address, and other is a second daemon.
 type retryFixture struct {
 	t                      *testing.T
-	store                  *db.Store
+	store                  *retryStore
 	pool                   *docker.ClientPool
 	recorded, moved, other *fakeDaemon
 	observer               Observer
@@ -97,7 +116,7 @@ func newRetryFixture(t *testing.T, daemonID, otherContainer string) *retryFixtur
 	t.Helper()
 	ctx := context.Background()
 	f := &retryFixture{
-		t: t, store: newRealOperationStore(t),
+		t: t, store: &retryStore{Store: newRealOperationStore(t)},
 		recorded: newFakeDaemon(t, "daemon-1", "container-1"),
 		moved:    newFakeDaemon(t, "daemon-1", "container-1"),
 		other:    newFakeDaemon(t, "daemon-2", otherContainer),
@@ -113,7 +132,7 @@ func newRetryFixture(t *testing.T, daemonID, otherContainer string) *retryFixtur
 	if err := f.store.CreateServer(ctx, &db.Server{ID: "server-1", Name: "server-1", NodeID: "node-1"}); err != nil {
 		t.Fatalf("CreateServer: %v", err)
 	}
-	f.op = beginInterruptedOperation(t, f.store, "server-1", "node-1")
+	f.op = beginInterruptedOperation(t, f.store.Store, "server-1", "node-1")
 	if f.op.EndpointGeneration != 1 || f.op.DaemonID != daemonID {
 		t.Fatalf("operation recorded generation %d and daemon %q", f.op.EndpointGeneration, f.op.DaemonID)
 	}
@@ -152,8 +171,8 @@ func (f *retryFixture) editNode(edit func(*db.Node)) {
 	}
 }
 
-func (f *retryFixture) moveServer() {
-	if err := f.store.UpdateServerFields(context.Background(), "server-1", map[string]interface{}{"node_id": "node-2"}); err != nil {
+func (f *retryFixture) moveServer(nodeID string) {
+	if err := f.store.UpdateServerFields(context.Background(), "server-1", map[string]interface{}{"node_id": nodeID}); err != nil {
 		f.t.Errorf("UpdateServerFields: %v", err)
 	}
 }
@@ -206,12 +225,18 @@ func TestRetryOnceReleasesOnTheRecordedDaemon(t *testing.T) {
 		{"node edited and changed back", func(f *retryFixture) {
 			f.beforeChoice = func() { f.editHost(f.other.host); f.editHost(f.recorded.host) }
 		}, 1},
-		{"node edited while the recorded daemon connects", func(f *retryFixture) {
-			f.recorded.onPing = func() { f.editHost(f.other.host) }
+		{"node renamed before the release is written", func(f *retryFixture) {
+			f.store.beforeRelease = func() { f.editNode(func(node *db.Node) { node.Name = "renamed" }) }
 		}, 0},
-		{"node edited while the recorded daemon answers", func(f *retryFixture) {
-			f.recorded.onList = func() { f.editHost(f.other.host) }
-		}, 0},
+		{"server moved to another node row for the same daemon", func(f *retryFixture) {
+			f.beforeChoice = func() {
+				node := &db.Node{ID: "node-3", Name: "node-3", Host: f.moved.host, Enabled: true}
+				if err := f.store.CreateNode(context.Background(), node); err != nil {
+					f.t.Errorf("CreateNode: %v", err)
+				}
+				f.moveServer("node-3")
+			}
+		}, 1},
 		{"another caller caches the same daemon's new client first", func(f *retryFixture) {
 			f.recorded.onPing = func() { f.editHost(f.moved.host); f.cacheClient() }
 		}, 1},
@@ -248,7 +273,7 @@ func TestRetryOnceKeepsTheLockWhenAnotherDaemonAnswers(t *testing.T) {
 			f.beforeChoice = func() { f.editHost(f.other.host) }
 		}},
 		{"server on another node", "", func(f *retryFixture) {
-			f.beforeChoice = f.moveServer
+			f.beforeChoice = func() { f.moveServer("node-2") }
 		}},
 		{"another caller caches the new daemon's client first", "", func(f *retryFixture) {
 			f.recorded.onPing = func() { f.editHost(f.other.host); f.cacheClient() }
@@ -266,6 +291,111 @@ func TestRetryOnceKeepsTheLockWhenAnotherDaemonAnswers(t *testing.T) {
 			f.wantHeldForReview(f.pass())
 		})
 	}
+}
+
+// The recorded daemon answered, but the server's node changed before the release
+// was written.
+func TestRetryOnceKeepsTheLockWhenTheBindingChangesAfterTheAnswer(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(f *retryFixture)
+	}{
+		{"node edited while the daemon connects", func(f *retryFixture) {
+			f.recorded.onPing = func() { f.editHost(f.other.host) }
+		}},
+		{"node edited while the daemon answers", func(f *retryFixture) {
+			f.recorded.onList = func() { f.editHost(f.other.host) }
+		}},
+		{"node edited before the release is written", func(f *retryFixture) {
+			f.store.beforeRelease = func() { f.editHost(f.other.host) }
+		}},
+		{"node edited again after the daemon gave its ID", func(f *retryFixture) {
+			f.beforeChoice = func() { f.editHost(f.moved.host) }
+			f.store.beforeRelease = func() { f.editHost(f.other.host) }
+		}},
+		{"server moved before the release is written", func(f *retryFixture) {
+			f.store.beforeRelease = func() { f.moveServer("node-2") }
+		}},
+		{"node edited after an answer that names no node", func(f *retryFixture) {
+			f.observer = &oss545Observer{}
+			f.store.beforeRelease = func() { f.editHost(f.other.host) }
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRetryFixture(t, "daemon-1", "")
+			tc.setup(f)
+			f.wantRetried(f.pass())
+			if f.store.refused != 1 || f.other.lists.Load() != 0 {
+				t.Fatalf("%d releases refused, other daemon asked %d times; want the release refused after the recorded daemon answered", f.store.refused, f.other.lists.Load())
+			}
+			f.wantHeldForReview(f.pass())
+		})
+	}
+}
+
+// With no node edit, nothing that the binding check accepts is refused when the
+// release is written.
+func TestRetryOnceReleasesAnUnchangedBinding(t *testing.T) {
+	cases := []struct {
+		name       string
+		opNode     string
+		serverNode any
+		node       string // the ID of the node row, if there is one
+		answer     Observed
+	}{
+		{"remote node", "node-1", "node-1", "node-1", Observed{NodeID: "node-1", EndpointGeneration: 1}},
+		{"remote node, answer without a node", "node-1", "node-1", "node-1", Observed{}},
+		{"local node", "default", "default", "default", Observed{}},
+		{"local node without a row", "default", "default", "", Observed{}},
+		{"local alias without a row", "local", "default", "", Observed{}},
+		{"operation without a node, local alias", "", "default", "default", Observed{}},
+		{"server without a node", "", "", "", Observed{}},
+		{"server without a node, answer from the default node", "", "", "default", Observed{NodeID: "default", EndpointGeneration: 1}},
+		{"server with a null node", "", nil, "", Observed{}},
+	}
+	for _, tc := range cases {
+		for _, generation := range []int64{0, 1} {
+			ctx := context.Background()
+			store := newRealOperationStore(t)
+			if tc.node != "" {
+				node := &db.Node{ID: tc.node, Name: tc.node, Host: "tcp://127.0.0.1:1", Enabled: true, IsLocal: tc.node == "default"}
+				if err := store.CreateNode(ctx, node); err != nil {
+					t.Fatalf("CreateNode: %v", err)
+				}
+			}
+			if err := store.CreateServer(ctx, &db.Server{ID: "server-1", Name: "server-1"}); err != nil {
+				t.Fatalf("CreateServer: %v", err)
+			}
+			op := beginInterruptedOperation(t, store, "server-1", tc.opNode)
+			for _, update := range []error{
+				store.DB().Model(&db.Server{}).Where("id = ?", "server-1").Update("node_id", tc.serverNode).Error,
+				store.DB().Model(&db.ServerOperation{}).Where("id = ?", op.ID).Update("endpoint_generation", generation).Error,
+			} {
+				if update != nil {
+					t.Fatal(update)
+				}
+			}
+			if still := retryOnce(ctx, store, &flakyObserver{observed: tc.answer}, logger.New(), []string{op.ID}); len(still) != 0 {
+				t.Errorf("%s, generation %d: retry = %v, want a release", tc.name, generation, still)
+			}
+			if got, err := store.GetServerOperation(ctx, op.ID); err != nil || got.ActiveServer != nil || got.Phase != db.ServerOperationRecovered {
+				t.Errorf("%s, generation %d: operation = %+v, err = %v, want it recovered", tc.name, generation, got, err)
+			}
+		}
+	}
+}
+
+// An operation without a generation cannot be compared with the edited node, so
+// it is not held: the next pass asks the node as it is then.
+func TestRetryOnceAsksAgainWithoutARecordedGeneration(t *testing.T) {
+	f := newRetryFixture(t, "daemon-1", "")
+	if err := f.store.DB().Model(&db.ServerOperation{}).Where("id = ?", f.op.ID).Update("endpoint_generation", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.store.beforeRelease = func() { f.editHost(f.moved.host) }
+	f.wantRetried(f.pass())
+	f.wantReleased(f.pass(), recordedAnswer)
 }
 
 // A daemon that does not give its ID proves nothing, even if it is the recorded
@@ -313,15 +443,21 @@ func TestRetryOnceWithoutARecordedDaemon(t *testing.T) {
 	t.Run("a generation is missing", func(t *testing.T) {
 		f := newRetryFixture(t, "", "")
 		learnID(f)
-		for _, generations := range [][2]int64{{0, 1}, {1, 0}} {
+		for _, generations := range [][2]int64{{0, 1}, {1, 0}, {0, 0}} {
 			f.op.EndpointGeneration = generations[0]
-			store := generationStore{f.store, generations[1]}
-			if verdict := bindingReview(context.Background(), store, f.op); verdict.changed || verdict.daemonID != "" {
-				t.Errorf("generations %v: verdict = %+v, want a match without a daemon ID", generations, verdict)
+			store := generationStore{f.store.Store, generations[1]}
+			verdict := bindingReview(context.Background(), store, f.op)
+			other := Observed{Daemon: namedDaemon("daemon-2")}
+			if err := checkDaemon(context.Background(), f.op, verdict.binding, other); verdict.changed || err != nil {
+				t.Errorf("generations %v: verdict = %+v, err = %v, want any daemon accepted", generations, verdict, err)
 			}
 		}
 	})
 }
+
+type namedDaemon string
+
+func (d namedDaemon) DaemonID(context.Context) (string, error) { return string(d), nil }
 
 // generationStore returns its nodes at a fixed endpoint generation.
 type generationStore struct {
@@ -339,7 +475,7 @@ func (s generationStore) GetNode(ctx context.Context, id string) (*db.Node, erro
 
 func TestCheckDaemonThatCannotBeAsked(t *testing.T) {
 	op := db.ServerOperation{DaemonID: "daemon-1"}
-	if err := checkDaemon(context.Background(), op, bindingVerdict{}, Observed{}); err == nil {
+	if err := checkDaemon(context.Background(), op, db.ServerBinding{}, Observed{}); err == nil {
 		t.Error("an answer that cannot be identified was accepted")
 	}
 }

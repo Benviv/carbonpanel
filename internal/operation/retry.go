@@ -17,7 +17,7 @@ import (
 // observed at startup. *db.Store satisfies it.
 type ReviewStore interface {
 	GetServerOperation(ctx context.Context, id string) (*db.ServerOperation, error)
-	AdvanceServerOperation(ctx context.Context, id, from, to, detail string) error
+	RecoverServerOperation(ctx context.Context, id, from, detail string, binding db.ServerBinding) error
 }
 
 // RetryReview re-observes operations whose container state was unknown at
@@ -96,19 +96,23 @@ func retryOnce(ctx context.Context, store ReviewStore, observer Observer, log *l
 			still = append(still, id)
 			continue
 		}
+		binding := verdict.binding
 		if answeredElsewhere(*op, observed) {
 			// The binding changed after the check above. Unless the same daemon
 			// answered, leave the operation to the next pass's check.
-			if err := checkDaemon(ctx, *op, verdict, observed); err != nil {
+			if err := checkDaemon(ctx, *op, binding, observed); err != nil {
 				still = append(still, id)
 				if log != nil {
 					log.Warn("Interrupted %s operation %s for server %s stays locked: its node changed while it was being checked: %v", op.Kind, op.ID, op.ServerID, err)
 				}
 				continue
 			}
+			// The answer counts for the endpoint that gave it.
+			binding.NodeID, binding.EndpointGeneration = observed.NodeID, observed.EndpointGeneration
 		}
 		detail := describeObservation(observed) + "; observed after the daemon became reachable"
-		if err := store.AdvanceServerOperation(ctx, op.ID, op.Phase, db.ServerOperationRecovered, detail); err != nil {
+		if err := store.RecoverServerOperation(ctx, op.ID, op.Phase, detail, binding); err != nil {
+			// If the binding changed, the next pass checks it again.
 			still = append(still, id)
 			if log != nil {
 				log.Error("Interrupted %s operation %s for server %s still requires review: %v", op.Kind, op.ID, op.ServerID, err)

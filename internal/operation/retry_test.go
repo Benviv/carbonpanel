@@ -34,7 +34,8 @@ func (f *reviewFake) GetServerOperation(context.Context, string) (*db.ServerOper
 	return &copy, nil
 }
 
-func (f *reviewFake) AdvanceServerOperation(_ context.Context, id, from, to, detail string) error {
+func (f *reviewFake) RecoverServerOperation(_ context.Context, id, from, detail string, _ db.ServerBinding) error {
+	to := db.ServerOperationRecovered
 	f.advances = append(f.advances, struct{ id, from, to, detail string }{id, from, to, detail})
 	f.op.Phase = to
 	f.op.ActiveServer = nil

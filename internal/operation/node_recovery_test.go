@@ -89,6 +89,11 @@ func (s *oss545Store) AdvanceServerOperation(_ context.Context, id, _, _, detail
 	return nil
 }
 
+func (s *oss545Store) RecoverServerOperation(_ context.Context, id, _, detail string, _ db.ServerBinding) error {
+	s.advances = append(s.advances, id+": "+detail)
+	return nil
+}
+
 func (s *oss545Store) NoteActiveServerOperation(_ context.Context, id, detail string) error {
 	s.notes = append(s.notes, id+": "+detail)
 	return nil
