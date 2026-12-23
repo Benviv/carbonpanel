@@ -88,6 +88,9 @@ def wait_for_artifact(
     count = visible_count if count is None else count
     sleep = time.sleep if sleep is None else sleep
     stream = sys.stdout if stream is None else stream
+    if attempts < 1:
+        print(f"::error::attempts must be >= 1, got {attempts}", file=stream)
+        return 1
     for attempt in range(1, attempts + 1):
         listed = count(repository, run_id, name)
         if listed >= 1:

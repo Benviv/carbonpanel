@@ -1316,7 +1316,7 @@ jobs:
       # Compensation for a failed dual-registry stable alias write: restore
       # the stable alias and the EXACT prior docs bytes, then fail the run.
       - name: Check out the trusted workflow revision for the artifact wait
-        if: always() && needs.plan.outputs.channel == 'stable'
+        if: always() && needs.plan.outputs.channel == 'stable' && (steps.stable_aliases.outcome != 'success' || steps.alias_verify.outcome != 'success')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
