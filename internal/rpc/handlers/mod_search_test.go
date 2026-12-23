@@ -496,8 +496,7 @@ func TestModOnlineManager_InstallRejectsDisallowedURLs(t *testing.T) {
 	t.Run("refuses redirect to disallowed host", func(t *testing.T) {
 		t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 
-		var redirector *httptest.Server
-		redirector = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "https://evil.example/payload.jar", http.StatusFound)
 		}))
 		t.Cleanup(redirector.Close)

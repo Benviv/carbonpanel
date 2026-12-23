@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -1181,6 +1182,16 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 	}
 
 	policy := providerEgressPolicyFor(m.modrinthBaseURL, m.curseForgeBaseURL, m.hangarBaseURL)
+	allowedHosts := minecraft.ProviderDownloadHosts("")
+	for _, origin := range []string{m.modrinthBaseURL, m.curseForgeBaseURL, m.hangarBaseURL} {
+		origin = strings.TrimSpace(origin)
+		if origin == "" {
+			continue
+		}
+		if parsed, parseErr := url.Parse(origin); parseErr == nil && parsed.Host != "" {
+			allowedHosts = append(allowedHosts, strings.ToLower(strings.Trim(parsed.Host, ".")))
+		}
+	}
 	downloadClient := *m.httpClient
 	prevCheckRedirect := m.httpClient.CheckRedirect
 	downloadClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
@@ -1216,7 +1227,43 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 			continue
 		}
 
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, safeURL.String(), nil)
+		// Explicit inline scheme and host allowlist barrier so both runtime
+		// policy and static taint analysis confirm the target host and scheme
+		// are fixed allowlisted values before creating the request.
+		var reqScheme string
+		switch safeURL.Scheme {
+		case "https":
+			reqScheme = "https"
+		case "http":
+			reqScheme = "http"
+		default:
+			resp.Errors = append(resp.Errors, fmt.Sprintf("skipped %s: unsupported url scheme", item.Name))
+			continue
+		}
+
+		candidateHost := strings.ToLower(strings.Trim(safeURL.Host, "."))
+		candidateHostname := strings.ToLower(strings.Trim(safeURL.Hostname(), "."))
+		var reqHost string
+		for _, allowed := range allowedHosts {
+			if candidateHost == allowed || candidateHostname == allowed {
+				reqHost = allowed
+				break
+			}
+		}
+		if reqHost == "" {
+			resp.Errors = append(resp.Errors, fmt.Sprintf("skipped %s: host is not in the fixed allowlist", item.Name))
+			continue
+		}
+
+		reqURL := &url.URL{
+			Scheme:   reqScheme,
+			Host:     reqHost,
+			Path:     safeURL.Path,
+			RawPath:  safeURL.RawPath,
+			RawQuery: safeURL.RawQuery,
+		}
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL.String(), nil)
 		if err != nil {
 			resp.Errors = append(resp.Errors, fmt.Sprintf("invalid download for %s: %v", item.Name, err))
 			continue
