@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/athNdev/carbon-panel/internal/auth"
 	"github.com/athNdev/carbon-panel/internal/config"
@@ -996,8 +997,12 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 }
 
 // restoreRuntime puts back the Minecraft version and mod loader a failed bake
-// replaced, unless the server no longer has the ones that bake wrote.
+// replaced, unless the server no longer has the ones that bake wrote. It does
+// not stop when the request does, because a bake can fail after its client left.
 func (h *PackwizHandler) restoreRuntime(ctx context.Context, serverID string, deployed, previous storage.ServerRuntime, bakeErr error) {
+	// Longer than the store waits for a locked database.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	restored, err := h.store.RestoreServerRuntime(ctx, serverID, deployed, previous)
 	if err != nil {
 		h.log.Error("packwiz bake rollback failed after bake error: %v (original: %v)", err, bakeErr)

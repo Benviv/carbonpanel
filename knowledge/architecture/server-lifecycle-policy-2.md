@@ -33,7 +33,17 @@ A packwiz deploy reads the server outside the lifecycle transition, so it saves
 no row it read earlier. A sync, and a bake that changes the runtime, write the
 Minecraft version and mod loader of the server row in one transaction with the
 type and version in the server config. A sync also sets the packwiz URL there; a
-bake also copies the port and player limit from the server row. Every other
-setting keeps the value it has at that point. A bake that fails puts the
-replaced version and loader back only if the server still has the ones it wrote;
-it cannot tell another deploy of the same version and loader apart.
+bake also copies the port and player limit from the server row. The deploy
+leaves every other setting as it is at that point. This does not protect the
+deploy: a request that read the server or its config earlier and saves that copy
+afterwards can still replace values the deploy wrote.
+
+A bake that fails puts back the version and loader it replaced, but only if the
+server still has the ones it wrote, and copies the port and player limit again.
+It does so even if its client has left by then. If that write fails, it is only
+logged. It cannot tell another deploy of the same version and loader apart. When
+two bakes of different versions or loaders overlap and the first to write also
+fails first, a failure of the second puts back the version and loader of the
+first, not the ones from before both. On a transport node, a bake whose client
+leaves during the downloads skips the ones that are left and does not count as
+failed, so it puts nothing back.

@@ -27,8 +27,10 @@ func (s *Store) SetServerRuntime(ctx context.Context, id string, runtime ServerR
 }
 
 // RestoreServerRuntime puts previous back if the server still has the runtime
-// in current. It reports false, and writes nothing, when the server has another
-// one. It cannot tell a later write of the same version and loader apart.
+// in current. Like SetServerRuntime without a packwizURL, it then also copies
+// the server's port and player limit to the config. It reports false, and
+// writes nothing, when the server has another runtime. It cannot tell a later
+// write of the same version and loader apart.
 func (s *Store) RestoreServerRuntime(ctx context.Context, id string, current, previous ServerRuntime) (bool, error) {
 	_, restored, err := s.writeServerRuntime(ctx, id, &current, previous, nil)
 	return restored, err

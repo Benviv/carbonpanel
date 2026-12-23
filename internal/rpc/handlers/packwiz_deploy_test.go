@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -32,10 +33,14 @@ type deployFixture struct {
 	mgr     *packwiz.Manager
 	pack    *packwiz.Pack
 	handler *PackwizHandler
+
+	dataRoot   string // the server's data directory for a mapped bake
+	onDownload func() // runs when the bake downloads the pack's mod
 }
 
 func newDeployFixture(t *testing.T, transport bool) *deployFixture {
 	t.Helper()
+	f := &deployFixture{}
 	// A database file, as in production: the requests here overlap, and an
 	// in-memory database locks differently.
 	store, err := storage.NewSQLiteStore(&config.Config{Database: config.DatabaseConfig{
@@ -60,6 +65,9 @@ func newDeployFixture(t *testing.T, transport bool) *deployFixture {
 	require.NoError(t, store.SyncServerConfigWithServer(context.Background(), server))
 
 	download := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if f.onDownload != nil {
+			f.onDownload()
+		}
 		_, _ = w.Write([]byte("jar"))
 	}))
 	t.Cleanup(download.Close)
@@ -74,7 +82,9 @@ func newDeployFixture(t *testing.T, transport bool) *deployFixture {
 	if transport {
 		handler.SetStorageResolver(nodestorage.NewResolver(&fakeNodeTransport{root: nodeRoot}))
 	}
-	return &deployFixture{store: store, server: server, mgr: mgr, pack: pack, handler: handler}
+	f.store, f.server, f.mgr, f.pack, f.handler = store, server, mgr, pack, handler
+	f.dataRoot = filepath.Join(nodeRoot, "srv-data")
+	return f
 }
 
 // afterRead runs change once, after the deploy handler has read the server and
@@ -127,10 +137,15 @@ func writesPackwizURL(dest any) bool {
 
 func (f *deployFixture) deploy(t *testing.T, mode string) *httptest.ResponseRecorder {
 	t.Helper()
+	return f.deployWith(t, context.Background(), mode)
+}
+
+func (f *deployFixture) deployWith(t *testing.T, ctx context.Context, mode string) *httptest.ResponseRecorder {
+	t.Helper()
 	body, err := json.Marshal(DeployPackRequest{ServerID: f.server.ID, Mode: mode})
 	require.NoError(t, err)
 	rec := httptest.NewRecorder()
-	f.handler.handleDeploy(rec, httptest.NewRequest(http.MethodPost, "/deploy", bytes.NewReader(body)), f.pack.ID)
+	f.handler.handleDeploy(rec, httptest.NewRequestWithContext(ctx, http.MethodPost, "/deploy", bytes.NewReader(body)), f.pack.ID)
 	return rec
 }
 
@@ -275,6 +290,63 @@ func TestPackwizFailedDeployKeepsANewerRuntime(t *testing.T) {
 			require.Equal(t, storage.NormalizeModLoaderForType(tc.loader), *cfg.Type)
 		})
 	}
+}
+
+func TestPackwizDeployToAServerThatAlreadyMatches(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		mode      string
+		transport bool
+	}{
+		{name: "sync", mode: "sync"},
+		{name: "bake", mode: "bake"},
+		{name: "transport bake", mode: "bake", transport: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newDeployFixture(t, tc.transport)
+			f.server.MCVersion, f.server.ModLoader = "1.21.1", storage.ModLoaderNeoForge
+			require.NoError(t, f.store.UpdateServer(ctx, f.server))
+			_, cfg := f.read(t)
+			port, players := 26000, 60 // not the server row's values
+			cfg.ServerPort, cfg.MaxPlayers = &port, &players
+			require.NoError(t, f.store.SaveServerConfig(ctx, cfg))
+			want, wantCfg := f.read(t)
+
+			rec := f.deploy(t, tc.mode)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+			// A sync still has its URL to store. A bake has nothing to write.
+			got, cfg := f.read(t)
+			if tc.mode == "sync" {
+				packURL := "http://example.com/api/v1/packwiz/" + f.pack.ID + "/pack.toml"
+				wantCfg.PackwizURL = &packURL
+				want.UpdatedAt, wantCfg.UpdatedAt = got.UpdatedAt, cfg.UpdatedAt
+			}
+			require.Equal(t, want, got)
+			require.Equal(t, wantCfg, cfg)
+		})
+	}
+}
+
+func TestPackwizBakeRollsBackAfterTheClientLeaves(t *testing.T) {
+	f := newDeployFixture(t, false)
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	f.onDownload = leave
+	// A file where the world directory goes fails the bake after the download.
+	require.NoError(t, os.MkdirAll(f.dataRoot, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(f.dataRoot, "world"), nil, 0o600))
+
+	rec := f.deployWith(t, ctx, "bake")
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	require.ErrorIs(t, ctx.Err(), context.Canceled, "the mod was not downloaded")
+
+	got, cfg := f.read(t)
+	require.Equal(t, "1.20.1", got.MCVersion)
+	require.Equal(t, storage.ModLoaderFabric, got.ModLoader)
+	require.Equal(t, "1.20.1", *cfg.Version)
+	require.Equal(t, "FABRIC", *cfg.Type)
 }
 
 func TestPackwizDeployDoesNotBringBackADeletedServer(t *testing.T) {
