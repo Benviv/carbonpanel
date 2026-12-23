@@ -37,6 +37,14 @@ The address builder handles IPv6 hosts without losing their brackets.
   observes state, then applies the plan. See [runtime seams](runtime-seams.md).
 - A route change must be reflected in the console and the proxy without a
   restart where the existing implementation allows it.
+- An RPC or scheduled start or restart applies the stored route again once the
+  server runs. A cleared hostname removes the routes recorded as this server's
+  from this controller's listeners. A failure only warns.
+- The reconciler applies the stored route when it sees a status, container or
+  address change. A failed update is tried again on each later pass that can
+  observe the server. An unhealthy server's route waits for its recovery. An
+  out-of-date hostname alone triggers nothing, and a resume saves its own status,
+  so a refresh that fails there waits for the next change or refresh.
 - TCP/UDP socket factories belong to each manager/proxy instance. Test adapters
   reject unintended public binds before the operating system sees them; backend
   UDP source-address selection stays independent from ingress binding.

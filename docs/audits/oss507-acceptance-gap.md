@@ -6,12 +6,28 @@
 **Mode:** read-only acceptance audit. No product code or test was modified.
 **Working tree before this document:** clean (`git status --porcelain` empty).
 
-> **Supersession note (added 2026-12-09 during review):** this audit pins `26c43bab9`.
+> **Supersession note (added 2026-12-09 during review, corrected 2026-12-23 against
+> `c14aae5f0`):** this audit pins `26c43bab9`.
 > `main` has since gained `3c8074620` (#923 restore gating and restore audit),
 > `efa8ca811` (#924 task server authorization and `task.*` audit) and `83addcd46`
-> (#925 task authorization tests). C3, the restore half of C4/C7 and the single next
-> slice are therefore implemented on `main`; the remaining gaps below still apply.
-> Read this document as the state at `26c43bab9`, not as current state.
+> (#925 task authorization tests). C3, the restore half of C4/C7 and the single next slice
+> are therefore implemented on `main` in part:
+>
+> - **C3.** `TaskService` authorizes update, delete, toggle, trigger and cancel on the owning
+>   server. The interceptor still runs first and compares a server-scoped grant with the
+>   record id (section 1.5), so that grant alone does not reach the service check.
+> - **C4, restore half.** `RestoreBackup` refuses when the open batch holds staged config or
+>   runtime work, and when a task execution is running. The batch check covers those two
+>   kinds of work only.
+> - **C7, restore half.** A successful restore writes a `backup.restore` row, and a refusal
+>   that `RestoreBackup` records through `auditRestore` writes a `backup.restore.refused` row
+>   with a reason. Both are best-effort. Not every refusal is recorded this way: the others,
+>   and failed restores, return without an audit row.
+> - **Single next slice.** Beyond the limits above, the confirmation identity is not
+>   implemented: `RestoreBackupRequest` still carries only the backup `id`.
+>
+> `task.*` audit rows now exist as well. The other gaps below still apply. Read this document
+> as the state at `26c43bab9`, not as current state.
 
 Scope audited is the post-OSS-504 remainder named by OSS-507: task definitions, backup
 policies, and eligible Player settings, separated from immediate moderation, job execution
@@ -85,11 +101,22 @@ id (`proto/carbonpanel/v1/backup.proto:53-77`).
 
 - `PlayerAccessState` is an observed snapshot, explicitly not a source of truth:
   `internal/db/player.go:68-82`.
-- All `PlayerService` mutations are immediate access/moderation actions, each journaled and
-  audited before/after the external mutation: `internal/rpc/services/player.go:1299-1320`
-  (`auditPlayer`), `:1323-1356` (`actionContext`), `:1360-1420` (`runAction`), then
-  kick `:1422`, ban `:1434`, pardon `:1446`, op/deop `:1458`, allowlist `:1488`,
-  bulk `:1658`, undo `:1778`, skin refresh `:1185`.
+- All `PlayerService` mutations are immediate. The journal and the audit row are separate
+  records, written at different times (`internal/rpc/services/player.go`):
+  - **Journal, before the external call.** Kick `:1422`, ban `:1434`, pardon `:1446`,
+    op/deop `:1458` and allowlist `:1488` record their intent through `runAction`
+    (`:1360-1420`, journal row `:1368`), and bulk `:1658` records its own (`:1671`). Undo
+    `:1778` adds no row; it claims the undo token on the original one (`:1790`). Skin
+    refresh `:1185` is not journaled.
+  - **Audit, after the call returns, best-effort.** `auditPlayer` (`:1299-1320`) logs a
+    failed write and does not fail the action. `runAction` audits a call that succeeds or
+    fails (`:1402`, `:1413`), and bulk writes one row for the whole request (`:1768`). Undo
+    is audited only on success (`:1841-1846`), and skin refresh only on success and when the
+    request names a server (`:1186-1198`).
+  - **A journal row can exist without an audit row.** Examples are a failed audit write, a
+    panel stop during the external call, and `runAction` or bulk returning before that call
+    because `actionContext` (`:1323-1356`) cannot resolve the server, identity or source
+    (`:1382-1385`, `:1700-1703`).
 - The only eligible “Player settings” are the Configuration keys owned by `ServerConfig`
   (`ops`, `opsFile`, `enableWhitelist`, `whitelist`, `whitelistFile`,
   `enforceWhitelist`): `internal/db/models.go:282-294`. They are staged through the normal
@@ -128,7 +155,7 @@ id (`proto/carbonpanel/v1/backup.proto:53-77`).
 | C4 | Verify dependency ordering | **GAP** | Inside a batch it is correct: config before runtime with conflict rechecks (`internal/staging/apply.go:133-152`), compensation on failure (`:189-230`), proven by `TestApplyRollsBackWhenPublishFails`, `TestApplyStopsBeforeRestartWhenConfigMoved`, `TestStageModpackWaitsForTheWindowAndJoinsConfig`. But `RestoreBackup` ignores open staged batches and running task executions (`backup.go:306-403` has no batch/execution check), so a destructive restore can interleave with a pending config/runtime apply or a live command task. Missing tests: `TestRestoreRefusedWhileOpenBatchExists`, `TestRestoreRefusedWhileTaskExecutionRunning`. |
 | C5 | Verify stale editors | **GAP** | Config has batch id + revision fencing (`staged_config.go:204-221`) plus item-level conflict checks; runtime has base-payload conflict checks (`apply.go:152`). Tasks and backups have none: `UpdateTask` overwrites from the current row with no expected revision (`task.go:407-524`; `task.proto:247-267`), and backup delete/restore/lock accept only a record id (`backup.proto:53-77`). Players use request-id idempotency, not a concurrency revision (`internal/db/player.go:484-527`). Missing tests: `TestUpdateTaskRejectsStaleEditor`, `TestRestoreRejectsStaleRecordIdentity`. |
 | C6 | Verify cancellation | **GAP** | Task cancellation exists and is unit-tested: `TestScheduler_CancelExecution_OrphanedInStore`, `TestTriggerTask_AlreadyRunning`, `TestTriggerTask_RejectsWhenDatabaseRecordsRunningExecution`; it cancels in-memory or settles an orphan row (`scheduler.go:906-939`). But `TriggerTask` is synchronous and returns the execution id only after completion (`task.go:581-596`), and no web component calls `cancelExecution` (grep over `web/carbon-panel/src`), so an operator has no cancellation surface while a run is in flight. Restore has no cancel RPC at all (`backup.proto:63-65`). Missing tests: web `cancels a running task from execution history`; `TestRestoreCancelStopsBeforeWorldSwap`. |
-| C7 | Verify audit | **GAP** | Player moderation is audited (`player.go:1299-1320`; `TestKickIsAuditedAndIdempotent`, `TestUndoAuditSurvivesClientCancellationAfterMutation`). Interrupted restore is audited (`backup_restore_reconcile.go:85-95`; `backup_restore_reconcile_test.go:181`). Everything else in scope has no event: the activity vocabulary has no `task.*` or `backup.create/delete/restore` entries (`internal/activity/activity.go:20-107`), `task.go` and `backup.go` contain no `writeAudit`/`activity.*` calls, and staged config audit is an explicit TODO (`internal/db/models.go:573-574`). Missing tests: `TestTaskDefinitionMutationsWriteAuditRows`, `TestBackupLifecycleMutationsWriteAuditRows`, `TestStagedConfigApplyWritesAuditRow`. |
+| C7 | Verify audit | **GAP** | Player moderation is audited after the external call, best-effort (`player.go:1299-1320`, `:1393-1413`; `TestKickIsAuditedAndIdempotent`, `TestUndoAuditSurvivesClientCancellationAfterMutation`). Interrupted restore is audited (`backup_restore_reconcile.go:85-95`; `backup_restore_reconcile_test.go:181`). Everything else in scope has no event: the activity vocabulary has no `task.*` or `backup.create/delete/restore` entries (`internal/activity/activity.go:20-107`), `task.go` and `backup.go` contain no `writeAudit`/`activity.*` calls, and staged config audit is an explicit TODO (`internal/db/models.go:573-574`). Missing tests: `TestTaskDefinitionMutationsWriteAuditRows`, `TestBackupLifecycleMutationsWriteAuditRows`, `TestStagedConfigApplyWritesAuditRow`. |
 | C8 | Verify restart recovery | **GAP** | Tasks: startup `FailOrphanedTaskExecutions` (`scheduler.go:340-344`; `TestScheduler_StartRecoversOrphanedExecutions`). Restore: startup reconcile (`server.go:439`; tests at `backup_restore_reconcile_test.go:29,112,152`), deliberately leaving rows whose journal still owns the world lock. Batches: staged publication recovery (`scheduler.go:345-358`). Players: no reconciliation for a journal row left `prepared`/`executing`; `BeginPlayerAction` then returns `ErrPlayerActionInProgress` forever (`internal/db/player.go:498-500`), and no startup scan exists. Missing tests: `TestStuckPreparedPlayerActionIsReconciledOnStartup`, `TestFailedPlayerActionRemainsUndoableWhenPriorValueExists`. |
 | C9 | Make immediate-only and read-only exclusions explicit | **PASS** (documentation) | `docs/research/schedulable-operations-matrix.md:51-66` defines I/S/R; `:203-213` marks task mutation/trigger/cancel/read rows; `docs/plans/oss507-policy-schedule-adapters.md:80-128` states Tasks/Backups/Players cannot join the batch and why. Gap note: the exclusion is not surfaced in the product UI, and the matrix contains pre-OSS-504 statements (e.g. manual-trigger is labelled S) that should be refreshed when the contract changes. |
 

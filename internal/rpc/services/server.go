@@ -292,9 +292,15 @@ func dockerOverridesEqual(current, requested *v1.DockerOverrides) bool {
 // persists the requested runtime values before Docker replaces the container, so
 // a failed recreation leaves the desired state ahead of the running container. An
 // operator retry of the same request must therefore try the replacement again
-// instead of treating those values as unchanged.
+// instead of treating those values as unchanged. A stop records its own status,
+// so a stopped server is matched by the container it was waiting to replace.
 func recreationRetryRequired(server *storage.Server, msg *v1.UpdateServerRequest) bool {
-	if server == nil || msg == nil || server.Status != storage.StatusError {
+	if server == nil || msg == nil {
+		return false
+	}
+	stoppedWhilePending := server.Status == storage.StatusStopped &&
+		server.ContainerID != "" && server.ContainerID == server.PendingRecreationContainerID
+	if server.Status != storage.StatusError && !stoppedWhilePending {
 		return false
 	}
 	clearNeedsRetry := msg.GetClearAdditionalPorts() && len(server.AdditionalPorts) > 0
@@ -407,8 +413,13 @@ type serverRouter interface {
 // authoritative row instead of trusting the pre-operation snapshot: a routing
 // claim may have rewritten the hostname, listener or status while the
 // container was being manipulated, and replaying the stale snapshot would
-// restore the old route until a later re-read (OSS-508). Reload failures only
-// warn; the reconciler re-programs routes on the next status pass.
+// restore the old route until a later re-read (OSS-508). A row without a
+// hostname is passed on too, because applying it is what removes the route a
+// staged disable left behind. Failures only warn. The reconciler applies the
+// route again when it sees the status, container or address change, and retries
+// its own update if the proxy refuses it. It does not act on an out-of-date
+// hostname alone, and a resume has already saved its new status, so a refresh
+// that fails after a resume has no second attempt.
 func (s *ServerService) refreshProxyRouteAfterLifecycle(ctx context.Context, server *storage.Server, operation string) {
 	if s.proxy == nil {
 		return
@@ -416,9 +427,6 @@ func (s *ServerService) refreshProxyRouteAfterLifecycle(ctx context.Context, ser
 	routeServer, err := s.store.GetServer(ctx, server.ID)
 	if err != nil {
 		s.log.Warn("Failed to reload server %s before proxy route update after %s: %v", server.ID, operation, err)
-		return
-	}
-	if routeServer.ProxyHostname == "" {
 		return
 	}
 	if err := s.proxy.UpdateServerRoute(routeServer); err != nil {
@@ -2240,10 +2248,10 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 			return nil, err
 		}
 	}
-	// A failed recreation leaves the requested values already stored and the
-	// row in StatusError. The retry has no changed field for the normal
-	// admission gate above, so re-confirm the stopped window here before any
-	// write. A container that started in the meantime refuses the retry.
+	// A failed recreation leaves the requested values already stored. The
+	// retry has no changed field for the normal admission gate above, so
+	// re-confirm the stopped window here before any write. A container that
+	// started in the meantime refuses the retry.
 	if recreationRetryRequired(server, msg) {
 		if err := s.confirmPendingRecreationCanProceed(ctx, server); err != nil {
 			return nil, err
@@ -2585,7 +2593,11 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		}
 	}
 
-	// Save server updates first
+	// Save server updates first, together with the container they still have to
+	// replace.
+	if needsRecreation {
+		server.PendingRecreationContainerID = server.ContainerID
+	}
 	if err := s.store.UpdateServer(ctx, server); err != nil {
 		s.log.Error("Failed to update server: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
@@ -4075,6 +4087,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server recreated but status could not be saved: %w", err))
 		}
+		s.refreshProxyRouteAfterLifecycle(ctx, server, "restart")
 		if err := s.store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server restarted but temporary config could not be cleared: %w", err))
 		}

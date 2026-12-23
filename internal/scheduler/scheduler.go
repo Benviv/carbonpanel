@@ -235,8 +235,9 @@ func (s *Scheduler) SetModuleRecreator(recreate func(ctx context.Context, module
 }
 
 // SetRouteRefresher installs the live proxy-route update run after a staged
-// batch that claimed routing. The batch is not reported as applied when this
-// callback fails.
+// batch that claimed routing, after a scheduled restart or start, and after a
+// scheduled restart or stop that finds the container gone. A due batch is not
+// reported as applied when this callback fails; the tasks only log the failure.
 func (s *Scheduler) SetRouteRefresher(refresh func(ctx context.Context, serverID string) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1044,6 +1045,7 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 		if err != nil {
 			return "", err
 		}
+		s.refreshRouteAfterLifecycle(ctx, server.ID, "restart")
 		return "server restarted with staged configuration", nil
 	}
 
@@ -1058,10 +1060,12 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 		// The restart owns only the identity it lost and the stopped status.
 		// A whole-row save would roll back a routing claim made while Docker
 		// was stopping the container (OSS-508).
-		_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+		if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
 			"container_id": "",
 			"status":       storage.StatusStopped,
-		})
+		}); err == nil {
+			s.refreshRouteAfterLifecycle(ctx, server.ID, "restart")
+		}
 		return "container not found, marked as stopped", nil
 	}
 
@@ -1089,11 +1093,34 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	}); err != nil {
 		return "", fmt.Errorf("server restarted but status could not be saved: %w", err)
 	}
+	s.refreshRouteAfterLifecycle(ctx, server.ID, "restart")
 	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
 		return "", err
 	}
 
 	return "server restarted successfully", nil
+}
+
+// refreshRouteAfterLifecycle applies the stored route after a scheduled restart
+// or start, which may have published a staged routing change or replaced the
+// container. The task has already done its work, so a failure only warns, as it
+// does after an RPC restart. The reconciler applies the route again when it sees
+// the status, container or address change, and retries its own update if the
+// proxy refuses it. Boot start and deep-sleep wake do not come through here;
+// cmd/carbon-panel updates their routes, and boot start does so only for a
+// server that still has a hostname. A restart or stop that finds the container
+// gone comes through here as well, because nothing makes the reconciler act on
+// a stopped server without a container; a failure there has no second attempt.
+func (s *Scheduler) refreshRouteAfterLifecycle(ctx context.Context, serverID, operation string) {
+	s.mu.RLock()
+	refresh := s.refreshRoute
+	s.mu.RUnlock()
+	if refresh == nil {
+		return
+	}
+	if err := refresh(ctx, serverID); err != nil && s.log != nil {
+		s.log.Warn("Failed to update proxy route after scheduled %s for server %s: %v", operation, serverID, err)
+	}
 }
 
 func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server, _ *storage.ScheduledTask) (string, error) {
@@ -1125,6 +1152,7 @@ func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server
 		if err != nil {
 			return "", err
 		}
+		s.refreshRouteAfterLifecycle(ctx, server.ID, "start")
 		return "server started with staged configuration", nil
 	}
 
@@ -1144,6 +1172,7 @@ func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server
 	}); err != nil {
 		return "", fmt.Errorf("server started but status could not be saved: %w", err)
 	}
+	s.refreshRouteAfterLifecycle(ctx, server.ID, "start")
 	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
 		return "", err
 	}
@@ -1551,6 +1580,7 @@ func (s *Scheduler) executeStopTask(ctx context.Context, server *storage.Server,
 		return "", fmt.Errorf("server stopped but status could not be saved: %w", err)
 	}
 	if !found {
+		s.refreshRouteAfterLifecycle(ctx, server.ID, "stop")
 		return "container not found, marked as stopped", nil
 	}
 
