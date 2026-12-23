@@ -7,6 +7,7 @@ package packwiz
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
@@ -537,17 +538,16 @@ func (m *Manager) AddContentFile(packID, kind, fileName string, meta ContentUplo
 	if err := root.MkdirAll(dirRel, 0755); err != nil {
 		return nil, err
 	}
-	dir, err := resolveWithinRoot(pDir, folder)
+	var randBuf [12]byte
+	if _, err := rand.Read(randBuf[:]); err != nil {
+		return nil, err
+	}
+	tmpRel := filepath.Join(dirRel, ".content-"+hex.EncodeToString(randBuf[:])+".tmp")
+	tmp, err := root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return nil, err
 	}
-
-	tmp, err := os.CreateTemp(dir, ".content-*.tmp")
-	if err != nil {
-		return nil, err
-	}
-	tmpPath := tmp.Name()
-	tmpRel := filepath.Join(dirRel, filepath.Base(tmpPath))
+	tmpPath := filepath.Join(pDir, tmpRel)
 	cleanup := func() { _ = root.Remove(tmpRel) }
 	written, copyErr := io.Copy(tmp, io.LimitReader(r, minecraft.MaxContentArchiveBytes+1))
 	closeErr := tmp.Close()

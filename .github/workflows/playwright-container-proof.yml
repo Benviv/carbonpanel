@@ -81,18 +81,48 @@ jobs:
         run: |
           set -euo pipefail
           id
-          test "$(id -u)" -eq 1001
-          command -v curl >/dev/null
-          command -v unzip >/dev/null
-          command -v tar >/dev/null
-          test -w "$GITHUB_WORKSPACE"
-          test -w "$RUNNER_TEMP"
-          if [ -n "${RUNNER_TOOL_CACHE:-}" ]; then
-            mkdir -p "$RUNNER_TOOL_CACHE"
-            test -w "$RUNNER_TOOL_CACHE"
+          uid="$(id -u)"
+          if [ "$uid" -ne 1001 ]; then
+            echo "::error::Expected UID 1001, got $uid"
+            exit 1
           fi
-          mkdir -p "$HOME/.bun"
-          test -w "$HOME/.bun"
+          missing=0
+          for cmd in curl unzip tar; do
+            if command -v "$cmd" >/dev/null 2>&1; then
+              echo "cmd OK: $cmd -> $(command -v "$cmd")"
+            else
+              echo "::error::Missing utility: $cmd"
+              missing=1
+            fi
+          done
+          for dir in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
+            ls -ld "$dir" || true
+            if [ -w "$dir" ]; then
+              echo "writable OK: $dir"
+            else
+              echo "::error::Not writable by uid=$uid: $dir"
+              missing=1
+            fi
+          done
+          if [ -n "${RUNNER_TOOL_CACHE:-}" ]; then
+            ls -ld "$RUNNER_TOOL_CACHE" || true
+            if mkdir -p "$RUNNER_TOOL_CACHE" 2>/dev/null && [ -w "$RUNNER_TOOL_CACHE" ]; then
+              echo "writable OK: RUNNER_TOOL_CACHE=$RUNNER_TOOL_CACHE"
+            else
+              echo "::error::Not writable by uid=$uid: RUNNER_TOOL_CACHE=$RUNNER_TOOL_CACHE"
+              missing=1
+            fi
+          fi
+          ls -ld "$HOME" || true
+          if mkdir -p "$HOME/.bun" 2>/dev/null && [ -w "$HOME/.bun" ]; then
+            echo "writable OK: $HOME/.bun"
+          else
+            echo "::error::Not writable by uid=$uid: $HOME/.bun"
+            missing=1
+          fi
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
 
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

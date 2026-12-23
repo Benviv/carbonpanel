@@ -18,6 +18,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 WRAPPER = ROOT / "scripts" / "install-node.sh"
 GOCMD = ["go", "build"]
 NOW = "2026-11-18T12:00:00Z"
+# render-daemon looks up the real path /run/user/<uid>. A uid no host is likely
+# to use keeps a login session on this machine from changing the result.
+ROOTLESS_UID = 987654
+ROOTLESS_RUN = f"/run/user/{ROOTLESS_UID}"
 
 results = []
 
@@ -331,12 +335,12 @@ def main():
                     "port_range": "30000-31000",
                     "storage_driver": "overlay2",
                     "runtime_uid": uid,
-                    "runtime_root": "/run/user/1000/carbon-node" if mode == "rootless" else "/run/carbon-node",
+                    "runtime_root": ROOTLESS_RUN + "/carbon-node" if mode == "rootless" else "/run/carbon-node",
                     "state_root": "/srv/carbon-node/state",
                 }
 
             for mode, socket, uid in (
-                ("rootless", "/run/user/1000/carbon-node/docker.sock", 1000),
+                ("rootless", ROOTLESS_RUN + "/carbon-node/docker.sock", ROOTLESS_UID),
                 ("rootful", "/run/carbon-node/docker.sock", 0),
             ):
                 specfile = pathlib.Path(tmp) / ("daemon-" + mode + ".json")
@@ -360,7 +364,7 @@ def main():
                 if mode == "rootless":
                     assert "WantedBy=default.target" in unit
                     assert "ExecStart=/usr/bin/dockerd-rootless.sh" in unit
-                    assert "XDG_RUNTIME_DIR=/run/user/1000" in unit
+                    assert "XDG_RUNTIME_DIR=" + ROOTLESS_RUN in unit
                     assert "\nUser=" not in unit
                     assert "systemctl --user" in rendered["install_hint"]
                 else:
@@ -373,7 +377,7 @@ def main():
                     assert "WantedBy=multi-user.target" in unit
                     assert "CapabilityBoundingSet=\n" not in unit
             # Specs that target global config or public sockets are refused.
-            bad = spec("rootless", "/run/user/1000/carbon-node/docker.sock", 1000)
+            bad = spec("rootless", ROOTLESS_RUN + "/carbon-node/docker.sock", ROOTLESS_UID)
             bad["config_path"] = "/etc/docker/daemon.json"
             badfile = pathlib.Path(tmp) / "daemon-bad.json"
             write(badfile, json.dumps(bad))
@@ -386,7 +390,7 @@ def main():
                 ("state_root", "/srv/carbon-node/../docker"),
                 ("runtime_root", "/etc/docker"),
             ):
-                bad2 = spec("rootless", "/run/user/1000/carbon-node/docker.sock", 1000)
+                bad2 = spec("rootless", ROOTLESS_RUN + "/carbon-node/docker.sock", ROOTLESS_UID)
                 bad2[field] = value
                 f = pathlib.Path(tmp) / ("daemon-refuse-" + field)
                 write(f, json.dumps(bad2))
