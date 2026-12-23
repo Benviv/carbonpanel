@@ -660,9 +660,10 @@ func TestDroppedEventsAreCountedAndAggregated(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	// The aggregated batch is flushed into the warning (lastDropLog was 0,
-	// so the first drop logs immediately). Poll both counters because
-	// droppedTotal is incremented before droppedBatch is decremented.
-	for time.Now().Before(deadline) && (sup.DroppedEvents() < 1 || sup.droppedBatch.Load() != 0) {
+	// so the first drop logs immediately). Poll all three counters because
+	// droppedTotal and droppedBatch are incremented before lastDropLog is
+	// stamped and droppedBatch is decremented.
+	for time.Now().Before(deadline) && (sup.DroppedEvents() < 1 || sup.lastDropLog.Load() == 0 || sup.droppedBatch.Load() != 0) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	if got := sup.DroppedEvents(); got != 1 {
