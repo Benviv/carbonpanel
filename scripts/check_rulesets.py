@@ -10,12 +10,15 @@ Only active rulesets are covered: a disabled one enforces nothing, and GitHub
 promises readers sight of the active ones only.
 """
 import argparse
+import contextlib
 import difflib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import uuid
 
 ROOT = Path(__file__).resolve().parent.parent
 RULESET_DIR = ROOT / ".github" / "rulesets"
@@ -133,6 +136,19 @@ def check(directory):
     return 1 if blocks else 0
 
 
+def replace_file(path, text):
+    """Write beside the file and swap it in, so a failed write leaves the old one whole."""
+    # Unique, so overlapping exports do not share it. Not tempfile, whose files are
+    # private to their owner: the swap would carry that mode over.
+    temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        temporary.write_text(text, encoding="utf-8", newline="\n")
+        os.replace(temporary, path)
+    finally:
+        with contextlib.suppress(OSError):  # Must not hide a failed write.
+            temporary.unlink()
+
+
 def export():
     """Rewrite the recorded files. Takes no directory, because it removes stale files."""
     live = live_files()
@@ -140,7 +156,7 @@ def export():
         raise RulesetError("no active live rulesets, so nothing was recorded or removed")
     RULESET_DIR.mkdir(parents=True, exist_ok=True)
     for name, text in live.items():
-        (RULESET_DIR / name).write_text(text, encoding="utf-8", newline="\n")
+        replace_file(RULESET_DIR / name, text)
     for path in sorted(RULESET_DIR.glob("*.json")):
         if path.name not in live:
             path.unlink()
