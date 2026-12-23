@@ -141,22 +141,27 @@ as covering the new head.
 
 Before you comment for the new head:
 
-1. Compare your pull request's diff before and after, in Bash. Fetch both
-   branches first. `<target>` is the target branch on the remote for
-   `carbon-mine/carbonpanel`, such as `upstream/main`:
+1. Compare your pull request's diff now with the last one that was reviewed, in
+   Bash. Fetch both branches first. `<reviewed head>` is the last head whose diff
+   was reviewed, even if there have been several commits since. `<target>` is the
+   target branch on the remote for `carbon-mine/carbonpanel`, such as
+   `upstream/main`:
 
    ```sh
    diff -I '^index ' -I '^@@ ' \
-     <(git diff --binary <target>...<old head>) \
+     <(git diff --binary <target>...<reviewed head>) \
      <(git diff --binary <target>...<new head>)
    ```
 
-2. If it prints anything, the diff has changed. Read the new diff, and have the
-   changed part read as in [Reviewing your own change](#reviewing-your-own-change).
-   If it prints nothing, the diff is the same and needs no new review. Still read
-   what the update changed in the files you touch, with
-   `git diff <old head> <new head> -- <files>`.
-3. Update **Head checked** and its evidence for the new head, and wait for the
+   If it prints anything, even an error, do not treat the diff as unchanged.
+2. Whatever it prints, read what changed in the files you touch, with
+   `git diff <reviewed head> <new head> -- <files>`. The comparison ignores line
+   numbers, so only this shows an edit that a merge moved to another place.
+3. If your diff changed, an edit moved, or something new in those files affects
+   your change, have that part read as in
+   [Reviewing your own change](#reviewing-your-own-change). If not, the earlier
+   review still covers it.
+4. Update **Head checked** and its evidence for the new head, and wait for the
    checks on it.
 
 ## Merging
