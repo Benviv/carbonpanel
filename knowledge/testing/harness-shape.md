@@ -48,6 +48,8 @@ legend defines. It also requires DESIGN.md §4.5 to cite the five architecture
 seam packages (`locator.go`, `transition.go`, `idle.go`, `plan.go`,
 `worldstore`) and fails if those paths disappear. A planning claim therefore
 cannot outlive the code it names.
+It also refuses the common forms of an image reference with an uppercase
+repository name in workflows, Compose files, build scripts and the Makefile.
 
 # Use it when
 

@@ -1,0 +1,47 @@
+﻿# SPDX-License-Identifier: MIT AND MPL-2.0
+# This file includes DiscoPanel material under the MIT License,
+# Copyright (c) 2025 Nicholas W. Heyer. The MIT license text is in LICENSE
+# and still applies to that inherited material.
+# Maintainer changes are licensed under the Mozilla Public License, v. 2.0.
+# If a copy of the MPL was not distributed with this file, You can obtain
+# one at https://mozilla.org/MPL/2.0/.
+
+# authentik. Use the exact issuer of your OAuth2/OpenID Provider.
+# Use an isolated test host. The panel uses host networking and mounts the Docker socket.
+
+services:
+  carbon-panel:
+    # Build from the repository checkout.
+    build:
+      context: ../../
+      dockerfile: docker/Dockerfile.carbon-panel
+    container_name: carbon-panel
+    restart: unless-stopped
+    network_mode: host
+
+    # Docker access and disposable panel data.
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp/carbon-panel:/app/data
+    environment:
+      - TZ=UTC
+
+      # Sign-in methods
+      - CARBONPANEL_AUTH_LOCAL_ENABLED=true
+      - CARBONPANEL_AUTH_OIDC_ENABLED=true
+
+      # Use the provider credentials and registered callback URL.
+      - CARBONPANEL_AUTH_OIDC_ISSUER_URI=https://REPLACE_ME/application/o/REPLACE_ME/
+      - CARBONPANEL_AUTH_OIDC_CLIENT_ID=REPLACE_ME
+      - CARBONPANEL_AUTH_OIDC_CLIENT_SECRET=REPLACE_ME
+      - CARBONPANEL_AUTH_OIDC_REDIRECT_URL=http://localhost:8080/api/v1/auth/oidc/callback
+      - CARBONPANEL_AUTH_OIDC_SCOPES=openid,profile,email
+
+      # Claims and role mapping
+      - CARBONPANEL_AUTH_OIDC_ROLE_CLAIM=groups
+      - CARBONPANEL_AUTH_OIDC_ROLE_MAPPING={}
+
+      # Token validation
+      - CARBONPANEL_AUTH_OIDC_ALLOWED_SIGNING_ALGS=RS256,ES256
+      - CARBONPANEL_AUTH_OIDC_ABSENT_CLAIM_POLICY=deny
+      - CARBONPANEL_AUTH_OIDC_ALLOW_RAW_CLAIM_ROLES=false

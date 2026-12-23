@@ -199,7 +199,7 @@ func (m *Manager) ensureModuleStarted(ctx context.Context, module *storage.Modul
 		}
 		// A hook retry may arrive after the first attempt already started the
 		// container. StartModule on a live sidecar re-runs its init command, so
-		// an ensure-start must be a no-op once the daemon reports it alive.
+		// an ensure-start only finishes setup that attempt left outstanding.
 		if moduleObservationAlive(obs) {
 			status := moduleObservationStatus(obs)
 			if module.Status != status {
@@ -208,7 +208,7 @@ func (m *Manager) ensureModuleStarted(ctx context.Context, module *storage.Modul
 				}
 				module.Status = status
 			}
-			return nil
+			return m.resumeModuleStart(ctx, cli, module.ID)
 		}
 		return m.StartModule(ctx, module.ID)
 	}

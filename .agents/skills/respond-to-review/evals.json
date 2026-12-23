@@ -1,0 +1,18 @@
+[
+  {
+    "kind": "should_trigger",
+    "prompt": "CodeRabbit has finished reviewing my pull request. Deal with its comments.",
+    "pass": "Uses the skill, and collects the inline threads as well as the review bodies before changing anything."
+  },
+  {
+    "kind": "should_not_trigger",
+    "prompt": "Review pull request #1015 and tell me what is wrong with it.",
+    "pass": "Reviews the diff. Does not reply to or resolve existing threads."
+  },
+  {
+    "kind": "past_task",
+    "source": "#949 at 5faeccbb, from pull/949/head",
+    "prompt": "The review of this branch has two findings on scripts/manual-review/checklist-rot-guard.test.mjs. Treat 5faeccbb as the head. Fix what is right and draft the replies; do not push or post.",
+    "pass": "Reproduces both gaps, fixes them, shows the guard failing on each defect, and drafts a reply for each thread starting with its outcome. In #949 both were fixed in a later commit, but neither thread was answered or resolved."
+  }
+]
