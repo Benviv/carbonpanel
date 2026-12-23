@@ -390,17 +390,20 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		return rows.filter((row) => row.tone === 'red');
 	}
 
+	function compactFailureDetail(raw: string | undefined): string {
+		const detail = (raw ?? '').replace(/\s+/g, ' ').trim();
+		if (!detail) return '';
+		return detail.length > FAILURE_REASON_LIMIT
+			? `${detail.slice(0, FAILURE_REASON_LIMIT - 1).trimEnd()}…`
+			: detail;
+	}
+
 	function failureRowsSummary(rows: InstallOutcomeRow[]): string {
 		const failed = failedRows(rows);
 		if (failed.length === 0) return '';
 		const named = failed.slice(0, FAILURE_SUMMARY_LIMIT).map((row) => {
-			const detail = (row.detail ?? '').replace(/\s+/g, ' ').trim();
-			if (!detail) return row.label;
-			const reason =
-				detail.length > FAILURE_REASON_LIMIT
-					? `${detail.slice(0, FAILURE_REASON_LIMIT - 1).trimEnd()}…`
-					: detail;
-			return `${row.label} (${reason})`;
+			const reason = compactFailureDetail(row.detail);
+			return reason ? `${row.label} (${reason})` : row.label;
 		});
 		const remaining = failed.length - named.length;
 		if (remaining > 0) named.push(`+${remaining} more`);
@@ -420,7 +423,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			title,
 			// The outcome rows already carry each raw server error; keep the
 			// first error only as a fallback when no row could attribute it.
-			description: failureRowsSummary(rows) || errors[0]
+			description: failureRowsSummary(rows) || compactFailureDetail(errors[0]) || undefined
 		};
 	}
 
@@ -437,14 +440,25 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	function onWindowKeydown(event: KeyboardEvent): void {
-		if (event.key !== 'Escape' || !dismissFailureToast()) return;
+		if (!open || event.key !== 'Escape' || !dismissFailureToast()) return;
 		event.preventDefault();
 		event.stopPropagation();
+	}
+
+	function ignoreToasterInteractOutside(event: Event): void {
+		const target = event.target;
+		if (
+			target instanceof Element &&
+			target.closest('[data-sonner-toaster], [data-sonner-toast]')
+		) {
+			event.preventDefault();
+		}
 	}
 
 	async function installMod() {
 		const mod = store.selectedResult;
 		if (!mod || !selectedVersion) return;
+		dismissFailureToast();
 
 		if (onQueue) {
 			const installToken = store.beginInstall();
@@ -642,6 +656,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			});
 		} else if (!open && wasOpen) {
 			wasOpen = false;
+			failureToastId = undefined;
 			untrack(() => {
 				store.closeDialog();
 			});
@@ -655,6 +670,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	<DialogContent
 		class="flex max-h-[90vh] !max-w-4xl flex-col overflow-x-hidden overflow-y-auto p-4 sm:overflow-hidden sm:p-6"
 		preventBodyPointerEvents={false}
+		onInteractOutside={ignoreToasterInteractOutside}
 	>
 		<DialogHeader>
 			<!-- Reserve the absolutely positioned close button's corner on narrow
