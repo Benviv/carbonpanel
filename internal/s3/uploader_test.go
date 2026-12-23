@@ -3,11 +3,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package s3
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,6 +16,34 @@ import (
 
 	appconfig "github.com/athNdev/carbon-panel/internal/config"
 )
+
+func TestUploadAddressesConfiguredBucketAndFilename(t *testing.T) {
+	const objectKey = "nightly/srv-1/archive.zip"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/gateway/backups/"+objectKey {
+			t.Errorf("unexpected upload request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	u, err := NewUploader(appconfig.S3Config{
+		Enabled: true, Bucket: "backups", Prefix: "nightly", ForcePathStyle: true,
+		Endpoint: server.URL + "/gateway/", AccessKey: "fixture", SecretKey: "fixture",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(t.TempDir(), "archive.zip")
+	if err := os.WriteFile(archive, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := u.Upload(t.Context(), "srv-1", archive)
+	if err != nil || got != objectKey {
+		t.Fatalf("Upload returned %q, %v; want %q", got, err, objectKey)
+	}
+}
 
 func TestEnabledFlag(t *testing.T) {
 	if Enabled(appconfig.S3Config{}) {

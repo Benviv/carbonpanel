@@ -20,8 +20,8 @@ A backup, snapshot, restore or retention change is being made.
   no longer seeded; its template row is removed only while no module
   references it, so existing installs keep working until their owners
   remove them.
-- S3 credentials and any backup keys come from configuration, never from
-  tracked source.
+- Supply S3 credentials and backup keys through configuration outside tracked source.
+- The SDK addresses the configured bucket at the service endpoint. Object keys join the optional prefix, server ID and archive filename.
 - Retention must not delete the only surviving copy of a world.
 - A restore must not overwrite a live world without an explicit confirmation.
 - RestoreBackup checks World Library bindings and staged config/runtime work
