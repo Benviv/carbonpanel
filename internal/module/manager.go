@@ -884,6 +884,17 @@ func (m *Manager) StopModule(ctx context.Context, moduleID string) error {
 	return m.stopModule(ctx, moduleID)
 }
 
+// errStopUnconfirmed marks a stop after which the container runs, or may run.
+var errStopUnconfirmed = errors.New("the container was not confirmed as stopped")
+
+// observeStop reports what Docker says about a container after a stop that
+// failed. A container that is gone counts as stopped.
+func observeStop(ctx context.Context, cli *docker.Client, containerID string) (stopped, alive bool) {
+	status, err := cli.GetContainerStatus(ctx, containerID)
+	stopped = errdefs.IsNotFound(err) || err == nil && status == storage.StatusStopped
+	return stopped, err == nil && moduleContainerStatusAlive(status)
+}
+
 func (m *Manager) stopModule(ctx context.Context, moduleID string) error {
 	module, err := m.store.GetModule(ctx, moduleID)
 	if err != nil {
@@ -922,25 +933,29 @@ func (m *Manager) stopModule(ctx context.Context, moduleID string) error {
 	}
 
 	// Stop the container
-	_, err = dockerCli.StopContainer(ctx, module.ContainerID)
-	stopped := err == nil
-	if err != nil {
-		m.logger.Error("Failed to stop module container: %v", err)
+	_, stopErr := dockerCli.StopContainer(ctx, module.ContainerID)
+	stopped := stopErr == nil
+	if stopErr != nil {
+		m.logger.Error("Failed to stop module container: %v", stopErr)
 		// The caller may have left before Docker answered, so look at the
 		// container. The client bounds this call. A daemon that let the final
 		// kill time out cannot tell either, so do not wait for it again.
-		if !errors.Is(err, context.DeadlineExceeded) {
-			status, inspectErr := dockerCli.GetContainerStatus(context.WithoutCancel(ctx), module.ContainerID)
-			stopped = inspectErr == nil && status == storage.StatusStopped
+		if !errors.Is(stopErr, context.DeadlineExceeded) {
+			var alive bool
+			stopped, alive = observeStop(context.WithoutCancel(ctx), dockerCli, module.ContainerID)
+			if alive {
+				module.Status = storage.ModuleStatusRunning
+			}
 		}
 	}
 	if stopped {
+		module.Status = storage.ModuleStatusStopped
 		module.PendingStartContainerID = ""
 		m.initRuns.Delete(module.ID)
 	}
 
-	// Update status
-	module.Status = storage.ModuleStatusStopped
+	// Update status. If the container's state is unknown, it stays "stopping"
+	// until a status poll or reconciliation sees the container.
 	err = m.store.UpdateModuleStartState(ctx, module)
 	if err != nil && stopped && ctx.Err() != nil {
 		// Record a stop that happened even if the caller left meanwhile.
@@ -950,6 +965,9 @@ func (m *Manager) stopModule(ctx context.Context, moduleID string) error {
 	}
 	if err != nil {
 		return fmt.Errorf("failed to update module status: %w", err)
+	}
+	if !stopped {
+		return fmt.Errorf("%w: %w", errStopUnconfirmed, stopErr)
 	}
 
 	m.logger.Info("Stopped module: %s", module.Name)
@@ -967,13 +985,30 @@ func (m *Manager) RestartModule(ctx context.Context, moduleID string) error {
 		return err
 	}
 	defer transition.Release()
-	if err := m.stopModule(ctx, moduleID); err != nil {
-		return fmt.Errorf("failed to stop module: %w", err)
+	stopErr := m.stopModule(ctx, moduleID)
+	if stopErr != nil {
+		stopErr = fmt.Errorf("failed to stop module: %w", stopErr)
+		if !errors.Is(stopErr, errStopUnconfirmed) {
+			return stopErr
+		}
 	}
 
 	time.Sleep(1 * time.Second)
 
-	return m.startModule(ctx, moduleID)
+	if stopErr != nil {
+		// The container may have exited since, which makes this a restart. Read
+		// the module again: the first read did not hold the gate.
+		if module, err := m.store.GetModule(ctx, moduleID); err == nil {
+			if cli, err := m.resolveDocker(module.NodeID); err == nil {
+				if stopped, _ := observeStop(ctx, cli, module.ContainerID); stopped {
+					stopErr = nil
+				}
+			}
+		}
+	}
+
+	// Start also if it runs on: the stop removed the proxy route.
+	return errors.Join(stopErr, m.startModule(ctx, moduleID))
 }
 
 // RecreateModule recreates a module container under the server gate.

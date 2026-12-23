@@ -2102,6 +2102,12 @@ func (s *Store) UpdateModuleStatus(ctx context.Context, id string, status Module
 	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Update("status", status).Error
 }
 
+// CorrectModuleStatus replaces a stored status that turned out to be wrong,
+// unless an action has changed it by now.
+func (s *Store) CorrectModuleStatus(ctx context.Context, id string, from, to ModuleStatus) error {
+	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ? AND status = ?", id, from).Update("status", to).Error
+}
+
 // RecordModuleStatus saves a status observed on a container, unless the module
 // has another container by now.
 func (s *Store) RecordModuleStatus(ctx context.Context, id, containerID string, status ModuleStatus) error {

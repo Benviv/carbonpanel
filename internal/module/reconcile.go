@@ -158,7 +158,8 @@ func decideModuleObservation(mod *storage.Module, parent *storage.Server, obs Mo
 	if observedRunning && !recordedRunning {
 		return actionAdopt
 	}
-	if !observedRunning && recordedRunning {
+	// A stop that was not confirmed at the time leaves the status "stopping".
+	if !observedRunning && (recordedRunning || mod.Status == storage.ModuleStatusStopping) {
 		return actionAdopt
 	}
 	return actionNone
@@ -229,9 +230,14 @@ func (m *Manager) ReconcileModule(ctx context.Context, moduleID string) (Reconci
 		}
 		parent = nil
 	}
-	depsReady, err := m.moduleDependenciesRunning(ctx, mod)
-	if err != nil {
-		return ReconcileSkipped, fmt.Errorf("check dependencies for module %s: %w", mod.Name, err)
+	// Only a running module waits for its dependencies, one of which may have
+	// been deleted.
+	depsReady := true
+	if mod.Status == storage.ModuleStatusRunning {
+		depsReady, err = m.moduleDependenciesRunning(ctx, mod)
+		if err != nil {
+			return ReconcileSkipped, fmt.Errorf("check dependencies for module %s: %w", mod.Name, err)
+		}
 	}
 	portsReady := true
 	if mod.Status == storage.ModuleStatusRunning && parent != nil && parent.Status == storage.StatusRunning {
@@ -292,7 +298,7 @@ func (m *Manager) ReconcileModule(ctx context.Context, moduleID string) (Reconci
 		}
 		status := moduleObservationStatus(obs)
 		if status != mod.Status {
-			if err := m.store.UpdateModuleStatus(ctx, mod.ID, status); err != nil {
+			if err := m.store.CorrectModuleStatus(ctx, mod.ID, mod.Status, status); err != nil {
 				return ReconcileSkipped, fmt.Errorf("record module %s status: %w", mod.Name, err)
 			}
 		}

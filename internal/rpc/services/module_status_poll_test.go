@@ -104,3 +104,53 @@ func TestStatusPollsKeepWhatWasSavedMeanwhile(t *testing.T) {
 		})
 	}
 }
+
+// The Stop request must not answer "stopped" for a stop that Docker refused and
+// whose result is unknown. Reading the module later corrects its status.
+func TestStopModuleReportsAnUnconfirmedStop(t *testing.T) {
+	ctx := context.Background()
+	exited := false
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Api-Version", "1.45")
+		if r.URL.Path == "/_ping" {
+			return
+		}
+		if exited && strings.HasSuffix(r.URL.Path, "/json") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Id":"sidecar","State":{"Status":"exited"}}`))
+			return
+		}
+		http.Error(w, `{"message":"daemon is busy"}`, http.StatusInternalServerError)
+	}))
+	defer api.Close()
+	cli, err := docker.NewClient(strings.Replace(api.URL, "http://", "tcp://", 1), logger.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cli.Close() }()
+	store := setupTestStore(t)
+	defer func() { _ = store.Close() }()
+	if err := store.CreateModule(ctx, &storage.Module{
+		ID: "map", Name: "map", ServerID: "srv", TemplateID: "tpl", NodeID: "local",
+		ContainerID: "sidecar", Status: storage.ModuleStatusRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service := &ModuleService{store: store, log: logger.New(),
+		moduleManager: module.NewManager(store, cli, nil, &config.Config{}, nil, logger.New())}
+
+	resp, err := service.StopModule(ctx, connect.NewRequest(&v1.StopModuleRequest{Id: "map"}))
+	if connect.CodeOf(err) != connect.CodeInternal || !strings.Contains(err.Error(), "daemon is busy") {
+		t.Fatalf("StopModule = %v, %v; want Docker's error", resp, err)
+	}
+	if row, err := store.GetModule(ctx, "map"); err != nil || row.Status != storage.ModuleStatusStopping {
+		t.Fatalf("module = %+v, %v; want status stopping", row, err)
+	}
+	exited = true
+	if _, err := service.GetModule(ctx, connect.NewRequest(&v1.GetModuleRequest{Id: "map"})); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := store.GetModule(ctx, "map"); err != nil || row.Status != storage.ModuleStatusStopped {
+		t.Fatalf("module = %+v, %v; want the exit recorded", row, err)
+	}
+}
