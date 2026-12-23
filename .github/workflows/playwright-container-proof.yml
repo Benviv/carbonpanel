@@ -68,6 +68,9 @@ jobs:
     name: Candidate (digest-pinned Playwright container, UID 1001)
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
     container:
       image: mcr.microsoft.com/playwright:v1.61.0-resolute@sha256:4c25040900271bf52199dc776160ecbbfeac7db4df94ba935a92cbad1c538a11
       options: --user 1001 --ipc=host --init
