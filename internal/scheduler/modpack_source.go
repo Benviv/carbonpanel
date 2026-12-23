@@ -178,38 +178,38 @@ func defaultGitFetch(ctx context.Context, dir, branch string) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
-// unstagedModpackRef names the mark that a stage-into-batch task keeps in the
-// clone while it still has a fetched commit to stage. The clone's HEAD moves to
-// a commit before its files are staged, so HEAD alone cannot tell a later run
-// that staging was refused. A ref survives a panel restart and goes wherever
-// the clone goes. Tasks of one server share the clone and may use different
-// subfolders, so each task has its own mark.
-func unstagedModpackRef(taskID string) string {
-	return "refs/carbon-panel/unstaged/" + taskID
+// deliveredModpackRef names the commit that a task last staged into the batch or
+// synced into the live tree. The clone's HEAD moves to a commit before its files
+// are delivered, so HEAD alone cannot tell a later run that staging was refused
+// or that the panel stopped in between. The ref is written only after a
+// delivery, so a stop at any earlier point leaves the commit due. Tasks of one
+// server share the clone and may use different subfolders, so each task has its
+// own ref.
+func deliveredModpackRef(taskID string) string {
+	return "refs/carbon-panel/delivered/" + taskID
 }
 
-func markModpackUnstaged(ctx context.Context, cacheDir, taskID, revision string) error {
-	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "update-ref", unstagedModpackRef(taskID), revision).CombinedOutput()
+// deliveredModpackCommit returns "" when the task has no record of a delivery.
+func deliveredModpackCommit(ctx context.Context, cacheDir, taskID string) (string, error) {
+	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "for-each-ref", "--format=%(objectname)", deliveredModpackRef(taskID)).Output()
 	if err != nil {
-		return fmt.Errorf("record the unstaged modpack commit: %w: %s", err, out)
+		return "", fmt.Errorf("read the delivered modpack commit: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func recordDeliveredModpack(ctx context.Context, cacheDir, taskID, commit string) error {
+	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "update-ref", deliveredModpackRef(taskID), commit).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("record the delivered modpack commit: %w: %s", err, out)
 	}
 	return nil
 }
 
-// hasUnstagedModpack reports whether the task still has a commit to stage. The
-// clone may have moved past the marked commit since, for another task.
-func hasUnstagedModpack(ctx context.Context, cacheDir, taskID string) (bool, error) {
-	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "for-each-ref", unstagedModpackRef(taskID)).Output()
+func forgetDeliveredModpack(ctx context.Context, cacheDir, taskID string) error {
+	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "update-ref", "-d", deliveredModpackRef(taskID)).CombinedOutput()
 	if err != nil {
-		return false, fmt.Errorf("read the unstaged modpack commit: %w", err)
-	}
-	return len(out) != 0, nil
-}
-
-func clearModpackUnstaged(ctx context.Context, cacheDir, taskID string) error {
-	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "update-ref", "-d", unstagedModpackRef(taskID)).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("clear the unstaged modpack commit: %w: %s", err, out)
+		return fmt.Errorf("remove the old record of the delivered modpack commit: %w: %s", err, out)
 	}
 	return nil
 }
