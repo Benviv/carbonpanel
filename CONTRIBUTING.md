@@ -154,8 +154,10 @@ Before you comment for the new head:
      git rev-parse --verify "$target^{commit}" &&
      git rev-parse --verify "$reviewed^{commit}" &&
      git rev-parse --verify "$new^{commit}" &&
-     git diff --binary "$target...$reviewed" >"$dir/reviewed" &&
-     git diff --binary "$target...$new" >"$dir/new" &&
+     git diff --binary --no-ext-diff --no-textconv --no-relative --no-color \
+       "$target...$reviewed" >"$dir/reviewed" &&
+     git diff --binary --no-ext-diff --no-textconv --no-relative --no-color \
+       "$target...$new" >"$dir/new" &&
      test -s "$dir/reviewed" &&
      diff -I '^index ' -I '^@@ ' "$dir/reviewed" "$dir/new" &&
      echo unchanged
@@ -164,13 +166,14 @@ Before you comment for the new head:
    The diff is unchanged only if the last line is `unchanged` and the exit status
    is 0. If `diff` finds a difference, it prints it and the status is 1. Any other
    ending means that nothing was compared: fix the cause and run it again. If it
-   stops after the three commits without a message, the reviewed diff is empty, so
+   prints only the three commits, with status 1, the reviewed diff is empty, so
    check `target`.
 2. Whatever the result, read what changed in the files you touch, with
    `git diff <reviewed head> <new head> -- <files>`. The comparison ignores line
-   numbers, so only this shows an edit that a merge moved to another place. Take
-   the file names from `git diff --name-only <target>...<new head>`, because a
-   mistyped path prints nothing.
+   numbers, so only this shows an edit that a merge moved to another place. Run it
+   from the repository root, with the file names that
+   `git diff --name-only <target>...<new head>` prints, because a wrong path
+   prints nothing.
 3. If your diff changed, an edit moved, or something new in those files affects
    your change, have that part read as in
    [Reviewing your own change](#reviewing-your-own-change). If not, the earlier
