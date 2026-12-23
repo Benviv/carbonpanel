@@ -789,6 +789,8 @@ one at https://mozilla.org/MPL/2.0/.
 				{serverId}
 				presentation="preview"
 				enabled={$metricsExpanded && requestedMap === null}
+				serverRunning={server.status === ServerStatus.RUNNING ||
+					server.status === ServerStatus.STARTING}
 				onexpand={() => openMap()}
 			/>
 
@@ -1283,7 +1285,13 @@ one at https://mozilla.org/MPL/2.0/.
 	>
 		{#if requestedMap !== null}
 			{#key JSON.stringify([serverId, requestedMap])}
-				<WorldViewWorkspace {serverId} worldKey={requestedMap || undefined} presentation="dialog" />
+				<WorldViewWorkspace
+					{serverId}
+					worldKey={requestedMap || undefined}
+					presentation="dialog"
+					serverRunning={server.status === ServerStatus.RUNNING ||
+						server.status === ServerStatus.STARTING}
+				/>
 			{/key}
 		{/if}
 	</CarbonModal>

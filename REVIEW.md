@@ -24,7 +24,7 @@ There are no lenses yet for workflow and release changes.
 
 The numbers are how many inline review-bot findings match each lens, out of 545
 examined up to 21 December 2026. They show where to look first, not how serious a
-finding is, and #687 and #729 hold 200 of the 545. Together the lenses match 312
+finding is, and #687 and #729 hold 200 of the 545. Together the lenses match 334
 of them, so a clean pass is not a complete review. They do not replace the checks
 in [AGENTS.md](AGENTS.md).
 
@@ -38,6 +38,16 @@ value, the create path beside the update path, and the early returns that skip
 the new step.
 
 23 findings, for example #7, #707, #729.
+
+### Accepted input
+
+Which values does this code accept that the code after it cannot use, or reads
+as something else? Try a blank or missing value, zero, a number outside the
+range of the wire type, an unknown enum or stored value, the wrong shape, and a
+value that a later step refuses. Refuse it where it enters, and do not let a
+value the code cannot read fall back to a permissive default.
+
+22 findings, for example #720, #846, #848.
 
 ## Tests and check scripts
 
