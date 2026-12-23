@@ -7,6 +7,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -849,7 +850,7 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 	runtimeChanged := oldMCVersion != server.MCVersion || oldModLoader != server.ModLoader
 
 	if req.Mode == "sync" {
-		if err := h.store.UpdateServer(r.Context(), server); err != nil {
+		if err := h.saveDeployedRuntime(r.Context(), server); err != nil {
 			http.Error(w, fmt.Sprintf("failed to update server: %v", err), http.StatusInternalServerError)
 			return
 		}
@@ -868,7 +869,7 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 			if runtimeChanged {
 				server.MCVersion = oldMCVersion
 				server.ModLoader = oldModLoader
-				if rbErr := h.store.UpdateServer(r.Context(), server); rbErr != nil {
+				if rbErr := h.saveDeployedRuntime(r.Context(), server); rbErr != nil {
 					h.log.Error("packwiz sync rollback failed after config error: %v (original: %v)", rbErr, err)
 				}
 			}
@@ -930,7 +931,7 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 		}
 
 		if runtimeChanged {
-			if err := h.store.UpdateServer(r.Context(), server); err != nil {
+			if err := h.saveDeployedRuntime(r.Context(), server); err != nil {
 				http.Error(w, fmt.Sprintf("failed to update server: %v", err), http.StatusInternalServerError)
 				return
 			}
@@ -944,7 +945,7 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 			if runtimeChanged {
 				server.MCVersion = oldMCVersion
 				server.ModLoader = oldModLoader
-				if rbErr := h.store.UpdateServer(r.Context(), server); rbErr != nil {
+				if rbErr := h.saveDeployedRuntime(r.Context(), server); rbErr != nil {
 					h.log.Error("packwiz bake rollback failed after bake error: %v (original: %v)", rbErr, err)
 				}
 			}
@@ -977,7 +978,7 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 		}
 
 		if runtimeChanged {
-			if err := h.store.UpdateServer(r.Context(), server); err != nil {
+			if err := h.saveDeployedRuntime(r.Context(), server); err != nil {
 				http.Error(w, fmt.Sprintf("failed to update server: %v", err), http.StatusInternalServerError)
 				return
 			}
@@ -988,7 +989,7 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 			if runtimeChanged {
 				server.MCVersion = oldMCVersion
 				server.ModLoader = oldModLoader
-				if rbErr := h.store.UpdateServer(r.Context(), server); rbErr != nil {
+				if rbErr := h.saveDeployedRuntime(r.Context(), server); rbErr != nil {
 					h.log.Error("packwiz bake rollback failed after bake error: %v (original: %v)", rbErr, err)
 				}
 			}
@@ -1013,4 +1014,22 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 		"client_only": result.ClientOnly,
 		"message":     message,
 	})
+}
+
+// saveDeployedRuntime stores the Minecraft version and mod loader a deploy set
+// on server. A deploy does not hold the lifecycle transition, so the row may
+// have changed since it was read: write only these two columns, and update the
+// server config from the row as it is now.
+func (h *PackwizHandler) saveDeployedRuntime(ctx context.Context, server *storage.Server) error {
+	if err := h.store.UpdateServerFields(ctx, server.ID, map[string]any{
+		"mc_version": server.MCVersion,
+		"mod_loader": server.ModLoader,
+	}); err != nil {
+		return err
+	}
+	current, err := h.store.GetServer(ctx, server.ID)
+	if err != nil {
+		return err
+	}
+	return h.store.SyncServerConfigWithServer(ctx, current)
 }

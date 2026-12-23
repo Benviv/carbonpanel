@@ -235,8 +235,9 @@ func (s *Scheduler) SetModuleRecreator(recreate func(ctx context.Context, module
 }
 
 // SetRouteRefresher installs the live proxy-route update run after a staged
-// batch that claimed routing. The batch is not reported as applied when this
-// callback fails.
+// batch that claimed routing, and after a scheduled restart or start. A due
+// batch is not reported as applied when this callback fails; a restart or start
+// only logs the failure.
 func (s *Scheduler) SetRouteRefresher(refresh func(ctx context.Context, serverID string) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1044,6 +1045,7 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 		if err != nil {
 			return "", err
 		}
+		s.refreshRouteAfterLifecycle(ctx, server.ID, "restart")
 		return "server restarted with staged configuration", nil
 	}
 
@@ -1089,11 +1091,32 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	}); err != nil {
 		return "", fmt.Errorf("server restarted but status could not be saved: %w", err)
 	}
+	s.refreshRouteAfterLifecycle(ctx, server.ID, "restart")
 	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
 		return "", err
 	}
 
 	return "server restarted successfully", nil
+}
+
+// refreshRouteAfterLifecycle applies the stored route after a scheduled restart
+// or start, which may have published a staged routing change or replaced the
+// container. The server already runs, so a failure only warns, as it does after
+// an RPC restart. The reconciler applies the route again when it sees the
+// status, container or address change, and retries its own update if the proxy
+// refuses it. Boot start and deep-sleep wake do not come through here;
+// cmd/carbon-panel updates their routes, and boot start does so only for a
+// server that still has a hostname.
+func (s *Scheduler) refreshRouteAfterLifecycle(ctx context.Context, serverID, operation string) {
+	s.mu.RLock()
+	refresh := s.refreshRoute
+	s.mu.RUnlock()
+	if refresh == nil {
+		return
+	}
+	if err := refresh(ctx, serverID); err != nil && s.log != nil {
+		s.log.Warn("Failed to update proxy route after scheduled %s for server %s: %v", operation, serverID, err)
+	}
 }
 
 func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server, _ *storage.ScheduledTask) (string, error) {
@@ -1125,6 +1148,7 @@ func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server
 		if err != nil {
 			return "", err
 		}
+		s.refreshRouteAfterLifecycle(ctx, server.ID, "start")
 		return "server started with staged configuration", nil
 	}
 
@@ -1144,6 +1168,7 @@ func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server
 	}); err != nil {
 		return "", fmt.Errorf("server started but status could not be saved: %w", err)
 	}
+	s.refreshRouteAfterLifecycle(ctx, server.ID, "start")
 	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
 		return "", err
 	}
