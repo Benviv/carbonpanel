@@ -35,10 +35,12 @@ mock.module('$app/env', () => ({ browser: true }));
 mock.module('$app/state', () => ({
 	page: { url: new URL('http://localhost/servers/srv-1'), params: { id: 'srv-1' }, data: {} }
 }));
+const toastCalls = { success: [] as string[], error: [] as string[] };
+
 mock.module('svelte-sonner', () => ({
 	toast: {
-		error: () => {},
-		success: () => {},
+		error: (message: string) => toastCalls.error.push(message),
+		success: (message: string) => toastCalls.success.push(message),
 		info: () => {}
 	}
 }));
@@ -165,6 +167,40 @@ function rawVersion(id: string) {
 	};
 }
 
+type RequiredDependency = { projectId: string; dependencyType: string; title?: string };
+
+function versionForProject(project: string, dependencies: RequiredDependency[] = []) {
+	return {
+		...rawVersion(project),
+		name: project,
+		fileName: `${project}.jar`,
+		dependencies
+	};
+}
+
+function stubInstallable(deps: RequiredDependency[], installMods: () => Promise<unknown>): void {
+	stubModBrowseOverrides({
+		searchMods: async () => ({ results: [catalogResultFor('alpha')] }),
+		getModVersions: async (request: { project: string }) => ({
+			versions: [versionForProject(request.project, request.project === 'alpha' ? deps : [])]
+		}),
+		installMods
+	});
+}
+
+async function openInstallDetail(): Promise<ReturnType<typeof mountDialog>> {
+	const dialog = mountDialog({ open: true, server });
+	await flush();
+	buttonContaining('Select Version').click();
+	await flush();
+	return dialog;
+}
+
+async function installFromDetail(): Promise<void> {
+	buttonContaining('Install').click();
+	await flush(150);
+}
+
 function serverFor(loader: number) {
 	return create(ServerSchema, {
 		id: 'srv-1',
@@ -258,6 +294,8 @@ function stubPendingSearch(): { release: () => void } {
 
 afterEach(() => {
 	document.body.innerHTML = '';
+	toastCalls.success.length = 0;
+	toastCalls.error.length = 0;
 });
 
 test('reopening the dialog searches with the active loader chip (idx 30)', async () => {
@@ -560,6 +598,92 @@ test('a true empty success keeps the normal empty state', async () => {
 			!text.includes('Some providers are unavailable'),
 			'empty success has no outage notice'
 		);
+	} finally {
+		dialog.destroy();
+	}
+});
+
+test('a fully successful install keeps one success toast and no failure summary', async () => {
+	stubInstallable([], async () => ({
+		success: true,
+		installed: ['alpha.jar'],
+		errors: [],
+		message: 'Installed alpha'
+	}));
+
+	const dialog = await openInstallDetail();
+	try {
+		await installFromDetail();
+		assert.deepEqual(toastCalls.error, [], 'a full success must not raise an error toast');
+		assert.deepEqual(
+			toastCalls.success,
+			['Installed alpha'],
+			'the single success toast is unchanged'
+		);
+		assert.ok(!bodyText().includes('Failed:'), 'no structured failure summary is rendered');
+		assert.ok(bodyText().includes('1 added'), 'the session count is unchanged');
+	} finally {
+		dialog.destroy();
+	}
+});
+
+test('a partial install names each failed item with its reason', async () => {
+	stubInstallable([{ projectId: 'dep-one', dependencyType: 'required' }], async () => ({
+		success: false,
+		installed: ['alpha.jar'],
+		errors: ['failed to download dep-one: HTTP 404'],
+		message: 'Failed to install selected mods'
+	}));
+
+	const dialog = await openInstallDetail();
+	try {
+		await installFromDetail();
+		assert.equal(toastCalls.error.length, 1, 'a partial install still raises one error toast');
+		const message = toastCalls.error[0];
+		assert.ok(
+			message.includes('Failed to install selected mods'),
+			'the existing server message is kept'
+		);
+		assert.ok(
+			message.includes('failed to download dep-one: HTTP 404'),
+			'the existing joined error text is kept'
+		);
+		assert.ok(message.includes('Failed: dep-one ('), 'the failed item is named with its reason');
+		assert.ok(message.includes('HTTP 404'), 'the reason reaches the toast');
+
+		const text = bodyText();
+		assert.ok(text.includes('Last install result'), 'the per-item outcome rows stay visible');
+		assert.ok(text.includes('dep-one'), 'the failed row names the dependency');
+		assert.ok(text.includes('HTTP 404'), 'the failed row keeps its detail');
+	} finally {
+		dialog.destroy();
+	}
+});
+
+test('more failures than the cap collapse into a remaining count', async () => {
+	const deps = ['dep-one', 'dep-two', 'dep-three', 'dep-four'].map((projectId) => ({
+		projectId,
+		dependencyType: 'required'
+	}));
+	stubInstallable(deps, async () => ({
+		success: false,
+		installed: ['alpha.jar'],
+		errors: deps.map((dep) => `failed to download ${dep.projectId}: disk full`),
+		message: 'Failed to install selected mods'
+	}));
+
+	const dialog = await openInstallDetail();
+	try {
+		await installFromDetail();
+		assert.equal(toastCalls.error.length, 1);
+		const message = toastCalls.error[0];
+		const structured = message.slice(message.indexOf('Failed: '));
+		assert.ok(structured.includes('dep-one'), 'the first failure is named');
+		assert.ok(structured.includes('dep-two'), 'the second failure is named');
+		assert.ok(structured.includes('dep-three'), 'the third failure is named');
+		assert.ok(structured.includes('+1 more'), 'failures beyond the cap collapse into a count');
+		assert.ok(!structured.includes('dep-four'), 'the capped failure is not repeated by name');
+		assert.ok(bodyText().includes('dep-four'), 'all per-item outcome rows remain visible');
 	} finally {
 		dialog.destroy();
 	}
