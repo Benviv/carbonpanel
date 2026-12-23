@@ -458,7 +458,7 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 		}
 		// Container doesn't exist, recreate it
 		m.logger.Info("Container for module %s no longer exists, recreating", module.Name)
-		module.ContainerID = ""
+		forgetContainer(module)
 		if err := m.store.UpdateModule(ctx, module); err != nil {
 			return fmt.Errorf("failed to clear module container ID: %w", err)
 		}
@@ -895,6 +895,15 @@ func observeStop(ctx context.Context, cli *docker.Client, containerID string) (s
 	return stopped, err == nil && moduleContainerStatusAlive(status)
 }
 
+// forgetContainer clears the ID of a container that is gone. Without an ID,
+// nothing would settle the status "stopping" any more.
+func forgetContainer(module *storage.Module) {
+	module.ContainerID = ""
+	if module.Status == storage.ModuleStatusStopping {
+		module.Status = storage.ModuleStatusStopped
+	}
+}
+
 func (m *Manager) stopModule(ctx context.Context, moduleID string) error {
 	module, err := m.store.GetModule(ctx, moduleID)
 	if err != nil {
@@ -1086,7 +1095,7 @@ func (m *Manager) recreateModule(ctx context.Context, moduleID string) error {
 		if err := dockerCli.RemoveContainer(ctx, module.ContainerID); err != nil {
 			m.logger.Error("Failed to remove old module container: %v", err)
 		}
-		module.ContainerID = ""
+		forgetContainer(module)
 		m.store.UpdateModule(ctx, module)
 	}
 
@@ -1129,6 +1138,13 @@ func (m *Manager) deleteModule(ctx context.Context, moduleID string) error {
 	if module.Status == storage.ModuleStatusRunning && module.ContainerID != "" {
 		if err := m.stopModule(ctx, moduleID); err != nil {
 			m.logger.Error("Failed to stop module for deletion: %v", err)
+			// If the removal below works but reports an error, reconciliation
+			// must not take the module for one that runs and create it again.
+			if errors.Is(err, errStopUnconfirmed) {
+				if err := m.store.UpdateModuleStatus(ctx, module.ID, storage.ModuleStatusStopping); err != nil {
+					m.logger.Error("Failed to record the deletion of module %s: %v", module.Name, err)
+				}
+			}
 		}
 	}
 

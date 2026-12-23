@@ -230,10 +230,10 @@ func (m *Manager) ReconcileModule(ctx context.Context, moduleID string) (Reconci
 		}
 		parent = nil
 	}
-	// Only a running module waits for its dependencies, one of which may have
-	// been deleted.
+	// Only a module that is to run on waits for its dependencies, one of which
+	// may have been deleted.
 	depsReady := true
-	if mod.Status == storage.ModuleStatusRunning {
+	if mod.Status == storage.ModuleStatusRunning && (!obs.Exists || moduleObservationAlive(obs)) {
 		depsReady, err = m.moduleDependenciesRunning(ctx, mod)
 		if err != nil {
 			return ReconcileSkipped, fmt.Errorf("check dependencies for module %s: %w", mod.Name, err)

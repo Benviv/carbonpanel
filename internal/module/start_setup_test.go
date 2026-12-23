@@ -663,6 +663,32 @@ func TestUnconfirmedStopIsSettledByReconciliation(t *testing.T) {
 		t.Fatalf("ReconcileModule = %v, status %s; want the exit recorded", err, f.row(t).Status)
 	}
 
+	// Nor may the deleted module matter if the container ran on and exited later.
+	// While it runs, the module still waits for a dependency that is stopped.
+	other := *row
+	other.ID, other.Name, other.ContainerID, other.Ports, other.Dependencies = "other", "other", "", nil, nil
+	other.Status = storage.ModuleStatusStopped
+	if err := f.store.DB().Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	row = f.row(t)
+	row.Status = storage.ModuleStatusRunning
+	row.Dependencies = []*v1.ModuleDependency{{ModuleId: other.ID}}
+	if err := f.store.UpdateModule(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	f.setState(`"Status":"exited","Running":false`, `"Status":"running","Running":true`)
+	if outcome, err := f.manager.ReconcileModule(ctx, f.module.ID); err != nil || outcome != ReconcileWaiting {
+		t.Fatalf("ReconcileModule = %s, %v; want %s", outcome, err, ReconcileWaiting)
+	}
+	f.setState(`"Status":"running","Running":true`, `"Status":"exited","Running":false`)
+	if err := f.store.DeleteModule(ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.manager.ReconcileModule(ctx, f.module.ID); err != nil || f.row(t).Status != storage.ModuleStatusStopped {
+		t.Fatalf("ReconcileModule = %v, status %s; want the later exit recorded", err, f.row(t).Status)
+	}
+
 	// An action that changes the status meanwhile knows better.
 	f.set(t, "status", storage.ModuleStatusStopping)
 	f.onRequest = func(path string) {
@@ -672,6 +698,62 @@ func TestUnconfirmedStopIsSettledByReconciliation(t *testing.T) {
 	}
 	if _, err := f.manager.ReconcileModule(ctx, f.module.ID); err != nil || f.row(t).Status != storage.ModuleStatusStarting {
 		t.Fatalf("ReconcileModule = %v, status %s; want the start's status kept", err, f.row(t).Status)
+	}
+}
+
+// A module without a container cannot be stopping: nothing would settle that. One
+// that is to run stays so, and reconciliation brings it back.
+func TestFailedCreationLeavesNoModuleStopping(t *testing.T) {
+	ctx := context.Background()
+	for name, act := range map[string]func(*Manager, context.Context, string) error{
+		"start": (*Manager).StartModule, "recreate": (*Manager).RecreateModule,
+	} {
+		for recorded, want := range map[storage.ModuleStatus]storage.ModuleStatus{
+			storage.ModuleStatusStopping: storage.ModuleStatusStopped,
+			storage.ModuleStatusRunning:  storage.ModuleStatusRunning,
+		} {
+			f := newStartSetupFixture(t)
+			f.set(t, "status", recorded)
+			f.daemon.containers = nil
+			delete(f.daemon.inspect, startSetupContainer)
+			f.failServerRead.Store(true)
+			if err := act(f.manager, ctx, f.module.ID); err == nil {
+				t.Fatalf("%s of a %s module succeeded without its server row", name, recorded)
+			}
+			if row := f.row(t); row.ContainerID != "" || row.Status != want {
+				t.Fatalf("%s of a %s module = container %q, status %s; want none, %s", name, recorded, row.ContainerID, row.Status, want)
+			}
+		}
+	}
+}
+
+// Docker can report an error for a removal that it finishes. A module that the
+// user deleted must not come back in a new container then.
+func TestReconcileDoesNotBringBackADeletedModule(t *testing.T) {
+	ctx := context.Background()
+	f := newStartSetupFixture(t)
+	f.set(t, "init_command", "")
+	if err := f.manager.StartModule(ctx, f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.failStop.Store(true)
+	f.onRequest = func(path string) {
+		if strings.HasSuffix(path, "/containers/"+startSetupContainer) { // the removal
+			f.daemon.mu.Lock()
+			f.daemon.containers = nil
+			delete(f.daemon.inspect, startSetupContainer)
+			f.daemon.mu.Unlock()
+			panic(http.ErrAbortHandler)
+		}
+	}
+	if err := f.manager.DeleteModule(ctx, f.module.ID); err == nil {
+		t.Fatal("DeleteModule succeeded although the daemon dropped the connection")
+	}
+	f.daemon.nextCreateID = "setup-sidecar-new"
+	outcome, err := f.manager.ReconcileModule(ctx, f.module.ID)
+	creates, _, _ := f.daemon.snapshot()
+	if row := f.row(t); err != nil || outcome != ReconcileStopped || creates != 0 || row.Status != storage.ModuleStatusStopped {
+		t.Fatalf("ReconcileModule = %s, %v, status %s after %d creates; want it stopped", outcome, err, row.Status, creates)
 	}
 }
 
