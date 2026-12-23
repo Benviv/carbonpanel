@@ -447,10 +447,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	function ignoreToasterInteractOutside(event: Event): void {
 		const target = event.target;
-		if (
-			target instanceof Element &&
-			target.closest('[data-sonner-toaster], [data-sonner-toast]')
-		) {
+		if (target instanceof Element && target.closest('[data-sonner-toaster], [data-sonner-toast]')) {
 			event.preventDefault();
 		}
 	}
