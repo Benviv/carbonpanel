@@ -1034,9 +1034,25 @@ func TestStartReadsTheServerOnlyForARoute(t *testing.T) {
 // began earlier must not undo it.
 func TestLifecycleWritesKeepSettingsSavedMeanwhile(t *testing.T) {
 	ctx := context.Background()
+	remove := func(f *startSetupFixture) {
+		f.daemon.mu.Lock()
+		defer f.daemon.mu.Unlock()
+		f.daemon.containers = nil
+		delete(f.daemon.inspect, startSetupContainer)
+		f.daemon.nextCreateID = "setup-sidecar-new"
+	}
 	refuse := func(f *startSetupFixture, what string) error {
 		if err := f.manager.StartModule(ctx, f.module.ID); err == nil {
 			return errors.New("a start reported success " + what)
+		}
+		return nil
+	}
+	refuseAndRecord := func(f *startSetupFixture, what string) error {
+		if err := refuse(f, what); err != nil {
+			return err
+		}
+		if row, err := f.store.GetModule(ctx, f.module.ID); err != nil || row.Status != storage.ModuleStatusError {
+			return errors.New("the failed start was not recorded")
 		}
 		return nil
 	}
@@ -1044,13 +1060,22 @@ func TestLifecycleWritesKeepSettingsSavedMeanwhile(t *testing.T) {
 		"start": func(f *startSetupFixture) error { return f.manager.StartModule(ctx, f.module.ID) },
 		"start that fails": func(f *startSetupFixture) error {
 			f.failStartReply.Store(true)
-			if err := refuse(f, "although Docker refused it"); err != nil {
+			return refuseAndRecord(f, "although Docker refused it")
+		},
+		"start that replaces a missing container": func(f *startSetupFixture) error {
+			remove(f)
+			return f.manager.StartModule(ctx, f.module.ID)
+		},
+		"start that cannot create its container": func(f *startSetupFixture) error {
+			remove(f)
+			f.daemon.imagePresent = false
+			return refuseAndRecord(f, "without an image")
+		},
+		"start on a node that is gone": func(f *startSetupFixture) error {
+			if err := f.store.MoveServerModulesToNode(ctx, f.module.ServerID, "gone"); err != nil {
 				return err
 			}
-			if row, err := f.store.GetModule(ctx, f.module.ID); err != nil || row.Status != storage.ModuleStatusError {
-				return errors.New("the failed start was not recorded")
-			}
-			return nil
+			return refuseAndRecord(f, "on a node that is gone")
 		},
 		"replay": func(f *startSetupFixture) error {
 			f.failRunningWrite.Store(true)
@@ -1061,6 +1086,12 @@ func TestLifecycleWritesKeepSettingsSavedMeanwhile(t *testing.T) {
 			return f.manager.resumeModuleStart(ctx, f.cli, f.module.ID)
 		},
 		"stop": func(f *startSetupFixture) error { return f.manager.StopModule(ctx, f.module.ID) },
+		"recreate": func(f *startSetupFixture) error {
+			if err := f.manager.StartModule(ctx, f.module.ID); err != nil {
+				return err
+			}
+			return f.manager.RecreateModule(ctx, f.module.ID)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newStartSetupFixture(t)
@@ -1370,6 +1401,49 @@ func TestStopWaitsForItsRecordWhileTheCallerDoes(t *testing.T) {
 		if err := f.manager.StopModule(context.Background(), f.module.ID); (err != nil) != fails || writes != 2 {
 			t.Fatalf("StopModule = %v after %d writes, want 2", err, writes)
 		}
+	}
+}
+
+// A recreation that fails after the old container is gone must leave a module
+// that ran marked as running, or reconciliation does not bring it back.
+func TestInterruptedRecreationIsReconciled(t *testing.T) {
+	ctx := context.Background()
+	f := newStartSetupFixture(t)
+	f.set(t, "init_command", "")
+	if err := f.manager.StartModule(ctx, f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	var failServerRead atomic.Bool
+	if err := f.store.DB().Callback().Query().Before("gorm:query").Register("fixture:fail_server_read", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*storage.Server); ok && failServerRead.Load() {
+			_ = tx.AddError(errors.New("database is unavailable"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.onRequest = func(path string) {
+		if strings.HasSuffix(path, "/containers/"+startSetupContainer) { // the removal
+			failServerRead.Store(true)
+		}
+	}
+	f.daemon.nextCreateID = "setup-sidecar-new"
+	if err := f.manager.RecreateModule(ctx, f.module.ID); err == nil {
+		t.Fatal("RecreateModule succeeded without its server row")
+	}
+	if row := f.row(t); row.Status != storage.ModuleStatusRunning || row.ContainerID != "" {
+		t.Fatalf("module = status %s, container %q; want running without a container", row.Status, row.ContainerID)
+	}
+	f.daemon.mu.Lock() // the fake daemon goes on listing a container it removed
+	f.daemon.containers = nil
+	delete(f.daemon.inspect, startSetupContainer)
+	f.daemon.mu.Unlock()
+	f.onRequest = nil
+	failServerRead.Store(false)
+	if _, err := f.manager.ReconcileModule(ctx, f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	if row := f.row(t); row.Status != storage.ModuleStatusRunning || row.ContainerID != "setup-sidecar-new" {
+		t.Fatalf("after reconciliation: status %s, container %q", row.Status, row.ContainerID)
 	}
 }
 

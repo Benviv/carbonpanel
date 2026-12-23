@@ -2069,7 +2069,7 @@ func (s *Store) UpdateModule(ctx context.Context, module *Module) error {
 	return s.db.WithContext(ctx).Omit("PendingStartContainerID").Save(module).Error
 }
 
-// UpdateModuleStartState saves only what a start or stop decides, so it keeps
+// UpdateModuleStartState saves only what a lifecycle action decides, so it keeps
 // settings saved since the row was read. That includes the container ID, which
 // an UpdateModule with an older row may have undone, and the node it is on. The
 // caller must hold the server's module lifecycle gate.
