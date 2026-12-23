@@ -133,7 +133,7 @@ def qualify(args, directory, report):
         configured_compose = initial_compose.replace(
             "# - ./config.yaml:/app/config.yaml:ro", "- ./config.yaml:/app/config.yaml:ro", 1
         ) + (
-            f'  qualification-sentinel:\n    image: "{args.baseline_image}"\n'
+            f'  qualification-sentinel:\n    image: "docker.io/library/alpine:3.24.4"\n'
             '    entrypoint: ["/bin/sh", "-c", "sleep 1800"]\n'
         )
         compose_file.write_text(configured_compose, encoding="utf-8")
