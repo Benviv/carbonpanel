@@ -24,7 +24,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		CarbonTabs
 	} from '$lib/components/carbon';
 	import CarbonInactiveTabPanels from '$lib/components/carbon/CarbonInactiveTabPanels.svelte';
-	import PlayerAvatar from '$lib/components/player-avatar.svelte';
+	import PlayerAvatar from '$lib/features/players/player-avatar.svelte';
 	import { rpcClient } from '$lib/api/rpc-client';
 	import { formatRpcError } from '$lib/api/rpc-error';
 	import { formatTimestamp } from '$lib/utils/format-time';

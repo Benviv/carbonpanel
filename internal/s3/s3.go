@@ -3,13 +3,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package s3
 
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,24 +17,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	smithyendpoints "github.com/aws/smithy-go/endpoints"
 
 	appconfig "github.com/athNdev/carbon-panel/internal/config"
 )
-
-// resolver routes requests to a custom endpoint (MinIO etc.).
-type resolver struct{ endpoint, region string }
-
-func (r resolver) ResolveEndpoint(_ context.Context, params s3.EndpointParameters) (smithyendpoints.Endpoint, error) {
-	if r.endpoint == "" {
-		return s3.NewDefaultEndpointResolverV2().ResolveEndpoint(context.Background(), params)
-	}
-	u, err := url.Parse(strings.TrimSuffix(r.endpoint, "/"))
-	if err != nil {
-		return smithyendpoints.Endpoint{}, err
-	}
-	return smithyendpoints.Endpoint{URI: *u}, nil
-}
 
 // Uploader uploads backup archives to S3-compatible storage (MINE-138).
 type Uploader struct {
@@ -65,7 +48,9 @@ func NewUploader(cfg appconfig.S3Config) (*Uploader, error) {
 		Credentials: credentials.NewStaticCredentialsProvider(cfg.AccessKey, cfg.SecretKey, ""),
 	}
 	client := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
-		o.EndpointResolverV2 = resolver{endpoint: cfg.Endpoint, region: region}
+		if cfg.Endpoint != "" {
+			o.BaseEndpoint = aws.String(strings.TrimRight(cfg.Endpoint, "/"))
+		}
 		o.UsePathStyle = cfg.ForcePathStyle
 	})
 	return &Uploader{client: client, bucket: cfg.Bucket, prefix: strings.Trim(cfg.Prefix, "/")}, nil
@@ -86,7 +71,7 @@ func (u *Uploader) Upload(ctx context.Context, serverID, localPath string) (stri
 		return "", err
 	}
 	defer func() { _ = f.Close() }()
-	key := u.Key(serverID, path.Base(localPath))
+	key := u.Key(serverID, filepath.Base(localPath))
 	tm := transfermanager.New(u.client)
 	if _, err := tm.UploadObject(ctx, &transfermanager.UploadObjectInput{
 		Bucket: &u.bucket,

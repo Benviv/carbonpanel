@@ -123,7 +123,13 @@ type Server struct {
 	// AppliedRepoDigest is the registry digest of that image for the
 	// requested repository. It is empty when the daemon has no repo digest,
 	// and it is not the image config ID in AppliedImageID.
-	AppliedRepoDigest  string `json:"applied_repo_digest" gorm:"column:applied_repo_digest"`
+	AppliedRepoDigest string `json:"applied_repo_digest" gorm:"column:applied_repo_digest"`
+	// PendingRecreationContainerID is the container that the stored settings
+	// were saved to replace. The replacement is pending only while ContainerID
+	// still equals it: every replacement changes ContainerID, so no writer has
+	// to clear this value.
+	PendingRecreationContainerID string `json:"-" gorm:"column:pending_recreation_container_id"`
+
 	DataPath           string `json:"data_path" gorm:"not null;column:data_path"`
 	Detached           bool   `json:"detached" gorm:"default:false;column:detached"`                      // Detach server container from Carbon Panel lifecycle (default: false)
 	AutoStart          bool   `json:"auto_start" gorm:"default:false;column:auto_start"`                  // Start server when Carbon Panel starts (default: false)
@@ -499,6 +505,36 @@ type APIToken struct {
 	IsModuleToken bool       `json:"is_module_token" gorm:"default:false;column:is_module_token"`
 	CreatedAt     time.Time  `json:"created_at" gorm:"autoCreateTime"`
 	User          *User      `json:"-" gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
+}
+
+// UserTOTP is a local account's authenticator-app (TOTP) second factor. A row
+// whose ConfirmedAt is nil is an enrollment the user has not yet proven with a
+// code; it never challenges sign-in. LastUsedStep is the newest 30-second
+// time step accepted for this account, so a code cannot be replayed.
+// FactorID is new for every enrollment, so a write checked against one factor
+// cannot apply to a factor that replaced it.
+type UserTOTP struct {
+	UserID              string     `json:"user_id" gorm:"primaryKey;column:user_id"`
+	FactorID            string     `json:"-" gorm:"not null;default:'';column:factor_id"`
+	Secret              string     `json:"-" gorm:"not null;column:secret"`
+	EnrollmentStartedAt time.Time  `json:"enrollment_started_at" gorm:"not null;column:enrollment_started_at"`
+	ConfirmedAt         *time.Time `json:"confirmed_at" gorm:"column:confirmed_at"`
+	LastUsedStep        int64      `json:"-" gorm:"not null;default:0;column:last_used_step"`
+	User                *User      `json:"-" gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
+}
+
+// TableName keeps the table name singular, matching the one-row-per-user shape.
+func (UserTOTP) TableName() string { return "user_totp" }
+
+// UserRecoveryCode is one single-use two-factor recovery code. Only the
+// SHA-256 hash of the code is stored; UsedAt is set when it is redeemed.
+type UserRecoveryCode struct {
+	ID        string     `json:"id" gorm:"primaryKey"`
+	UserID    string     `json:"user_id" gorm:"not null;column:user_id;uniqueIndex:idx_recovery_code_user_hash,priority:1"`
+	CodeHash  string     `json:"-" gorm:"not null;column:code_hash;uniqueIndex:idx_recovery_code_user_hash,priority:2"`
+	UsedAt    *time.Time `json:"used_at" gorm:"column:used_at"`
+	CreatedAt time.Time  `json:"created_at" gorm:"autoCreateTime"`
+	User      *User      `json:"-" gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
 }
 
 // Session represents an active user session. AuthProvider records the
@@ -969,6 +1005,11 @@ type Module struct {
 	NodeID      string       `json:"node_id" gorm:"column:node_id;default:'default'"`
 	ContainerID string       `json:"container_id" gorm:"column:container_id"`
 	Status      ModuleStatus `json:"status" gorm:"not null;default:stopped"`
+	// PendingStartContainerID is the container whose start is not finished: its
+	// proxy route or init command may be missing. It counts only while
+	// ContainerID equals it. UpdateModuleStartState writes it, and
+	// ClearModulePendingStart clears it.
+	PendingStartContainerID string `json:"-" gorm:"column:pending_start_container_id"`
 
 	// Instance configuration (JSON - merged with template defaults)
 	Config          string `json:"config" gorm:"type:text"`

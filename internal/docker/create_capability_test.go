@@ -27,10 +27,11 @@ import (
 // preflight contract cares about. The Docker API sends Config fields inline
 // and HostConfig as a nested object.
 type capabilityCreateRequest struct {
-	Image      string   `json:"Image"`
-	User       string   `json:"User"`
-	Env        []string `json:"Env"`
-	Entrypoint []string `json:"Entrypoint"`
+	Image      string            `json:"Image"`
+	User       string            `json:"User"`
+	Env        []string          `json:"Env"`
+	Entrypoint []string          `json:"Entrypoint"`
+	Labels     map[string]string `json:"Labels"`
 	HostConfig struct {
 		ReadonlyRootfs bool              `json:"ReadonlyRootfs"`
 		SecurityOpt    []string          `json:"SecurityOpt"`
@@ -359,6 +360,31 @@ func TestCreateContainerReadOnlyRootKeepsWritableData(t *testing.T) {
 	}
 	if req.HostConfig.Mounts[workAt].ReadOnly {
 		t.Fatal("/data/.tmp mount is read-only, want writable")
+	}
+}
+
+// A stored server can carry a reserved label key from before create refused it.
+// The container is still created, without that key.
+func TestCreateContainerLeavesOutReservedLabels(t *testing.T) {
+	f := &capabilityFixture{}
+	server := capabilityServer(t, &v1.DockerOverrides{Labels: map[string]string{
+		"carbon-panel.server.name": "other",
+		"carbon-panel.example":     "x",
+		"com.example.team":         "blue",
+	}})
+
+	if _, err := newCapabilityClient(t, f).CreateContainer(context.Background(), server, &models.ServerConfig{}); err != nil {
+		t.Fatalf("CreateContainer() error = %v", err)
+	}
+	labels := f.request(t).Labels
+	if got := labels["carbon-panel.server.name"]; got != server.Name {
+		t.Errorf("carbon-panel.server.name = %q, want the panel's own value %q", got, server.Name)
+	}
+	if got, ok := labels["carbon-panel.example"]; ok {
+		t.Errorf("carbon-panel.example = %q, want the reserved key left out", got)
+	}
+	if got := labels["com.example.team"]; got != "blue" {
+		t.Errorf("com.example.team = %q, want the ordinary label applied", got)
 	}
 }
 

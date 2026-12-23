@@ -147,13 +147,18 @@ fails the check instead of skipping it.
 | A108 | Resolve server operation | `internal/rpc/services/operation.go:ResolveOperation` | `servers:update` on server | `server.operation.resolve` | `internal/rpc/services/operation.go:recordResolution` | `internal/rpc/services/activity_test.go:TestResolveOperationRecordsActivityWithRequestID` | **Covered** |
 | A109 | Generate support bundle | `internal/rpc/services/support.go:GenerateSupportBundle` | `support:create` global | `none` | `none` | `—` | **Deferred** |
 | A110 | Upload support bundle | `internal/rpc/services/support.go:UploadSupportBundle` | `support:create` global | `none` | `none` | `—` | **Deferred** |
+| A111 | Reset another user's two-factor authentication | `internal/rpc/services/user.go:ResetUserTwoFactor` | `users:update` global; never the caller's own account | `user.two_factor_reset` | `internal/rpc/services/user.go:ResetUserTwoFactor` | `internal/rpc/services/auth_two_factor_test.go:TestResetUserTwoFactorWritesAuditRow` | **Covered** |
 
 ## Internal, bootstrap and high-frequency surfaces (no admin audit added)
 
 These are explicitly not admin-action gaps in this slice:
 
 - Authentication bootstrap and session lifecycle: `Login`, `Logout`, `Register`,
-  `UseRecoveryKey`, `ChangePassword`, `GetCurrentUser`, `GetAuthStatus`.
+  `UseRecoveryKey`, `ChangePassword`, `GetCurrentUser`, `GetAuthStatus`,
+  `VerifySecondFactor`, and the caller's own two-factor settings
+  (`GetTwoFactorStatus`, `BeginTwoFactorEnrollment`,
+  `ConfirmTwoFactorEnrollment`, `DisableTwoFactor`, `RegenerateRecoveryCodes`).
+  The two-factor changes write their own `auth.two_factor.*` events.
   Login/logout/failed-login/recovery already have dedicated events in
   `internal/activity/activity.go`; adding generic admin rows would duplicate
   them or expose credentials. Registration/first-user setup is bootstrap, not
@@ -182,9 +187,9 @@ These are explicitly not admin-action gaps in this slice:
 | Disposition | Count | Meaning |
 | --- | ---: | --- |
 | Added | 18 | New bounded activity row plus focused test in this slice |
-| Covered | 27 | Existing activity row; inventory only |
+| Covered | 28 | Existing activity row; inventory only |
 | Deferred | 65 | Explicit gap; no event schema guessed in this bounded slice |
-| **Total admin rows** | **110** | Mutation rows in the table above |
+| **Total admin rows** | **111** | Mutation rows in the table above |
 
 The 18 additions are: auth settings (1), invite create/delete (2), API-token
 create/delete (2), user create/update/delete (3), role create/update/delete/

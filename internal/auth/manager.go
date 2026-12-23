@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/athNdev/carbon-panel/internal/config"
@@ -70,6 +71,20 @@ type Manager struct {
 	// the panel refuses to operate without a provider instead of granting
 	// every caller admin.
 	allowNoAuth bool
+
+	// comparePassword is the bcrypt comparison used by verifyPassword. It is
+	// nil in production (checkPassword is used); tests set it to observe
+	// how many comparisons a login performs.
+	comparePassword func(hash, password string) bool
+
+	// challenges holds sign-in challenges awaiting a second factor.
+	challenges *challengeStore
+	// accountLocks serialises sign-in and two-factor changes per account.
+	accountLocks accountLocks
+
+	// now is the clock for two-factor codes, challenges and enrollments. It
+	// is nil in production (time.Now is used); tests set it.
+	now func() time.Time
 }
 
 const jwtSecretSettingKey = "jwt_secret"
@@ -109,12 +124,17 @@ func NewManager(store *db.Store, enforcer *rbac.Enforcer, cfg *config.AuthConfig
 		config:      cfg,
 		jwtSecret:   secret,
 		allowNoAuth: cfg.AllowNoAuth,
+		challenges:  newChallengeStore(),
 	}
 	if err := m.loadRecoveryKey(ctx); err != nil {
 		return nil, err
 	}
 
 	m.loadSettingOverrides(ctx)
+
+	// Generate the login-timing dummy hash now, so the first failed login
+	// after startup does not pay for hashing on top of the comparison.
+	dummyPasswordHash()
 
 	return m, nil
 }
@@ -124,12 +144,15 @@ func (m *Manager) Login(ctx context.Context, username, password string) (*db.Use
 		return nil, nil, "", time.Time{}, ErrLocalAuthDisabled
 	}
 
+	// Every failed attempt costs one bcrypt comparison, so the response time
+	// does not reveal whether the username exists or has a usable password.
 	user, err := m.store.GetUserByUsernameAndProvider(ctx, username, "local")
 	if err != nil {
+		m.verifyPassword("", password)
 		return nil, nil, "", time.Time{}, ErrInvalidCredentials
 	}
 
-	if !checkPassword(user.PasswordHash, password) {
+	if !m.verifyPassword(user.PasswordHash, password) {
 		return nil, nil, "", time.Time{}, ErrInvalidCredentials
 	}
 
@@ -137,17 +160,44 @@ func (m *Manager) Login(ctx context.Context, username, password string) (*db.Use
 		return nil, nil, "", time.Time{}, ErrUserNotActive
 	}
 
-	// Get user roles
-	roleNames, err := m.roleNamesForCredential(ctx, user, "local")
+	// An account with two-factor authentication gets a challenge, not a
+	// session. A failed lookup refuses sign-in rather than skipping it. The
+	// account's lock is held until the session exists, so enrollment cannot
+	// complete between the check and the session and leave a password-only
+	// session behind.
+	unlock := m.accountLocks.lock(user.ID)
+	defer unlock()
+	factor, err := m.confirmedFactor(ctx, user.ID)
 	if err != nil {
-		return nil, nil, "", time.Time{}, fmt.Errorf("failed to get user roles: %w", err)
+		return nil, nil, "", time.Time{}, err
+	}
+	if factor != nil {
+		challenge, expiresAt, err := m.challenges.issue(user, factor.FactorID, m.clock())
+		if err != nil {
+			return nil, nil, "", time.Time{}, err
+		}
+		return nil, nil, "", time.Time{}, &SecondFactorRequiredError{Challenge: challenge, ExpiresAt: expiresAt}
 	}
 
-	// Generate token
+	roleNames, token, expiresAt, err := m.issueLocalSession(ctx, user)
+	if err != nil {
+		return nil, nil, "", time.Time{}, err
+	}
+	return user, roleNames, token, expiresAt, nil
+}
+
+// issueLocalSession creates a session for a local-password sign-in that has
+// passed every required factor, and records the last login time.
+func (m *Manager) issueLocalSession(ctx context.Context, user *db.User) ([]string, string, time.Time, error) {
+	roleNames, err := m.roleNamesForCredential(ctx, user, "local")
+	if err != nil {
+		return nil, "", time.Time{}, fmt.Errorf("failed to get user roles: %w", err)
+	}
+
 	expiresAt := time.Now().Add(time.Duration(m.config.SessionTimeout) * time.Second)
 	token, err := m.generateJWT(user.ID, user.Username, roleNames, expiresAt)
 	if err != nil {
-		return nil, nil, "", time.Time{}, err
+		return nil, "", time.Time{}, err
 	}
 
 	// Create session
@@ -159,7 +209,7 @@ func (m *Manager) Login(ctx context.Context, username, password string) (*db.Use
 		AuthProvider: "local",
 	}
 	if err := m.store.CreateSession(ctx, session); err != nil {
-		return nil, nil, "", time.Time{}, err
+		return nil, "", time.Time{}, err
 	}
 
 	// Update last login
@@ -167,7 +217,7 @@ func (m *Manager) Login(ctx context.Context, username, password string) (*db.Use
 	user.LastLogin = &now
 	_ = m.store.UpdateUserLastLogin(ctx, user.ID, now)
 
-	return user, roleNames, token, expiresAt, nil
+	return roleNames, token, expiresAt, nil
 }
 
 func (m *Manager) ValidateSession(ctx context.Context, token string) (*AuthenticatedUser, error) {
@@ -732,4 +782,34 @@ func hashPassword(password string) (string, error) {
 func checkPassword(hashedPassword, password string) bool {
 	err := bcrypt.CompareHashAndPassword([]byte(hashedPassword), []byte(password))
 	return err == nil
+}
+
+// dummyPasswordHash is a bcrypt hash at the cost new passwords are stored
+// with. verifyPassword compares against it when there is no usable stored
+// hash; the result is always discarded. NewManager generates it once at
+// startup so the hashing cost never lands on a login request.
+var dummyPasswordHash = sync.OnceValue(func() string {
+	hash, err := hashPassword("carbon-panel-login-timing-equalizer")
+	if err != nil {
+		// Unreachable: the input is short and DefaultCost is valid.
+		panic(fmt.Sprintf("auth: generate dummy password hash: %v", err))
+	}
+	return hash
+})
+
+// verifyPassword reports whether password matches the stored bcrypt hash. It
+// performs exactly one bcrypt comparison on every call: a missing or
+// malformed hash (an unknown user, or an account without a local password)
+// is replaced by dummyPasswordHash and always reports false. A cheap early
+// return there would let response time reveal which usernames exist.
+func (m *Manager) verifyPassword(hash, password string) bool {
+	compare := checkPassword
+	if m.comparePassword != nil {
+		compare = m.comparePassword
+	}
+	if _, err := bcrypt.Cost([]byte(hash)); err != nil {
+		compare(dummyPasswordHash(), password)
+		return false
+	}
+	return compare(hash, password)
 }

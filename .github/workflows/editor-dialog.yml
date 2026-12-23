@@ -30,6 +30,9 @@ on:
       - 'scripts/manual-review/e2e/bun.lock'
       - '.github/workflows/editor-dialog.yml'
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

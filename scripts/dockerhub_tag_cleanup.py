@@ -5,7 +5,7 @@
 This tool only deletes Docker Hub *tag references* through the Hub repository
 tag API. It never touches GHCR, never touches any other repository, never uses
 the OCI distribution manifest-by-digest delete endpoint, and never moves or
-deletes the preserved channel tags stable/nightly/latest.
+deletes the preserved channel tags stable/nightly/latest or exact product version tags.
 
 Real deletions are action-time only: the script requires explicit --delete,
 explicit --allow-tag values, a verified current Stable release, a verified
@@ -33,7 +33,10 @@ from scripts import release as release_contract
 REPOSITORY = "atharvnaphade/carbonpanel"
 NAMESPACE = "atharvnaphade"
 REPO_NAME = "carbonpanel"
-PRESERVED_TAGS = ("latest", "nightly", "stable")
+PRESERVED_TAGS = tuple(sorted(release_contract.DOCKER_HUB_CHANNEL_TAGS))
+# A tag name can be disposable while its manifest is still the live channel
+# manifest. Deleting such an alias would remove bytes that a preserved tag owns.
+BLOCKED_DIGEST_SHARE = "blocked-by-digest-share"
 HUB_API = "https://hub.docker.com"
 HUB_LOGIN_URL = HUB_API + "/v2/auth/token"
 HUB_TAGS_URL = HUB_API + "/v2/namespaces/{namespace}/repositories/{name}/tags"
@@ -69,7 +72,7 @@ def parse_allow_tags(values):
         tag = normalize_tag(value)
         if tag in seen:
             raise CleanupError("duplicate --allow-tag: " + tag)
-        if tag in PRESERVED_TAGS:
+        if release_contract.protected_dockerhub_tag(tag):
             raise CleanupError("preserved tag cannot be deleted: " + tag)
         seen.add(tag)
         tags.append(tag)
@@ -151,9 +154,9 @@ def enumerate_tags(*, repository=REPOSITORY, opener=None, timeout=30, page_size=
 
 def delete_tag_reference(tag, *, repository=REPOSITORY, token, opener=None, timeout=30):
     validate_repository(repository)
-    if tag in PRESERVED_TAGS:
-        raise CleanupError("preserved tag cannot be deleted: " + tag)
     encoded = encode_tag(tag)
+    if release_contract.protected_dockerhub_tag(tag):
+        raise CleanupError("preserved tag cannot be deleted: " + tag)
     url = HUB_TAG_URL.format(namespace=NAMESPACE, name=REPO_NAME, tag=encoded)
     _json_request(url, method="DELETE", token=token, opener=opener, timeout=timeout)
     return {"tag": tag, "url": url, "method": "DELETE", "deleted": True}
@@ -180,20 +183,67 @@ def ensure_preserved_present(tags):
     return present
 
 
+def require_tag_digest(name, item):
+    digest = item.get("digest")
+    if not isinstance(digest, str) or not release_contract.valid_digest(digest):
+        raise CleanupError("missing or invalid digest metadata for tag: " + name)
+    return digest
+
+
+def preserved_tag_digests(present):
+    """Map a manifest digest to the preserved tag names that own it.
+
+    The protected set includes the channel aliases checked by
+    ensure_preserved_bound and every exact product version protected by the
+    version guard. Any other tag sharing one of these digests is an alias of
+    live published bytes, not surplus. Missing protected metadata prevents
+    the planner from proving that any allowlisted candidate is independent.
+    """
+    owners = {}
+    for name, item in present.items():
+        if not release_contract.protected_dockerhub_tag(name):
+            continue
+        digest = require_tag_digest(name, item)
+        owners.setdefault(digest, set()).add(name)
+    return {digest: sorted(names) for digest, names in owners.items()}
+
+
+def blocked_digest_share_error(plan):
+    details = "; ".join(
+        "{} shares a digest with preserved tag(s) {}".format(
+            entry["tag"], ", ".join(entry["preserved_tags"]))
+        for entry in plan["blocked"])
+    return CleanupError(
+        "refusing to delete digest-shared tag(s) [{}]: {}".format(
+            BLOCKED_DIGEST_SHARE, details))
+
+
 def plan_cleanup(tags, allowed_tags):
     present = ensure_preserved_present(tags)
     allowed = parse_allow_tags(allowed_tags)
     unknown = [tag for tag in allowed if tag not in present]
     if unknown:
         raise CleanupError("allowlisted tags are not present in the repository: " + ", ".join(unknown))
+    protected_digests = preserved_tag_digests(present) if allowed else {}
     deletable = []
-    skipped_preserved = [tag for tag in PRESERVED_TAGS if tag in present]
+    blocked = []
+    skipped_preserved = []
     ignored = []
     for name in sorted(present):
-        if name in PRESERVED_TAGS:
+        if release_contract.protected_dockerhub_tag(name):
+            skipped_preserved.append(name)
             continue
         if name in allowed:
-            deletable.append(name)
+            digest = require_tag_digest(name, present[name])
+            owners = protected_digests.get(digest)
+            if owners:
+                blocked.append({
+                    "tag": name,
+                    "reason": BLOCKED_DIGEST_SHARE,
+                    "preserved_tags": owners,
+                })
+            else:
+                deletable.append(name)
         else:
             ignored.append(name)
     return {
@@ -201,6 +251,7 @@ def plan_cleanup(tags, allowed_tags):
         "preserved": skipped_preserved,
         "allowed": allowed,
         "delete": deletable,
+        "blocked": blocked,
         "ignored": ignored,
         "noop": len(deletable) == 0,
     }
@@ -442,7 +493,11 @@ def command_plan(arguments):
         "noop": str(plan["noop"]).lower(),
         "delete_count": len(plan["delete"]),
         "delete_tags": ",".join(plan["delete"]),
+        "blocked_count": len(plan["blocked"]),
+        "blocked_tags": ",".join(entry["tag"] for entry in plan["blocked"]),
     })
+    if plan["blocked"]:
+        raise blocked_digest_share_error(plan)
     return 0
 
 
@@ -475,6 +530,22 @@ def command_execute(arguments):
     else:
         tags = enumerate_tags(repository=arguments.repository)
     plan = plan_cleanup(tags, allowed)
+    if plan["blocked"]:
+        summary = {
+            "repository": REPOSITORY,
+            "dry_run": False,
+            "deleted": [],
+            "blocked": plan["blocked"],
+            "reason": BLOCKED_DIGEST_SHARE,
+        }
+        print(json.dumps(summary, sort_keys=True))
+        emit_outputs({
+            "noop": str(plan["noop"]).lower(),
+            "delete_count": "0",
+            "blocked_count": len(plan["blocked"]),
+            "blocked_tags": ",".join(entry["tag"] for entry in plan["blocked"]),
+        })
+        raise blocked_digest_share_error(plan)
     ensure_preserved_bound(tags, stable_digest=stable_guard["stable"]["digest"],
                            nightly_digest=move_guard["nightly_digest"])
     if plan["noop"]:

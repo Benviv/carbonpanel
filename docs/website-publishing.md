@@ -277,13 +277,27 @@ Use the default base when preparing a Pages artifact. Test search in a built
 preview; Starlight's production search index is generated at build time.
 
 The docs project's normal development server previews working-tree content and
-labels its banner accordingly. Use the combined build to verify the publication
-pin and generated API schema.
+labels its banner accordingly. It reads a copy of the version index that a clean
+checkout does not have. From the repository root, in Bash, install the packages
+and make the copy before starting it:
+
+```sh
+(cd docs/carbon-panel && npm ci)
+mkdir -p docs/carbon-panel/src/generated
+cp docs/version-index.json docs/carbon-panel/src/generated/
+make dev-docs
+```
+
+Without Make, run `npm run dev` in `docs/carbon-panel` instead of the last line.
+Open `http://localhost:4321/docs/`. Without the copy, pages return a 500. If the
+server was already running, restart it after copying. Git does not ignore
+`src/generated/`, so do not commit it. Use the combined build to verify the
+publication pin and generated API schema.
 
 ## Interactive homepage fragments
 
 The homepage build compiles three focused Svelte islands from
-`web/carbon-panel/demo/`. The server and Studio examples share their lifecycle
+`web/carbon-panel/homepage-fragments/`. The server and Studio examples share their lifecycle
 actions and mod table with the installed panel. The scheduling example shares
 the panel’s apply-window model and uses a dialog contained in its shadow root.
 Each island has independent sample state and a reset.
@@ -423,3 +437,146 @@ channel and docs moves share ONE non-cancelling `pages-deploy` lock with no
 nested group or self-dispatch. The Nightly revision lives in the published
 artifact, marker and receipt — never in a tracked main file updated per build.
 See ADR 0052 and [release operations](releases.md).
+
+
+## Public website response policy
+
+GitHub Pages serves the website behind Cloudflare. Apply the two rules in
+[the response policy](../packaging/website/cloudflare-response-rules.json)
+to the zone's response header transform phase. Use a scoped credential with
+Zone Transform Rules write access. Add or update the rules by their references
+and retain the existing rules in the phase. The expressions cover
+`carbonpanel.dev` over HTTPS and leave the standalone demo origin outside
+this policy.
+
+The baseline starts HSTS at one day on this host. The homepage also embeds
+a resource CSP in its HTML and uses same-origin scripts, fonts and images.
+The HTTP policy adds the framing directive because browsers ignore
+`frame-ancestors` in a meta policy. Docs pages have their own generated
+scripts. Inventory and browser-test those scripts against a report-only
+policy before extending the enforcing homepage CSP to those pages.
+
+The website and documentation are public static content. Preserve anonymous
+cross-origin reads of public artifacts such as the OpenAPI documents. The
+site policy expects zero cookies and no credentialed CORS on public HTML.
+An authenticated endpoint would need a separately scoped origin allowlist
+and its own session policy.
+
+After applying the rules, run:
+
+```sh
+python3 scripts/check_website_headers.py
+```
+
+The same probe is available in the Website Checks workflow using the
+`verify_live_headers` dispatch input. The probe performs fresh HTTPS requests to the homepage and both default
+documentation channels from a foreign test origin. It verifies single header
+values along with the credential and cookie policy. Inspect the page in a
+browser for CSP violations and exercise the interactive previews. If rollback
+is needed, disable these two rules by reference and verify the previous
+response behavior. An advertised HSTS lifetime can remain cached until expiry.
+
+The Website Checks workflow also validates the generated OpenAPI documents
+using a pinned OpenAPI validator. The generated-site checker verifies local
+routes and homepage anchor targets before Pages deployment.
+
+
+## Public roadmap
+
+`landing/roadmap/` supplies the reviewed epic roadmap. The regular Pages build
+assembles and checks it alongside the homepage and versioned docs. The roadmap
+Worker can serve the same checked assets independently. The homepage navigation
+and footer link to it. The public page
+uses the dashboard snapshot for an epic status pie, monthly completions, and
+status groups. The Jira dashboard stays private.
+
+The [roadmap Worker](../packaging/website/roadmap-worker/) runs on
+`*/15 * * * *` and answers only GET and HEAD at the two fixed API routes. Next Stable uses
+`/api/roadmap/next-stable`. Public requests read the stored snapshot. The
+scheduled task queries Jira Cloud v3 enhanced search with only the status field
+for a fixed project and Fix Version ID. It compares the complete, deduplicated
+result to the separate `relatedIssueCounts` Fix Version total. This catches
+missing pages and many access or index mismatches. The credential needs
+visibility into the entire selected cohort. Confirm that scope privately at
+commissioning and after access changes.
+
+D1 stores the aggregate and successful refresh and ordering timestamps. A
+failed refresh leaves the previous row in place. Counts are unavailable until
+the first successful refresh and marked stale after 45 minutes. Keep raw Jira
+responses out of logs, storage, and every preview or production Pages artifact.
+
+### Preview and production setup
+
+- Use a dedicated D1 database for each environment. Copy
+  `packaging/website/roadmap-worker/wrangler.example.json` to an untracked
+  config and replace the placeholder database ID. Keep it next to
+  `worker.mjs` or resolve its entry point and migration directory relative
+  to the config. Apply the migration with
+  `wrangler d1 migrations apply ROADMAP_DB --remote --config <config>`.
+  Run `node --test packaging/website/roadmap-worker/worker.test.mjs`.
+- Scope an expiring Atlassian token to the endpoint read permissions in
+  [enhanced search](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/#api-rest-api-3-search-jql-get)
+  and [version issue counts](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-project-versions/#api-rest-api-3-version-id-relatedissuecounts-get).
+  Set `JIRA_API_TOKEN` through a masked secret input or interactive
+  `wrangler secret put JIRA_API_TOKEN --config <config>`. Configure
+  `JIRA_ACCOUNT_EMAIL`, `JIRA_CLOUD_ID`, `JIRA_PROJECT_KEY`, and
+  `JIRA_FIX_VERSION_ID` outside tracked source. Keep the token out of command
+  arguments, chat, artifacts, and repository history.
+- Preview under a distinct Worker name, storage, and URL with empty production
+  routes. Exercise fixtures first, then verify the authorized live read and
+  privately compare its aggregate to Jira. Inspect the signed-out page and API
+  for the allowed schema, actual freshness, and stale and unavailable states.
+- Use the reviewed commit that passed the website and Worker checks. Build the
+  full site and run `python3 scripts/check_website.py`. Copy only the checked
+  `roadmap/` directory from the combined site into a fresh
+  `.website-build/roadmap-worker-assets/` directory. The roadmap shares the
+  existing website's fonts, stylesheet and logo at their original URLs.
+- Check the Cloudflare zone and routes. First deploy with production routes
+  absent and verify a successful live aggregate in the dedicated D1 database.
+  Then bind only `carbonpanel.dev/roadmap`, `carbonpanel.dev/roadmap/*` and
+  `carbonpanel.dev/api/roadmap/*`, with `workers.dev` and version previews
+  disabled. This deployment updates the roadmap independently of the Pages
+  transaction. Verify the signed-out page, API, homepage and both docs
+  channels. To withdraw the Worker, detach its three routes and verify the
+  Pages site still serves.
+
+### Separate scheduled writer and public reader
+
+Operators can keep the existing read-only Jira credential in a private Worker
+and publish a separate Worker with no Jira bindings. Use `scheduled.mjs` as
+the writer entry point, with the 15-minute trigger, no assets or routes,
+and both `workers_dev` and `preview_urls` disabled. Use `public.mjs` as the
+public entry point, with the same roadmap routes and reviewed assets, and
+no scheduled trigger or Jira secrets. Both Workers bind `ROADMAP_DB` to the
+same dedicated production database. Keep fixture storage separate.
+
+Before attaching the public routes, verify the writer has no HTTP endpoint
+and has written a successful production snapshot to D1. Check the public
+deployment has only the D1 data binding and returns the same snapshot. Keep
+any previously staged Jira settings out of the public Worker when switching
+to this configuration. Rotate the Jira credential in the private writer.
+
+### Public epic dashboard
+
+The dashboard endpoint at `/api/roadmap/dashboard` supplies approved epic
+titles, summaries and status categories, plus six calendar months of completion
+counts when available. The history starts in November 2026 to exclude the
+October import. The current month is partial. The roadmap groups listed epics
+as not started, in progress, or done in the past 30 days. The monthly chart
+uses all project epics and aggregates their Jira resolution dates by UTC month.
+
+To add an epic, review user-facing copy in
+`packaging/website/roadmap-worker/epics.json`. Set `ROADMAP_EPIC_MAP` on the
+private writer as a secret JSON object mapping Jira numeric issue IDs to those
+catalog slugs. Remove mappings for epics deleted from Jira or moved to another
+scope. New Jira epics contribute to the completion chart automatically.
+The scheduled read requests only status and resolution date and checks that
+each mapped epic is visible. D1 stores catalog slugs, normalized categories,
+monthly counts and sync timestamps. Only the fixed catalog and validated
+summary values reach the public response.
+
+Apply the dashboard migration before deploying the updated writer and reader.
+Verify both endpoints, the status groups, and calendar totals against the
+private dashboard before attaching or updating the production routes. The
+Next Stable snapshot keeps its existing contract and refreshes independently
+of the dashboard.

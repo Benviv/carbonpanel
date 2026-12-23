@@ -3,14 +3,16 @@
 
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 import urllib.error
 
 from scripts import nightly_recovery as recovery
+from scripts import wait_pages_artifact as artifact
 
 PRIOR = "a" * 40
 DOCS = "b" * 40
@@ -23,6 +25,120 @@ CONFIG = {
     "docs": {"commit": DOCS, "digest": DOCS_IMAGE},
     "candidate": {"commit": TARGET, "digest": TARGET_IMAGE, "build_run": 2},
 }
+
+
+class ArtifactWaitTests(unittest.TestCase):
+    def test_query_timeout_retries_and_then_settles_the_exact_artifact(self):
+        name = "github-pages-prior"
+        timeout = subprocess.TimeoutExpired("gh", artifact.QUERY_TIMEOUT_SECONDS)
+        listed = subprocess.CompletedProcess("gh", 0, stdout="2\n")
+        with (
+            patch.object(artifact.subprocess, "run", side_effect=[timeout, listed]) as query,
+            patch.object(artifact.time, "sleep") as sleep,
+        ):
+            self.assertEqual(artifact.wait_for_artifact(name, repository="example/panel", run_id="73"), 0)
+        endpoint = "repos/example/panel/actions/runs/73/artifacts?name=github-pages-prior"
+        self.assertEqual(query.call_args_list, [
+            call(["gh", "api", endpoint, "--jq", ".total_count"],
+                 capture_output=True, text=True, timeout=30, check=False),
+        ] * 2)
+        self.assertEqual(sleep.call_args_list, [call(10), call(20)])
+
+    def test_never_visible_stops_after_the_last_query_without_settling(self):
+        results = [
+            subprocess.CompletedProcess("gh", 1, stdout="3"),
+            subprocess.CompletedProcess("gh", 0, stdout="invalid count"),
+            subprocess.CompletedProcess("gh", 0, stdout="0"),
+        ] * 2
+        with (
+            patch.object(artifact.subprocess, "run", side_effect=results) as query,
+            patch.object(artifact.time, "sleep") as sleep,
+        ):
+            self.assertEqual(artifact.wait_for_artifact("github-pages", repository="example/panel", run_id="73"), 1)
+        self.assertEqual(query.call_count, 6)
+        self.assertEqual(sleep.call_args_list, [call(10)] * 5)
+
+    def test_main_advance_during_artifact_settlement_refuses_forward_deployment(self):
+        plan = {"config": CONFIG, "images": {}}
+        for phase in ("stage", "docs"):
+            initial, _, expected_action = recovery.TRANSITIONS[phase]
+            args = SimpleNamespace(phase=phase, run="73")
+            main = {"sha": TARGET}
+
+            def settle(_seconds):
+                main["sha"] = "d" * 40
+
+            with (
+                self.subTest(phase=phase),
+                patch.object(recovery, "qualify_images", return_value={}),
+                patch.object(recovery, "observe", return_value=(initial, {}, {})),
+                patch.object(recovery, "check_stable"),
+                patch.object(recovery, "require_pages_settled"),
+                patch.object(recovery, "verify_ci"),
+                patch.object(recovery, "api", side_effect=lambda _path: main.copy()) as git_api,
+                patch.object(artifact, "visible_count", return_value=1),
+                patch.object(artifact.time, "sleep", side_effect=settle) as sleep,
+            ):
+                self.assertEqual(recovery.phase_check(args, plan, None, None)[1], expected_action)
+                self.assertEqual(artifact.wait_for_artifact("github-pages", repository="example/panel", run_id="73"), 0)
+                with self.assertRaisesRegex(ValueError, "Candidate is no longer main HEAD"):
+                    recovery.phase_check(args, plan, None, None)
+            self.assertEqual(sleep.call_args_list, [call(20)])
+            self.assertEqual(git_api.call_args_list, [call("commits/main")] * 2)
+
+    def test_recovery_compensation_remains_available_after_main_advances(self):
+        args = SimpleNamespace(phase="restore-docs", run="73")
+        initial, expected, action = recovery.TRANSITIONS[args.phase]
+        plan = {"config": CONFIG, "images": {}}
+        with (
+            patch.object(recovery, "qualify_images", return_value={}),
+            patch.object(recovery, "observe", return_value=(initial, {}, {})),
+            patch.object(recovery, "check_stable"),
+            patch.object(recovery, "require_pages_settled"),
+            patch.object(recovery, "api", return_value={"sha": "d" * 40}) as git_api,
+        ):
+            self.assertEqual(recovery.phase_check(args, plan, None, None), (initial, action, expected))
+        git_api.assert_not_called()
+
+    def test_workflow_gates_the_fresh_recheck_and_deploy_on_artifact_settlement(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/cd.yml"
+        source = workflow.read_text(encoding="utf-8")
+        job = source.split("\n  recover-nightly:\n", 1)[1]
+        upload = job.index("id: recovery_upload")
+        wait = job.index("id: recovery_artifact_wait")
+        recheck = job.index("id: pages_recheck")
+        deploy = job.index("name: Deploy the selected Pages artifact")
+        self.assertEqual([upload, wait, recheck, deploy], sorted([upload, wait, recheck, deploy]))
+        self.assertIn("steps.recovery_upload.outcome == 'success'", job[wait:recheck])
+        self.assertIn(
+            """contains(fromJSON('["stage","final"]'), steps.decision.outputs.action)""",
+            job[wait:recheck],
+        )
+        self.assertIn("python3 scripts/wait_pages_artifact.py --name github-pages", job[wait:recheck])
+        self.assertIn("steps.recovery_upload.outcome == 'success'", job[recheck:deploy])
+        self.assertIn(
+            "(steps.decision.outputs.action == 'prior' || steps.recovery_artifact_wait.outcome == 'success')",
+            job[recheck:deploy],
+        )
+        self.assertIn("python3 -m scripts.nightly_recovery decide", job[recheck:deploy])
+        self.assertIn("steps.pages_recheck.outcome == 'success'", job[deploy:])
+        self.assertIn("steps.pages_recheck.outputs.action != ''", job[deploy:])
+        self.assertIn("steps.pages_recheck.outputs.action == steps.decision.outputs.action", job[deploy:])
+
+    def test_ordinary_nightly_uses_the_same_bounded_waits_and_compensates_final_timeout(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/cd.yml"
+        source = workflow.read_text(encoding="utf-8")
+        for step, name in (
+            ("probe_artifact_wait", "github-pages-nightly-probe"),
+            ("final_artifact_wait", "github-pages"),
+            ("rollback_artifact_wait", "github-pages-prior"),
+        ):
+            with self.subTest(step=step):
+                body = source.split(f"id: {step}", 1)[1].split("\n      - name:", 1)[0]
+                self.assertIn(f"python3 scripts/wait_pages_artifact.py --name {name}", body)
+        rollback = source.split("id: rollback\n", 1)[1].split("\n        env:", 1)[0]
+        self.assertIn("always() && steps.stage_decision.outputs.action == 'stage'", rollback)
+        self.assertIn("steps.final_artifact_wait.outcome == 'failure'", rollback)
 
 
 class RegistryFixture:
@@ -158,6 +274,78 @@ class RecoveryRehearsal(unittest.TestCase):
             registry.tags[tag] = original
 
 
+class StableAliasTests(unittest.TestCase):
+    """`latest` and `stable` belong to Stable, so recovery moves only `nightly`."""
+
+    def run_main(self, *arguments, plan, hub, ghcr, decision=None):
+        env = {"GITHUB_RUN_ID": "73", "GITHUB_REPOSITORY": recovery.REPOSITORY,
+               "GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch"}
+        with (
+            patch.dict(recovery.os.environ, env),
+            patch("sys.argv", ["nightly_recovery", *arguments]),
+            patch.object(recovery, "registries", return_value=(hub, ghcr)),
+            patch.object(recovery, "load_plan", return_value=plan),
+            patch.object(recovery, "phase_check", return_value=decision),
+            patch.object(recovery.subprocess, "run") as docker,
+        ):
+            recovery.main()
+        return docker
+
+    def test_alias_actions_write_only_nightly(self):
+        for phase, action, repository, target in (
+            ("hub", "hub", recovery.HUB, TARGET_IMAGE),
+            ("restore-hub", "hub-prior", recovery.HUB, PRIOR_IMAGE),
+            ("commit", "ghcr", recovery.GHCR, TARGET_IMAGE),
+        ):
+            with self.subTest(action=action):
+                docker = self.run_main("alias", "--phase", phase, plan={"config": CONFIG},
+                                       hub=None, ghcr=None, decision=(None, action, None))
+                self.assertEqual(docker.call_args_list, [
+                    call(["docker", "buildx", "imagetools", "create", "--tag",
+                          f"{repository}:nightly", f"{repository}@{target}"], check=True),
+                ])
+
+    def verify_hub_phase(self, hub_latest):
+        """Run the real verification after the Hub move, with only `nightly` moved."""
+        stable = {"commit": DOCS, "tag": "carbonpanel-v2.0.1", "version": "2.0.1",
+                  "image": {"revision": DOCS, "digest": DOCS_IMAGE}}
+        index = {"channels": {"stable": stable}}
+        aliases = {"latest": DOCS_IMAGE, "stable": DOCS_IMAGE}
+        hub = RegistryFixture({**aliases, "nightly": TARGET_IMAGE, f"sha-{PRIOR}": PRIOR_IMAGE,
+                               f"sha-{TARGET}": TARGET_IMAGE},
+                              {DOCS_IMAGE: DOCS, PRIOR_IMAGE: PRIOR, TARGET_IMAGE: TARGET})
+        ghcr = RegistryFixture({**aliases, f"sha-{TARGET}": TARGET_IMAGE},
+                               {DOCS_IMAGE: DOCS, TARGET_IMAGE: TARGET})
+        plan = {"config": CONFIG, "images": recovery.qualify_images(CONFIG, hub, ghcr),
+                "stable": recovery.verify_stable(index, hub, ghcr), "ci": {},
+                "prior_aliases": {}, "pages_baseline": {}}
+        hub.tags["latest"] = hub_latest
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "prior").mkdir()
+            (root / "prior/version-index.json").write_text(json.dumps(index), encoding="utf-8")
+            receipt = root / "receipt.json"
+            with (
+                patch.object(recovery, "observe_pages", return_value=("stage", {})),
+                patch.object(recovery, "Path", side_effect=lambda name: (
+                    receipt if name == "nightly-recovery-receipt.json" else Path(name))),
+                patch("builtins.print"),
+            ):
+                self.run_main("verify", "--phase", "hub", "--directory", directory,
+                              "--expected", "candidate,absent,stage", plan=plan, hub=hub, ghcr=ghcr)
+            return json.loads(receipt.read_bytes())
+
+    def test_verification_accepts_nightly_moved_with_stable_aliases_unchanged(self):
+        receipt = self.verify_hub_phase(DOCS_IMAGE)
+        self.assertEqual(receipt["state"]["docker_hub"], "candidate")
+        self.assertEqual(receipt["stable"]["aliases"]["latest"],
+                         {"docker_hub": DOCS_IMAGE, "ghcr": DOCS_IMAGE})
+
+    def test_verification_refuses_latest_on_nightly(self):
+        with self.assertRaisesRegex(ValueError, "Stable/latest aliases disagree"):
+            self.verify_hub_phase(TARGET_IMAGE)
+
+
 class QualificationTests(unittest.TestCase):
     def test_digest_address_checks_actual_bytes(self):
         with patch.object(recovery, "fetch", side_effect=[b'{"token":"token"}', b"{}"]):
@@ -244,17 +432,38 @@ class QualificationTests(unittest.TestCase):
         final["channels"]["stable"] = json.loads(Path("docs/website-source.json").read_bytes())["channels"]["stable"]
         with self.assertRaisesRegex(ValueError, "changes the publicly verified Stable identity"):
             recovery.verify_final_index(final, identity, CONFIG["candidate"])
-        # Stable alias is required (legacy case handled separately); latest is
-        # Nightly-owned and must not be required to match Stable.
-        broken_stable = RegistryFixture({"latest": PRIOR_IMAGE}, {PRIOR_IMAGE: PRIOR})
-        broken_ghcr = RegistryFixture({"latest": PRIOR_IMAGE}, {PRIOR_IMAGE: PRIOR})
-        with self.assertRaisesRegex(ValueError, "Public Stable alias disagrees"):
-            recovery.verify_stable(public, broken_stable, broken_ghcr)
-        ghcr.tags["stable"] = PRIOR_IMAGE
-        hub.tags["stable"] = PRIOR_IMAGE
-        ghcr.tags["latest"] = DOCS_IMAGE  # migration/misalignment: not a Stable failure
-        identity2 = recovery.verify_stable(public, hub, ghcr)
-        self.assertEqual(identity2["digest"], PRIOR_IMAGE)
+        # Both aliases belong to Stable on both registries.
+        for registry in (hub, ghcr):
+            for alias in ("stable", "latest"):
+                for value in (None, DOCS_IMAGE):
+                    with self.subTest(registry=registry, alias=alias, value=value), \
+                            patch.dict(registry.tags, {alias: value}), \
+                            self.assertRaisesRegex(ValueError, "Stable/latest aliases disagree"):
+                        recovery.verify_stable(public, hub, ghcr)
+        self.assertEqual(recovery.verify_stable(public, hub, ghcr), identity)
+
+        without_stable = [RegistryFixture({"latest": PRIOR_IMAGE}, {PRIOR_IMAGE: PRIOR})] * 2
+        with self.assertRaisesRegex(ValueError, "Stable/latest aliases disagree"):
+            recovery.verify_stable(public, *without_stable)
+
+    def test_legacy_stable_may_lack_only_both_stable_aliases(self):
+        tag = recovery.release.LEGACY_STABLE_TAG
+        public = {"channels": {"stable": {
+            "commit": PRIOR, "tag": tag, "version": tag.removeprefix("v"),
+            "image": {"revision": PRIOR, "digest": PRIOR_IMAGE}}}}
+
+        def verify(hub_tags, ghcr_tags):
+            return recovery.verify_stable(public, RegistryFixture(hub_tags, {PRIOR_IMAGE: PRIOR}),
+                                          RegistryFixture(ghcr_tags, {PRIOR_IMAGE: PRIOR}))
+
+        latest = {"latest": PRIOR_IMAGE}
+        both = {**latest, "stable": PRIOR_IMAGE}
+        self.assertEqual(verify(latest, latest)["aliases"]["stable"], {"docker_hub": None, "ghcr": None})
+        for hub_tags, ghcr_tags in ((both, latest), (latest, both), ({}, latest),
+                                    (latest, {"latest": DOCS_IMAGE})):
+            with self.subTest(hub=hub_tags, ghcr=ghcr_tags), \
+                    self.assertRaisesRegex(ValueError, "Stable/latest aliases disagree"):
+                verify(hub_tags, ghcr_tags)
 
     def test_legacy_stable_build_requires_exact_tracked_identity(self):
         tracked = recovery.stable_identity(json.loads(Path("docs/website-source.json").read_bytes()))

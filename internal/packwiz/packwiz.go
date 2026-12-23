@@ -27,6 +27,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/minecraft"
 	"github.com/athNdev/carbon-panel/pkg/files"
 	"github.com/athNdev/carbon-panel/pkg/logger"
+	"github.com/athNdev/carbon-panel/pkg/utils"
 	"github.com/google/uuid"
 	toml "github.com/pelletier/go-toml/v2"
 )
@@ -269,7 +270,7 @@ func NewManager(baseDir string, log *logger.Logger, options ...ManagerOptions) *
 	}
 	client := option.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		client = utils.NewSafeHTTPClient(30*time.Second, false)
 	}
 	return &Manager{
 		baseDir:           baseDir,
@@ -389,9 +390,15 @@ func (m *Manager) CreatePack(p *Pack) (*Pack, error) {
 	}
 	p.UpdatedAt = time.Now()
 
-	pDir := m.packDir(p.ID)
-	modsDir := filepath.Join(pDir, "mods")
-	if err := os.MkdirAll(modsDir, 0755); err != nil {
+	baseRoot, err := os.OpenRoot(m.baseDir)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open pack base directory: %w", err)
+	}
+	defer func() { _ = baseRoot.Close() }()
+	if err := validPackID(p.ID); err != nil {
+		return nil, err
+	}
+	if err := baseRoot.MkdirAll(filepath.Join(p.ID, "mods"), 0755); err != nil {
 		return nil, fmt.Errorf("failed to create pack directory: %w", err)
 	}
 
@@ -409,10 +416,11 @@ func (m *Manager) UpdatePack(p *Pack) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	pDir := m.packDir(p.ID)
-	if _, err := os.Stat(pDir); err != nil {
+	root, _, err := m.openPackRoot(p.ID)
+	if err != nil {
 		return fmt.Errorf("pack not found: %w", err)
 	}
+	_ = root.Close()
 
 	p.UpdatedAt = time.Now()
 	return m.writePackFiles(p)
@@ -424,7 +432,12 @@ func (m *Manager) DeletePack(id string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return os.RemoveAll(m.packDir(id))
+	baseRoot, err := os.OpenRoot(m.baseDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = baseRoot.Close() }()
+	return baseRoot.RemoveAll(id)
 }
 
 func (m *Manager) AddMod(packID string, mod ModItem) error {
@@ -507,7 +520,12 @@ func (m *Manager) DeleteMod(packID, slug string) error {
 	pack.UpdatedAt = time.Now()
 
 	// Remove mod toml file
-	_ = os.Remove(filepath.Join(m.packDir(packID), "mods", slug+".pw.toml"))
+	if safeSlug, err := cleanSingleSegment(slug, "slug"); err == nil {
+		if root, _, err := m.openPackRoot(packID); err == nil {
+			_ = root.Remove(filepath.Join("mods", safeSlug+".pw.toml"))
+			_ = root.Close()
+		}
+	}
 
 	return m.writePackFiles(pack)
 }
@@ -516,9 +534,13 @@ func (m *Manager) readPack(id string) (*Pack, error) {
 	if err := validPackID(id); err != nil {
 		return nil, err
 	}
-	pDir := m.packDir(id)
-	packPath := filepath.Join(pDir, "pack.toml")
-	data, err := os.ReadFile(packPath)
+	root, _, err := m.openPackRoot(id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	data, err := root.ReadFile("pack.toml")
 	if err != nil {
 		return nil, err
 	}
@@ -528,7 +550,7 @@ func (m *Manager) readPack(id string) (*Pack, error) {
 		return nil, err
 	}
 
-	info, _ := os.Stat(packPath)
+	info, _ := root.Stat("pack.toml")
 	updatedAt := time.Now()
 	if info != nil {
 		updatedAt = info.ModTime()
@@ -556,10 +578,10 @@ func (m *Manager) readPack(id string) (*Pack, error) {
 		options = map[string]any{}
 	}
 
-	mods := readContentDir(pDir, "mods", ContentKindMod)
-	datapacks := readContentDir(pDir, datapackFolder, ContentKindDatapack)
-	resourcePacks := readContentDir(pDir, "resourcepacks", ContentKindResourcePack)
-	shaderPacks := readContentDir(pDir, "shaderpacks", ContentKindShaderPack)
+	mods := readContentDir(root, "mods", ContentKindMod)
+	datapacks := readContentDir(root, datapackFolder, ContentKindDatapack)
+	resourcePacks := readContentDir(root, "resourcepacks", ContentKindResourcePack)
+	shaderPacks := readContentDir(root, "shaderpacks", ContentKindShaderPack)
 
 	return &Pack{
 		ID:             id,
@@ -580,13 +602,19 @@ func (m *Manager) readPack(id string) (*Pack, error) {
 }
 
 // readContentDir reads every packwiz metafile in one category folder.
-func readContentDir(pDir, folder, kind string) []ModItem {
+func readContentDir(root *os.Root, folder, kind string) []ModItem {
 	items := []ModItem{}
 	safeFolder, err := cleanContentFolder(folder)
 	if err != nil {
 		return items
 	}
-	files, err := os.ReadDir(filepath.Join(pDir, filepath.FromSlash(safeFolder)))
+	folderRel := filepath.FromSlash(safeFolder)
+	dir, err := root.Open(folderRel)
+	if err != nil {
+		return items
+	}
+	files, err := dir.ReadDir(-1)
+	_ = dir.Close()
 	if err != nil {
 		return items
 	}
@@ -594,7 +622,11 @@ func readContentDir(pDir, folder, kind string) []ModItem {
 		if f.IsDir() || !strings.HasSuffix(f.Name(), ".pw.toml") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(pDir, filepath.FromSlash(safeFolder), f.Name()))
+		name, err := cleanSingleSegment(f.Name(), "metafile name")
+		if err != nil {
+			continue
+		}
+		raw, err := root.ReadFile(filepath.Join(folderRel, name))
 		if err != nil {
 			continue
 		}
@@ -770,7 +802,12 @@ func managedContentTargets(pack *Pack) map[string]bool {
 }
 
 func (m *Manager) writePackFiles(p *Pack) error {
-	pDir := m.packDir(p.ID)
+	root, _, err := m.openPackRoot(p.ID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+
 	if strings.TrimSpace(p.DatapackFolder) == "" {
 		p.DatapackFolder = "datapacks"
 	}
@@ -792,8 +829,8 @@ func (m *Manager) writePackFiles(p *Pack) error {
 		if _, err := cleanContentFolder(folder); err != nil {
 			return err
 		}
-		dir := filepath.Join(pDir, filepath.FromSlash(folder))
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		dirRel := filepath.FromSlash(folder)
+		if err := root.MkdirAll(dirRel, 0755); err != nil {
 			return err
 		}
 
@@ -801,6 +838,10 @@ func (m *Manager) writePackFiles(p *Pack) error {
 			slug := item.Slug
 			if slug == "" {
 				slug = sanitizeSlug(item.Name)
+			}
+			safeSlug, err := cleanSingleSegment(slug, "slug")
+			if err != nil {
+				return err
 			}
 			fileName, err := cleanContentFileName(item.FileName)
 			if err != nil {
@@ -862,13 +903,13 @@ func (m *Manager) writePackFiles(p *Pack) error {
 			if err != nil {
 				return err
 			}
-			if err := os.WriteFile(filepath.Join(dir, slug+".pw.toml"), metaBytes, 0644); err != nil {
+			if err := root.WriteFile(filepath.Join(dirRel, safeSlug+".pw.toml"), metaBytes, 0644); err != nil {
 				return err
 			}
 
 			h := sha256.Sum256(metaBytes)
 			indexFiles = append(indexFiles, tomlIndexFile{
-				File:     folder + "/" + slug + ".pw.toml",
+				File:     folder + "/" + safeSlug + ".pw.toml",
 				Hash:     hex.EncodeToString(h[:]),
 				Metafile: true,
 			})
@@ -884,7 +925,7 @@ func (m *Manager) writePackFiles(p *Pack) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(pDir, "index.toml"), idxBytes, 0644); err != nil {
+	if err := root.WriteFile("index.toml", idxBytes, 0644); err != nil {
 		return err
 	}
 
@@ -932,7 +973,7 @@ func (m *Manager) writePackFiles(p *Pack) error {
 		return err
 	}
 
-	return os.WriteFile(filepath.Join(pDir, "pack.toml"), packBytes, 0644)
+	return root.WriteFile("pack.toml", packBytes, 0644)
 }
 
 func (m *Manager) ServePackFile(packID, relativePath string) ([]byte, string, error) {
@@ -942,25 +983,24 @@ func (m *Manager) ServePackFile(packID, relativePath string) ([]byte, string, er
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	pDir := filepath.Clean(m.packDir(packID))
-	cleanRel := filepath.Clean(relativePath)
-	cleanRel = strings.TrimPrefix(cleanRel, "/")
-	if strings.Contains(cleanRel, "..") {
-		return nil, "", fmt.Errorf("invalid path")
+	cleanRel, err := cleanRelativePath(relativePath)
+	if err != nil {
+		return nil, "", err
 	}
 
-	fullPath := filepath.Clean(filepath.Join(pDir, cleanRel))
-	if !strings.HasPrefix(fullPath, pDir+string(filepath.Separator)) && fullPath != pDir {
-		return nil, "", fmt.Errorf("path escapes pack directory")
+	root, _, err := m.openPackRoot(packID)
+	if err != nil {
+		return nil, "", err
 	}
+	defer func() { _ = root.Close() }()
 
-	data, err := os.ReadFile(fullPath)
+	data, err := root.ReadFile(cleanRel)
 	if err != nil {
 		return nil, "", err
 	}
 
 	contentType := "text/plain; charset=utf-8"
-	if strings.HasSuffix(fullPath, ".toml") {
+	if strings.HasSuffix(cleanRel, ".toml") {
 		contentType = "application/toml; charset=utf-8"
 	}
 	return data, contentType, nil
@@ -1695,7 +1735,10 @@ func (m *Manager) ExportPackwizZip(packID string, w io.Writer, opts ...ExportOpt
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	pDir := m.packDir(packID)
+	pDir, err := m.resolvePackDir(packID)
+	if err != nil {
+		return fmt.Errorf("pack not found: %w", err)
+	}
 	if _, err := os.Stat(pDir); err != nil {
 		return fmt.Errorf("pack not found: %w", err)
 	}
@@ -1703,7 +1746,7 @@ func (m *Manager) ExportPackwizZip(packID string, w io.Writer, opts ...ExportOpt
 	zw := zip.NewWriter(w)
 	defer func() { _ = zw.Close() }()
 
-	err := filepath.Walk(pDir, func(path string, info os.FileInfo, err error) error {
+	err = filepath.Walk(pDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -1748,10 +1791,11 @@ func (m *Manager) RefreshPack(packID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	pDir := m.packDir(packID)
-	if _, err := os.Stat(pDir); err != nil {
+	root, pDir, err := m.openPackRoot(packID)
+	if err != nil {
 		return fmt.Errorf("pack not found: %w", err)
 	}
+	defer func() { _ = root.Close() }()
 
 	pack, err := m.readPack(packID)
 	if err != nil {
@@ -1799,7 +1843,7 @@ func (m *Manager) RefreshPack(packID string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(pDir, "index.toml"), idxBytes, 0644); err != nil {
+	if err := root.WriteFile("index.toml", idxBytes, 0644); err != nil {
 		return err
 	}
 
@@ -1833,7 +1877,7 @@ func (m *Manager) RefreshPack(packID string) error {
 		return err
 	}
 
-	return os.WriteFile(filepath.Join(pDir, "pack.toml"), packBytes, 0644)
+	return root.WriteFile("pack.toml", packBytes, 0644)
 }
 
 // AddModFromURL downloads/inspects a direct URL mod and generates a valid .pw.toml
@@ -1864,7 +1908,7 @@ func (m *Manager) AddModFromURL(packID string, req DirectURLModRequest) (*ModIte
 		side = "both"
 	}
 
-	resp, err := m.httpClient.Get(req.DownloadURL)
+	resp, err := m.httpGetSafe(req.DownloadURL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch download URL: %w", err)
 	}
@@ -2121,52 +2165,53 @@ func (m *Manager) ListPackFiles(packID string) ([]PackFileInfo, error) {
 
 // SavePackFile writes an override file and updates the pack index
 func (m *Manager) SavePackFile(packID, relPath string, r io.Reader) error {
-	cleanRel := filepath.Clean(relPath)
-	cleanRel = strings.TrimPrefix(cleanRel, "/")
-	if strings.Contains(cleanRel, "..") {
-		return fmt.Errorf("invalid file path")
+	cleanRel, err := cleanRelativePath(relPath)
+	if err != nil {
+		return fmt.Errorf("invalid file path: %w", err)
 	}
 
-	pDir := filepath.Clean(m.packDir(packID))
-	target := filepath.Clean(filepath.Join(pDir, cleanRel))
-	if !strings.HasPrefix(target, pDir+string(filepath.Separator)) {
-		return fmt.Errorf("path escapes pack directory")
-	}
-
-	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+	root, _, err := m.openPackRoot(packID)
+	if err != nil {
 		return err
 	}
+	if dir := filepath.Dir(cleanRel); dir != "." {
+		if err := root.MkdirAll(dir, 0755); err != nil {
+			_ = root.Close()
+			return err
+		}
+	}
 
-	f, err := os.Create(target)
+	f, err := root.Create(cleanRel)
 	if err != nil {
+		_ = root.Close()
 		return err
 	}
 
 	_, copyErr := io.Copy(f, io.LimitReader(r, 500*1024*1024))
 	_ = f.Close()
 	if copyErr != nil {
-		_ = os.Remove(target)
+		_ = root.Remove(cleanRel)
+		_ = root.Close()
 		return copyErr
 	}
+	_ = root.Close()
 
 	return m.RefreshPack(packID)
 }
 
 // DeletePackFile removes an override file and updates the pack index
 func (m *Manager) DeletePackFile(packID, relPath string) error {
-	cleanRel := filepath.Clean(relPath)
-	cleanRel = strings.TrimPrefix(cleanRel, "/")
-	if strings.Contains(cleanRel, "..") {
-		return fmt.Errorf("invalid file path")
+	cleanRel, err := cleanRelativePath(relPath)
+	if err != nil {
+		return fmt.Errorf("invalid file path: %w", err)
 	}
 
-	pDir := filepath.Clean(m.packDir(packID))
-	target := filepath.Clean(filepath.Join(pDir, cleanRel))
-	if !strings.HasPrefix(target, pDir+string(filepath.Separator)) {
-		return fmt.Errorf("path escapes pack directory")
+	root, _, err := m.openPackRoot(packID)
+	if err != nil {
+		return err
 	}
-
-	_ = os.Remove(target)
+	_ = root.Remove(cleanRel)
+	_ = root.Close()
 
 	return m.RefreshPack(packID)
 }

@@ -344,12 +344,12 @@ def verify_stable(index, hub, ghcr):
     aliases = {tag: {"docker_hub": hub.tag(tag), "ghcr": ghcr.tag(tag)}
                for tag in ("latest", "stable")}
     parity = {"docker_hub": expected, "ghcr": expected}
-    # OSS-535: latest follows Nightly, not Stable. Stable recovery/verification
-    # must never claim or require latest as a Stable alias. Keep old Stable
-    # markers readable (legacy may lack a stable alias tag).
-    require((aliases["stable"] == parity or (legacy and all(value is None
+    # Both aliases follow the Stable release. Keep old Stable markers readable
+    # (legacy may lack a stable alias tag).
+    require(aliases["latest"] == parity and
+            (aliases["stable"] == parity or (legacy and all(value is None
                                                             for value in aliases["stable"].values()))),
-            "Public Stable alias disagrees with the Stable docs")
+            "Public Stable/latest aliases disagree with the Stable docs")
     return {**stable, "aliases": aliases,
             "platforms": {
                 "docker_hub": hub.image(expected, stable["commit"], with_provenance=False),
@@ -365,8 +365,11 @@ def check_routes(site, prefix, schema, *, guide_source=False):
         else:
             require(b"<html" in data.lower(), f"Expected rendered HTML at {route}")
     if guide_source:
-        require(b"raw.githubusercontent.com/athNdev/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh"
-                in read(site, prefix + GUIDE + "index.html"), "Nightly Proxmox guide lacks install source")
+        rendered = read(site, prefix + GUIDE + "index.html")
+        require(any(
+            f"raw.githubusercontent.com/{repository}/main/scripts/proxmox/install-carbon-panel.sh".encode()
+            in rendered for repository in ("carbon-mine/carbonpanel", "athNdev/carbonpanel")
+        ), "Nightly Proxmox guide lacks install source")
 
 
 def site_probes(site, commit):
@@ -643,30 +646,6 @@ def write_output(key, value):
         output.write(f"{key}={value}\n")
 
 
-def verify_latest_follows_nightly(plan, hub, ghcr, observed_state):
-    prior = plan["config"]["hub"]["digest"]
-    target = plan["config"]["candidate"]["digest"]
-    stable_digest = plan["stable"]["digest"]
-    nightly = {
-        "docker_hub": prior if observed_state[0] == "prior" else target,
-        "ghcr": None if observed_state[1] == "absent" else target,
-    }
-    for name, registry in (("docker_hub", hub), ("ghcr", ghcr)):
-        want = nightly[name]
-        got = registry.tag("latest")
-        if want is None:
-            # GHCR nightly absent: allow absent or the legacy stable digest during
-            # migration before the nightly channel is published to GHCR.
-            if got not in (None, stable_digest):
-                require(False, f"{name} latest has an unexpected digest while nightly is absent")
-            continue
-        if got == want:
-            continue
-        if got == stable_digest:
-            require(False, f"{name} latest still points at the verified stable digest; it must follow nightly")
-        require(False, f"{name} latest does not follow the verified nightly digest")
-
-
 def verify_after(args, plan, hub, ghcr):
     expected = tuple(args.expected.split(","))
     require(len(expected) == 3, "Missing planned post-write state")
@@ -683,7 +662,6 @@ def verify_after(args, plan, hub, ghcr):
             time.sleep(10)
     evidence = qualify_images(plan["config"], hub, ghcr)
     require(evidence == plan["images"], "Immutable image evidence changed")
-    verify_latest_follows_nightly(plan, hub, ghcr, observed)
     check_stable(args, plan, hub, ghcr)
     final = observed == ("candidate", "candidate", "final")
     deployment = None
@@ -737,11 +715,9 @@ def main():
         "hub": (HUB, "candidate"), "hub-prior": (HUB, "hub"), "ghcr": (GHCR, "candidate"),
     }[action]
     target = plan["config"][source]["digest"]
-    # OSS-535: latest follows Nightly's exact verified main digest on both
-    # registries. Move latest alongside nightly in every recovery alias action.
-    for alias in ("nightly", "latest"):
-        subprocess.run(["docker", "buildx", "imagetools", "create",
-                        "--tag", f"{repository}:{alias}", f"{repository}@{target}"], check=True)
+    # `latest` follows Stable, so recovery moves only `nightly`.
+    subprocess.run(["docker", "buildx", "imagetools", "create",
+                    "--tag", f"{repository}:nightly", f"{repository}@{target}"], check=True)
 
 
 if __name__ == "__main__":

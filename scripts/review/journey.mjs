@@ -572,7 +572,7 @@ async function main() {
     "| --- | --- | --- |",
     ...results.map(
       (r) =>
-        `| ${r.name} | ${r.ok ? "pass" : "**fail**"} | ${r.detail.replace(/\|/g, "\\|")} |`,
+        `| ${r.name} | ${r.ok ? "pass" : "**fail**"} | ${r.detail.replace(/\\/g, "\\\\").replace(/\|/g, "\\|")} |`,
     ),
   ];
   if (failedResponses.length > 0) {

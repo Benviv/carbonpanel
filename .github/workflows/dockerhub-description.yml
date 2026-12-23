@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-# Sole owner of the public Docker Hub full_description for atharvnaphade/carbonpanel.
+# Sole owner of the public Docker Hub descriptions for both Panel repositories.
 # It derives a compact Docker-focused body from README.md and the published
 # version contract, publishes only on drift/manual recovery, and proves the
 # result by reading the public repository body back from Docker Hub.
@@ -14,6 +14,7 @@ on:
       - docs/dockerhub-description.json
       - docs/version-index.json
       - scripts/dockerhub_description.py
+      - scripts/registry_mirror.py
       - scripts/test_dockerhub_description.py
       - .github/workflows/dockerhub-description.yml
   # A trusted successful Stable release is an immediate refresh signal. The
@@ -49,6 +50,12 @@ jobs:
   update:
     name: Reconcile Docker Hub description
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        repository: [atharvnaphade/carbonpanel, carbonmine/carbon-panel]
+    env:
+      DOCKERHUB_DESCRIPTION_REPOSITORY: ${{ matrix.repository }}
     # Never run from a fork PR or an unsuccessful/unrelated release run.
     if: >-
       github.event_name != 'workflow_run' ||
@@ -147,13 +154,27 @@ jobs:
           DOCKER_HUB_PASSWORD: ${{ secrets.DOCKER_HUB_PASSWORD || secrets.DOCKERHUB_TOKEN }}
         run: python3 scripts/dockerhub_description.py require-credentials
 
+      - name: Verify Stable on the overview destination
+        if: steps.drift.outputs.changed == 'true'
+        env:
+          STABLE_DIGEST: ${{ steps.generated.outputs.stable_digest }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from scripts.registry_mirror import lookup
+
+          destination = "docker.io/" + os.environ["DOCKERHUB_DESCRIPTION_REPOSITORY"] + ":stable"
+          if lookup(destination) != os.environ["STABLE_DIGEST"]:
+              raise SystemExit(f"{destination} must match the verified Stable release before updating its overview")
+          PY
+
       - name: Publish derived body (drift or manual recovery only)
         if: steps.drift.outputs.changed == 'true'
         uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5
         with:
           username: ${{ secrets.DOCKER_HUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_PASSWORD || secrets.DOCKERHUB_TOKEN }}
-          repository: atharvnaphade/carbonpanel
+          repository: ${{ matrix.repository }}
           readme-filepath: dockerhub-description.generated.md
           short-description: ${{ steps.generated.outputs.short_description }}
           enable-url-completion: false
@@ -196,5 +217,5 @@ jobs:
             echo "- Stable from published contract: \`$STABLE\`"
             echo "- Expected body: $EXPECTED_BYTES UTF-8 bytes, sha256 \`$EXPECTED_SHA\`"
             echo "- Public write performed: $CHANGED"
-            echo "- Public page: https://hub.docker.com/r/atharvnaphade/carbonpanel"
+            echo "- Public page: https://hub.docker.com/r/$DOCKERHUB_DESCRIPTION_REPOSITORY"
           } >> "$GITHUB_STEP_SUMMARY"

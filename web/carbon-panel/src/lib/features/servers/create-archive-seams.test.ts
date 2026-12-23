@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const read = (relative: string) =>
-	readFileSync(resolve(import.meta.dirname, '../../..', relative), 'utf8');
+	readFileSync(resolve(import.meta.dirname, '../../..', relative), 'utf8').replace(/\r\n/g, '\n');
 
 const wizard = read('routes/servers/new/+page.svelte');
 const detail = read('routes/servers/[id]/+page.svelte');

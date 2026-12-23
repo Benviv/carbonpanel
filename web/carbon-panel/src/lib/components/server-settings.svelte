@@ -11,7 +11,7 @@ one at https://mozilla.org/MPL/2.0/.
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { rpcClient } from '$lib/api/rpc-client';
-	import { beginLifecycleRequest } from '$lib/lifecycle-request';
+	import { beginLifecycleRequest } from '$lib/features/servers/lifecycle-request';
 	import { dirtySectionInFlight, dirtySections } from '$lib/stores/dirty-sections.svelte';
 	import { scheduledBatch } from '$lib/stores/scheduled-batch';
 	import { create } from '@bufbuild/protobuf';
