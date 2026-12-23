@@ -22,6 +22,7 @@
 - [Console log buffer ownership](console-buffer-ownership.md) — A delayed log listing or WebSocket snapshot can only write the viewed buffer while it still owns the displayed server and the latest request.
 - [Dashboard telemetry coverage](dashboard-telemetry-coverage.md) — Dashboard player and RAM totals describe running servers that reported telemetry.
 - [Development process ownership](development-process-ownership.md) — Windows development commands enter native jobs before execution, while POSIX commands use owned process groups.
+- [Distroless runtime images](distroless-runtime-images.md) — The panel, release, MCP and status images run on a digest-pinned distroless base with no shell; Geyser stays on Alpine because it needs a Java runtime.
 - [Docker Hub description ownership](dockerhub-description-ownership.md) — A dedicated main and scheduled workflow derives a byte-bounded Docker-focused body from README and the published version contract; image publication never writes it.
 - [Durable server archive import ownership and recovery](server-archive-import-recovery.md) — An archive submission records its chosen destination before placing data, and a retry removes only a directory whose durable marker proves this request created it.
 - [Explicit clear presence for description and additional ports](server-update-explicit-clear.md) — UpdateServer distinguishes an omitted empty value from a deliberate clear with additive presence flags, and a last-port clear keeps its lease until recreation is authoritative.
@@ -86,6 +87,7 @@
 - [Review browser driver — Choice + Evidence](review-browser-driver-choice.md) — Both browser review profiles load the exact Playwright version locked in the
 - [Review stack data ownership](review-data-ownership.md) — Review stack cleanup requires a scoped session path, matching marker and matching container label.
 - [Routing browser saves require a confirmed shutdown before recreation](routing-save-stop-guard.md) — A hostname-only routing rename stays immediately savable, but a browser save whose effective update recreates the container requires the owning node to confirm the server is stopped.
+- [Ruleset files and drift check](ruleset-files-and-drift-check.md) — Record the active GitHub rulesets as files, apply changes only in the repository's settings, and report drift with a read-only scheduled check.
 - [Runtime artifact format support](runtime-artifact-formats.md) — Publish only runtime bundles whose exact manifest has reviewed deployment evidence.
 - [Runtime artifact format support — Alternatives + Consequence](runtime-artifact-formats-alternatives.md) — Publishing converted VHDX/VMDK/VDI images from qemu-img output would claim
 - [Runtime artifact format support — Decision](runtime-artifact-formats-decision.md) — Candidate artifact kinds and the evidence required before publication.

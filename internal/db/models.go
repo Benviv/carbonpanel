@@ -123,7 +123,13 @@ type Server struct {
 	// AppliedRepoDigest is the registry digest of that image for the
 	// requested repository. It is empty when the daemon has no repo digest,
 	// and it is not the image config ID in AppliedImageID.
-	AppliedRepoDigest  string `json:"applied_repo_digest" gorm:"column:applied_repo_digest"`
+	AppliedRepoDigest string `json:"applied_repo_digest" gorm:"column:applied_repo_digest"`
+	// PendingRecreationContainerID is the container that the stored settings
+	// were saved to replace. The replacement is pending only while ContainerID
+	// still equals it: every replacement changes ContainerID, so no writer has
+	// to clear this value.
+	PendingRecreationContainerID string `json:"-" gorm:"column:pending_recreation_container_id"`
+
 	DataPath           string `json:"data_path" gorm:"not null;column:data_path"`
 	Detached           bool   `json:"detached" gorm:"default:false;column:detached"`                      // Detach server container from Carbon Panel lifecycle (default: false)
 	AutoStart          bool   `json:"auto_start" gorm:"default:false;column:auto_start"`                  // Start server when Carbon Panel starts (default: false)
@@ -999,6 +1005,12 @@ type Module struct {
 	NodeID      string       `json:"node_id" gorm:"column:node_id;default:'default'"`
 	ContainerID string       `json:"container_id" gorm:"column:container_id"`
 	Status      ModuleStatus `json:"status" gorm:"not null;default:stopped"`
+	// PendingStartContainerID is the container whose start is not finished: its
+	// proxy route or init command may be missing. It counts only while
+	// ContainerID equals it. UpdateModuleStartState sets it for a start and
+	// clears it for a stop. ClearModulePendingStart clears it once the start is
+	// finished, and RecordModuleStopped for a stop whose caller has left.
+	PendingStartContainerID string `json:"-" gorm:"column:pending_start_container_id"`
 
 	// Instance configuration (JSON - merged with template defaults)
 	Config          string `json:"config" gorm:"type:text"`

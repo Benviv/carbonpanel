@@ -65,7 +65,9 @@ jobs:
       - run: python3 -m unittest scripts.test_release scripts.test_docs_publication_gate scripts.test_go_mod_download scripts.test_runtime_artifacts scripts.test_historical_version_proposal scripts.test_acceptance_matrix scripts.test_ci_scope scripts.test_race_ci
       - run: python3 -m unittest scripts.test_validate_mcp_server_json
       # Offline only: this PR test never authenticates or writes Docker Hub.
-      - run: python3 -m unittest scripts.test_dockerhub_description scripts.test_version_bump_channels scripts.test_dockerhub_publication_guard scripts.test_dockerhub_tag_cleanup scripts.test_registry_mirror
+      - run: python3 -m unittest scripts.test_dockerhub_description scripts.test_version_bump_channels scripts.test_dockerhub_publication_guard scripts.test_dockerhub_tag_cleanup scripts.test_registry_mirror scripts.test_docker_readable_aliases
+      # Offline fixtures with synthetic keys: no VM, network or downloaded image.
+      - run: python3 -m unittest scripts.test_node_vm_build scripts.test_node_vm_enroll scripts.test_node_vm_integrity scripts.test_node_vm_upgrade scripts.test_node_vm_verify_image
 
   proxmox-installer:
     name: Proxmox installer fixtures
@@ -96,6 +98,13 @@ jobs:
       # Makefile and local dev all agree on what "the test suite" means.
       - name: Run Backend Test Suite
         run: make test
+
+      # Builds the installer with the Go cache from the suite above and writes
+      # only to a temporary directory. The daemon check also looks up paths
+      # under /run and /srv on the runner, and creates nothing there.
+      - name: Run node installer fixtures
+        timeout-minutes: 5
+        run: python3 scripts/test_node_installer_fixture.py
 
   # OSS-406: the STRICT MCP full-coverage gate and the real-binary stdio
   # conformance harness are ordinary CI, not only the dispatch-only MCP
@@ -186,6 +195,11 @@ jobs:
       - name: No-UAC verification evidence guard
         shell: pwsh
         run: ./scripts/test-windows-verification-evidence.ps1
+
+      # Reads the updater script as text and parses it; never runs it.
+      - name: Local Nightly updater contract
+        shell: pwsh
+        run: ./scripts/test-update-carbonpaneldev.ps1
 
   lint-backend:
     name: Backend Lint & Vet

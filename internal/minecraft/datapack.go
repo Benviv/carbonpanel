@@ -8,6 +8,8 @@ package minecraft
 import (
 	"archive/zip"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -86,11 +88,29 @@ func hasDotDotSegment(name string) bool {
 // valid, or that cannot be repaired, is left untouched (an error is returned
 // only for a structurally broken archive).
 func NormalizeDatapackArchive(path string) (bool, error) {
-	r, err := zip.OpenReader(path)
+	base := filepath.Base(path)
+	if base == "" || base == "." || base == ".." {
+		return false, fmt.Errorf("invalid archive path")
+	}
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return false, fmt.Errorf("open archive directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	srcFile, err := root.Open(base)
 	if err != nil {
 		return false, fmt.Errorf("not a valid zip archive: %w", err)
 	}
-	defer func() { _ = r.Close() }()
+	defer func() { _ = srcFile.Close() }()
+	info, err := srcFile.Stat()
+	if err != nil {
+		return false, fmt.Errorf("stat archive: %w", err)
+	}
+	r, err := zip.NewReader(srcFile, info.Size())
+	if err != nil {
+		return false, fmt.Errorf("not a valid zip archive: %w", err)
+	}
 
 	wrapper := ""
 	rootMeta := false
@@ -119,8 +139,12 @@ func NormalizeDatapackArchive(path string) (bool, error) {
 
 	// Rewrite to a sibling temp file, stripping the wrapper prefix, then
 	// atomically swap it in. Streaming keeps memory flat for large packs.
-	tmp := path + ".normalize.tmp"
-	out, err := os.Create(tmp)
+	var randBuf [12]byte
+	if _, err := rand.Read(randBuf[:]); err != nil {
+		return false, fmt.Errorf("generate temp archive name: %w", err)
+	}
+	tmpName := "." + base + "." + hex.EncodeToString(randBuf[:]) + ".normalize.tmp"
+	out, err := root.OpenFile(tmpName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		return false, fmt.Errorf("create temp archive: %w", err)
 	}
@@ -130,7 +154,7 @@ func NormalizeDatapackArchive(path string) (bool, error) {
 		_ = w.Close()
 		_ = out.Close()
 		if !ok {
-			_ = os.Remove(tmp)
+			_ = root.Remove(tmpName)
 		}
 	}()
 
@@ -167,9 +191,9 @@ func NormalizeDatapackArchive(path string) (bool, error) {
 	}
 	// Close the source before renaming over it: on Windows the rename fails
 	// while the file is still open.
-	_ = r.Close()
+	_ = srcFile.Close()
 
-	if err := os.Rename(tmp, path); err != nil {
+	if err := root.Rename(tmpName, base); err != nil {
 		return false, fmt.Errorf("replace archive: %w", err)
 	}
 	ok = true
@@ -222,7 +246,7 @@ func DownloadAllowsPrivate(indexerURL string) bool {
 func ProviderDownloadHosts(indexerURL string) []string {
 	hosts := []string{
 		"api.modrinth.com", "cdn.modrinth.com", "modrinth.com",
-		"api.curseforge.com", "api.curse.tools", "edge.forgecdn.net", "mediafile.forgecdn.net",
+		"api.curseforge.com", "api.curse.tools", "edge.forgecdn.net", "mediafile.forgecdn.net", "mediafilez.forgecdn.net",
 		"www.curseforge.com", "curseforge.com",
 		"hangar.papermc.io", "hangarcdn.papermc.io",
 	}
