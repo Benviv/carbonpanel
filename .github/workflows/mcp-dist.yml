@@ -74,11 +74,12 @@ jobs:
       - name: Checkout the pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.pinned.outputs.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Assert checked-out HEAD equals the pinned commit
         env:
-          EXPECTED_SHA: ${{ steps.pinned.outputs.sha }}
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           actual=$(git rev-parse HEAD)
@@ -90,7 +91,7 @@ jobs:
         id: ci
         env:
           GH_TOKEN: ${{ github.token }}
-          CI_COMMIT: ${{ steps.pinned.outputs.sha }}
+          CI_COMMIT: ${{ github.sha }}
         run: python3 scripts/release.py verify-main-ci --commit "$CI_COMMIT"
       - name: Refuse a write when exact main CI is not proven
         env:
@@ -164,11 +165,12 @@ jobs:
       - name: Checkout the pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.pinned.outputs.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Assert checked-out HEAD equals the pinned commit
         env:
-          EXPECTED_SHA: ${{ steps.pinned.outputs.sha }}
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           actual=$(git rev-parse HEAD)
@@ -351,6 +353,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Assert checked-out HEAD equals the verified commit
         env:
           EXPECTED_SHA: ${{ github.sha }}

@@ -12,6 +12,8 @@ on:
       - 'scripts/review/**'
       - 'scripts/manual-review/**'
       - '.github/workflows/review-ownership.yml'
+permissions:
+  contents: read
 jobs:
   driver:
     strategy:
