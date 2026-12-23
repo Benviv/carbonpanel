@@ -71,17 +71,17 @@ test('Tasks retries a failed list, runs the enabled task and refreshes the selec
 	});
 	try {
 		await waitFor(
-			() => target.textContent.includes('Fixture service unavailable'),
+			() => (target.textContent ?? '').includes('Fixture service unavailable'),
 			'load error is visible'
 		);
-		assert.ok(!target.textContent.includes('No tasks yet'));
+		assert.ok(!(target.textContent ?? '').includes('No tasks yet'));
 		const retry = [...target.querySelectorAll('button')].find((button) =>
-			/retry/i.test(button.textContent)
+			/retry/i.test(button.textContent ?? '')
 		);
 		assert.ok(retry, 'the failed list offers a retry');
 		retry.click();
 		await waitFor(
-			() => target.textContent.includes('Nightly backup'),
+			() => (target.textContent ?? '').includes('Nightly backup'),
 			'retry restores the task list'
 		);
 		const runButtons = [...target.querySelectorAll<HTMLButtonElement>('button[title="Run Now"]')];
