@@ -20,10 +20,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newStagedRouteScheduler returns a scheduler whose Docker API can replace the
-// server's container, and a server with a routing move staged for its next
-// restart.
-func newStagedRouteScheduler(t *testing.T) (*Scheduler, *db.Store, *db.Server) {
+// newStagedRouteScheduler returns a scheduler whose Docker API can restart or
+// replace the server's container, and a server with the routing patch staged for
+// its next restart.
+func newStagedRouteScheduler(t *testing.T, patch map[string]any) (*Scheduler, *db.Store, *db.Server) {
 	t.Helper()
 	ctx := context.Background()
 	store := setupTestStore(t)
@@ -62,55 +62,73 @@ func newStagedRouteScheduler(t *testing.T) (*Scheduler, *db.Store, *db.Server) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	server := newLifecycleClaimServer(t, store, "staged-route")
-	_, err = store.StageServerRoutingUpdateExpectingRevision(ctx, server.ID, map[string]any{
-		"proxy_hostname": "new.example.com", "proxy_listener_id": "secondary",
-	}, db.UpdateWindowNextRestart, nil, 0, "", 0)
+	// Without a proxy hostname the replacement publishes the server's own port.
+	server.Port = 25570
+	require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]any{"port": server.Port}))
+	_, err = store.StageServerRoutingUpdateExpectingRevision(ctx, server.ID, patch, db.UpdateWindowNextRestart, nil, 0, "", 0)
 	require.NoError(t, err)
 	return NewScheduler(store, client, nil, nil, nil, logger.New(), Config{Admission: serverruntime.NewAdmissionCoordinator()}), store, server
 }
 
-// TestScheduledReplacementRefreshesRoute proves a scheduled restart or start
-// that replaces the container for staged work republishes the route once the
-// stored row names the new target and container. A refresh that fails is not a
-// failed task: the replacement already runs, and the reconciler retries.
-func TestScheduledReplacementRefreshesRoute(t *testing.T) {
-	for _, task := range []struct {
-		name    string
-		run     func(*Scheduler, context.Context, *db.Server) (string, error)
-		message string
+// TestScheduledLifecycleRefreshesRoute proves a scheduled restart or start that
+// publishes a staged routing change hands the server to the route refresher after
+// the stored row names the new route, container and status, whether or not the
+// change replaced the container. A refresh that fails is logged and does not fail
+// the task, because the server already runs.
+func TestScheduledLifecycleRefreshesRoute(t *testing.T) {
+	tasks := []struct {
+		name string
+		run  func(*Scheduler, context.Context, *db.Server) (string, error)
 	}{
 		{"restart", func(s *Scheduler, ctx context.Context, server *db.Server) (string, error) {
 			return s.executeRestartTask(ctx, server, nil)
-		}, "server restarted with staged configuration"},
+		}},
 		{"start", func(s *Scheduler, ctx context.Context, server *db.Server) (string, error) {
 			return s.executeStartTask(ctx, server, nil)
-		}, "server started with staged configuration"},
+		}},
+	}
+	move := map[string]any{"proxy_hostname": "new.example.com", "proxy_listener_id": "secondary"}
+	rename := map[string]any{"proxy_hostname": "new.example.com", "proxy_listener_id": "primary"}
+	refused := errors.New("listener unavailable")
+	for _, tc := range []struct {
+		name          string
+		patch         map[string]any
+		refreshErr    error
+		wantHostname  string
+		wantListener  string
+		wantContainer string
+	}{
+		{"move", move, nil, "new.example.com", "secondary", "replacement"},
+		{"move refused", move, refused, "new.example.com", "secondary", "replacement"},
+		{"disable", map[string]any{"proxy_hostname": ""}, nil, "", "", "replacement"},
+		{"rename", rename, nil, "new.example.com", "primary", "original"},
+		{"rename refused", rename, refused, "new.example.com", "primary", "original"},
 	} {
-		for _, refreshErr := range []error{nil, errors.New("listener unavailable")} {
-			name := task.name
-			if refreshErr != nil {
-				name += " with a failed refresh"
-			}
-			t.Run(name, func(t *testing.T) {
+		for _, task := range tasks {
+			t.Run(task.name+" "+tc.name, func(t *testing.T) {
 				ctx := context.Background()
-				s, store, server := newStagedRouteScheduler(t)
+				s, store, server := newStagedRouteScheduler(t, tc.patch)
 				var routed []*db.Server
 				s.SetRouteRefresher(func(ctx context.Context, serverID string) error {
 					row, err := store.GetServer(ctx, serverID)
 					require.NoError(t, err)
 					routed = append(routed, row)
-					return refreshErr
+					return tc.refreshErr
 				})
 
-				message, err := task.run(s, ctx, server)
+				_, err := task.run(s, ctx, server)
 				require.NoError(t, err)
-				require.Equal(t, task.message, message)
 
 				require.Len(t, routed, 1, "expected one proxy route refresh")
-				require.Equal(t, "new.example.com", routed[0].ProxyHostname)
-				require.Equal(t, "secondary", routed[0].ProxyListenerID)
-				require.Equal(t, "replacement", routed[0].ContainerID)
+				require.Equal(t, tc.wantHostname, routed[0].ProxyHostname)
+				require.Equal(t, tc.wantListener, routed[0].ProxyListenerID)
+				require.Equal(t, tc.wantContainer, routed[0].ContainerID)
 				require.Equal(t, db.StatusStarting, routed[0].Status)
+				warned := strings.Contains(strings.Join(s.log.GetRecentLogs(), "\n"), "Failed to update proxy route after scheduled "+task.name)
+				require.Equal(t, tc.refreshErr != nil, warned, "a failed refresh is logged, and only then")
+				batch, err := store.OpenUpdateBatch(ctx, server.ID)
+				require.NoError(t, err)
+				require.Nil(t, batch, "the published batch must be closed")
 			})
 		}
 	}

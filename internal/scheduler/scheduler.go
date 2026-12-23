@@ -235,9 +235,9 @@ func (s *Scheduler) SetModuleRecreator(recreate func(ctx context.Context, module
 }
 
 // SetRouteRefresher installs the live proxy-route update run after a staged
-// batch that claimed routing, and after a scheduled restart or start that
-// replaced the container. A due batch is not reported as applied when this
-// callback fails; a restart or start only logs the failure.
+// batch that claimed routing, and after a scheduled restart or start. A due
+// batch is not reported as applied when this callback fails; a restart or start
+// only logs the failure.
 func (s *Scheduler) SetRouteRefresher(refresh func(ctx context.Context, serverID string) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1045,7 +1045,7 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 		if err != nil {
 			return "", err
 		}
-		s.refreshRouteAfterReplacement(ctx, server.ID, "restart")
+		s.refreshRouteAfterLifecycle(ctx, server.ID, "restart")
 		return "server restarted with staged configuration", nil
 	}
 
@@ -1091,6 +1091,7 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	}); err != nil {
 		return "", fmt.Errorf("server restarted but status could not be saved: %w", err)
 	}
+	s.refreshRouteAfterLifecycle(ctx, server.ID, "restart")
 	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
 		return "", err
 	}
@@ -1098,12 +1099,15 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	return "server restarted successfully", nil
 }
 
-// refreshRouteAfterReplacement points the live proxy route at the container a
-// scheduled restart or start just put in place. Boot start and deep-sleep wake
-// share the replacement step, but cmd/carbon-panel wires their route updates.
-// The replacement already runs, so a failure only warns, as it does after an RPC
-// restart; the reconciler tries again on its next pass.
-func (s *Scheduler) refreshRouteAfterReplacement(ctx context.Context, serverID, operation string) {
+// refreshRouteAfterLifecycle applies the stored route after a scheduled restart
+// or start, which may have published a staged routing change or replaced the
+// container. The server already runs, so a failure only warns, as it does after
+// an RPC restart. The reconciler applies the route again when it sees the
+// status, container or address change, and retries its own update if the proxy
+// refuses it. Boot start and deep-sleep wake do not come through here;
+// cmd/carbon-panel updates their routes, and boot start does so only for a
+// server that still has a hostname.
+func (s *Scheduler) refreshRouteAfterLifecycle(ctx context.Context, serverID, operation string) {
 	s.mu.RLock()
 	refresh := s.refreshRoute
 	s.mu.RUnlock()
@@ -1144,7 +1148,7 @@ func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server
 		if err != nil {
 			return "", err
 		}
-		s.refreshRouteAfterReplacement(ctx, server.ID, "start")
+		s.refreshRouteAfterLifecycle(ctx, server.ID, "start")
 		return "server started with staged configuration", nil
 	}
 
@@ -1164,6 +1168,7 @@ func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server
 	}); err != nil {
 		return "", fmt.Errorf("server started but status could not be saved: %w", err)
 	}
+	s.refreshRouteAfterLifecycle(ctx, server.ID, "start")
 	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
 		return "", err
 	}
