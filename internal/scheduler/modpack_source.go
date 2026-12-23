@@ -159,8 +159,8 @@ func isWindowsAbsolutePath(value string) bool {
 // test can still exercise clone/stage/sync end to end without production
 // ever accepting a local path (which would be a host-read primitive).
 //
-// Every other git invocation in the modpack flow (rev-parse, diff, reset) takes
-// no user-controlled argument, so it needs no seam.
+// Every other git invocation in the modpack flow (rev-parse, diff, reset and the
+// ref commands below) takes no user-controlled argument, so it needs no seam.
 var (
 	cloneFn = defaultGitClone
 	fetchFn = defaultGitFetch
@@ -176,6 +176,42 @@ func defaultGitFetch(ctx context.Context, dir, branch string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", "-C", dir, "fetch", "origin", "--", branch)
 	cmd.Env = hardenedGitEnv(os.Environ())
 	return cmd.CombinedOutput()
+}
+
+// deliveredModpackRef names the commit that a task last staged into the batch or
+// synced into the live tree. The clone's HEAD moves to a commit before its files
+// are delivered, so HEAD alone cannot tell a later run that staging was refused
+// or that the panel stopped in between. The ref is removed before a delivery and
+// written after it, so for a task that stages, a stop at any point before that
+// leaves the commit due. Tasks of one server share the clone and may use
+// different subfolders, so each task has its own ref.
+func deliveredModpackRef(taskID string) string {
+	return "refs/carbon-panel/delivered/" + taskID
+}
+
+// deliveredModpackCommit returns "" when the task has no record of a delivery.
+func deliveredModpackCommit(ctx context.Context, cacheDir, taskID string) (string, error) {
+	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "for-each-ref", "--format=%(objectname)", deliveredModpackRef(taskID)).Output()
+	if err != nil {
+		return "", fmt.Errorf("read the delivered modpack commit: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func recordDeliveredModpack(ctx context.Context, cacheDir, taskID, commit string) error {
+	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "update-ref", deliveredModpackRef(taskID), commit).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("record the delivered modpack commit: %w: %s", err, out)
+	}
+	return nil
+}
+
+func forgetDeliveredModpack(ctx context.Context, cacheDir, taskID string) error {
+	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "update-ref", "-d", deliveredModpackRef(taskID)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("remove the old record of the delivered modpack commit: %w: %s", err, out)
+	}
+	return nil
 }
 
 // ValidateModpackUpdateConfigJSON parses a modpack-update task config JSON and

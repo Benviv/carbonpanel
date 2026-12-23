@@ -87,6 +87,7 @@ func TestInstallModWritesTheMappedRoot(t *testing.T) {
 	}
 	server := seedRemoteModServer(t, store, "srv-install", filepath.Join(dir, "controller", "srv-data"), mount)
 
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	download := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("jar-bytes"))
 	}))
@@ -100,7 +101,7 @@ func TestInstallModWritesTheMappedRoot(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/install", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
-	NewModOnlineManager(store, logger.New(), nil, nil).handleInstall(rec, req, server)
+	NewModOnlineManager(store, logger.New(), nil, nil, ModOnlineOptions{ModrinthBaseURL: download.URL}).handleInstall(rec, req, server)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("install status = %d body %s", rec.Code, rec.Body.String())
 	}
@@ -123,6 +124,7 @@ func TestInstallModInterruptedRetryPreservesExistingJAR(t *testing.T) {
 	if err := os.WriteFile(jarPath, []byte("complete-jar"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	brokenDownload := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", "32")
 		_, _ = w.Write([]byte("partial"))
@@ -130,7 +132,7 @@ func TestInstallModInterruptedRetryPreservesExistingJAR(t *testing.T) {
 	t.Cleanup(brokenDownload.Close)
 	store := setupTestStore(t)
 	server := &storage.Server{ID: "retry", Name: "retry", DataPath: root, ModLoader: storage.ModLoaderFabric}
-	resp, err := NewModOnlineManager(store, logger.New(), nil, nil).Install(t.Context(), server, []InstallModItem{
+	resp, err := NewModOnlineManager(store, logger.New(), nil, nil, ModOnlineOptions{ModrinthBaseURL: brokenDownload.URL}).Install(t.Context(), server, []InstallModItem{
 		{Name: "Example", FileName: "example.jar", DownloadURL: brokenDownload.URL},
 	}, ModInstallActor{})
 	if err != nil || resp.Success || len(resp.Errors) != 1 || len(resp.Installed) != 0 {
@@ -153,6 +155,7 @@ func TestInstallModLegacyFilenameKeyRoundTrip(t *testing.T) {
 	}
 	server := seedRemoteModServer(t, store, "srv-legacy-key2", filepath.Join(dir, "controller", "srv-data"), mount)
 
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	download := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("jar-bytes"))
 	}))
@@ -161,7 +164,7 @@ func TestInstallModLegacyFilenameKeyRoundTrip(t *testing.T) {
 	payload := `{"items":[{"name":"Example","filename":"legacy.jar","download_url":"` + download.URL + `"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/install", bytes.NewReader([]byte(payload)))
 	rec := httptest.NewRecorder()
-	NewModOnlineManager(store, logger.New(), nil, nil).handleInstall(rec, req, server)
+	NewModOnlineManager(store, logger.New(), nil, nil, ModOnlineOptions{ModrinthBaseURL: download.URL}).handleInstall(rec, req, server)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("install status = %d body %s", rec.Code, rec.Body.String())
 	}
@@ -187,6 +190,7 @@ func TestInstallModConfinesTraversalFilenames(t *testing.T) {
 	}
 	server := seedRemoteModServer(t, store, "srv-traversal", filepath.Join(dir, "controller", "srv-data"), mount)
 
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	download := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("jar-bytes"))
 	}))
@@ -200,7 +204,7 @@ func TestInstallModConfinesTraversalFilenames(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/install", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
-	NewModOnlineManager(store, logger.New(), nil, nil).handleInstall(rec, req, server)
+	NewModOnlineManager(store, logger.New(), nil, nil, ModOnlineOptions{ModrinthBaseURL: download.URL}).handleInstall(rec, req, server)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("install status = %d body %s", rec.Code, rec.Body.String())
 	}
@@ -218,6 +222,7 @@ func TestInstallModRefusesAnUnreachableRemoteNode(t *testing.T) {
 	controller := filepath.Join(t.TempDir(), "controller", "srv-data")
 	server := seedRemoteModServer(t, store, "srv-bare", controller, "")
 
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	download := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("jar-bytes"))
 	}))
@@ -231,7 +236,7 @@ func TestInstallModRefusesAnUnreachableRemoteNode(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/install", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
-	NewModOnlineManager(store, logger.New(), nil, nil).handleInstall(rec, req, server)
+	NewModOnlineManager(store, logger.New(), nil, nil, ModOnlineOptions{ModrinthBaseURL: download.URL}).handleInstall(rec, req, server)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("install status = %d body %s", rec.Code, rec.Body.String())
 	}
@@ -241,6 +246,7 @@ func TestInstallModRefusesAnUnreachableRemoteNode(t *testing.T) {
 }
 
 func TestPackwizBakeWritesTheMappedRoot(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	store := setupTestStore(t)
 	dir := t.TempDir()
 	mount := filepath.Join(dir, "mount")
@@ -363,6 +369,7 @@ func TestInstallModWritesActivityLog(t *testing.T) {
 	}))
 	t.Cleanup(download.Close)
 
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	// Success installs one mod.
 	body, err := json.Marshal(InstallModsRequest{Items: []InstallModItem{{
 		Name: "Example", FileName: "example.jar", DownloadURL: download.URL,
@@ -372,7 +379,7 @@ func TestInstallModWritesActivityLog(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/install", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
-	NewModOnlineManager(store, logger.New(), nil, nil).handleInstall(rec, req, server)
+	NewModOnlineManager(store, logger.New(), nil, nil, ModOnlineOptions{ModrinthBaseURL: download.URL}).handleInstall(rec, req, server)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("install status = %d body %s", rec.Code, rec.Body.String())
 	}

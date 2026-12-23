@@ -3,7 +3,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package db
 
 import (
@@ -203,5 +202,39 @@ func TestStore_UpdateModuleContainerID(t *testing.T) {
 	}
 	if fetched.Status != ModuleStatusStopped {
 		t.Fatalf("expected status to remain unchanged, got %q", fetched.Status)
+	}
+}
+
+// TestServerUpgradeAddsPendingRecreationContainerID opens a server row saved
+// before the column existed. It must survive, with no replacement pending.
+func TestServerUpgradeAddsPendingRecreationContainerID(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &Server{ID: "legacy", Name: "Legacy", NodeID: "test-node", Status: StatusStopped, ContainerID: "existing", Memory: 4096, DataPath: t.TempDir()}
+	if err := store.CreateServer(ctx, server); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB().Exec("ALTER TABLE servers DROP COLUMN pending_recreation_container_id").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := store.GetServer(ctx, server.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PendingRecreationContainerID != "" || got.ContainerID != "existing" || got.Status != StatusStopped || got.Memory != 4096 {
+		t.Fatalf("upgraded server = %+v", got)
+	}
+	got.PendingRecreationContainerID = got.ContainerID
+	if err := store.UpdateServer(ctx, got); err != nil {
+		t.Fatalf("save to the upgraded table: %v", err)
+	}
+	saved, err := store.GetServer(ctx, server.ID)
+	if err != nil || saved.PendingRecreationContainerID != "existing" {
+		t.Fatalf("saved server = %+v, %v", saved, err)
 	}
 }
