@@ -87,7 +87,7 @@ jobs:
             exit 1
           fi
           missing=0
-          for cmd in curl unzip tar; do
+          for cmd in curl tar; do
             if command -v "$cmd" >/dev/null 2>&1; then
               echo "cmd OK: $cmd -> $(command -v "$cmd")"
             else
@@ -95,6 +95,61 @@ jobs:
               missing=1
             fi
           done
+          if command -v unzip >/dev/null 2>&1; then
+            echo "cmd OK: unzip -> $(command -v unzip)"
+          elif command -v python3 >/dev/null 2>&1; then
+            echo "unzip absent; installing unprivileged python3 shim for setup-bun"
+            mkdir -p "$RUNNER_TEMP/bin"
+            cat > "$RUNNER_TEMP/bin/unzip" <<'PYEOF'
+          #!/usr/bin/env python3
+          import os, stat, sys, zipfile
+          args = sys.argv[1:]
+          dest = "."
+          archive = None
+          i = 0
+          while i < len(args):
+              a = args[i]
+              if a in ("-q", "-qq", "-o", "-n"):
+                  i += 1
+              elif a == "-d" and i + 1 < len(args):
+                  dest = args[i + 1]
+                  i += 2
+              elif a.startswith("-"):
+                  i += 1
+              else:
+                  archive = a
+                  i += 1
+          if not archive:
+              sys.stderr.write("unzip shim: missing archive path\n")
+              sys.exit(2)
+          dest_abs = os.path.abspath(dest)
+          os.makedirs(dest_abs, exist_ok=True)
+          with zipfile.ZipFile(archive) as zf:
+              for info in zf.infolist():
+                  target = os.path.abspath(os.path.join(dest_abs, info.filename))
+                  if os.path.commonpath([dest_abs, target]) != dest_abs:
+                      raise ValueError(f"unsafe zip member: {info.filename}")
+                  mode = (info.external_attr >> 16) & 0o7777
+                  raw_mode = info.external_attr >> 16
+                  if stat.S_ISLNK(raw_mode):
+                      continue
+                  if info.is_dir():
+                      os.makedirs(target, exist_ok=True)
+                  else:
+                      os.makedirs(os.path.dirname(target), exist_ok=True)
+                      with zf.open(info) as src, open(target, "wb") as dst:
+                          dst.write(src.read())
+                      if mode:
+                          os.chmod(target, mode)
+                      elif stat.S_ISREG(raw_mode):
+                          os.chmod(target, 0o644)
+          PYEOF
+            chmod 0755 "$RUNNER_TEMP/bin/unzip"
+            echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          else
+            echo "::error::Missing utility: unzip (and python3 unavailable for shim)"
+            missing=1
+          fi
           for dir in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
             ls -ld "$dir" || true
             if [ -w "$dir" ]; then
