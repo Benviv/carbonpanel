@@ -271,18 +271,30 @@ func (m *Manager) DeleteContent(packID, kind, slug string) error {
 	}
 	setContentList(pack, kind, kept)
 
-	folder := contentFolderFor(pack, kind)
-	metaPath := filepath.Join(m.packDir(packID), filepath.FromSlash(folder), slug+".pw.toml")
-	_ = os.Remove(metaPath)
+	folder, err := cleanContentFolder(contentFolderFor(pack, kind))
+	if err != nil {
+		return err
+	}
+	safeSlug, err := cleanSingleSegment(slug, "slug")
+	if err != nil {
+		return err
+	}
+	root, _, err := m.openPackRoot(packID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+
+	folderRel := filepath.FromSlash(folder)
+	_ = root.Remove(filepath.Join(folderRel, safeSlug+".pw.toml"))
 
 	// Delete archives the panel hosts itself; never touch a remote URL.
 	prefix := fmt.Sprintf("/api/v1/packwiz/%s/%s/", packID, folder)
 	if idx := strings.Index(removed.DownloadURL, prefix); idx != -1 {
 		rest := strings.Split(removed.DownloadURL[idx+len(prefix):], "?")[0]
 		if decoded, err := url.PathUnescape(rest); err == nil {
-			name := filepath.Base(decoded)
-			if name != "." && name != "/" {
-				_ = os.Remove(filepath.Join(m.packDir(packID), filepath.FromSlash(folder), name))
+			if name, err := cleanSingleSegment(filepath.Base(decoded), "file name"); err == nil {
+				_ = root.Remove(filepath.Join(folderRel, name))
 			}
 		}
 	}
@@ -310,6 +322,10 @@ func (m *Manager) SetDatapackFolder(packID, folder string) error {
 	oldFolder := pack.DatapackFolder
 	if oldFolder == "" {
 		oldFolder = "datapacks"
+	} else if cleaned, err := cleanContentFolder(oldFolder); err == nil {
+		oldFolder = cleaned
+	} else {
+		oldFolder = "datapacks"
 	}
 	if oldFolder == newFolder {
 		pack.DatapackFolder = newFolder
@@ -317,10 +333,13 @@ func (m *Manager) SetDatapackFolder(packID, folder string) error {
 		return m.writePackFiles(pack)
 	}
 
-	pDir := m.packDir(packID)
-	oldDir := filepath.Join(pDir, filepath.FromSlash(oldFolder))
-	newDir := filepath.Join(pDir, filepath.FromSlash(newFolder))
-	if err := os.MkdirAll(newDir, 0755); err != nil {
+	root, _, err := m.openPackRoot(packID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+
+	if err := root.MkdirAll(filepath.FromSlash(newFolder), 0755); err != nil {
 		return err
 	}
 
@@ -331,38 +350,55 @@ func (m *Manager) SetDatapackFolder(packID, folder string) error {
 		pack.Datapacks[i].DownloadURL = strings.Replace(pack.Datapacks[i].DownloadURL, oldURL, newURL, 1)
 	}
 
-	if err := moveDirContents(oldDir, newDir); err != nil {
+	if err := moveDirContents(root, filepath.FromSlash(oldFolder), filepath.FromSlash(newFolder)); err != nil {
 		return err
 	}
-	_ = os.Remove(oldDir)
+	_ = root.Remove(filepath.FromSlash(oldFolder))
 
 	pack.DatapackFolder = newFolder
 	pack.UpdatedAt = time.Now()
 	return m.writePackFiles(pack)
 }
 
-func moveDirContents(oldDir, newDir string) error {
-	entries, err := os.ReadDir(oldDir)
+func moveDirContents(root *os.Root, oldRel, newRel string) error {
+	cleanOld, err := cleanRelativePath(oldRel)
+	if err != nil {
+		return err
+	}
+	cleanNew, err := cleanRelativePath(newRel)
+	if err != nil {
+		return err
+	}
+	f, err := root.Open(cleanOld)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return err
 	}
+	entries, err := f.ReadDir(-1)
+	_ = f.Close()
+	if err != nil {
+		return err
+	}
 	for _, entry := range entries {
-		src := filepath.Join(oldDir, entry.Name())
-		dst := filepath.Join(newDir, entry.Name())
+		name, err := cleanSingleSegment(entry.Name(), "entry name")
+		if err != nil {
+			return err
+		}
+		src := filepath.Join(cleanOld, name)
+		dst := filepath.Join(cleanNew, name)
 		if entry.IsDir() {
-			if err := os.MkdirAll(dst, 0755); err != nil {
+			if err := root.MkdirAll(dst, 0755); err != nil {
 				return err
 			}
-			if err := moveDirContents(src, dst); err != nil {
+			if err := moveDirContents(root, src, dst); err != nil {
 				return err
 			}
-			_ = os.Remove(src)
+			_ = root.Remove(src)
 			continue
 		}
-		if err := os.Rename(src, dst); err != nil {
+		if err := root.Rename(src, dst); err != nil {
 			return err
 		}
 	}
@@ -401,7 +437,7 @@ func (m *Manager) AddContentFromURL(packID string, req DirectURLContentRequest) 
 		name = strings.TrimSuffix(fileName, filepath.Ext(fileName))
 	}
 
-	resp, err := m.httpClient.Get(url)
+	resp, err := m.httpGetSafe(url)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch download URL: %w", err)
 	}
@@ -487,9 +523,22 @@ func (m *Manager) AddContentFile(packID, kind, fileName string, meta ContentUplo
 	if err != nil {
 		return nil, err
 	}
-	folder := contentFolderFor(pack, kind)
-	dir := filepath.Join(m.packDir(packID), filepath.FromSlash(folder))
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	folder, err := cleanContentFolder(contentFolderFor(pack, kind))
+	if err != nil {
+		return nil, err
+	}
+	root, pDir, err := m.openPackRoot(packID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	dirRel := filepath.FromSlash(folder)
+	if err := root.MkdirAll(dirRel, 0755); err != nil {
+		return nil, err
+	}
+	dir, err := resolveWithinRoot(pDir, folder)
+	if err != nil {
 		return nil, err
 	}
 
@@ -498,7 +547,8 @@ func (m *Manager) AddContentFile(packID, kind, fileName string, meta ContentUplo
 		return nil, err
 	}
 	tmpPath := tmp.Name()
-	cleanup := func() { _ = os.Remove(tmpPath) }
+	tmpRel := filepath.Join(dirRel, filepath.Base(tmpPath))
+	cleanup := func() { _ = root.Remove(tmpRel) }
 	written, copyErr := io.Copy(tmp, io.LimitReader(r, minecraft.MaxContentArchiveBytes+1))
 	closeErr := tmp.Close()
 	if copyErr != nil {
@@ -524,14 +574,14 @@ func (m *Manager) AddContentFile(packID, kind, fileName string, meta ContentUplo
 		}
 	}
 
-	finalPath := filepath.Join(dir, fileName)
-	_ = os.Remove(finalPath)
-	if err := os.Rename(tmpPath, finalPath); err != nil {
+	finalRel := filepath.Join(dirRel, fileName)
+	_ = root.Remove(finalRel)
+	if err := root.Rename(tmpRel, finalRel); err != nil {
 		cleanup()
 		return nil, err
 	}
 
-	sha256Hex, sha512Hex, err := hashFile(finalPath)
+	sha256Hex, sha512Hex, err := hashFileInRoot(root, finalRel)
 	if err != nil {
 		return nil, err
 	}
@@ -582,8 +632,12 @@ func contentExtension(kind string) string {
 	return ".zip"
 }
 
-func hashFile(path string) (sha256Hex, sha512Hex string, err error) {
-	f, err := os.Open(path)
+func hashFileInRoot(root *os.Root, rel string) (sha256Hex, sha512Hex string, err error) {
+	cleanRel, err := cleanRelativePath(rel)
+	if err != nil {
+		return "", "", err
+	}
+	f, err := root.Open(cleanRel)
 	if err != nil {
 		return "", "", err
 	}
