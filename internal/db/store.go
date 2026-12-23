@@ -2108,6 +2108,15 @@ func (s *Store) RecordModuleStatus(ctx context.Context, id, containerID string, 
 	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ? AND container_id = ?", id, containerID).Update("status", status).Error
 }
 
+// RecordModuleStopped saves that a container was stopped, unless the module has
+// another container, or was moved to another node, by now.
+func (s *Store) RecordModuleStopped(ctx context.Context, id, containerID string) error {
+	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ? AND container_id = ?", id, containerID).Updates(map[string]any{
+		"status":                     ModuleStatusStopped,
+		"pending_start_container_id": "",
+	}).Error
+}
+
 // UpdateModuleHostExtensionApproval writes only the persisted host-extension
 // approval marker. It never touches live module fields or staged rows, so a
 // user grant can be refreshed without accidentally applying a staged change.

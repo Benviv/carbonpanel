@@ -56,6 +56,9 @@ type startSetupFixture struct {
 	failNextInspect atomic.Bool
 	// onRequest, if set, is called with the path of each request to the daemon.
 	onRequest func(path string)
+	// onStopped, if set, is called once the daemon has stopped the container. The
+	// daemon then answers only after the caller has left.
+	onStopped func()
 	// onRoute, if set, is called while the module's route is being added.
 	onRoute func()
 	// routesAtClear is the number of routes when the pending ID was cleared.
@@ -122,6 +125,20 @@ func newStartSetupFixture(t *testing.T) *startSetupFixture {
 		}
 		if f.failStop.Load() && (strings.HasSuffix(r.URL.Path, "/stop") || strings.HasSuffix(r.URL.Path, "/kill")) {
 			http.Error(w, `{"message":"cannot stop container"}`, http.StatusInternalServerError)
+			return
+		}
+		if f.onStopped != nil && strings.HasSuffix(r.URL.Path, "/stop") {
+			engine(httptest.NewRecorder(), r)
+			f.onStopped()
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+				t.Error("the caller did not leave during the stop")
+			}
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/kill") {
+			http.Error(w, `{"message":"container is not running"}`, http.StatusConflict)
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/start") {
@@ -830,6 +847,55 @@ func TestStartReplacesOnlyAMissingContainer(t *testing.T) {
 	}
 	if creates, _, _ := f.daemon.snapshot(); creates != 1 || f.row(t).ContainerID != "setup-sidecar-new" {
 		t.Fatalf("container %q after %d creates, want the missing container replaced", f.row(t).ContainerID, creates)
+	}
+}
+
+// A caller can leave after Docker stopped the container and before it answers.
+// The row must still record the stop, but not one that Docker refused.
+func TestStopIsRecordedAfterItsCallerLeft(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		f := newStartSetupFixture(t)
+		f.failStart(t)
+		f.failStop.Store(refused)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		if refused {
+			f.onRequest = func(path string) {
+				if strings.HasSuffix(path, "/stop") {
+					cancel()
+				}
+			}
+		} else {
+			f.onStopped = cancel
+		}
+		if err := f.manager.StopModule(ctx, f.module.ID); (err != nil) != refused {
+			t.Errorf("refused %v: StopModule = %v", refused, err)
+		}
+		wantStatus, wantPending := storage.ModuleStatusStopped, ""
+		if refused {
+			wantStatus, wantPending = storage.ModuleStatusStopping, startSetupContainer
+		}
+		if row := f.row(t); ctx.Err() == nil || row.Status != wantStatus || row.PendingStartContainerID != wantPending {
+			t.Errorf("refused %v: module = status %s, pending %q; want %s, %q", refused, row.Status, row.PendingStartContainerID, wantStatus, wantPending)
+		}
+	}
+}
+
+// While the caller waits, a busy database must not cut the record of a stop
+// short.
+func TestStopWaitsForItsRecordWhileTheCallerDoes(t *testing.T) {
+	f := newStartSetupFixture(t)
+	writes := 0
+	if err := f.store.DB().Callback().Update().Before("gorm:update").Register("fixture:write_deadline", func(tx *gorm.DB) {
+		writes++
+		if _, limited := tx.Statement.Context.Deadline(); limited {
+			t.Error("a write has a time limit the caller did not set")
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.manager.StopModule(context.Background(), f.module.ID); err != nil || writes != 2 {
+		t.Fatalf("StopModule = %v after %d writes, want 2", err, writes)
 	}
 }
 

@@ -921,16 +921,30 @@ func (m *Manager) stopModule(ctx context.Context, moduleID string) error {
 	}
 
 	// Stop the container
-	if _, err := dockerCli.StopContainer(ctx, module.ContainerID); err != nil {
+	_, err = dockerCli.StopContainer(ctx, module.ContainerID)
+	stopped := err == nil
+	if err != nil {
 		m.logger.Error("Failed to stop module container: %v", err)
-	} else {
+		// The caller may have left before Docker answered, so look at the
+		// container. The client bounds this call.
+		status, inspectErr := dockerCli.GetContainerStatus(context.WithoutCancel(ctx), module.ContainerID)
+		stopped = inspectErr == nil && status == storage.StatusStopped
+	}
+	if stopped {
 		module.PendingStartContainerID = ""
 		m.initRuns.Delete(module.ID)
 	}
 
 	// Update status
 	module.Status = storage.ModuleStatusStopped
-	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
+	err = m.store.UpdateModuleStartState(ctx, module)
+	if err != nil && stopped && ctx.Err() != nil {
+		// Record a stop that happened even if the caller left meanwhile.
+		stateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		err = m.store.RecordModuleStopped(stateCtx, module.ID, module.ContainerID)
+	}
+	if err != nil {
 		return fmt.Errorf("failed to update module status: %w", err)
 	}
 
