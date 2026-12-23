@@ -15,12 +15,12 @@ one at https://mozilla.org/MPL/2.0/.
 	import { resolve } from '$app/paths';
 	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 	import { Code, ConnectError } from '@connectrpc/connect';
-	import { beginLifecycleRequest } from '$lib/lifecycle-request';
+	import { beginLifecycleRequest } from '$lib/features/servers/lifecycle-request';
 	import { toast } from 'svelte-sonner';
 	import { uploadFile } from '$lib/utils/chunked-upload';
 	import DatapackSearch from '$lib/components/datapack-search.svelte';
 	import ModBrowserDialog from '$lib/components/mod-browser-dialog.svelte';
-	import ModsCatalogResultCard from '$lib/mods/ModsCatalogResultCard.svelte';
+	import ModsCatalogResultCard from '$lib/features/mods/ModsCatalogResultCard.svelte';
 	import {
 		geyserFloodgateRequirement,
 		mergeWizardModFiles,

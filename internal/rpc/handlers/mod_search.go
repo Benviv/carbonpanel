@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -1180,6 +1182,105 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 		Errors:    make([]string, 0),
 	}
 
+	policy := providerEgressPolicyFor(m.modrinthBaseURL, m.curseForgeBaseURL, m.hangarBaseURL)
+	defaultHosts := make(map[string]string)
+	for _, h := range minecraft.ProviderDownloadHosts("") {
+		norm := strings.ToLower(strings.Trim(h, "."))
+		defaultHosts[norm] = norm
+	}
+	type allowedOrigin struct {
+		scheme        string
+		hostname      string
+		effectivePort string
+		hostHeader    string
+	}
+	customOrigins := make([]allowedOrigin, 0, 3)
+	for _, raw := range []string{m.modrinthBaseURL, m.curseForgeBaseURL, m.hangarBaseURL} {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		parsedOrigin, parseErr := url.Parse(raw)
+		if parseErr != nil || parsedOrigin.Hostname() == "" {
+			continue
+		}
+		s := strings.ToLower(parsedOrigin.Scheme)
+		if s != "http" && s != "https" {
+			continue
+		}
+		hn := strings.ToLower(strings.Trim(parsedOrigin.Hostname(), "."))
+		port := parsedOrigin.Port()
+		eff := port
+		hostHeader := hn
+		if strings.Contains(hn, ":") {
+			hostHeader = "[" + hn + "]"
+		}
+		if eff == "" {
+			if s == "https" {
+				eff = "443"
+			} else {
+				eff = "80"
+			}
+		} else if (s == "https" && eff != "443") || (s == "http" && eff != "80") {
+			hostHeader = net.JoinHostPort(hn, eff)
+		}
+		customOrigins = append(customOrigins, allowedOrigin{
+			scheme:        s,
+			hostname:      hn,
+			effectivePort: eff,
+			hostHeader:    hostHeader,
+		})
+	}
+	matchAllowedOrigin := func(u *url.URL) (string, string, bool) {
+		var scheme string
+		switch strings.ToLower(u.Scheme) {
+		case "https":
+			scheme = "https"
+		case "http":
+			scheme = "http"
+		default:
+			return "", "", false
+		}
+		hn := strings.ToLower(strings.Trim(u.Hostname(), "."))
+		port := u.Port()
+		eff := port
+		defaultPort := "80"
+		if scheme == "https" {
+			defaultPort = "443"
+		}
+		if eff == "" {
+			eff = defaultPort
+		}
+		for _, co := range customOrigins {
+			if scheme == co.scheme && hn == co.hostname && eff == co.effectivePort {
+				return scheme, co.hostHeader, true
+			}
+		}
+		if eff == defaultPort {
+			if canonical, ok := defaultHosts[hn]; ok {
+				return scheme, canonical, true
+			}
+		}
+		return "", "", false
+	}
+	downloadClient := *m.httpClient
+	prevCheckRedirect := m.httpClient.CheckRedirect
+	downloadClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("too many redirects")
+		}
+		if _, err := utils.ValidateURLForEgress(req.URL.String(), policy); err != nil {
+			return err
+		}
+		if _, _, ok := matchAllowedOrigin(req.URL); !ok {
+			return errors.New("redirect target rejected by provider egress policy: scheme, host, or port is not in the fixed allowlist")
+		}
+		if prevCheckRedirect != nil {
+			return prevCheckRedirect(req, via)
+		}
+		return nil
+	}
+
 	for _, item := range items {
 		if item.DownloadURL == "" || strings.TrimSpace(item.FileName) == "" {
 			resp.Errors = append(resp.Errors, fmt.Sprintf("skipped %s: missing url or filename", item.Name))
@@ -1194,12 +1295,47 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 			continue
 		}
 
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, item.DownloadURL, nil)
+		safeURL, err := utils.ValidateURLForEgress(item.DownloadURL, policy)
+		if err != nil {
+			resp.Errors = append(resp.Errors, fmt.Sprintf("skipped %s: %v", item.Name, err))
+			continue
+		}
+
+		// Explicit inline scheme, host, and port allowlist barrier so both
+		// runtime policy and static taint analysis confirm the target origin
+		// is an allowlisted value before creating the request.
+		var reqScheme string
+		switch strings.ToLower(safeURL.Scheme) {
+		case "https":
+			reqScheme = "https"
+		case "http":
+			reqScheme = "http"
+		default:
+			resp.Errors = append(resp.Errors, fmt.Sprintf("skipped %s: unsupported url scheme", item.Name))
+			continue
+		}
+
+		matchedScheme, reqHost, ok := matchAllowedOrigin(safeURL)
+		if !ok || matchedScheme != reqScheme {
+			resp.Errors = append(resp.Errors, fmt.Sprintf("skipped %s: host or port is not in the fixed allowlist", item.Name))
+			continue
+		}
+
+		reqURL := &url.URL{
+			Scheme:     reqScheme,
+			Host:       reqHost,
+			Path:       safeURL.Path,
+			RawPath:    safeURL.RawPath,
+			ForceQuery: safeURL.ForceQuery,
+			RawQuery:   safeURL.RawQuery,
+		}
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL.String(), nil)
 		if err != nil {
 			resp.Errors = append(resp.Errors, fmt.Sprintf("invalid download for %s: %v", item.Name, err))
 			continue
 		}
-		res, err := m.httpClient.Do(req)
+		res, err := downloadClient.Do(req)
 		if err != nil {
 			resp.Errors = append(resp.Errors, fmt.Sprintf("failed to download %s: %v", item.Name, err))
 			continue

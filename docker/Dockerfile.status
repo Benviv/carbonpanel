@@ -7,7 +7,7 @@
 # one at https://mozilla.org/MPL/2.0/.
 
 
-ARG GO_IMAGE=golang:1.26.11-alpine
+ARG GO_IMAGE=golang:1.26.12-alpine
 FROM ${GO_IMAGE} AS builder
 ENV GOTOOLCHAIN=local
 
@@ -24,9 +24,9 @@ COPY pkg/proto/ ./pkg/proto/
 # Build the binary
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /status-panel ./cmd/status
 
-FROM alpine:latest
-
-RUN apk add --no-cache ca-certificates tzdata
+# distroless/static has CA certificates and tzdata, but no shell or package
+# manager. It is pinned by digest, which Dependabot refreshes.
+FROM gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
 
 COPY --from=builder /status-panel /usr/local/bin/status-panel
 

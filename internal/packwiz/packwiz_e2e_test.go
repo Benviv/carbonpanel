@@ -231,6 +231,7 @@ func TestPackwizE2E_ModDependenciesIngestion(t *testing.T) {
 
 // TestPackwizE2E_ServerBootstrapAndBake verifies local PACKWIZ_URL HTTP serving and BakeToServer deployment (MINE-34).
 func TestPackwizE2E_ServerBootstrapAndBake(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	tempDir, err := os.MkdirTemp("", "packwiz_bootstrap_*")
 	require.NoError(t, err)
 	defer os.RemoveAll(tempDir)

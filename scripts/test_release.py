@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 import zipfile
 from unittest.mock import MagicMock, patch
 
@@ -63,6 +64,16 @@ def make_publish_fixture(directory, git_tag="carbonpanel-v2.0.0", semver="2.0.0"
     return output, internal
 
 
+def _is_github_api_url(value):
+    parsed = urllib.parse.urlparse(str(value))
+    return parsed.scheme == "https" and parsed.netloc == "api.github.com"
+
+
+def _is_ghcr_ref(value):
+    parsed = urllib.parse.urlsplit(f"//{value}")
+    return parsed.hostname == "ghcr.io" and bool(parsed.path.lstrip("/"))
+
+
 def publish_github_reply(notes_holder, generated_args_holder, published=(("v1.0.40",),), output=None):
     """Offline gh fixture: verified stable list, generate-notes, assets and edit."""
     def reply(*args):
@@ -76,7 +87,7 @@ def publish_github_reply(notes_holder, generated_args_holder, published=(("v1.0.
             return "athNdev/carbonpanel"
         if args[:2] == ("release", "view"):
             return "https://api.github.com/repos/owner/panel/releases/123"
-        if args and args[0] == "api" and str(args[1]).startswith("https://api.github.com"):
+        if args and args[0] == "api" and _is_github_api_url(args[1]):
             assets = [{"name": path.name, "digest": "sha256:" + release.sha256(path)}
                       for path in sorted(output.iterdir()) if path.is_file()] if output else []
             return json.dumps({"draft": True, "assets": assets})
@@ -155,6 +166,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertRegex(source, r"(?m)^    concurrency:\n(?:      #.*\n)*      group:")
         self.assertIn("github.event.workflow_run.event == 'push'", source)
         self.assertIn("github.event.workflow_run.conclusion == 'success'", source)
+
+    def test_every_pages_artifact_pins_retention_past_the_preserve_window(self):
+        # upload-pages-artifact defaults to one day. The preserve gate reads the
+        # prior deployment's artifact on a later run, so every Pages upload must
+        # explicitly outlive that window (OSS-548).
+        for name in ("cd.yml", "landing.yml", "release.yml", "docs-only-publish.yml"):
+            source = (release.ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+            uploads = source.count("uses: actions/upload-pages-artifact@")
+            self.assertGreater(uploads, 0, name)
+            self.assertEqual(source.count("retention-days: 90"), uploads, name)
 
     def test_github_package_namespace_matches_the_repository(self):
         self.assertEqual(release.github_image("v3.0.0-alpha.1", "Owner/Fork"),
@@ -560,9 +581,11 @@ class ReleaseTests(unittest.TestCase):
     def test_registry_policy_scopes_registries(self):
         # Corrected policy: immutable version tag in both registries; stable/latest
         # are the same approved Stable digest on both; nightly is independent.
-        self.assertEqual(release.immutable_references("v2.1.0"),
-                         {"docker_hub": "atharvnaphade/carbonpanel:2.1.0",
-                          "ghcr": "ghcr.io/athndev/carbonpanel:2.1.0"})
+        for repository in ("athNdev/carbonpanel", "carbon-mine/carbonpanel"):
+            with self.subTest(repository=repository), patch.dict(os.environ, GITHUB_REPOSITORY=repository):
+                self.assertEqual(release.immutable_references("v2.1.0"),
+                                 {"docker_hub": "atharvnaphade/carbonpanel:2.1.0",
+                                  "ghcr": f"ghcr.io/{repository.lower()}:2.1.0"})
         self.assertEqual(release.channel_registries("nightly", alias_name="latest"),
                          ("ghcr", "docker_hub"))
         self.assertEqual(release.channel_registries("nightly", alias_name="nightly"),
@@ -573,9 +596,10 @@ class ReleaseTests(unittest.TestCase):
                          ("ghcr", "docker_hub"))
 
     def test_dockerhub_cleanup_candidates_are_read_only_allowlist_diff(self):
-        tags = ["latest", "stable", "nightly", "2.1.0", "sha-abc", "edge", "latest", ""]
+        tags = ["latest", "stable", "nightly", "1.0.40", "2.2.1", "4.12.3-rc.2",
+                "2.2", "sha-abc", "edge", "latest", ""]
         self.assertEqual(release.dockerhub_cleanup_candidates(tags),
-                         ["2.1.0", "sha-abc", "edge"])
+                         ["2.2", "sha-abc", "edge"])
 
     def test_release_record_decision_and_cli(self):
         digest = "sha256:" + "a" * 64
@@ -778,11 +802,12 @@ class ReleaseTests(unittest.TestCase):
             self.assertNotIn("pages: write", block)
             self.assertNotIn("id-token: write", block)
 
-    def test_indexnow_deferral_is_documented(self):
+    def test_indexnow_uses_the_previous_deployment(self):
         landing = (release.ROOT / ".github/workflows/landing.yml").read_text(encoding="utf-8")
-        self.assertIn("Deliberate deferral: indexable-changes", landing)
+        self.assertIn("needs: [build, deploy]", landing)
+        self.assertIn("needs.build.outputs.previous_deployment", landing)
         docs = (release.ROOT / "docs/releases.md").read_text(encoding="utf-8")
-        self.assertIn("IndexNow notification is deliberately deferred", docs)
+        self.assertIn("IndexNow compares the previous deployed Pages commit", docs)
 
     def test_staged_tag_scope_is_documented_honestly(self):
         source = (release.ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
@@ -856,8 +881,8 @@ class ReleaseTests(unittest.TestCase):
                 seen.add(command)
         self.assertIn("module-version", seen)
 
-    def test_indexnow_deferral_dry_run_cli(self):
-        # Dispatch deploy: no push diff, therefore no URLs and no notification.
+    def test_indexnow_requires_a_previous_deployment(self):
+        # A bootstrap deployment has no previous commit to compare.
         out = io.StringIO()
         with patch("sys.argv", ["release.py", "indexable-urls",
                                 "--event", "workflow_dispatch",
@@ -867,10 +892,10 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue()), [])
         landing = (release.ROOT / ".github/workflows/landing.yml").read_text(encoding="utf-8")
         self.assertIn("needs.indexable-changes.outputs.urls != '[]'", landing)
-        # A real push diff still produces URLs through the same shared helper.
+        # A verified previous deployment enables a dispatch diff.
         out = io.StringIO()
         with patch("sys.argv", ["release.py", "indexable-urls",
-                                "--event", "push", "--before", "a" * 40,
+                                "--event", "workflow_dispatch", "--before", "a" * 40,
                                 "--paths", "docs/carbon-panel/src/content/docs/index.mdx"]), \
              redirect_stdout(out):
             release.main()
@@ -2570,6 +2595,9 @@ class ChannelPromotionTests(unittest.TestCase):
         self.assertIn("steps.compose_stage.outputs.hash", steps["stage_decision"]["env"]["DOCS_HASH"])
         self.assertIn("--expect-promotion-state candidate", steps["docs"]["run"])
         self.assertIn("--expect-nightly-revision", steps["docs"]["run"])
+        self.assertIn('--expect-nightly-ghcr "$NIGHTLY_GHCR"', steps["docs"]["run"])
+        for step in ("docs", "final_artifact", "final_verify"):
+            self.assertIn('$PROXMOX_INSTALLER_URL', steps[step]["run"])
         for step in ("stage_decision", "markers"):
             self.assertIn("--stable-commit", steps[step]["run"])
             self.assertIn("--stable-digest", steps[step]["run"])
@@ -2722,30 +2750,23 @@ class ReviewerHighHardeningTests(unittest.TestCase):
         # the wait, so an upload failure still can never reach deploy-pages.
         self.assertIn("steps.final_upload.outcome == 'success'", by_id["final_artifact_wait"]["if"])
         self.assertIn("steps.final_artifact_wait.outcome == 'success'", by_id["final_deploy"]["if"])
-        # OSS-553: the REST list is not the list deploy-pages reads, so every
-        # artifact wait must also let the Actions artifact service settle, and
-        # a transient REST failure must not abort a wait.
+        # Check that each upload gates the bounded waiter for the exact
+        # artifact. The Nightly recovery tests exercise retries and settlement.
         waits = {
             "probe_artifact_wait": ("github-pages-nightly-probe", "probe_upload"),
             "final_artifact_wait": ("github-pages", "final_upload"),
             "rollback_artifact_wait": ("github-pages-prior", "rollback_docs"),
         }
         for step_id, (artifact, upload_id) in waits.items():
-            wait = by_id[step_id]
-            self.assertIn(f"artifacts?name={artifact}", wait["run"])
-            self.assertIn("--jq .total_count 2>/dev/null || true", wait["run"])
-            self.assertIn("COUNT=${COUNT:-0}", wait["run"])
-            # A failed or non-numeric query must not reach the integer test.
-            self.assertIn("''|*[!0-9]*) COUNT=0 ;;", wait["run"])
-            self.assertEqual(wait["run"].rstrip().splitlines()[-1], "sleep 20")
-            self.assertIn(f"{upload_id}.outcome == 'success'", wait["if"])
-            # The settle must be reachable: a wait that succeeds while skipping
-            # the settle is exactly the OSS-553 regression, so pin the loop exit
-            # (break, never exit 0) and that it precedes the settle.
-            loop_body = wait["run"].split("sleep 20")[0]
-            self.assertNotIn("exit 0", wait["run"])
-            self.assertIn("break", loop_body)
-            self.assertIn("exit 1", loop_body)
+            with self.subTest(step=step_id):
+                wait = by_id[step_id]
+                commands = [line for line in map(str.strip, wait["run"].splitlines())
+                            if line and not line.startswith("#")]
+                self.assertEqual(
+                    commands,
+                    [f"python3 .trusted-release/scripts/wait_pages_artifact.py --name {artifact}"],
+                )
+                self.assertIn(f"steps.{upload_id}.outcome == 'success'", wait["if"])
         self.assertIn("steps.probe_artifact_wait.outcome == 'success'", by_id["deploy"]["if"])
         self.assertIn("steps.rollback_artifact_wait.outcome == 'success'",
                       by_id["rollback_deploy"]["if"])
@@ -3650,7 +3671,7 @@ class NightlyGhcrMirrorTests(unittest.TestCase):
             calls.append(("observe", ref))
             if ref.startswith(release.DOCKER_HUB_IMAGE):
                 return hub
-            return ghcr_present if len([c for c in calls if c[1].startswith("ghcr.io/")]) > 1 else ghcr_absent
+            return ghcr_present if len([c for c in calls if _is_ghcr_ref(c[1])]) > 1 else ghcr_absent
 
         with patch.object(release, "observe_reference", side_effect=observe), \
              patch.object(release, "platform_manifest_revisions", return_value=self.revisions()), \
@@ -3661,7 +3682,7 @@ class NightlyGhcrMirrorTests(unittest.TestCase):
         cmd = run.call_args[0][0]
         self.assertEqual(cmd[:4], ["docker", "buildx", "imagetools", "create"])
         self.assertIn(f"{release.DOCKER_HUB_IMAGE}@{self.DIGEST}", cmd)
-        self.assertTrue(any("ghcr.io/" in str(x) for x in cmd))
+        self.assertTrue(any(_is_ghcr_ref(x) for x in cmd))
 
     def test_ensure_mirror_unauthorized_absent_writes_nothing(self):
         with patch.object(release, "observe_reference", side_effect=[self.hub_obs(), ("absent", {})]), \
@@ -3870,6 +3891,21 @@ class StableReleasePublicationTests(unittest.TestCase):
         (root / "docs/source.json").write_text(
             json.dumps({"revision": self.COMMIT}), encoding="utf-8")
         return root
+
+    def test_stable_site_accepts_only_the_transferred_legacy_pin(self):
+        root = self.site()
+        organization = "https://github.com/carbon-mine/carbonpanel"
+        ok, problems = release.verify_stable_release_site(
+            root, self.COMMIT, self.DIGEST, self.VERSION, organization)
+        self.assertTrue(ok, problems)
+        page = root / "docs/index.html"
+        for pin in (f"https://github.com/other/carbonpanel/commit/{self.COMMIT}",
+                    f"https://github.com/athNdev/carbonpanel/commit/{self.COMMIT}0"):
+            page.write_text(f'<a href="{pin}">pin</a>', encoding="utf-8")
+            ok, problems = release.verify_stable_release_site(
+                root, self.COMMIT, self.DIGEST, self.VERSION, organization)
+            self.assertFalse(ok)
+            self.assertIn("stable page index.html lacks the exact full-SHA pinned link", problems)
 
     def test_release_workflow_uses_real_prior_bytes_and_qualifies_before_deploy(self):
         source = (release.ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
@@ -4291,13 +4327,14 @@ class BrowserCollectorFailClosedTests(unittest.TestCase):
             "versions": [],
         }
 
-    def run_check(self, mutate):
+    def run_check(self, mutate, *, sitemap="<urlset/>"):
         with tempfile.TemporaryDirectory() as root:
             site = Path(root)
             index = self.sample_index()
             (site / "version-index.json").write_text(json.dumps(index), encoding="utf-8")
             (site / "channel-marker.json").write_text(
                 json.dumps(vc.channel_marker(index)), encoding="utf-8")
+            (site / "sitemap.xml").write_text(sitemap, encoding="utf-8")
 
             def collector(origin, paths):
                 snapshot = {}
@@ -4370,7 +4407,18 @@ class BrowserCollectorFailClosedTests(unittest.TestCase):
                                     "url": "http://127.0.0.1:1/docs/nightly/"}}))
         self.assertIn("HTTP status 404", message)
 
+    def test_published_sitemap_rejects_duplicate_edition_roots(self):
+        sitemap = "<urlset>" + "".join(
+            f"<url><loc>{bvc.BASE}{route}</loc></url>"
+            for route in ("/docs/", "/docs/nightly/", "/docs/versions/1.0.40/")
+        ) + "</urlset>"
+        message = self.run_check(lambda _: None, sitemap=sitemap)
+        self.assertIn("sitemap.xml: duplicate route /docs/nightly/ is listed", message)
+        self.assertIn("sitemap.xml: duplicate route /docs/versions/1.0.40/ is listed", message)
+        self.assertNotIn("sitemap.xml: missing /docs/", message)
 
+
+@patch.dict(os.environ, GITHUB_REPOSITORY="carbon-mine/carbonpanel")
 class NightlyAliasMigration(unittest.TestCase):
     OLD_NIGHTLY = "sha256:" + "1" * 64
     NEW_NIGHTLY = "sha256:" + "2" * 64
@@ -4396,9 +4444,9 @@ class NightlyAliasMigration(unittest.TestCase):
         # Corrected policy: nightly alias is independent; latest follows stable.
         states = {
             "atharvnaphade/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
-            "ghcr.io/athndev/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
+            "ghcr.io/carbon-mine/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
             "atharvnaphade/carbonpanel:latest": self._present("sha256:" + "9" * 64),
-            "ghcr.io/athndev/carbonpanel:latest": self._present("sha256:" + "9" * 64),
+            "ghcr.io/carbon-mine/carbonpanel:latest": self._present("sha256:" + "9" * 64),
         }
         calls = []
         observe, run = self._stateful(states, calls)
@@ -4407,22 +4455,275 @@ class NightlyAliasMigration(unittest.TestCase):
             release._apply_channel_alias("nightly", self.NEW_NIGHTLY, previous_digest=self.OLD_NIGHTLY)
         writes = [c[1] for c in calls if c[0] == "write"]
         self.assertEqual(writes, [
-            "ghcr.io/athndev/carbonpanel:nightly",
+            "ghcr.io/carbon-mine/carbonpanel:nightly",
             "atharvnaphade/carbonpanel:nightly",
         ])
         self.assertNotIn("atharvnaphade/carbonpanel:latest", writes)
-        self.assertNotIn("ghcr.io/athndev/carbonpanel:latest", writes)
+        self.assertNotIn("ghcr.io/carbon-mine/carbonpanel:latest", writes)
 
     def test_nightly_refuses_unknown_state_without_writes(self):
         states = {
             "atharvnaphade/carbonpanel:nightly": ("unknown", None),
-            "ghcr.io/athndev/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
+            "ghcr.io/carbon-mine/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
         }
         with patch.object(release, "observe_reference", side_effect=lambda r, strict=False, _s=states: _s[r]), \
              patch.object(release.subprocess, "run") as writer:
             with self.assertRaises(ValueError):
                 release._apply_channel_alias("nightly", self.NEW_NIGHTLY, previous_digest=self.OLD_NIGHTLY)
             writer.assert_not_called()
+
+
+class PagesArtifactWaitTests(unittest.TestCase):
+    """Deploy-pages seams wait for their selected artifact before deployment.
+
+    deploy-pages reads its own twirp ListArtifacts list, which can lag the REST
+    list a wait polls. Forward recovery waits before rechecking live state;
+    exact-prior recovery can proceed when the REST listing is unavailable.
+    Other seams gate deployment on the shared waiter.
+    """
+
+    # (workflow, job, deployed artifact) seams guarded by the shared script.
+    SCRIPT_SEAMS = {
+        ("cd.yml", "channel-transaction", "github-pages-nightly-probe"),
+        ("cd.yml", "channel-transaction", "github-pages"),
+        ("cd.yml", "channel-transaction", "github-pages-prior"),
+        ("cd.yml", "recover-nightly", "github-pages"),
+        ("release.yml", "stable-channel-transaction", "github-pages-stable-probe"),
+        ("release.yml", "stable-channel-transaction", "github-pages"),
+        ("release.yml", "stable-channel-transaction", "github-pages-prior-stable"),
+        ("release.yml", "promote-aliases", "github-pages-prior-stable"),
+        ("docs-only-publish.yml", "deploy", "github-pages"),
+        ("docs-only-publish.yml", "rollback", "github-pages-prior"),
+        ("landing.yml", "deploy", "github-pages"),
+        ("stable-recover.yml", "recover", "github-pages"),
+    }
+    def setUp(self):
+        from scripts import wait_pages_artifact
+        self.wait = wait_pages_artifact
+        self.workflows = release.ROOT / ".github/workflows"
+
+    def _workflow(self, name):
+        import yaml
+        return yaml.safe_load((self.workflows / name).read_text(encoding="utf-8"))
+
+    def _deploys(self, workflow):
+        """Yield (job name, job, steps, step index, deploy step) for each seam."""
+        for job_name, job in workflow["jobs"].items():
+            steps = job.get("steps") or []
+            for index, step in enumerate(steps):
+                if str(step.get("uses", "")).startswith("actions/deploy-pages@"):
+                    yield job_name, job, steps, index, step
+
+    @staticmethod
+    def _artifact(deploy):
+        return (deploy.get("with") or {}).get("artifact_name", "github-pages")
+
+    def _gate(self, steps, index, deploy):
+        """The preceding artifact wait the deploy step is gated on, or None."""
+        condition = str(deploy.get("if", ""))
+        by_id = {step["id"]: step for step in steps if step.get("id")}
+        for step_id in re.findall(r"steps\.([A-Za-z0-9_-]+)\.outcome == 'success'", condition):
+            step = by_id.get(step_id)
+            if step is None:
+                continue
+            run = str(step.get("run", ""))
+            if "wait_pages_artifact.py" in run or "artifacts?name=" in run:
+                return step_id, step, steps.index(step) < index
+        return None
+
+    def test_every_deploy_pages_seam_waits_for_its_own_artifact(self):
+        for path in sorted(self.workflows.glob("*.y*ml")):
+            workflow = self._workflow(path.name)
+            for job_name, job, steps, index, deploy in self._deploys(workflow):
+                with self.subTest(workflow=path.name, job=job_name, line=index):
+                    if path.name == "cd.yml" and job_name == "recover-nightly":
+                        by_id = {step["id"]: step for step in steps if step.get("id")}
+                        wait = by_id["recovery_artifact_wait"]
+                        self.assertLess(steps.index(wait), index)
+                        self.assertIn("steps.recovery_upload.outcome == 'success'", wait["if"])
+                        self.assertIn("steps.recovery_artifact_wait.outcome == 'success'",
+                                      by_id["pages_recheck"]["if"])
+                        self.assertIn("steps.pages_recheck.outcome == 'success'", deploy["if"])
+                        continue
+                    gate = self._gate(steps, index, deploy)
+                    self.assertIsNotNone(
+                        gate, "deploy-pages is not gated on an artifact wait")
+                    step_id, wait, precedes = gate
+                    self.assertTrue(precedes, "the artifact wait must precede the deploy")
+                    self.assertNotIn("continue-on-error", wait)
+                    run = str(wait.get("run", ""))
+                    self.assertIn("wait_pages_artifact.py", run)
+                    self.assertTrue(
+                        run.rstrip().endswith(f"--name {self._artifact(deploy)}"),
+                        f"{path.name}/{job_name} waits for the wrong artifact: {run!r}",
+                    )
+                    env = dict(job.get("env") or {})
+                    env.update(wait.get("env") or {})
+                    self.assertIn("GH_TOKEN", env, "gh api needs a token in the wait step")
+
+    def test_the_shared_script_guards_every_new_seam(self):
+        found = set()
+        for path in sorted(self.workflows.glob("*.y*ml")):
+            for job_name, job, steps, index, deploy in self._deploys(self._workflow(path.name)):
+                if path.name == "cd.yml" and job_name == "recover-nightly":
+                    wait = next(step for step in steps if step.get("id") == "recovery_artifact_wait")
+                    self.assertIn("wait_pages_artifact.py", str(wait.get("run", "")))
+                    found.add((path.name, job_name, self._artifact(deploy)))
+                    continue
+                step_id, wait, _ = self._gate(steps, index, deploy)
+                if "wait_pages_artifact.py" in str(wait.get("run", "")):
+                    found.add((path.name, job_name, self._artifact(deploy)))
+        self.assertEqual(found, self.SCRIPT_SEAMS)
+
+    def test_stable_paths_depend_on_the_wait(self):
+        workflow = self._workflow("release.yml")
+        stable = {step.get("id"): step for step in
+                  workflow["jobs"]["stable-channel-transaction"]["steps"] if step.get("id")}
+        # Removing the guard from any Stable deploy would fail here: the deploy
+        # step must name its wait, and the wait must be the shared script.
+        for wait_id, deploy_id, artifact in (
+                ("probe_artifact_wait", "deploy_probe", "github-pages-stable-probe"),
+                ("canonical_artifact_wait", "deploy", "github-pages"),
+                ("compensate_artifact_wait", "docs_compensate", "github-pages-prior-stable")):
+            self.assertIn(f"steps.{wait_id}.outcome == 'success'", stable[deploy_id]["if"])
+            self.assertIn(f"--name {artifact}", stable[wait_id]["run"])
+            self.assertIn(".trusted-release/scripts/wait_pages_artifact.py", stable[wait_id]["run"])
+            self.assertIn("GH_TOKEN", stable[wait_id]["env"])
+        promoted = {step.get("id"): step for step in
+                    workflow["jobs"]["promote-aliases"]["steps"] if step.get("id")}
+        self.assertIn("steps.compensate_artifact_wait.outcome == 'success'",
+                      promoted["stable_compensate_docs"]["if"])
+        self.assertIn("--name github-pages-prior-stable", promoted["compensate_artifact_wait"]["run"])
+
+    def test_each_wait_job_can_list_artifacts_and_reach_its_helper(self):
+        # Job-level permissions replace the workflow map, so a wait job without
+        # its own actions: read is denied by the artifacts REST endpoint. And a
+        # wait must never run a helper from a candidate checkout that may
+        # predate the script, so anything outside .trusted-release has to come
+        # from the workflow revision.
+        for path in sorted(self.workflows.glob("*.y*ml")):
+            workflow = self._workflow(path.name)
+            workflow_permissions = workflow.get("permissions") or {}
+            for job_name, job in workflow["jobs"].items():
+                steps = job.get("steps") or []
+                waits = [step for step in steps
+                         if "wait_pages_artifact.py" in str(step.get("run", ""))]
+                if not waits:
+                    continue
+                with self.subTest(workflow=path.name, job=job_name):
+                    job_permissions = job.get("permissions")
+                    effective = (workflow_permissions if job_permissions is None
+                                 else job_permissions)
+                    self.assertEqual(
+                        effective.get("actions"), "read",
+                        "the artifacts REST list needs actions: read on the wait job")
+                    checkouts = [step for step in steps
+                                 if str(step.get("uses", "")).startswith("actions/checkout@")]
+                    for wait in waits:
+                        run = str(wait["run"])
+                        if ".trusted-release/scripts/" in run:
+                            self.assertTrue(
+                                any((step.get("with") or {}).get("path") == ".trusted-release"
+                                    for step in checkouts),
+                                "a .trusted-release helper needs that checkout in the job")
+                            continue
+                        first_ref = ((checkouts[0].get("with") or {}).get("ref")
+                                     if checkouts else None)
+                        self.assertTrue(
+                            first_ref in (None, "${{ github.sha }}"),
+                            "the wait would load its helper from a revision that may "
+                            "predate it; check out github.sha or use .trusted-release")
+
+    def test_docs_only_write_waits_before_it_is_marked_as_attempted(self):
+        workflow = self._workflow("docs-only-publish.yml")
+        steps = workflow["jobs"]["deploy"]["steps"]
+        ids = [step.get("id") for step in steps]
+        # A wait failure must not set deploy_started, or rollback would restore
+        # bytes that were never overwritten.
+        self.assertLess(ids.index("pages_artifact_wait"), ids.index("marker"))
+        self.assertLess(ids.index("pages_artifact_wait"), ids.index("deployment"))
+        rollback = workflow["jobs"]["rollback"]["steps"]
+        deploy = next(step for step in rollback if step.get("id") == "rollback_deploy")
+        self.assertEqual(deploy["if"], "steps.pages_artifact_wait.outcome == 'success'")
+        self.assertEqual(deploy["with"]["artifact_name"], "github-pages-prior")
+
+    def test_recovery_seams_wait_only_when_a_pages_artifact_is_uploaded(self):
+        cd = {step.get("id"): step for step in
+              self._workflow("cd.yml")["jobs"]["recover-nightly"]["steps"] if step.get("id")}
+        self.assertIn("steps.recovery_upload.outcome == 'success'", cd["recovery_artifact_wait"]["if"])
+        deploy = next(step for step in self._workflow("cd.yml")["jobs"]["recover-nightly"]["steps"]
+                      if step.get("name") == "Deploy the selected Pages artifact")
+        self.assertIn("steps.pages_recheck.outcome == 'success'", deploy["if"])
+        recover = self._workflow("stable-recover.yml")["jobs"]["recover"]["steps"]
+        waits = [step for step in recover if "wait_pages_artifact.py" in str(step.get("run", ""))]
+        self.assertEqual([step["if"] for step in waits], ["steps.recovery.outputs.restore_pages == 'true'"])
+        landing = self._workflow("landing.yml")["jobs"]["deploy"]["steps"]
+        waits = [step for step in landing if "wait_pages_artifact.py" in str(step.get("run", ""))]
+        self.assertEqual(len(waits), 1)
+        self.assertIn("GH_TOKEN", waits[0]["env"])
+
+    def test_wait_settles_only_after_the_artifact_is_listed(self):
+        sleeps, out = [], io.StringIO()
+        counts = iter([0, 2])
+
+        def count(*_args):
+            return next(counts)
+
+        self.assertEqual(
+            self.wait.wait_for_artifact("github-pages", repository="o/r", run_id="7",
+                                        count=count, sleep=sleeps.append, stream=out), 0)
+        self.assertEqual(sleeps, [10, 20])
+        self.assertIn("settling 20s", out.getvalue())
+
+    def test_wait_fails_loudly_without_settling(self):
+        sleeps, out = [], io.StringIO()
+        self.assertEqual(
+            self.wait.wait_for_artifact("github-pages", repository="o/r", run_id="7",
+                                        count=lambda *_: 0, sleep=sleeps.append, stream=out), 1)
+        self.assertEqual(sleeps, [10, 10, 10, 10, 10])
+        message = out.getvalue()
+        self.assertIn("::error::", message)
+        self.assertIn("github-pages", message)
+        self.assertIn("count 0", message)
+        self.assertIn("refusing to call deploy-pages", message)
+
+    def test_bad_count_cannot_mask_a_missing_artifact(self):
+        cases = {
+            "2\n": 2,
+            "": 0,
+            "not-a-number\n": 0,
+            " 4 ": 4,
+        }
+        for stdout, expected in cases.items():
+            with self.subTest(stdout=stdout):
+                completed = subprocess.CompletedProcess(args=[], returncode=0, stdout=stdout, stderr="")
+                with patch.object(self.wait.subprocess, "run", return_value=completed):
+                    self.assertEqual(self.wait.visible_count("o/r", "7", "github-pages"), expected)
+        failed = subprocess.CompletedProcess(args=[], returncode=1, stdout="9", stderr="boom")
+        with patch.object(self.wait.subprocess, "run", return_value=failed):
+            self.assertEqual(self.wait.visible_count("o/r", "7", "github-pages"), 0)
+        with patch.object(self.wait.subprocess, "run", side_effect=FileNotFoundError("gh")) as run:
+            self.assertEqual(self.wait.visible_count("o/r", "7", "github-pages"), 0)
+            command = run.call_args.args[0]
+        self.assertIn("repos/o/r/actions/runs/7/artifacts?name=github-pages", command)
+        self.assertIn("--jq", command)
+
+    def test_a_hung_query_is_bounded_and_counted_as_a_failure(self):
+        with patch.object(
+            self.wait.subprocess,
+            "run",
+            side_effect=subprocess.TimeoutExpired(["gh"], self.wait.QUERY_TIMEOUT_SECONDS),
+        ) as run:
+            self.assertEqual(self.wait.visible_count("o/r", "7", "github-pages"), 0)
+        self.assertEqual(run.call_args.kwargs["timeout"], self.wait.QUERY_TIMEOUT_SECONDS)
+
+    def test_wait_keeps_the_shipped_budget(self):
+        self.assertEqual((self.wait.ATTEMPTS, self.wait.POLL_SECONDS, self.wait.SETTLE_SECONDS),
+                         (6, 10, 20))
+
+    def test_cli_fails_closed_without_run_identity(self):
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "", "GITHUB_RUN_ID": ""}):
+            self.assertEqual(self.wait.main(["--name", "github-pages"]), 2)
 
 
 if __name__ == "__main__":

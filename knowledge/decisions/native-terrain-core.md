@@ -53,8 +53,4 @@ full-height sections. LZ4 region chunks (compression byte 4, the lz4-java block
 stream) decode within the same budgets; `.mcc` external chunks stay unsupported. Tiles
 carry an opaque region-file freshness validator (size + mtime); the transport
 re-checks the scoped world before answering conditional revalidation with 304,
-so a world change is refused before render budget. The client's live toggle
-paces rechecks without changing the shared worker budget or the tile cache. The Nether's WORLD_SURFACE is its full
-bedrock roof, so the surface scan descends to the first terrain block under
-the roof; columns that hold only roof bedrock and air stay transparent.
-Bukkit sibling worlds and modded dimension folders are out of scope.
+so a world change is refused before render budget. The client's live toggle paces rechecks without changing the shared worker budget or the tile cache. The Nether's WORLD_SURFACE is its full bedrock roof, so the surface scan descends to the first terrain block under the roof; columns that hold only roof bedrock and air stay transparent. Overworld-shaped sibling save folders (`level.dat` + `region/`) are discovered as separate server-local targets when native rendering handles the server; Bukkit `DIM-1`/`DIM1` sibling layouts and modded dimension folders stay out of scope.

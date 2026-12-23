@@ -93,6 +93,7 @@ backups
 Backups
 **/Backups
 /servers
+/review
 sandbox
 **/sandbox
 tmp

@@ -6,48 +6,38 @@
 # If a copy of the MPL was not distributed with this file, You can obtain
 # one at https://mozilla.org/MPL/2.0/.
 
-
-# Carbon Panel + Keycloak (OIDC)
-#
-# This is a complete docker-compose with OIDC authentication pre-configured using Keycloak.
-#
-# Keycloak takes ~30-60 seconds to start. Carbon Panel waits for it.
-#
-# Keycloak Admin UI (See KC_BOOTSTRAP_ADMIN_USERNAME/KC_BOOTSTRAP_ADMIN_PASSWORD below): http://localhost:8180/admin
+# Keycloak. The development admin console is at http://localhost:8180/admin.
+# Use an isolated test host. The panel uses host networking and mounts the Docker socket.
 
 services:
   carbon-panel:
+    # Build from the repository checkout.
     build:
       context: ../../
       dockerfile: docker/Dockerfile.carbon-panel
-    #image: athNdev/carbon-panel:dev
     container_name: carbon-panel
     restart: unless-stopped
     network_mode: host
+
+    # Docker access and disposable panel data.
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /tmp/carbon-panel:/app/data
     environment:
       - TZ=UTC
 
-      #  ------------------------------------ AUTH CONFIG STARTS HERE FOR CARBON PANEL + KEYCLOAK ------------------------------------
+      # Sign-in methods
       - CARBONPANEL_AUTH_LOCAL_ENABLED=true
       - CARBONPANEL_AUTH_OIDC_ENABLED=true
 
-      # ONLY CHANGE THIS IF YOU ARE HOSTING OIDC ON ANOTHER MACHINE OR WITH A DIFFERENT "realm" NAME
+      # Match the client and callback in config/realm.json.
       - CARBONPANEL_AUTH_OIDC_ISSUER_URI=http://localhost:8180/realms/CARBONPANEL
-
-      # ONLY CHANGE THIS IF YOUR CLIENT NAME IS DIFFERENT
       - CARBONPANEL_AUTH_OIDC_CLIENT_ID=CARBONPANEL
-
-      # YOU SHOULD CHANGE THIS HERE AS WELL AS IN oidc/keycloak/config/realm.json (inside the clients object)
       - CARBONPANEL_AUTH_OIDC_CLIENT_SECRET=CARBONPANEL-dev-secret
+      - CARBONPANEL_AUTH_OIDC_REDIRECT_URL=http://localhost:8080/api/v1/auth/oidc/callback
 
-      # YOU SHOULD CHANGE "localhost:8080" TO WHATEVER YOUR PUBLIC DOMAIN IS FOR CARBON PANEL (ie: https://mypanel.com/api/v1/auth/oidc/callback)
-      - CARBONPANEL_AUTH_OIDC_REDIRECT_URL=http://localhost:8080/api/v1/auth/oidc/callback 
-
+      # Claims and role mapping
       - CARBONPANEL_AUTH_OIDC_ROLE_CLAIM=groups
-
     depends_on:
       keycloak:
         condition: service_healthy
@@ -57,21 +47,21 @@ services:
     container_name: keycloak
     command: start-dev --import-realm
     volumes:
-      # THIS IS AN EXAMPLE REALM CONFIG, MODIFY AS NEEDED (WHICH MAY REQUIRE MODIFYING CARBON PANEL CONFIG TO MATCH, SEE ABOVE)
+      # Imported when Keycloak starts with a new data directory.
       - ./config/realm.json:/opt/keycloak/data/import/realm.json:ro
     environment:
-      # KEYCLOAK ADMIN LOGIN CREDENTIALS - CHANGE THESE!!!!!
+      # Development admin credentials
       - KC_BOOTSTRAP_ADMIN_USERNAME=admin
       - KC_BOOTSTRAP_ADMIN_PASSWORD=admin
 
-      # KEYCLOAK DATABASE CONFIG, DONT CHANGE THESE UNLESS YOU KNOW WHAT YOU ARE DOING OR USING EXISTING DATABASE
+      # Database connection
       - KC_DB=postgres
       - KC_DB_URL_HOST=keycloak-db
       - KC_DB_URL_DATABASE=keycloak
       - KC_DB_USERNAME=keycloak
       - KC_DB_PASSWORD=keycloak
 
-      # MISC KEYCLOAK CONFIGS
+      # HTTP and health settings
       - KC_HOSTNAME_STRICT=false
       - KC_HTTP_ENABLED=true
       - KC_HEALTH_ENABLED=true

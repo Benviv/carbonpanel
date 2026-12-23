@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MPL-2.0
+# Read by the actionlint job in .github/workflows/toolchain-policy.yml.
+# See "Checking the workflow files" in docs/development.md.
+paths:
+  .github/workflows/*.{yml,yaml}:
+    ignore:
+      # GitHub documents concurrency.queue; actionlint 1.7.12 does not know it.
+      # https://github.com/rhysd/actionlint/issues/657
+      - '^unexpected key "queue" for "concurrency" section'
+
+  # Shell findings that predate the check, listed by file so that the
+  # rules still apply to the others. Delete an entry when its file is cleaned up.
+  .github/workflows/cd.yml:
+    ignore: ['SC2129:', 'SC2155:']
+  .github/workflows/docs-only-publish.yml:
+    ignore: ['SC2129:']
+  .github/workflows/mcp-dist.yml:
+    ignore: ['SC2034:']
+  .github/workflows/oss548-pages-restore.yml:
+    ignore: ['SC2034:']
+  .github/workflows/release.yml:
+    ignore: ['SC2129:', 'SC2155:']
+  .github/workflows/showcase.yml:
+    ignore: ['SC2155:']

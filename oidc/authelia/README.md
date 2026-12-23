@@ -13,11 +13,14 @@ Development-only OpenID Connect provider used to exercise `auth.oidc` locally.
 ## First run
 
 The TLS private key is **not** committed. Generate the self-signed certificate
-once before starting the compose stack:
+before starting the stack. Run these commands from a full checkout on an
+isolated Linux Docker host:
 
 ```sh
+cd oidc/authelia
 ./gen-dev-tls.sh
-docker compose -f oidc/authelia/docker-compose.yaml up
+docker compose config --quiet
+docker compose up -d --build
 ```
 
 ## Credentials

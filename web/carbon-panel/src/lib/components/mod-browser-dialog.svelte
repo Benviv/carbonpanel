@@ -36,10 +36,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		createModsBrowserStore,
 		type ModsBrowserPorts,
 		type ModsBrowserStore,
+		type InstallOutcomeRow,
 		type ModsCatalogPlatform,
 		type ModsCatalogResult,
 		type ModsCatalogVersion
-	} from '$lib/mods/mods-browser-store.svelte';
+	} from '$lib/features/mods/mods-browser-store.svelte';
 	import type {
 		BrowseModResult as RpcBrowseMod,
 		ModVersion as RpcModVersion,
@@ -53,20 +54,20 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		type InstallItem,
 		type ModInstallContext,
 		type PlanDependency
-	} from '$lib/mods/dependency-plan';
-	import ModsCatalogSearchBar from '$lib/mods/ModsCatalogSearchBar.svelte';
-	import ModsCatalogResultCard from '$lib/mods/ModsCatalogResultCard.svelte';
-	import ModsInstallOutcomeList from '$lib/mods/ModsInstallOutcomeList.svelte';
+	} from '$lib/features/mods/dependency-plan';
+	import ModsCatalogSearchBar from '$lib/features/mods/ModsCatalogSearchBar.svelte';
+	import ModsCatalogResultCard from '$lib/features/mods/ModsCatalogResultCard.svelte';
+	import ModsInstallOutcomeList from '$lib/features/mods/ModsInstallOutcomeList.svelte';
 	import {
 		buildFilterVocabulary,
 		matchFilterSuggestions,
 		type FilterSuggestion
-	} from '$lib/mods/filter-vocabulary';
+	} from '$lib/features/mods/filter-vocabulary';
 	import {
 		catalogPlatformsFor,
 		contentDirectoryFor,
 		isPluginLoader
-	} from '$lib/mods/loader-directories';
+	} from '$lib/features/mods/loader-directories';
 
 	interface Props {
 		open: boolean;
@@ -379,6 +380,29 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		return plan.items;
 	}
 
+	// A partial install must name what failed without turning the toast into a
+	// duplicate of the outcome rows. Keep the operator-visible summary short:
+	// at most three named failures (detail trimmed) plus a remaining count.
+	const FAILURE_SUMMARY_LIMIT = 3;
+	const FAILURE_REASON_LIMIT = 80;
+
+	function failureSummary(rows: InstallOutcomeRow[]): string {
+		const failed = rows.filter((row) => row.tone === 'red');
+		if (failed.length === 0) return '';
+		const named = failed.slice(0, FAILURE_SUMMARY_LIMIT).map((row) => {
+			const detail = (row.detail ?? '').replace(/\s+/g, ' ').trim();
+			if (!detail) return row.label;
+			const reason =
+				detail.length > FAILURE_REASON_LIMIT
+					? `${detail.slice(0, FAILURE_REASON_LIMIT - 1).trimEnd()}…`
+					: detail;
+			return `${row.label} (${reason})`;
+		});
+		const remaining = failed.length - named.length;
+		if (remaining > 0) named.push(`+${remaining} more`);
+		return `Failed: ${named.join('; ')}`;
+	}
+
 	async function installMod() {
 		const mod = store.selectedResult;
 		if (!mod || !selectedVersion) return;
@@ -492,9 +516,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				store.closeDetail();
 			} else {
 				const detail = response.errors.join('; ');
-				toast.error(
-					detail ? `${response.message} ${detail}` : response.message || 'Failed to install mod'
-				);
+				const base = detail
+					? `${response.message} ${detail}`
+					: response.message || 'Failed to install mod';
+				const summary = failureSummary(store.installOutcomes);
+				toast.error(summary ? `${base} ${summary}` : base);
 			}
 		} catch (err) {
 			if (staleAfter()) {

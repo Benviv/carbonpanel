@@ -654,7 +654,9 @@ func (s *ModuleService) ListModules(ctx context.Context, req *connect.Request[v1
 			actualStatus, err := s.moduleManager.GetModuleStatus(ctx, m.ID)
 			if err == nil && actualStatus != m.Status {
 				m.Status = actualStatus
-				s.store.UpdateModule(ctx, m)
+				if err := s.store.RecordModuleStatus(ctx, m.ID, m.ContainerID, m.Status); err != nil {
+					s.log.Error("Failed to record the status of module %s: %v", m.Name, err)
+				}
 			}
 		} else if m.Status == storage.ModuleStatusCreating {
 			// If no container but status is Creating, check if creation stalled
@@ -662,7 +664,9 @@ func (s *ModuleService) ListModules(ctx context.Context, req *connect.Request[v1
 			// Give it some grace period (30 seconds) before marking as error
 			if time.Since(m.UpdatedAt) > 30*time.Second {
 				m.Status = storage.ModuleStatusError
-				s.store.UpdateModule(ctx, m)
+				if err := s.store.RecordModuleStatus(ctx, m.ID, m.ContainerID, m.Status); err != nil {
+					s.log.Error("Failed to record the status of module %s: %v", m.Name, err)
+				}
 			}
 		}
 
@@ -703,7 +707,9 @@ func (s *ModuleService) GetModule(ctx context.Context, req *connect.Request[v1.G
 		actualStatus, err := s.moduleManager.GetModuleStatus(ctx, msg.Id)
 		if err == nil && actualStatus != module.Status {
 			module.Status = actualStatus
-			s.store.UpdateModule(ctx, module)
+			if err := s.store.RecordModuleStatus(ctx, module.ID, module.ContainerID, module.Status); err != nil {
+				s.log.Error("Failed to record the status of module %s: %v", module.Name, err)
+			}
 		}
 	}
 

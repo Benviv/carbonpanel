@@ -7,6 +7,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -36,11 +37,12 @@ func TestDeleteRefusesWhileAJournalLockIsHeld(t *testing.T) {
 	if err := svc.store.CreateServer(ctx, server); err != nil {
 		t.Fatalf("CreateServer fixture: %v", err)
 	}
-	if _, _, err := svc.store.BeginServerOperation(ctx, server.ID, server.NodeID, "", "backup-key", "backup", operation.Digest("backup", server)); err != nil {
+	backup, _, err := svc.store.BeginServerOperation(ctx, server.ID, server.NodeID, "", "backup-key", "backup", operation.Digest("backup", server))
+	if err != nil {
 		t.Fatalf("BeginServerOperation: %v", err)
 	}
 
-	_, err := svc.DeleteServer(ctx, connect.NewRequest(&v1.DeleteServerRequest{Id: server.ID}))
+	_, err = svc.DeleteServer(ctx, connect.NewRequest(&v1.DeleteServerRequest{Id: server.ID}))
 	connErr, ok := err.(*connect.Error)
 	if !ok || connErr.Code() != connect.CodeAborted {
 		t.Fatalf("DeleteServer error = %T %v, want CodeAborted", err, err)
@@ -57,6 +59,59 @@ func TestDeleteRefusesWhileAJournalLockIsHeld(t *testing.T) {
 	}
 	if len(active) != 1 || active[0].Kind != "backup" {
 		t.Fatalf("active operations = %+v, want the backup lock to remain", active)
+	}
+	pending, err := svc.store.ListUnsettledDispositions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("refused delete queued %d dispositions for startup recovery", len(pending))
+	}
+
+	// An earlier admitted keep-data request can also be waiting for recovery.
+	// The refused full delete must preserve the operator's original choice.
+	disposition, err := svc.store.BeginServerDisposition(ctx, &storage.ServerDisposition{
+		ServerID: server.ID, DataPath: dataPath, Mode: storage.DispositionKeepData,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.DeleteServer(ctx, connect.NewRequest(&v1.DeleteServerRequest{Id: server.ID}))
+	if connect.CodeOf(err) != connect.CodeAborted {
+		t.Fatalf("second delete = %v, want CodeAborted", err)
+	}
+	requireDisposition(t, svc, server.ID, storage.DispositionKeepData, storage.DispositionPending, dataPath)
+
+	if err := svc.store.AdvanceServerOperation(ctx, backup.ID, storage.ServerOperationPrepared, storage.ServerOperationExecuting, ""); err != nil {
+		t.Fatalf("start backup operation: %v", err)
+	}
+	svc.removeData = func(string) error {
+		t.Fatal("keep-data recovery attempted to remove the world")
+		return nil
+	}
+	finished, err := svc.ResumeUnsettledDispositions(ctx)
+	if err != nil || finished != 0 {
+		t.Fatalf("resume during backup = %d, %v, want zero completions", finished, err)
+	}
+	requireDisposition(t, svc, server.ID, storage.DispositionKeepData, storage.DispositionPending, dataPath)
+
+	if err := svc.store.AdvanceServerOperation(ctx, backup.ID, storage.ServerOperationExecuting, storage.ServerOperationComplete, ""); err != nil {
+		t.Fatalf("complete backup operation: %v", err)
+	}
+	finished, err = svc.ResumeUnsettledDispositions(ctx)
+	if err != nil || finished != 1 {
+		t.Fatalf("resume after backup = %d, %v, want one completion", finished, err)
+	}
+	settled, err := svc.store.LatestServerDisposition(ctx, server.ID)
+	if err != nil || settled == nil ||
+		settled.ID != disposition.ID || settled.Mode != storage.DispositionKeepData || settled.Phase != storage.DispositionSettled {
+		t.Fatalf("disposition after recovery = %+v, %v, want original %s settled as keep_data", settled, err, disposition.ID)
+	}
+	if _, err := svc.store.GetServer(ctx, server.ID); !errors.Is(err, storage.ErrServerNotFound) {
+		t.Fatalf("server lookup after recovery = %v, want server not found", err)
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "world" {
+		t.Fatalf("world marker after recovery = %q, %v, want unchanged bytes", data, err)
 	}
 }
 

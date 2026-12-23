@@ -21,7 +21,7 @@ versioning docs, node runtime/installer docs, MCP distribution docs, ADR
 material.
 
 Governing rules read first: `AGENTS.md` (build/verification 8–18, boundaries
-20–25, merge gate and knowledge rules further down), `docs/agents/README.md`,
+20–25, merge gate and knowledge rules further down), [the archived agent notes](https://github.com/carbon-mine/carbonpanel/blob/345c4e1fcd19e7a9d5c30e6209c057c24cdd9781/docs/agents/README.md),
 `knowledge/index.md` and the ADRs it points to for release, CI, docs and
 website policy (ADR 0033 release gates, 0034 MCP distribution, 0035/0036 node
 runtime, 0039 Docker aliases, 0040 docs contract, 0041 nightlies, 0042 landing).

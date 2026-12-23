@@ -1308,3 +1308,71 @@ test('a live save whose listener did not change reports that failure instead of 
 		view.destroy();
 	}
 });
+
+test('changing the hostname shows the inline dirty indicator with the correct count', async () => {
+	installProxy({ hostname: 'alpha.example.com' });
+	const view = mountUi();
+
+	try {
+		await flush();
+		assert.equal(
+			view.target.querySelector('.server-tab-title-row span'),
+			null,
+			'a clean section shows no dirty indicator'
+		);
+
+		typeInto(hostnameInput(view.target), 'beta.example.com');
+		await flush(10);
+
+		const chip = view.target.querySelector('.server-tab-title-row span');
+		assert.ok(chip, 'a changed hostname shows the dirty indicator');
+		assert.equal(chip.textContent?.trim(), '1 unsaved change');
+		assert.match(view.target.textContent ?? '', /1 unsaved change/);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('reverting the hostname clears the inline dirty indicator', async () => {
+	installProxy({ hostname: 'alpha.example.com' });
+	const view = mountUi();
+
+	try {
+		await flush();
+		typeInto(hostnameInput(view.target), 'beta.example.com');
+		await flush(10);
+		assert.ok(view.target.querySelector('.server-tab-title-row span'));
+
+		typeInto(hostnameInput(view.target), 'alpha.example.com');
+		await flush(10);
+		assert.equal(
+			view.target.querySelector('.server-tab-title-row span'),
+			null,
+			'reverting the edit clears the dirty indicator'
+		);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('saving clears the inline dirty indicator', async () => {
+	installProxy({ hostname: 'alpha.example.com' });
+	const view = mountUi();
+
+	try {
+		await flush();
+		typeInto(hostnameInput(view.target), 'beta.example.com');
+		await flush(10);
+		assert.ok(view.target.querySelector('.server-tab-title-row span'));
+
+		saveButton(view.target).click();
+		await flush();
+		assert.equal(
+			view.target.querySelector('.server-tab-title-row span'),
+			null,
+			'saving clears the dirty indicator'
+		);
+	} finally {
+		view.destroy();
+	}
+});

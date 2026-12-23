@@ -794,3 +794,14 @@ func TestConcurrentCronAdmissionCannotJoinTimedModBatch(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, configs, "no cron row may be committed into the timed mod batch")
 }
+
+func TestMergeMapsOverlayPrecedenceAndNilInputs(t *testing.T) {
+	merged := MergeMaps(
+		map[string]any{"a": 1, "b": "base"},
+		map[string]any{"b": "overlay", "c": true},
+	)
+	require.Equal(t, map[string]any{"a": 1, "b": "overlay", "c": true}, merged)
+	require.Empty(t, MergeMaps(nil, nil))
+	require.Equal(t, map[string]any{"x": 42}, MergeMaps(nil, map[string]any{"x": 42}))
+	require.Equal(t, map[string]any{"y": 99}, MergeMaps(map[string]any{"y": 99}, nil))
+}

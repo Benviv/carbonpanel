@@ -74,7 +74,7 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(parser.copy_targets, ["install-cmd"])
         self.assertEqual(
             "".join(parser.command_parts).strip(),
-            "git clone https://github.com/athNdev/carbonpanel && cd carbonpanel",
+            "git clone https://github.com/carbon-mine/carbonpanel\ncd carbonpanel\ndocker compose up -d",
         )
 
     def test_social_previews_have_no_em_dash_and_share_a_real_image(self):
@@ -140,7 +140,7 @@ class LandingPageTests(unittest.TestCase):
             self.assertEqual(page.count(f"<!-- fragment:{fragment} -->"), 1)
         self.assertNotIn("<iframe", page)
         self.assertNotIn("showcase/", page)
-        self.assertIn("No server connected", page)
+        self.assertIn("Interactive preview", page)
 
     def test_hero_separates_the_two_entry_paths_from_the_sample_controls(self):
         root = Path(__file__).resolve().parent.parent
@@ -149,23 +149,54 @@ class LandingPageTests(unittest.TestCase):
         self.assertIsNotNone(actions)
         self.assertIn('href="./docs/getting-started/docker-compose/"', actions.group(1))
         self.assertIn('href="https://demo.carbonpanel.dev/"', actions.group(1))
+        self.assertIn('class="button" href="https://demo.carbonpanel.dev/"', actions.group(1))
+        self.assertLess(actions.group(1).index("Try the live demo"),
+                        actions.group(1).index("Install Carbon Panel"))
+        title = re.search(r'<h1 id="hero-title">(.*?)</h1>', page, re.S)
+        self.assertIsNotNone(title)
+        self.assertTrue(homepage_text(title.group(1)).startswith("Beautiful. Production-grade."))
+        self.assertRegex(page, r'<button[^>]*data-hero-pause hidden>\s*Pause scenery')
         self.assertNotIn("Try the controls", actions.group(1))
         self.assertRegex(
             page,
             r'class="hero-controls"[\s\S]*?href="#server-example"[\s\S]*?data-try-controls',
         )
 
+    def test_hero_carousel_shares_one_duration_between_timer_and_css(self):
+        root = Path(__file__).resolve().parent.parent
+        script = (root / "landing/assets/script.js").read_text(encoding="utf-8")
+        styles = (root / "landing/assets/styles.css").read_text(encoding="utf-8")
+        self.assertIn('setProperty("--hero-slide-duration", `${slideDuration}ms`)', script)
+        self.assertIn(
+            "setTimeout(() => void setSlide(activeIndex + 1, { automatic: true }), slideDuration)", script
+        )
+        self.assertIn("transform var(--hero-slide-duration, 0s) linear", styles)
+        self.assertIn("animation: hero-line-progress var(--hero-slide-duration) linear", styles)
+
+    def test_homepage_resource_policy_matches_the_edge_policy(self):
+        root = Path(__file__).resolve().parent.parent
+        page = (root / "landing/index.html").read_text(encoding="utf-8")
+        rule_file = root / "packaging/website/cloudflare-response-rules.json"
+        rules = json.loads(rule_file.read_text(encoding="utf-8"))["rules"]
+        edge_policy = rules[1]["action_parameters"]["headers"]["content-security-policy"]["value"]
+        meta = re.search(r'http-equiv="Content-Security-Policy"\s+content="([^"]+)"', page)
+        self.assertIsNotNone(meta)
+        self.assertEqual(edge_policy, meta.group(1) + "; frame-ancestors 'self'")
+        self.assertIn('http.host eq "carbonpanel.dev"', rules[0]["expression"])
+
     def test_narrow_compatibility_label_keeps_word_spacing(self):
         root = Path(__file__).resolve().parent.parent
         page = (root / "landing/index.html").read_text(encoding="utf-8")
-        label = re.search(r"<p>(FROM THE FIRST BLOCK.*?)</p>", page, re.S)
+        label = re.search(
+            r'<p class="compatibility-label">(.*?)</p>', page, re.S
+        )
         self.assertIsNotNone(label)
         # The narrow layout hides the line break, so removing the element must
         # still leave a space between the two clauses.
         collapsed = re.sub(r"<br\s*/?>", "", label.group(1))
         self.assertEqual(
             re.sub(r"\s+", " ", collapsed).strip(),
-            "FROM THE FIRST BLOCK TO YOUR NEXT MODPACK.",
+            "Supports all major mod loaders and plugin ecosystems",
         )
 
     def test_structured_data_is_channel_neutral_and_matches_the_visible_faq(self):

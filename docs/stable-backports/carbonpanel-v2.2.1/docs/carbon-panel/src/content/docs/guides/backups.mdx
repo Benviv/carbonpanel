@@ -1,0 +1,90 @@
+---
+title: Server Backups
+description: Schedule automatic world backups with retention policies using the built-in Backup task.
+---
+{/*
+SPDX-License-Identifier: MIT AND MPL-2.0
+This file includes DiscoPanel material under the MIT License,
+Copyright (c) 2025 Nicholas W. Heyer. The MIT license text is in LICENSE
+and still applies to that inherited material.
+Maintainer changes are licensed under the Mozilla Public License, v. 2.0.
+If a copy of the MPL was not distributed with this file, You can obtain
+one at https://mozilla.org/MPL/2.0/.
+*/}
+
+
+import { Aside } from '@astrojs/starlight/components';
+
+Use a **Backup** task to archive a Minecraft world on demand or on a schedule. Retention settings control when old archives are removed.
+
+Backups cover the server files your task selects. Before a panel upgrade, also [snapshot the controller database](https://github.com/carbon-mine/carbonpanel/blob/main/docs/runbook-panel-db-restore.md#upgrade-snapshot-named-operator-script).
+
+## Creating a backup task
+
+1. Open your server and go to the **Tasks** tab.
+2. Click **New Task** and select the **Backup** task type.
+3. Configure what to back up and how long to keep backups (see below).
+4. Pick a schedule — a cron expression (e.g. `0 0 * * *` for daily at midnight), a fixed interval, or a one-time run.
+5. Create the task. You can also trigger it immediately with the **Run Now** button.
+
+Every run is recorded in the task's execution history, including the archive name, file count, size, duration, and how many old backups were pruned.
+
+## What gets backed up
+
+Leave **Paths to Include** empty to back up the server directory, subject to backup exclusions. This includes the world and its dimension files, including separate `world_nether` and `world_the_end` directories when present.
+
+To back up a custom selection, enter comma-separated paths relative to the server directory. This replaces the default selection. Include every world or dimension directory you want to keep:
+
+```
+world, world_nether, world_the_end, server.properties, config
+```
+
+Missing paths are skipped when at least one selected path exists. The task fails if none of the selected paths exist.
+
+<Aside type="note">
+For a running server, Carbon Panel attempts to pause and flush world saves before archiving. The task output labels the backup **verified quiesced** when both steps succeed, or **crash-consistent** when they cannot be verified. Carbon Panel attempts to resume saves after a successful pause and reports a failure if it cannot. To back up an offline server, turn off **Require Server Online** in the task’s advanced settings.
+</Aside>
+
+## Backup options
+
+| Option | What it does |
+|---|---|
+| **Backup Name** | Filename prefix for the archives. Defaults to the task name. |
+| **Paths to Include** | Comma-separated paths relative to the server directory. Empty selects the server directory subject to exclusions. |
+| **Compress Archive** | Compresses archive contents. Disable for faster backups that use more disk. |
+| **Retention (days)** | Backups older than this are deleted after each run. `0` = keep forever. |
+| **Min Backups** | Age-based expiry never reduces the backup count below this. The most recent backup is always kept. |
+| **Max Backups** | Hard cap on the number of backups, oldest deleted first. `0` = unlimited. Takes precedence over Min Backups. |
+
+Retention is scoped to the task's backup name, so multiple backup tasks for the same server (e.g. an hourly world backup and a weekly full backup) never prune each other's archives.
+
+## Where backups are stored
+
+Backups are written as `.zip` files to Carbon Panel's backup directory, grouped per server:
+
+```
+<backup_dir>/<server_folder>/<backup_name>_<timestamp>.zip
+```
+
+The backup directory is set by `storage.backup_dir` in `config.yaml` (default `./backups`), or the `CARBONPANEL_STORAGE_BACKUP_DIR` environment variable. If you run Carbon Panel in Docker, make sure it's mounted as a volume so backups survive container recreation:
+
+```yaml
+volumes:
+  - ./backups:/app/backups
+```
+
+<Aside type="caution">
+Keep your backup directory on different storage than your server data if you can — a backup on the same failing disk isn't much of a backup.
+</Aside>
+
+## Restoring a backup
+
+1. In the **World Library**, use **Unbind** on each binding for this server. Unbinding removes the library association and leaves the live files in place.
+2. Open the server's **Backups** tab and choose **Restore** for the archive you want to use.
+3. Confirm that you want to replace the current world data. Carbon Panel verifies the archive and stops a running server before restoring it.
+
+If Carbon Panel finds an active binding, it refuses the restore before stopping the server or changing world files. After unbinding, retry the same backup.
+
+<Aside type="note">
+Backups created with default settings contain the world folder(s) at the archive root, so extracting into the server directory puts everything back where it belongs.
+</Aside>

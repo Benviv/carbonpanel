@@ -18,7 +18,7 @@
  * and submission identity.
  */
 
-import { beginLifecycleRequest } from '../../lifecycle-request';
+import { beginLifecycleRequest } from './lifecycle-request';
 import type {
 	PreviewServerArchiveResponse,
 	ServerArchiveDestination

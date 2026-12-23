@@ -17,11 +17,11 @@ import {
 	sameModInstallContext,
 	unresolvedOutcomeRows,
 	type ModInstallContext
-} from '../mods/dependency-plan';
+} from '../features/mods/dependency-plan';
 
 const dialogPath = path.resolve(import.meta.dirname, 'mod-browser-dialog.svelte');
 const content = fs.readFileSync(dialogPath, 'utf-8');
-const modsDir = path.resolve(import.meta.dirname, '../mods');
+const modsDir = path.resolve(import.meta.dirname, '../features/mods');
 const store = fs.readFileSync(path.join(modsDir, 'mods-browser-store.svelte.ts'), 'utf-8');
 const resultCard = fs.readFileSync(path.join(modsDir, 'ModsCatalogResultCard.svelte'), 'utf-8');
 

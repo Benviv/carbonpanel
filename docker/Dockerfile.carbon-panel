@@ -8,7 +8,7 @@
 
 
 ARG APP_VERSION=dev
-ARG GO_IMAGE=golang:1.26.11-alpine
+ARG GO_IMAGE=golang:1.26.12-alpine
 ARG BUN_IMAGE=oven/bun:1.4.2-alpine
 
 # Generate protobuf code using buf
@@ -65,25 +65,18 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
     -ldflags="-s -w -X github.com/athNdev/carbon-panel/internal/buildinfo.Version=$APP_VERSION -X github.com/athNdev/carbon-panel/internal/buildinfo.Commit=$APP_COMMIT -X github.com/athNdev/carbon-panel/internal/buildinfo.Date=$BUILD_DATE" \
     -o carbon-storage ./cmd/carbon-storage
 
-FROM --platform=$BUILDPLATFORM alpine:3.24.4 AS certificates
-RUN apk --no-cache add ca-certificates
-
-FROM alpine:3.24.4
+# distroless/static has CA certificates and tzdata, but no shell or package
+# manager. It is pinned by digest, which Dependabot refreshes.
+FROM gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
 
 ARG APP_VERSION
 ENV APP_VERSION=${APP_VERSION}
 
-# Named cron timezones are loaded with time.LoadLocation at runtime.
-RUN apk --no-cache add tzdata
-
 WORKDIR /app
 
-COPY --from=certificates /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=backend-builder /app/carbon-panel .
 COPY --from=backend-builder /app/carbon-storage /usr/local/bin/carbon-storage
 COPY config.example.yaml ./
-
-#RUN mkdir -p data/servers backups tmp
 
 EXPOSE 8080
 

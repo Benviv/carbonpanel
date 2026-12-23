@@ -3,8 +3,8 @@
   "issue": "OSS-375",
   "head": "7e6b12162ea891c6b5654981c932dd8e298517da",
   "sourceOfTruth": {
-    "proto": "proto/carbonpanel/v1/*.proto (28 services / 257 RPC methods)",
-    "mounts": "internal/rpc/server.go and internal/rpc/registered_services.go (27 services / 247 mounted RPCs)",
+    "proto": "proto/carbonpanel/v1/*.proto (28 services / 264 RPC methods)",
+    "mounts": "internal/rpc/server.go and internal/rpc/registered_services.go (27 services / 254 mounted RPCs)",
     "scopes": "internal/rbac/mapping.go PublicProcedures/AuthenticatedOnlyProcedures/ProcedurePermissions",
     "catalog": "internal/mcp/catalog_data.go (generated); internal/mcp/catalog.go (MountedServices, exposedTools)",
     "fixtures": "internal/mcp/integration_invocation_test.go and the scoped transfer fixtures",
@@ -12,12 +12,12 @@
   },
   "policy": "IN SCOPE = ordinary supported authenticated administration and data management, mapped to a typed ACL-scoped tool or a bounded composed workflow (upload/download). EXCLUDED = genuine private protocol mechanics, monitoring scrapes, unmounted contracts, unauthenticated bootstrap, credential/secret dumps, free-form command, sensitive-location disclosure, third-party egress, and intentionally operator-only maintenance; each exclusion names a supported equivalent flow where one exists.",
   "counts": {
-    "declared_rpcs": 257,
-    "mounted_reachable": 247,
+    "declared_rpcs": 264,
+    "mounted_reachable": 254,
     "listed_in_tool_catalog": 238,
     "reachable_by_tool_or_composed": 36,
     "verified_by_fixture": 36,
-    "excluded_by_reason": 78,
+    "excluded_by_reason": 85,
     "supported_operations": 207,
     "unmounted_rpcs": 10,
     "non_rpc_surfaces": 28,
@@ -27,7 +27,7 @@
     "reachable_surfaces": 4,
     "verified_rpcs": 33,
     "verified_surfaces": 3,
-    "excluded_rpcs": 52,
+    "excluded_rpcs": 59,
     "excluded_surfaces": 26,
     "supported_rpcs": 205,
     "supported_surfaces": 2
@@ -466,6 +466,144 @@
       "suggestedTool": "",
       "coverage": {
         "listed": true,
+        "reachable": false,
+        "verified": false
+      }
+    },
+    {
+      "id": "rpc:/carbonpanel.v1.AuthService/VerifySecondFactor",
+      "kind": "rpc",
+      "procedure": "/carbonpanel.v1.AuthService/VerifySecondFactor",
+      "service": "carbonpanel.v1.AuthService",
+      "method": "VerifySecondFactor",
+      "client": "NewAuthServiceClient",
+      "scope": "public",
+      "declared": true,
+      "mounted": true,
+      "support": "excluded",
+      "class": "exclude",
+      "reason": "UNAUTHENTICATED TOKEN/SESSION BOOTSTRAP. Public second step of browser sign-in, authenticated by a single-use challenge from Login; the MCP gateway authenticates with a dp_ Bearer token and never performs browser login.",
+      "reasonRef": "proto/carbonpanel/v1/auth.proto:96 (rpc declaration); internal/rbac/mapping.go (rbac.PublicProcedures); internal/auth/two_factor.go VerifySecondFactor",
+      "equivalentFlow": "Supported equivalent: AuthService/GetCurrentUser (authenticated identity check); operator provisions the dp_ token out of band and exports CARBONPANEL_API_TOKEN.",
+      "composedBy": "",
+      "suggestedTool": "",
+      "coverage": {
+        "listed": false,
+        "reachable": false,
+        "verified": false
+      }
+    },
+    {
+      "id": "rpc:/carbonpanel.v1.AuthService/GetTwoFactorStatus",
+      "kind": "rpc",
+      "procedure": "/carbonpanel.v1.AuthService/GetTwoFactorStatus",
+      "service": "carbonpanel.v1.AuthService",
+      "method": "GetTwoFactorStatus",
+      "client": "NewAuthServiceClient",
+      "scope": "authenticated",
+      "declared": true,
+      "mounted": true,
+      "support": "excluded",
+      "class": "exclude",
+      "reason": "TWO-FACTOR CREDENTIAL MANAGEMENT. Self-service status for the browser security settings; it only matters to the flows below, which the dp_ token cannot use.",
+      "reasonRef": "proto/carbonpanel/v1/auth.proto:98 (rpc declaration); internal/rbac/mapping.go (authenticated-only); internal/rpc/services/auth_two_factor.go GetTwoFactorStatus",
+      "equivalentFlow": "The account owner manages two-factor authentication from their own signed-in browser session; AuthService/GetCurrentUser reports two_factor_enabled.",
+      "composedBy": "",
+      "suggestedTool": "",
+      "coverage": {
+        "listed": false,
+        "reachable": false,
+        "verified": false
+      }
+    },
+    {
+      "id": "rpc:/carbonpanel.v1.AuthService/BeginTwoFactorEnrollment",
+      "kind": "rpc",
+      "procedure": "/carbonpanel.v1.AuthService/BeginTwoFactorEnrollment",
+      "service": "carbonpanel.v1.AuthService",
+      "method": "BeginTwoFactorEnrollment",
+      "client": "NewAuthServiceClient",
+      "scope": "authenticated",
+      "declared": true,
+      "mounted": true,
+      "support": "excluded",
+      "class": "exclude",
+      "reason": "TWO-FACTOR CREDENTIAL MANAGEMENT. Changes or reveals the account's second sign-in factor (authenticator secret or recovery codes). The server accepts it only from a browser session signed in with the local password; the MCP gateway's dp_ API token is refused.",
+      "reasonRef": "proto/carbonpanel/v1/auth.proto:100 (rpc declaration); internal/rbac/mapping.go (authenticated-only); internal/auth/two_factor.go requireLocalPasswordSession",
+      "equivalentFlow": "The account owner manages two-factor authentication from their own signed-in browser session; AuthService/GetCurrentUser reports two_factor_enabled.",
+      "composedBy": "",
+      "suggestedTool": "",
+      "coverage": {
+        "listed": false,
+        "reachable": false,
+        "verified": false
+      }
+    },
+    {
+      "id": "rpc:/carbonpanel.v1.AuthService/ConfirmTwoFactorEnrollment",
+      "kind": "rpc",
+      "procedure": "/carbonpanel.v1.AuthService/ConfirmTwoFactorEnrollment",
+      "service": "carbonpanel.v1.AuthService",
+      "method": "ConfirmTwoFactorEnrollment",
+      "client": "NewAuthServiceClient",
+      "scope": "authenticated",
+      "declared": true,
+      "mounted": true,
+      "support": "excluded",
+      "class": "exclude",
+      "reason": "TWO-FACTOR CREDENTIAL MANAGEMENT. Changes or reveals the account's second sign-in factor (authenticator secret or recovery codes). The server accepts it only from a browser session signed in with the local password; the MCP gateway's dp_ API token is refused.",
+      "reasonRef": "proto/carbonpanel/v1/auth.proto:102 (rpc declaration); internal/rbac/mapping.go (authenticated-only); internal/auth/two_factor.go requireLocalPasswordSession",
+      "equivalentFlow": "The account owner manages two-factor authentication from their own signed-in browser session; AuthService/GetCurrentUser reports two_factor_enabled.",
+      "composedBy": "",
+      "suggestedTool": "",
+      "coverage": {
+        "listed": false,
+        "reachable": false,
+        "verified": false
+      }
+    },
+    {
+      "id": "rpc:/carbonpanel.v1.AuthService/DisableTwoFactor",
+      "kind": "rpc",
+      "procedure": "/carbonpanel.v1.AuthService/DisableTwoFactor",
+      "service": "carbonpanel.v1.AuthService",
+      "method": "DisableTwoFactor",
+      "client": "NewAuthServiceClient",
+      "scope": "authenticated",
+      "declared": true,
+      "mounted": true,
+      "support": "excluded",
+      "class": "exclude",
+      "reason": "TWO-FACTOR CREDENTIAL MANAGEMENT. Changes or reveals the account's second sign-in factor (authenticator secret or recovery codes). The server accepts it only from a browser session signed in with the local password; the MCP gateway's dp_ API token is refused.",
+      "reasonRef": "proto/carbonpanel/v1/auth.proto:104 (rpc declaration); internal/rbac/mapping.go (authenticated-only); internal/auth/two_factor.go requireLocalPasswordSession",
+      "equivalentFlow": "The account owner manages two-factor authentication from their own signed-in browser session; AuthService/GetCurrentUser reports two_factor_enabled.",
+      "composedBy": "",
+      "suggestedTool": "",
+      "coverage": {
+        "listed": false,
+        "reachable": false,
+        "verified": false
+      }
+    },
+    {
+      "id": "rpc:/carbonpanel.v1.AuthService/RegenerateRecoveryCodes",
+      "kind": "rpc",
+      "procedure": "/carbonpanel.v1.AuthService/RegenerateRecoveryCodes",
+      "service": "carbonpanel.v1.AuthService",
+      "method": "RegenerateRecoveryCodes",
+      "client": "NewAuthServiceClient",
+      "scope": "authenticated",
+      "declared": true,
+      "mounted": true,
+      "support": "excluded",
+      "class": "exclude",
+      "reason": "TWO-FACTOR CREDENTIAL MANAGEMENT. Changes or reveals the account's second sign-in factor (authenticator secret or recovery codes). The server accepts it only from a browser session signed in with the local password; the MCP gateway's dp_ API token is refused.",
+      "reasonRef": "proto/carbonpanel/v1/auth.proto:106 (rpc declaration); internal/rbac/mapping.go (authenticated-only); internal/auth/two_factor.go requireLocalPasswordSession",
+      "equivalentFlow": "The account owner manages two-factor authentication from their own signed-in browser session; AuthService/GetCurrentUser reports two_factor_enabled.",
+      "composedBy": "",
+      "suggestedTool": "",
+      "coverage": {
+        "listed": false,
         "reachable": false,
         "verified": false
       }
@@ -4698,6 +4836,29 @@
       "suggestedTool": "user_service_update_user",
       "coverage": {
         "listed": true,
+        "reachable": false,
+        "verified": false
+      }
+    },
+    {
+      "id": "rpc:/carbonpanel.v1.UserService/ResetUserTwoFactor",
+      "kind": "rpc",
+      "procedure": "/carbonpanel.v1.UserService/ResetUserTwoFactor",
+      "service": "carbonpanel.v1.UserService",
+      "method": "ResetUserTwoFactor",
+      "client": "NewUserServiceClient",
+      "scope": "users/update",
+      "declared": true,
+      "mounted": true,
+      "support": "excluded",
+      "class": "exclude",
+      "reason": "ACCOUNT-SECURITY RECOVERY. Removes another user's second factor and signs them out; an administrator performs it deliberately after verifying the user's identity out of band, not as an agent action.",
+      "reasonRef": "proto/carbonpanel/v1/user.proto:35 (rpc declaration); internal/rbac/mapping.go (scope users/update); internal/rpc/services/user.go ResetUserTwoFactor",
+      "equivalentFlow": "An administrator resets the user's two-factor authentication through UserService/ResetUserTwoFactor from an authenticated panel session.",
+      "composedBy": "",
+      "suggestedTool": "",
+      "coverage": {
+        "listed": false,
         "reachable": false,
         "verified": false
       }

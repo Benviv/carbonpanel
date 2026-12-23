@@ -217,9 +217,11 @@ type User struct {
 	// Locally managed roles, populated by UserService.
 	LocalRoles []string `protobuf:"bytes,10,rep,name=local_roles,json=localRoles,proto3" json:"local_roles,omitempty"`
 	// Roles managed by the OIDC provider, populated by UserService.
-	OidcRoles     []string `protobuf:"bytes,11,rep,name=oidc_roles,json=oidcRoles,proto3" json:"oidc_roles,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	OidcRoles []string `protobuf:"bytes,11,rep,name=oidc_roles,json=oidcRoles,proto3" json:"oidc_roles,omitempty"`
+	// The local account has confirmed two-factor authentication.
+	TwoFactorEnabled bool `protobuf:"varint,12,opt,name=two_factor_enabled,json=twoFactorEnabled,proto3" json:"two_factor_enabled,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *User) Reset() {
@@ -327,6 +329,13 @@ func (x *User) GetOidcRoles() []string {
 		return x.OidcRoles
 	}
 	return nil
+}
+
+func (x *User) GetTwoFactorEnabled() bool {
+	if x != nil {
+		return x.TwoFactorEnabled
+	}
+	return false
 }
 
 // Minecraft server instance
@@ -1625,7 +1634,7 @@ var File_carbonpanel_v1_common_proto protoreflect.FileDescriptor
 
 const file_carbonpanel_v1_common_proto_rawDesc = "" +
 	"\n" +
-	"\x1bcarbonpanel/v1/common.proto\x12\x0ecarbonpanel.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb4\x03\n" +
+	"\x1bcarbonpanel/v1/common.proto\x12\x0ecarbonpanel.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe2\x03\n" +
 	"\x04User\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
 	"\busername\x18\x02 \x01(\tR\busername\x12\x19\n" +
@@ -1643,7 +1652,8 @@ const file_carbonpanel_v1_common_proto_rawDesc = "" +
 	" \x03(\tR\n" +
 	"localRoles\x12\x1d\n" +
 	"\n" +
-	"oidc_roles\x18\v \x03(\tR\toidcRolesB\b\n" +
+	"oidc_roles\x18\v \x03(\tR\toidcRoles\x12,\n" +
+	"\x12two_factor_enabled\x18\f \x01(\bR\x10twoFactorEnabledB\b\n" +
 	"\x06_emailB\r\n" +
 	"\v_last_login\"\x85\x11\n" +
 	"\x06Server\x12\x0e\n" +
