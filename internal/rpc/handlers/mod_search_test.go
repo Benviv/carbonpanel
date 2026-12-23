@@ -405,6 +405,7 @@ func TestModOnlineManager_ExplicitModrinthVersionsSkipHangarFallback(t *testing.
 }
 
 func TestModOnlineManager_InstallWritesToPluginsDirectory(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	log := logger.New()
 	store, _, dataRoot := newModSearchStore(t)
 
@@ -415,7 +416,9 @@ func TestModOnlineManager_InstallWritesToPluginsDirectory(t *testing.T) {
 	t.Cleanup(mockCDN.Close)
 
 	authMgr, policyEnforcer := testNoAuthPolicy(t)
-	manager := NewModOnlineManager(store, log, authMgr, policyEnforcer)
+	manager := NewModOnlineManager(store, log, authMgr, policyEnforcer, ModOnlineOptions{
+		ModrinthBaseURL: mockCDN.URL,
+	})
 
 	body, err := json.Marshal(InstallModsRequest{Items: []InstallModItem{
 		{Name: "ViaVersion", FileName: "ViaVersion-5.4.2.jar", DownloadURL: mockCDN.URL + "/ViaVersion-5.4.2.jar"},
@@ -444,6 +447,82 @@ func TestModOnlineManager_InstallWritesToPluginsDirectory(t *testing.T) {
 
 	_, err = os.Stat(filepath.Join(dataRoot, "escape.jar"))
 	assert.True(t, os.IsNotExist(err), "confined write must not escape the plugins directory")
+}
+
+func TestModOnlineManager_InstallRejectsDisallowedURLs(t *testing.T) {
+	log := logger.New()
+	store, _, dataRoot := newModSearchStore(t)
+
+	var secretHits atomic.Int32
+	secretTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		secretHits.Add(1)
+		_, _ = w.Write([]byte("secret-internal-response"))
+	}))
+	t.Cleanup(secretTarget.Close)
+
+	authMgr, policyEnforcer := testNoAuthPolicy(t)
+
+	t.Run("rejects non-allowlisted hosts, schemes, userinfo, and loopback", func(t *testing.T) {
+		t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "")
+		manager := NewModOnlineManager(store, log, authMgr, policyEnforcer)
+
+		body, err := json.Marshal(InstallModsRequest{Items: []InstallModItem{
+			{Name: "unlisted", FileName: "unlisted.jar", DownloadURL: "https://evil.example/unlisted.jar"},
+			{Name: "file-scheme", FileName: "file.jar", DownloadURL: "file:///etc/passwd"},
+			{Name: "ftp-scheme", FileName: "ftp.jar", DownloadURL: "ftp://cdn.modrinth.com/ftp.jar"},
+			{Name: "userinfo", FileName: "user.jar", DownloadURL: "https://user:pass@cdn.modrinth.com/user.jar"},
+			{Name: "loopback", FileName: "loopback.jar", DownloadURL: secretTarget.URL + "/internal"},
+		}})
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/servers/srv-paper/mods/install", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		manager.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+		var resp InstallModsResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		assert.False(t, resp.Success)
+		assert.Empty(t, resp.Installed)
+		assert.Len(t, resp.Errors, 5)
+		assert.Equal(t, int32(0), secretHits.Load(), "disallowed loopback target must never be contacted")
+
+		for _, name := range []string{"unlisted.jar", "file.jar", "ftp.jar", "user.jar", "loopback.jar"} {
+			_, statErr := os.Stat(filepath.Join(dataRoot, "plugins", name))
+			assert.True(t, os.IsNotExist(statErr), "%s must not be written", name)
+		}
+	})
+
+	t.Run("refuses redirect to disallowed host", func(t *testing.T) {
+		t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
+
+		var redirector *httptest.Server
+		redirector = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "https://evil.example/payload.jar", http.StatusFound)
+		}))
+		t.Cleanup(redirector.Close)
+
+		manager := NewModOnlineManager(store, log, authMgr, policyEnforcer, ModOnlineOptions{
+			ModrinthBaseURL: redirector.URL,
+		})
+
+		body, err := json.Marshal(InstallModsRequest{Items: []InstallModItem{
+			{Name: "redirected", FileName: "redirected.jar", DownloadURL: redirector.URL + "/start.jar"},
+		}})
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/servers/srv-paper/mods/install", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		manager.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+		var resp InstallModsResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		assert.False(t, resp.Success)
+		assert.Empty(t, resp.Installed)
+		require.Len(t, resp.Errors, 1)
+		assert.Contains(t, resp.Errors[0], "provider egress policy")
+	})
 }
 
 func newModSearchStoreWithLoader(t *testing.T, modLoader db.ModLoader, id string) (*db.Store, *db.Server) {

@@ -1180,6 +1180,22 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 		Errors:    make([]string, 0),
 	}
 
+	policy := providerEgressPolicyFor(m.modrinthBaseURL, m.curseForgeBaseURL, m.hangarBaseURL)
+	downloadClient := *m.httpClient
+	prevCheckRedirect := m.httpClient.CheckRedirect
+	downloadClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("too many redirects")
+		}
+		if _, err := utils.ValidateURLForEgress(req.URL.String(), policy); err != nil {
+			return err
+		}
+		if prevCheckRedirect != nil {
+			return prevCheckRedirect(req, via)
+		}
+		return nil
+	}
+
 	for _, item := range items {
 		if item.DownloadURL == "" || strings.TrimSpace(item.FileName) == "" {
 			resp.Errors = append(resp.Errors, fmt.Sprintf("skipped %s: missing url or filename", item.Name))
@@ -1194,12 +1210,18 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 			continue
 		}
 
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, item.DownloadURL, nil)
+		safeURL, err := utils.ValidateURLForEgress(item.DownloadURL, policy)
+		if err != nil {
+			resp.Errors = append(resp.Errors, fmt.Sprintf("skipped %s: %v", item.Name, err))
+			continue
+		}
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, safeURL.String(), nil)
 		if err != nil {
 			resp.Errors = append(resp.Errors, fmt.Sprintf("invalid download for %s: %v", item.Name, err))
 			continue
 		}
-		res, err := m.httpClient.Do(req)
+		res, err := downloadClient.Do(req)
 		if err != nil {
 			resp.Errors = append(resp.Errors, fmt.Sprintf("failed to download %s: %v", item.Name, err))
 			continue
