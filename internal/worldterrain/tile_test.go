@@ -121,6 +121,37 @@ func regionData(t *testing.T, chunks ...savedChunk) []byte {
 	return result
 }
 
+// regionRawEntry builds an Anvil header with one location entry and no chunk
+// sector, for malformed-input fixtures.
+func regionRawEntry(slotX, slotZ, firstSector, sectorCount int) []byte {
+	data := make([]byte, regionHeaderBytes)
+	index := (slotZ*regionChunks + slotX) * 4
+	binary.BigEndian.PutUint32(data[index:index+4], uint32(firstSector<<8|sectorCount))
+	return data
+}
+
+// regionRawChunk appends one sector-aligned chunk whose length and compression
+// come straight from the fixture, without padding to the declared sector count.
+func regionRawChunk(length uint32, compression byte, payload []byte) []byte {
+	data := regionRawEntry(0, 0, 2, 1)
+	sector := make([]byte, sectorBytes)
+	binary.BigEndian.PutUint32(sector[:4], length)
+	sector[4] = compression
+	copy(sector[5:], payload)
+	return append(data, sector...)
+}
+
+// regionTornChunk appends only the bytes physically present in a torn tail, so
+// the declared payload length deliberately exceeds the file.
+func regionTornChunk(length uint32, compression byte, payload []byte) []byte {
+	data := regionRawEntry(0, 0, 2, 1)
+	sector := make([]byte, 5+len(payload))
+	binary.BigEndian.PutUint32(sector[:4], length)
+	sector[4] = compression
+	copy(sector[5:], payload)
+	return append(data, sector...)
+}
+
 func regionStore(t *testing.T, fileName string, data []byte) (string, ReadStorage) {
 	t.Helper()
 	root := t.TempDir()
@@ -374,7 +405,16 @@ func TestRenderOverworldTileRefusals(t *testing.T) {
 		{"external-chunk", regionData(t, savedChunk{0, 0, nil, 0x82, 0}), ErrTerrainUnsupported},
 		{"malformed-NBT", regionData(t, savedChunk{0, 0, []byte{10, 0}, 3, 0}), ErrTerrainUnreadable},
 		{"truncated-header", []byte{0}, ErrTerrainUnreadable},
+		{"header-tail", regionRawEntry(0, 0, 2, 1)[:regionHeaderBytes-1], ErrTerrainUnreadable},
 		{"truncated-sector", regionData(t, savedChunk{0, 0, []byte{1}, 3, 0})[:regionHeaderBytes], ErrTerrainUnreadable},
+		{"zero-sector-count", regionRawEntry(0, 0, 2, 0), ErrTerrainUnreadable},
+		{"sector-past-end", regionRawEntry(0, 0, 1024, 1), ErrTerrainUnreadable},
+		{"sector-count-past-end", regionRawEntry(0, 0, 2, 255), ErrTerrainUnreadable},
+		{"chunk-length-overrun", regionRawChunk(sectorBytes, 3, nil), ErrTerrainUnreadable},
+		{"chunk-length-overflow", regionRawChunk(0xffffffff, 3, nil), ErrTerrainUnreadable},
+		{"empty-chunk-payload", regionRawChunk(1, 3, nil), ErrTerrainUnreadable},
+		{"torn-chunk-payload", regionTornChunk(100, 3, []byte{10}), ErrTerrainUnreadable},
+		{"garbage-chunk-tail", regionRawChunk(8, 3, []byte("garbage")), ErrTerrainUnreadable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, store := regionStore(t, "r.0.0.mca", tc.data)
@@ -394,6 +434,24 @@ func TestRenderOverworldTileRefusals(t *testing.T) {
 	}
 	if _, err := RenderOverworldTile(t.Context(), store, "fixture_world", TileCoord{X: -1}); !errors.Is(err, ErrTerrainMissing) {
 		t.Fatalf("missing region: %v", err)
+	}
+}
+
+// TestRenderOverworldTileRecoversAfterMalformedRegionFixture proves a refused
+// torn region does not poison later reads: once the save is written coherently
+// the same path renders normally.
+func TestRenderOverworldTileRecoversAfterMalformedRegionFixture(t *testing.T) {
+	file, store := regionStore(t, "r.0.0.mca", []byte{0})
+	if _, err := RenderOverworldTile(t.Context(), store, "fixture_world", TileCoord{}); !errors.Is(err, ErrTerrainUnreadable) {
+		t.Fatalf("malformed region = %v, want ErrTerrainUnreadable", err)
+	}
+	repaired := regionData(t, savedChunk{0, 0, chunkData(0, 0, 3955, "full"), 2, testSave})
+	if err := os.WriteFile(file, repaired, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tile, err := RenderOverworldTile(t.Context(), store, "fixture_world", TileCoord{})
+	if err != nil || tile.RenderedChunks != 1 {
+		t.Fatalf("repaired region rendered %d chunks with error %v", tile.RenderedChunks, err)
 	}
 }
 
