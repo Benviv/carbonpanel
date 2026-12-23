@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: MPL-2.0
+# Proof-only A/B comparison for OSS-570. Does not modify ci.yml or gating.
+name: Playwright container A/B proof
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  baseline-ubuntu:
+    name: Baseline (ubuntu-latest --with-deps)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Configure private browser cache
+        run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/carbonpanel-a11y-browsers" >> "$GITHUB_ENV"
+
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.2'
+
+      - name: Install frontend dependencies
+        working-directory: web/carbon-panel
+        run: bun install --frozen-lockfile
+
+      - name: Production frontend build for packaged routes
+        working-directory: web/carbon-panel
+        run: bun run build
+
+      - name: Install browser harness
+        working-directory: scripts/manual-review/e2e
+        run: bun install --frozen-lockfile
+
+      - name: Install Firefox and WebKit into the owned cache
+        working-directory: scripts/manual-review/e2e
+        run: bunx playwright install --with-deps firefox webkit
+
+      - name: PR mode smoke (Firefox)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=firefox --packaged-routes-only
+
+      - name: PR mode smoke (WebKit)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=webkit --packaged-routes-only
+
+      - name: Main full-mode smoke (Firefox)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=firefox
+
+      - name: Main full-mode smoke (WebKit)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=webkit
+
+  candidate-container:
+    name: Candidate (digest-pinned Playwright container, UID 1001)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: mcr.microsoft.com/playwright:v1.61.0-resolute@sha256:4c25040900271bf52199dc776160ecbbfeac7db4df94ba935a92cbad1c538a11
+      options: --user 1001 --ipc=host --init
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+    steps:
+      - name: Verify non-root UID, toolchain utilities, and writable paths
+        run: |
+          set -euo pipefail
+          id
+          test "$(id -u)" -eq 1001
+          command -v curl >/dev/null
+          command -v unzip >/dev/null
+          command -v tar >/dev/null
+          test -w "$GITHUB_WORKSPACE"
+          test -w "$RUNNER_TEMP"
+          if [ -n "${RUNNER_TOOL_CACHE:-}" ]; then
+            mkdir -p "$RUNNER_TOOL_CACHE"
+            test -w "$RUNNER_TOOL_CACHE"
+          fi
+          mkdir -p "$HOME/.bun"
+          test -w "$HOME/.bun"
+
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.2'
+
+      - name: Install frontend dependencies
+        working-directory: web/carbon-panel
+        run: bun install --frozen-lockfile
+
+      - name: Production frontend build for packaged routes
+        working-directory: web/carbon-panel
+        run: bun run build
+
+      - name: Install browser harness
+        working-directory: scripts/manual-review/e2e
+        run: bun install --frozen-lockfile
+
+      - name: Fail closed on Playwright version or browser binary drift
+        working-directory: scripts/manual-review/e2e
+        run: |
+          node --input-type=module <<'EOF'
+          import fs from "node:fs";
+          import { createRequire } from "node:module";
+          const require = createRequire(import.meta.url);
+          const pkg = require("./package.json");
+          const pwPkg = require("playwright/package.json");
+          const expected = pkg.dependencies.playwright;
+          if (pwPkg.version !== expected) {
+            throw new Error(`Playwright version mismatch: installed ${pwPkg.version}, expected ${expected}`);
+          }
+          const { firefox, webkit } = await import("playwright");
+          for (const [name, browser] of [["firefox", firefox], ["webkit", webkit]]) {
+            const exe = browser.executablePath();
+            if (!exe.startsWith("/ms-playwright/")) {
+              throw new Error(`${name} executable outside /ms-playwright/: ${exe}`);
+            }
+            fs.accessSync(exe, fs.constants.X_OK);
+            console.log(`${name}: ${exe}`);
+          }
+          EOF
+
+      - name: PR mode smoke (Firefox)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=firefox --packaged-routes-only
+
+      - name: PR mode smoke (WebKit)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=webkit --packaged-routes-only
+
+      - name: Main full-mode smoke (Firefox)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=firefox
+
+      - name: Main full-mode smoke (WebKit)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=webkit
