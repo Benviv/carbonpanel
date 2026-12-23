@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -1182,15 +1183,81 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 	}
 
 	policy := providerEgressPolicyFor(m.modrinthBaseURL, m.curseForgeBaseURL, m.hangarBaseURL)
-	allowedHosts := minecraft.ProviderDownloadHosts("")
-	for _, origin := range []string{m.modrinthBaseURL, m.curseForgeBaseURL, m.hangarBaseURL} {
-		origin = strings.TrimSpace(origin)
-		if origin == "" {
+	defaultHosts := make(map[string]struct{})
+	for _, h := range minecraft.ProviderDownloadHosts("") {
+		defaultHosts[strings.ToLower(strings.Trim(h, "."))] = struct{}{}
+	}
+	type allowedOrigin struct {
+		scheme        string
+		hostname      string
+		effectivePort string
+		hostHeader    string
+	}
+	customOrigins := make([]allowedOrigin, 0, 3)
+	for _, raw := range []string{m.modrinthBaseURL, m.curseForgeBaseURL, m.hangarBaseURL} {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
 			continue
 		}
-		if parsed, parseErr := url.Parse(origin); parseErr == nil && parsed.Host != "" {
-			allowedHosts = append(allowedHosts, strings.ToLower(strings.Trim(parsed.Host, ".")))
+		parsedOrigin, parseErr := url.Parse(raw)
+		if parseErr != nil || parsedOrigin.Hostname() == "" {
+			continue
 		}
+		s := strings.ToLower(parsedOrigin.Scheme)
+		if s != "http" && s != "https" {
+			continue
+		}
+		hn := strings.ToLower(strings.Trim(parsedOrigin.Hostname(), "."))
+		port := parsedOrigin.Port()
+		eff := port
+		hostHeader := hn
+		if eff == "" {
+			if s == "https" {
+				eff = "443"
+			} else {
+				eff = "80"
+			}
+		} else if (s == "https" && eff != "443") || (s == "http" && eff != "80") {
+			hostHeader = net.JoinHostPort(hn, eff)
+		}
+		customOrigins = append(customOrigins, allowedOrigin{
+			scheme:        s,
+			hostname:      hn,
+			effectivePort: eff,
+			hostHeader:    hostHeader,
+		})
+	}
+	matchAllowedOrigin := func(u *url.URL) (string, string, bool) {
+		var scheme string
+		switch strings.ToLower(u.Scheme) {
+		case "https":
+			scheme = "https"
+		case "http":
+			scheme = "http"
+		default:
+			return "", "", false
+		}
+		hn := strings.ToLower(strings.Trim(u.Hostname(), "."))
+		port := u.Port()
+		eff := port
+		defaultPort := "80"
+		if scheme == "https" {
+			defaultPort = "443"
+		}
+		if eff == "" {
+			eff = defaultPort
+		}
+		for _, co := range customOrigins {
+			if scheme == co.scheme && hn == co.hostname && eff == co.effectivePort {
+				return scheme, co.hostHeader, true
+			}
+		}
+		if eff == defaultPort {
+			if _, ok := defaultHosts[hn]; ok {
+				return scheme, hn, true
+			}
+		}
+		return "", "", false
 	}
 	downloadClient := *m.httpClient
 	prevCheckRedirect := m.httpClient.CheckRedirect
@@ -1200,6 +1267,9 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 		}
 		if _, err := utils.ValidateURLForEgress(req.URL.String(), policy); err != nil {
 			return err
+		}
+		if _, _, ok := matchAllowedOrigin(req.URL); !ok {
+			return errors.New("redirect target rejected by provider egress policy: scheme, host, or port is not in the fixed allowlist")
 		}
 		if prevCheckRedirect != nil {
 			return prevCheckRedirect(req, via)
@@ -1227,11 +1297,11 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 			continue
 		}
 
-		// Explicit inline scheme and host allowlist barrier so both runtime
-		// policy and static taint analysis confirm the target host and scheme
-		// are fixed allowlisted values before creating the request.
+		// Explicit inline scheme, host, and port allowlist barrier so both
+		// runtime policy and static taint analysis confirm the target origin
+		// is an allowlisted value before creating the request.
 		var reqScheme string
-		switch safeURL.Scheme {
+		switch strings.ToLower(safeURL.Scheme) {
 		case "https":
 			reqScheme = "https"
 		case "http":
@@ -1241,26 +1311,19 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 			continue
 		}
 
-		candidateHost := strings.ToLower(strings.Trim(safeURL.Host, "."))
-		candidateHostname := strings.ToLower(strings.Trim(safeURL.Hostname(), "."))
-		var reqHost string
-		for _, allowed := range allowedHosts {
-			if candidateHost == allowed || candidateHostname == allowed {
-				reqHost = allowed
-				break
-			}
-		}
-		if reqHost == "" {
-			resp.Errors = append(resp.Errors, fmt.Sprintf("skipped %s: host is not in the fixed allowlist", item.Name))
+		matchedScheme, reqHost, ok := matchAllowedOrigin(safeURL)
+		if !ok || matchedScheme != reqScheme {
+			resp.Errors = append(resp.Errors, fmt.Sprintf("skipped %s: host or port is not in the fixed allowlist", item.Name))
 			continue
 		}
 
 		reqURL := &url.URL{
-			Scheme:   reqScheme,
-			Host:     reqHost,
-			Path:     safeURL.Path,
-			RawPath:  safeURL.RawPath,
-			RawQuery: safeURL.RawQuery,
+			Scheme:     reqScheme,
+			Host:       reqHost,
+			Path:       safeURL.Path,
+			RawPath:    safeURL.RawPath,
+			ForceQuery: safeURL.ForceQuery,
+			RawQuery:   safeURL.RawQuery,
 		}
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL.String(), nil)

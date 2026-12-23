@@ -22,6 +22,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/indexers"
 	"github.com/athNdev/carbon-panel/internal/indexers/fuego"
+	"github.com/athNdev/carbon-panel/internal/minecraft"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -521,6 +522,120 @@ func TestModOnlineManager_InstallRejectsDisallowedURLs(t *testing.T) {
 		assert.Empty(t, resp.Installed)
 		require.Len(t, resp.Errors, 1)
 		assert.Contains(t, resp.Errors[0], "provider egress policy")
+	})
+
+	t.Run("refuses non-default port on default allowlisted host", func(t *testing.T) {
+		manager := NewModOnlineManager(store, log, authMgr, policyEnforcer, ModOnlineOptions{})
+		body, err := json.Marshal(InstallModsRequest{Items: []InstallModItem{
+			{Name: "customport", FileName: "customport.jar", DownloadURL: "https://cdn.modrinth.com:8443/data/mod.jar"},
+		}})
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/servers/srv-paper/mods/install", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		manager.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+		var resp InstallModsResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		assert.False(t, resp.Success)
+		assert.Empty(t, resp.Installed)
+		require.Len(t, resp.Errors, 1)
+		assert.Contains(t, resp.Errors[0], "host or port is not in the fixed allowlist")
+	})
+
+	t.Run("refuses redirect to different port on custom origin", func(t *testing.T) {
+		t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
+
+		other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("wrong-port"))
+		}))
+		t.Cleanup(other.Close)
+
+		redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, other.URL+"/payload.jar", http.StatusFound)
+		}))
+		t.Cleanup(redirector.Close)
+
+		manager := NewModOnlineManager(store, log, authMgr, policyEnforcer, ModOnlineOptions{
+			ModrinthBaseURL: redirector.URL,
+		})
+		body, err := json.Marshal(InstallModsRequest{Items: []InstallModItem{
+			{Name: "portshift", FileName: "portshift.jar", DownloadURL: redirector.URL + "/start.jar"},
+		}})
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/servers/srv-paper/mods/install", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		manager.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+		var resp InstallModsResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		assert.False(t, resp.Success)
+		assert.Empty(t, resp.Installed)
+		require.Len(t, resp.Errors, 1)
+		assert.Contains(t, resp.Errors[0], "provider egress policy")
+	})
+
+	t.Run("refuses loopback metadata and private redirect targets", func(t *testing.T) {
+		for _, target := range []string{
+			"http://169.254.169.254/latest/meta-data/",
+			"http://[::1]/secret",
+			"http://10.0.0.1/internal",
+		} {
+			t.Run("redirect-"+target, func(t *testing.T) {
+				t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
+				redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					http.Redirect(w, r, target, http.StatusFound)
+				}))
+				t.Cleanup(redirector.Close)
+
+				manager := NewModOnlineManager(store, log, authMgr, policyEnforcer, ModOnlineOptions{
+					ModrinthBaseURL: redirector.URL,
+				})
+				body, err := json.Marshal(InstallModsRequest{Items: []InstallModItem{
+					{Name: "blocked", FileName: "blocked.jar", DownloadURL: redirector.URL + "/start.jar"},
+				}})
+				require.NoError(t, err)
+
+				req := httptest.NewRequest(http.MethodPost, "/api/v1/servers/srv-paper/mods/install", bytes.NewReader(body))
+				rec := httptest.NewRecorder()
+				manager.ServeHTTP(rec, req)
+				require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+				var resp InstallModsResponse
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+				assert.False(t, resp.Success)
+				assert.Empty(t, resp.Installed)
+				require.Len(t, resp.Errors, 1)
+				assert.Contains(t, resp.Errors[0], "provider egress policy")
+			})
+		}
+		t.Run("direct-loopback-disabled", func(t *testing.T) {
+			t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "")
+			manager := NewModOnlineManager(store, log, authMgr, policyEnforcer, ModOnlineOptions{})
+			body, err := json.Marshal(InstallModsRequest{Items: []InstallModItem{
+				{Name: "blocked", FileName: "blocked.jar", DownloadURL: "http://127.0.0.1/secret"},
+			}})
+			require.NoError(t, err)
+
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/servers/srv-paper/mods/install", bytes.NewReader(body))
+			rec := httptest.NewRecorder()
+			manager.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+			var resp InstallModsResponse
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+			assert.False(t, resp.Success)
+			assert.Empty(t, resp.Installed)
+			require.Len(t, resp.Errors, 1)
+		})
+	})
+
+	t.Run("includes mediafilez.forgecdn.net in provider allowlist", func(t *testing.T) {
+		assert.Contains(t, minecraft.ProviderDownloadHosts(""), "mediafilez.forgecdn.net")
 	})
 }
 
