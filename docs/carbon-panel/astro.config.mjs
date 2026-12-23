@@ -35,7 +35,7 @@ export default defineConfig({
 			customCss: ['./src/styles/custom.css'],
 			favicon: '/favicon.png',
 			social: [
-				{ icon: 'github', label: 'GitHub', href: 'https://github.com/athNdev/carbonpanel' },
+				{ icon: 'github', label: 'GitHub', href: 'https://github.com/carbon-mine/carbonpanel' },
 			],
 			sidebar: [
 				{ label: 'Documentation home', slug: '' },
@@ -68,6 +68,12 @@ export default defineConfig({
 								{ label: 'Sleep and wake', slug: 'guides/sleep-and-wake' },
 								{ label: 'Proxy routing', slug: 'guides/proxy-routing' },
 								{ label: 'Server Backups', slug: 'guides/backups' },
+							],
+						},
+						{
+							label: 'Accounts and sign-in',
+							items: [
+								{ label: 'Two-factor authentication', slug: 'guides/two-factor-authentication' },
 							],
 						},
 						{

@@ -23,7 +23,7 @@ def write_fixture(root, rows, backlog=""):
     """Create a minimal matrix document plus small fixture source files."""
     (root / "scripts").mkdir(parents=True)
     (root / "scripts" / "present.py").write_text("first\nsecond\n", encoding="utf-8")
-    (root / "OSS499-BUDGET.md").write_text("budget\n", encoding="utf-8")
+    (root / "BUDGET.md").write_text("budget\n", encoding="utf-8")
     matrix = root / "docs" / "plans" / "oss-406-acceptance-matrix.md"
     matrix.parent.mkdir(parents=True)
     matrix.write_text(
@@ -99,7 +99,7 @@ class FixtureTests(unittest.TestCase):
                 root,
                 "| 1 | Fixture | `OSS-406` `workflow_dispatch` `:557` "
                 "`go test ./...` `windows-latest` | none | Partial |\n",
-                backlog="1. **P3** cites `present.py` and `OSS499-BUDGET.md:1`.\n",
+                backlog="1. **P3** cites `present.py` and `BUDGET.md:1`.\n",
             )
             checked, problems = freshness.lint(root, matrix)
             self.assertEqual(problems, [])

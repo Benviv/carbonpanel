@@ -89,6 +89,11 @@ func (s *oss545Store) AdvanceServerOperation(_ context.Context, id, _, _, detail
 	return nil
 }
 
+func (s *oss545Store) RecoverServerOperation(_ context.Context, id, _, detail string, _ db.ServerBinding) error {
+	s.advances = append(s.advances, id+": "+detail)
+	return nil
+}
+
 func (s *oss545Store) NoteActiveServerOperation(_ context.Context, id, detail string) error {
 	s.notes = append(s.notes, id+": "+detail)
 	return nil
@@ -525,5 +530,133 @@ func TestRetryOnceNeverReleasesStagedBatch(t *testing.T) {
 	}
 	if len(store.advances) != 0 {
 		t.Fatalf("advances = %v, want no recovery advance for a staged publication", store.advances)
+	}
+}
+
+// beginUnboundOperation journals an interrupted operation that recorded no
+// node, on a server that is now assigned to nodeID.
+func beginUnboundOperation(t *testing.T, store *db.Store, serverID, nodeID string) db.ServerOperation {
+	t.Helper()
+	if err := store.CreateServer(context.Background(), &db.Server{ID: serverID, Name: serverID, NodeID: nodeID}); err != nil {
+		t.Fatalf("CreateServer: %v", err)
+	}
+	return beginInterruptedOperation(t, store, serverID, "")
+}
+
+// A journal with no recorded node was written on the controller's own daemon.
+// A canonical node row marked local addresses that same daemon, so recovery
+// must read the row before it decides that the server has moved.
+func TestRecoverInterruptedUnboundJournalReadsTheNode(t *testing.T) {
+	cases := []struct {
+		name      string
+		node      *db.Node
+		recorded  map[string]any
+		recovered bool
+		held      string
+	}{
+		{name: "canonical local node", node: &db.Node{ID: "node-1", Name: "node-1", IsLocal: true}, recovered: true},
+		{name: "remote node", node: &db.Node{ID: "node-1", Name: "node-1"}, held: "different node"},
+		{name: "missing node row", held: "different node"},
+		{
+			name:     "local node at another recorded generation",
+			node:     &db.Node{ID: "node-1", Name: "node-1", IsLocal: true, EndpointGeneration: 2},
+			recorded: map[string]any{"endpoint_generation": 1}, held: "endpoint generation",
+		},
+		{
+			name:     "local node with another recorded daemon",
+			node:     &db.Node{ID: "node-1", Name: "node-1", IsLocal: true, DaemonID: "daemon-b"},
+			recorded: map[string]any{"daemon_id": "daemon-a"}, held: "daemon identity",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store := newRealOperationStore(t)
+			if tc.node != nil {
+				if err := store.CreateNode(ctx, tc.node); err != nil {
+					t.Fatalf("CreateNode: %v", err)
+				}
+			}
+			op := beginUnboundOperation(t, store, "server-1", "node-1")
+			if tc.recorded != nil {
+				if err := store.DB().Model(&db.ServerOperation{}).Where("id = ?", op.ID).Updates(tc.recorded).Error; err != nil {
+					t.Fatalf("record identity: %v", err)
+				}
+			}
+
+			observer := &oss545Observer{}
+			summary, err := RecoverInterrupted(ctx, store, observer, logger.New())
+			if err != nil {
+				t.Fatalf("RecoverInterrupted: %v", err)
+			}
+			got, err := store.GetServerOperation(ctx, op.ID)
+			if err != nil {
+				t.Fatalf("GetServerOperation: %v", err)
+			}
+
+			if tc.recovered {
+				if summary.Recovered != 1 || summary.NeedsReview != 0 || observer.calls != 1 {
+					t.Fatalf("summary = %+v, observer calls = %d; want the local daemon observed and the operation recovered", summary, observer.calls)
+				}
+				if got.Phase != db.ServerOperationRecovered || got.ActiveServer != nil {
+					t.Fatalf("operation = phase %q, active %v; want recovered with the lock released", got.Phase, got.ActiveServer)
+				}
+				return
+			}
+			if summary.Recovered != 0 || summary.NeedsReview != 1 || observer.calls != 0 {
+				t.Fatalf("summary = %+v, observer calls = %d; want the operation held without an observation", summary, observer.calls)
+			}
+			if len(summary.ReviewIDs) != 0 {
+				t.Fatalf("ReviewIDs = %v, want a confirmed mismatch left to an operator", summary.ReviewIDs)
+			}
+			if got.ActiveServer == nil || !strings.Contains(got.LastError, tc.held) {
+				t.Fatalf("operation = active %v, LastError %q; want the lock held for %q", got.ActiveServer, got.LastError, tc.held)
+			}
+		})
+	}
+}
+
+// A node row that cannot be read says nothing about where an unbound journal
+// belongs, so the lock stays and a later pass decides.
+func TestRecoverInterruptedUnboundJournalRetriesAnUnreadableNode(t *testing.T) {
+	ctx := context.Background()
+	store := newRealOperationStore(t)
+	if err := store.CreateNode(ctx, &db.Node{ID: "node-1", Name: "node-1", IsLocal: true}); err != nil {
+		t.Fatalf("CreateNode: %v", err)
+	}
+	op := beginUnboundOperation(t, store, "server-1", "node-1")
+
+	observer := &oss545Observer{}
+	unreadable := nodeLookupErrorStore{Store: store, err: errors.New("database is locked")}
+	summary, err := RecoverInterrupted(ctx, unreadable, observer, logger.New())
+	if err != nil {
+		t.Fatalf("RecoverInterrupted: %v", err)
+	}
+	if summary.Recovered != 0 || observer.calls != 0 {
+		t.Fatalf("summary = %+v, observer calls = %d; want the lock kept without an observation", summary, observer.calls)
+	}
+	if len(summary.ReviewIDs) != 1 || summary.ReviewIDs[0] != op.ID {
+		t.Fatalf("ReviewIDs = %v, want the operation kept for a later pass", summary.ReviewIDs)
+	}
+	held, err := store.GetServerOperation(ctx, op.ID)
+	if err != nil {
+		t.Fatalf("GetServerOperation: %v", err)
+	}
+	if held.Phase != db.ServerOperationExecuting || held.ActiveServer == nil {
+		t.Fatalf("operation = phase %q, active %v; want executing with the lock held", held.Phase, held.ActiveServer)
+	}
+
+	if still := retryOnce(ctx, store, observer, logger.New(), summary.ReviewIDs); len(still) != 0 {
+		t.Fatalf("retry still = %v, want the operation released once the node reads", still)
+	}
+	if observer.calls != 1 {
+		t.Fatalf("observer called %d times after the node became readable, want 1", observer.calls)
+	}
+	released, err := store.GetServerOperation(ctx, op.ID)
+	if err != nil {
+		t.Fatalf("GetServerOperation: %v", err)
+	}
+	if released.Phase != db.ServerOperationRecovered || released.ActiveServer != nil {
+		t.Fatalf("operation = phase %q, active %v; want recovered with the lock released", released.Phase, released.ActiveServer)
 	}
 }

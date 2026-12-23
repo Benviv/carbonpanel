@@ -10,6 +10,7 @@
 | Understand accepted architecture | [ADR register](../knowledge/decisions/adrs.md) and the records in `adr/` |
 | Find subsystem constraints and code ownership | [Knowledge index](../knowledge/index.md) and [repository map](../knowledge/repo-map.md) |
 | Read a dated proposal or investigation | `plans/`, `research/` and `issues/`; check each document's scope, revision and evidence limits |
+| Find a historical review or verification procedure | `audits/` for revision-scoped findings and `testing/` for reusable procedures and test budgets |
 | Find current work, acceptance and status | [Carbon Panel OSS Jira board](https://carbonpanel.atlassian.net/jira/software/projects/OSS/boards/2) |
 
 Plans, reviews and historical tracker identifiers preserve the context of their
@@ -23,11 +24,7 @@ selected in [website-source.json](website-source.json). Website presentation
 changes have a separate lifecycle. See [website publishing](website-publishing.md)
 for the source pin, snapshot isolation and publication checks.
 
-The new MCP guide is authored in the Starlight tree but its sidebar and home-page
-cards are deliberately **not** registered yet: the pinned source does not
-contain the page, so adding the slug breaks the website build. Registration must
-follow a separate, reviewed advance of the source pin. The guide is reachable in
-the repository and from the root README until then.
+The MCP server guide is available in the [Stable documentation](https://carbonpanel.dev/docs/guides/mcp-server/) and the [Nightly documentation](https://carbonpanel.dev/docs/nightly/guides/mcp-server/).
 
 ## Deployment scope
 

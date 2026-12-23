@@ -437,6 +437,19 @@ type Client struct {
 	// nodeStorage is the owning node's storage mapping (ADR 0005). A node
 	// that declares a storage root sees bind sources in its own layout.
 	nodeStorage nodestorage.NodeInfo
+	// endpointGeneration is the generation of the node row this client was
+	// built from. Zero on a client that was not built from a node row.
+	endpointGeneration int64
+}
+
+// NodeEndpoint identifies the remote node row this client was built from, so a
+// caller can tell which daemon answered it after the row has changed. It is
+// empty for the controller's own client and for a node marked local.
+func (c *Client) NodeEndpoint() (nodeID string, generation int64) {
+	if c.nodeStorage.IsLocal {
+		return "", 0
+	}
+	return c.nodeStorage.ID, c.endpointGeneration
 }
 
 // IsRemote reports whether this client talks to a Docker daemon whose
@@ -752,9 +765,12 @@ func ApplyOverrides(overrides *v1.DockerOverrides, config *container.Config, hos
 		hostConfig.MemorySwap = memBytes
 	}
 
-	// Apply additional labels
-	if len(overrides.GetLabels()) > 0 {
-		maps.Copy(config.Labels, overrides.GetLabels())
+	// Apply additional labels. A reserved key can still be on a server stored
+	// before create refused it, so leave it out here as well.
+	for key, value := range overrides.GetLabels() {
+		if !isReservedLabelKey(key) {
+			config.Labels[key] = value
+		}
 	}
 
 	// Apply capabilities

@@ -553,6 +553,10 @@ func newCountingProfileManager(t *testing.T, store *storage.Store) (*module.Mana
 		if strings.Contains(r.URL.Path, "/containers") {
 			calls.Add(1)
 		}
+		if strings.HasSuffix(r.URL.Path, "/containers/stale-container/json") {
+			http.Error(w, `{"message":"no such container"}`, http.StatusNotFound)
+			return
+		}
 		http.Error(w, `{"message":"container work was not expected"}`, http.StatusInternalServerError)
 	}))
 	t.Cleanup(api.Close)

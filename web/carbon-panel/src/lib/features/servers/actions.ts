@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { beginLifecycleRequest } from '../../lifecycle-request';
+import { beginLifecycleRequest } from './lifecycle-request';
 import type { createServerInventory } from './inventory.svelte';
 
 export type LifecycleAction = 'start' | 'stop' | 'restart' | 'recreate' | 'pause' | 'deepsleep';

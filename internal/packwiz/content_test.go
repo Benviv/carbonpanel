@@ -230,6 +230,7 @@ func TestWritePackFilesFallsBackForLegacyEmptyFilename(t *testing.T) {
 }
 
 func TestBakeToServerContentInstallsServerContentOnly(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	mgr := newDatapackTestManager(t)
 
 	files := map[string][]byte{

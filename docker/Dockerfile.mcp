@@ -11,8 +11,7 @@
 # 7e6b1216 (version, commit, buildDate), verified from source; the binary's
 # -version flag prints them. The same values are also OCI labels below.
 
-ARG GO_IMAGE=golang:1.26.11-alpine
-ARG ALPINE_IMAGE=alpine:3.24.4
+ARG GO_IMAGE=golang:1.26.12-alpine
 ARG MCP_ARTIFACT_VERSION=v0.1.0
 ARG MCP_ARTIFACT_COMMIT=unknown
 
@@ -52,10 +51,9 @@ RUN GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath \
       -ldflags="-s -w -X main.version=${MCP_ARTIFACT_VERSION} -X main.commit=${MCP_ARTIFACT_COMMIT} -X main.buildDate=${MCP_ARTIFACT_BUILDDATE}" \
       -o /out/carbonpanel-mcp ./cmd/carbonpanel-mcp
 
-FROM --platform=$BUILDPLATFORM ${ALPINE_IMAGE} AS certificates
-RUN apk add --no-cache ca-certificates
-
-FROM ${ALPINE_IMAGE} AS runtime
+# distroless/static has CA certificates and tzdata, but no shell or package
+# manager. It is pinned by digest, which Dependabot refreshes.
+FROM gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a AS runtime
 
 ARG MCP_ARTIFACT_VERSION
 ARG MCP_ARTIFACT_COMMIT
@@ -69,11 +67,10 @@ LABEL io.modelcontextprotocol.server.name="io.github.athNdev/carbon-panel" \
       org.opencontainers.image.version="${MCP_ARTIFACT_VERSION}" \
       org.opencontainers.image.revision="${MCP_ARTIFACT_COMMIT}" \
       org.opencontainers.image.created="${MCP_ARTIFACT_BUILDDATE}" \
-      org.opencontainers.image.source="https://github.com/athNdev/carbonpanel" \
+      org.opencontainers.image.source="https://github.com/carbon-mine/carbonpanel" \
       org.opencontainers.image.documentation="https://carbonpanel.dev/docs/guides/mcp-server/" \
       org.opencontainers.image.licenses="MPL-2.0"
 
-COPY --from=certificates /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=builder /out/carbonpanel-mcp /usr/local/bin/carbonpanel-mcp
 
 # The stdio session is the liveness signal: JSON-RPC on stdin/stdout, all

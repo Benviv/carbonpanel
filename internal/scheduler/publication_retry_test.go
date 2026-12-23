@@ -11,11 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/athNdev/carbon-panel/internal/activity"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/operation"
 	"github.com/athNdev/carbon-panel/internal/staging"
 	"github.com/athNdev/carbon-panel/pkg/logger"
+	"github.com/stretchr/testify/require"
 )
 
 // A startup pass that leaves a staged publication for review arms a bounded
@@ -163,4 +165,90 @@ func TestDueTickDrivesOnePublicationRecoveryRetry(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("tick attempts = %d, want 1", calls)
 	}
+}
+
+type publicationBaselineObserver struct{}
+
+func (publicationBaselineObserver) Observe(context.Context, string, string) (operation.Observed, error) {
+	return operation.Observed{Exists: true, Running: true, ContainerID: "baseline"}, nil
+}
+
+func TestDueTickArmsRecoveryAfterIncompleteCompensation(t *testing.T) {
+	ctx := context.Background()
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &storage.Server{
+		ID: "revert-audit-recovery", Name: "fixture", NodeID: "local",
+		ContainerID: "baseline", Status: storage.StatusRunning, DataPath: t.TempDir(),
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	config := store.CreateDefaultServerConfig(server.ID)
+	old := "old"
+	config.MOTD = &old
+	require.NoError(t, store.SaveServerConfig(ctx, config))
+	when := time.Now().Add(-time.Minute)
+	_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"motd": "new"}, storage.UpdateWindowAtTime, &when, 0)
+	require.NoError(t, err)
+
+	// A constraint error containing UNIQUE must still notify the scheduler
+	// about incomplete compensation, instead of being treated as a held lease.
+	require.NoError(t, store.DB().Exec(`CREATE TRIGGER reject_revert BEFORE INSERT ON activity_logs
+		WHEN NEW.event = 'staged_config.revert' BEGIN SELECT RAISE(ABORT, 'UNIQUE: revert audit unavailable'); END`).Error)
+	scheduler := NewScheduler(store, nil, nil, nil, nil, logger.New())
+	scheduler.armPublicationRecoveryRetry(staging.PublicationRecoverySummary{}, nil)
+	recoveries := 0
+	scheduler.recoverPublications = func(ctx context.Context, store *storage.Store, _ operation.Observer, log *logger.Logger, resolvers ...*nodestorage.Resolver) (staging.PublicationRecoverySummary, error) {
+		recoveries++
+		return staging.RecoverInterruptedPublications(ctx, store, publicationBaselineObserver{}, log, resolvers...)
+	}
+
+	assertState := func(motd string, activeCount int, events ...string) {
+		t.Helper()
+		live, err := store.GetServerConfig(ctx, server.ID)
+		require.NoError(t, err)
+		require.NotNil(t, live.MOTD)
+		require.Equal(t, motd, *live.MOTD)
+		active, err := store.ListActiveServerOperations(ctx)
+		require.NoError(t, err)
+		require.Len(t, active, activeCount)
+		var actual []string
+		require.NoError(t, store.DB().Model(&storage.ActivityLog{}).
+			Where("server_id = ? AND subject_type = ?", server.ID, "staged_config").
+			Order("rowid").Pluck("event", &actual).Error)
+		require.Equal(t, events, actual)
+	}
+
+	// Docker is unavailable, so the normal due tick rejects publication
+	// before any external mutation. The compensating audit insert also fails.
+	scheduler.checkAndRunDueTasks()
+	assertState("new", 1, activity.EventStagedConfigApply)
+	require.Equal(t, publicationRecoveryMaxRetries, scheduler.publicationRecoveryRetries)
+	firstRetry := scheduler.publicationRecoveryNext
+
+	// A failure still unresolved at the first recovery attempt consumes
+	// one retry. Sweeping the same retained batch must leave that budget alone.
+	scheduler.retryStagedPublications(ctx, firstRetry)
+	require.Equal(t, 1, recoveries)
+	require.Equal(t, publicationRecoveryMaxRetries-1, scheduler.publicationRecoveryRetries)
+	nextRetry := scheduler.publicationRecoveryNext
+	scheduler.applyDueStagedConfigs(ctx)
+	require.Equal(t, publicationRecoveryMaxRetries-1, scheduler.publicationRecoveryRetries)
+	require.Equal(t, nextRetry, scheduler.publicationRecoveryNext)
+	assertState("new", 1, activity.EventStagedConfigApply)
+
+	require.NoError(t, store.DB().Exec("DROP TRIGGER reject_revert").Error)
+	scheduler.retryStagedPublications(ctx, nextRetry)
+	require.Equal(t, 2, recoveries)
+	require.Zero(t, scheduler.publicationRecoveryRetries)
+	assertState("old", 0, activity.EventStagedConfigApply, activity.EventStagedConfigRevert)
+
+	published := 0
+	publish := func(context.Context, *storage.Server, staging.Plan) error {
+		published++
+		return nil
+	}
+	require.NoError(t, staging.Sweep(ctx, store, nil, time.Now(), nil, publish))
+	require.NoError(t, staging.Sweep(ctx, store, nil, time.Now(), nil, publish))
+	require.Equal(t, 1, published, "the compensated batch is applied once")
+	assertState("new", 0, activity.EventStagedConfigApply, activity.EventStagedConfigRevert, activity.EventStagedConfigApply)
 }

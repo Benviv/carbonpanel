@@ -19,7 +19,10 @@ one at https://mozilla.org/MPL/2.0/.
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import type { Module, ModuleTemplate } from '$lib/proto/carbonpanel/v1/module_pb';
 	import { ModuleStatus } from '$lib/proto/carbonpanel/v1/module_pb';
-	import { moduleIdentityFromRecord, moduleStatusLabel } from '$lib/module-identity';
+	import {
+		moduleIdentityFromRecord,
+		moduleStatusLabel
+	} from '$lib/features/modules/module-identity';
 	import { getEventTypeLabel } from '$lib/utils/events';
 	import {
 		Loader2,

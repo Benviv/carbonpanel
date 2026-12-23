@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MPL-2.0
+# Fails when the live rulesets differ from the files in .github/rulesets.
+# Read-only: a maintainer applies changes in the repository's settings, then
+# commits a new export. Nothing here writes a setting, and no secret is used.
+name: Ruleset drift
+
+on:
+  schedule:
+    - cron: '47 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Compare live rulesets with the recorded files
+    # A fork has its own rulesets, so its copy of this schedule has no meaning.
+    if: github.repository == 'carbon-mine/carbonpanel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the comparison
+        run: python3 -m unittest scripts.test_check_rulesets
+      - name: Compare with the live rulesets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_rulesets.py check

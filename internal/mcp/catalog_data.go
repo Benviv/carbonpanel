@@ -4,28 +4,34 @@
 
 package mcp
 
-const descriptorFingerprint = "d2d42a03c0881825c84c42fa877812d6c2cceeef4cefc8589f9f716056798952"
+const descriptorFingerprint = "87fe2c9bd73b6594122a7b09fab70a7362ca3077933fa8d14b60dcf3e9289540"
 
 var rawCatalogEntries = []CatalogEntry{
 	{Procedure: "/carbonpanel.v1.ActivityService/ListActivityLogs", Service: "carbonpanel.v1.ActivityService", Method: "ListActivityLogs", Client: "NewActivityServiceClient", Scope: "activity/read[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.AuthService/BeginTwoFactorEnrollment", Service: "carbonpanel.v1.AuthService", Method: "BeginTwoFactorEnrollment", Client: "NewAuthServiceClient", Scope: "authenticated", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/ChangePassword", Service: "carbonpanel.v1.AuthService", Method: "ChangePassword", Client: "NewAuthServiceClient", Scope: "authenticated", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.AuthService/ConfirmTwoFactorEnrollment", Service: "carbonpanel.v1.AuthService", Method: "ConfirmTwoFactorEnrollment", Client: "NewAuthServiceClient", Scope: "authenticated", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/CreateAPIToken", Service: "carbonpanel.v1.AuthService", Method: "CreateAPIToken", Client: "NewAuthServiceClient", Scope: "authenticated", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/CreateInvite", Service: "carbonpanel.v1.AuthService", Method: "CreateInvite", Client: "NewAuthServiceClient", Scope: "users/create", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/DeleteAPIToken", Service: "carbonpanel.v1.AuthService", Method: "DeleteAPIToken", Client: "NewAuthServiceClient", Scope: "authenticated", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/DeleteInvite", Service: "carbonpanel.v1.AuthService", Method: "DeleteInvite", Client: "NewAuthServiceClient", Scope: "users/delete", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.AuthService/DisableTwoFactor", Service: "carbonpanel.v1.AuthService", Method: "DisableTwoFactor", Client: "NewAuthServiceClient", Scope: "authenticated", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/GetAuthConfig", Service: "carbonpanel.v1.AuthService", Method: "GetAuthConfig", Client: "NewAuthServiceClient", Scope: "settings/read", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/GetAuthStatus", Service: "carbonpanel.v1.AuthService", Method: "GetAuthStatus", Client: "NewAuthServiceClient", Scope: "public", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/GetCurrentUser", Service: "carbonpanel.v1.AuthService", Method: "GetCurrentUser", Client: "NewAuthServiceClient", Scope: "authenticated", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/GetInvite", Service: "carbonpanel.v1.AuthService", Method: "GetInvite", Client: "NewAuthServiceClient", Scope: "users/read", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/GetOIDCLoginURL", Service: "carbonpanel.v1.AuthService", Method: "GetOIDCLoginURL", Client: "NewAuthServiceClient", Scope: "public", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.AuthService/GetTwoFactorStatus", Service: "carbonpanel.v1.AuthService", Method: "GetTwoFactorStatus", Client: "NewAuthServiceClient", Scope: "authenticated", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/ListAPITokens", Service: "carbonpanel.v1.AuthService", Method: "ListAPITokens", Client: "NewAuthServiceClient", Scope: "authenticated", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/ListInvites", Service: "carbonpanel.v1.AuthService", Method: "ListInvites", Client: "NewAuthServiceClient", Scope: "users/read", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/Login", Service: "carbonpanel.v1.AuthService", Method: "Login", Client: "NewAuthServiceClient", Scope: "public", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/Logout", Service: "carbonpanel.v1.AuthService", Method: "Logout", Client: "NewAuthServiceClient", Scope: "authenticated", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.AuthService/RegenerateRecoveryCodes", Service: "carbonpanel.v1.AuthService", Method: "RegenerateRecoveryCodes", Client: "NewAuthServiceClient", Scope: "authenticated", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/Register", Service: "carbonpanel.v1.AuthService", Method: "Register", Client: "NewAuthServiceClient", Scope: "public", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/UpdateAuthSettings", Service: "carbonpanel.v1.AuthService", Method: "UpdateAuthSettings", Client: "NewAuthServiceClient", Scope: "settings/update", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/UseRecoveryKey", Service: "carbonpanel.v1.AuthService", Method: "UseRecoveryKey", Client: "NewAuthServiceClient", Scope: "public", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.AuthService/ValidateInvite", Service: "carbonpanel.v1.AuthService", Method: "ValidateInvite", Client: "NewAuthServiceClient", Scope: "public", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.AuthService/VerifySecondFactor", Service: "carbonpanel.v1.AuthService", Method: "VerifySecondFactor", Client: "NewAuthServiceClient", Scope: "public", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.BackupService/CreateBackup", Service: "carbonpanel.v1.BackupService", Method: "CreateBackup", Client: "NewBackupServiceClient", Scope: "backups/create[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.BackupService/DeleteBackup", Service: "carbonpanel.v1.BackupService", Method: "DeleteBackup", Client: "NewBackupServiceClient", Scope: "backups/delete", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.BackupService/ListBackups", Service: "carbonpanel.v1.BackupService", Method: "ListBackups", Client: "NewBackupServiceClient", Scope: "backups/read[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
@@ -228,6 +234,7 @@ var rawCatalogEntries = []CatalogEntry{
 	{Procedure: "/carbonpanel.v1.UserService/DeleteUser", Service: "carbonpanel.v1.UserService", Method: "DeleteUser", Client: "NewUserServiceClient", Scope: "users/delete", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.UserService/GetUser", Service: "carbonpanel.v1.UserService", Method: "GetUser", Client: "NewUserServiceClient", Scope: "users/read", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.UserService/ListUsers", Service: "carbonpanel.v1.UserService", Method: "ListUsers", Client: "NewUserServiceClient", Scope: "users/read", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.UserService/ResetUserTwoFactor", Service: "carbonpanel.v1.UserService", Method: "ResetUserTwoFactor", Client: "NewUserServiceClient", Scope: "users/update", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.UserService/UpdateUser", Service: "carbonpanel.v1.UserService", Method: "UpdateUser", Client: "NewUserServiceClient", Scope: "users/update", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.WorldService/BindWorld", Service: "carbonpanel.v1.WorldService", Method: "BindWorld", Client: "NewWorldServiceClient", Scope: "worlds/update[server_id]", Class: ClassExclude, Build: PanelBuildPostStable},
 	{Procedure: "/carbonpanel.v1.WorldService/CheckCompatibility", Service: "carbonpanel.v1.WorldService", Method: "CheckCompatibility", Client: "NewWorldServiceClient", Scope: "worlds/read[server_id]", Class: ClassExclude, Build: PanelBuildPostStable},

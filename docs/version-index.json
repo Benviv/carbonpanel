@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "catalog": "docs/release-history.json",
-  "repository": "https://github.com/athNdev/carbonpanel",
+  "repository": "https://github.com/carbon-mine/carbonpanel",
   "channels": {
     "stable": {
       "display": "Stable",
@@ -119,7 +119,7 @@
       "source_commit": "f88748be6a216b187e675bbb1f110df07e544148",
       "cta": true,
       "download_kind": "github-release",
-      "download_url": "https://github.com/athNdev/carbonpanel/releases/tag/v1.0.40",
+      "download_url": "https://github.com/carbon-mine/carbonpanel/releases/tag/v1.0.40",
       "default": true,
       "image": {
         "docker_hub": "atharvnaphade/carbonpanel:stable",

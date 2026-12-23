@@ -41,6 +41,22 @@ testing, especially an upgrade with data or configuration changes. An RC that
 embeds its version has different bytes from the final release. Qualify the
 final-version candidate before moving Stable.
 
+### Mirroring published images
+
+Install from `docker.io/carbonmine/carbon-panel` or
+`ghcr.io/carbon-mine/carbonpanel`. Existing Docker Hub installations can still pull
+from `docker.io/atharvnaphade/carbonpanel`. The mirror workflow copies the
+same qualified digests to the Carbon Mine Docker Hub project. It verifies the public version index before
+copying channel aliases. It requires a matching public release manifest before
+adding a new version tag and refuses to replace a conflicting version tag.
+Run **Mirror published Panel images** on `main` with `backfill=true` to copy
+historical tags, including the legacy GHCR package at
+`ghcr.io/athndev/carbonpanel` to `ghcr.io/carbon-mine/carbonpanel`.
+If a legacy build tag is missing a source manifest, record the source error and
+pass the exact `sha-<commit>` in `skip_ghcr_build_tag`. Keep the legacy tags
+available for pinned installations. Verify public pulls and registry digests
+on both namespaces before changing install or updater defaults.
+
 Record the exact stage run, commit, OCI digest, download checksums and
 qualification results before promotion. Use supported install paths and
 disposable copies of representative existing installations for upgrade
@@ -174,7 +190,7 @@ future artifact; no workflow or registry destination exists for it today.
 
 ## Downloads
 
-Download an archive from [GitHub Releases](https://github.com/athNdev/carbonpanel/releases).
+Download an archive from [GitHub Releases](https://github.com/carbon-mine/carbonpanel/releases).
 The five targets are Linux amd64/arm64, macOS Intel/Apple Silicon, and Windows
 amd64. The [Stable documentation](https://carbonpanel.dev/docs/) shows the
 published channel version. Archive names follow the SemVer field (for example
@@ -225,18 +241,16 @@ overwriting the existing configuration. See the
 
 ## Container channels
 
-Publish exact versions and the three channel aliases to both
-`ghcr.io/athndev/carbonpanel` and `atharvnaphade/carbonpanel` on Docker Hub.
-The release manifest records the tested multi-architecture image digest.
-The channel aliases reference the verified bytes by digest.
+Pull released images from [Docker Hub](https://hub.docker.com/r/carbonmine/carbon-panel)
+or [GitHub Container Registry](https://github.com/orgs/carbon-mine/packages/container/package/carbonpanel).
+The release manifest records the tested multi-architecture digest. The
+[mirror workflow](#mirroring-published-images) propagates the version and
+channel tags to the Carbon Mine Docker Hub project.
 
-The Docker Hub repository name and the GHCR name are normalized in one place:
-`atharvnaphade/carbonpanel` and the lowercased GitHub owner/name,
-`ghcr.io/athndev/carbonpanel`. The tool derives GHCR from `GITHUB_REPOSITORY`;
-the GitHub owner spelling is never treated as a Docker Hub namespace. No
-credential value appears in workflows, docs or fixtures. Docker Hub uses a
-personal access token in repository secrets; GHCR uses the workflow's
-short-lived `GITHUB_TOKEN` with package-write permission.
+The publication tool takes the Docker Hub source namespace explicitly and
+derives the GHCR package from the lowercased `GITHUB_REPOSITORY`. Docker Hub
+uses a personal access token stored in repository secrets. GHCR uses the
+workflow's short-lived `GITHUB_TOKEN` with package-write permission.
 
 | Tag | Registry | Meaning |
 | --- | --- | --- |
@@ -442,12 +456,12 @@ moving `:edge`/Pages destinations, and routine builds cannot cancel an
 in-flight publication. The workflows are not disabled — they still build and
 validate on their normal triggers.
 
-IndexNow notification is deliberately deferred under that model:
-`indexable-changes` derives URLs only from a push diff, while deployment now
-occurs only on a dispatch, so a dispatch deploy produces no URLs and sends no
-notification. This is a documented deferral, not a failed notification; a dry-run
-fixture covers it. These scoped gates still need release-auditor review before
-held product merges are unblocked; until that review, product merges stay held.
+IndexNow compares the previous deployed Pages commit with the new publication.
+It submits changed public URLs after a successful site deployment. A build
+without a verified previous deployment skips the notification. See
+[Website discoverability](website-discoverability.md) for the public crawl contract.
+These scoped gates still need release-auditor review before held product merges
+are unblocked; until that review, product merges stay held.
 
 ## Historical tags and migration
 

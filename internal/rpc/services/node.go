@@ -486,7 +486,13 @@ func validateNodeHost(host string) error {
 		return nil
 	}
 
-	ips, err := net.LookupIP(hostname)
+	// Refuse numeric spellings before any lookup: whether they resolve
+	// depends on the platform resolver (see isNumericHostSpelling).
+	if isNumericHostSpelling(hostname) {
+		return fmt.Errorf("node host %q uses a non-standard numeric address %q; write it as a dotted-decimal IPv4 address (for example 10.0.0.5) or a bracketed IPv6 literal (for example [fd00::5])", host, hostname)
+	}
+
+	ips, err := lookupNodeHostIP(hostname)
 	if err != nil {
 		return fmt.Errorf("node host %q cannot be resolved: %w", host, err)
 	}
@@ -496,6 +502,61 @@ func validateNodeHost(host string) error {
 		}
 	}
 	return nil
+}
+
+// lookupNodeHostIP resolves a node hostname that is not an IP literal. It is
+// a variable so tests can substitute a controlled resolver; production uses
+// net.LookupIP, which may consult local sources (such as the hosts file) as
+// well as DNS.
+var lookupNodeHostIP = net.LookupIP
+
+// isNumericHostSpelling is a lexical check for numeric-looking IPv4 forms. It
+// reports whether hostname, which net.ParseIP has already rejected, has the
+// shape of the inet_aton grammar as a whole: one to four dot-separated parts,
+// each all decimal digits or 0x/0X followed by at least one hex digit, with
+// or without one trailing dot. Examples are hex (0x7f000001), a single
+// integer (2130706433), shorthand (127.1) and leading-zero octets
+// (0177.0.0.1). It does not check numeric ranges or whether each part is valid
+// in its base; any such shape is refused.
+//
+// Hosts of this shape are refused before lookup because some platform
+// resolvers (the macOS system resolver, glibc getaddrinfo) parse them as
+// addresses while Go's built-in resolver treats them as names, so the result
+// would depend on the platform. A name with any non-numeric part, such as
+// nas.0xbeef or 10.0.0.5.nip.io, is left to normal hostname resolution.
+func isNumericHostSpelling(hostname string) bool {
+	name := strings.TrimSuffix(hostname, ".")
+	if name == "" {
+		return false
+	}
+	parts := strings.Split(name, ".")
+	if len(parts) > 4 {
+		return false
+	}
+	for _, part := range parts {
+		if !isNumericAddressPart(part) {
+			return false
+		}
+	}
+	return true
+}
+
+// isNumericAddressPart reports whether part is one inet_aton component: all
+// decimal digits, or 0x/0X followed by at least one hex digit.
+func isNumericAddressPart(part string) bool {
+	digits, base := part, "0123456789"
+	if len(part) >= 2 && part[0] == '0' && (part[1] == 'x' || part[1] == 'X') {
+		digits, base = part[2:], "0123456789abcdefABCDEF"
+	}
+	if digits == "" {
+		return false
+	}
+	for _, r := range digits {
+		if !strings.ContainsRune(base, r) {
+			return false
+		}
+	}
+	return true
 }
 
 // validateNodeIP allows loopback (a locally exposed Docker daemon) and RFC1918
