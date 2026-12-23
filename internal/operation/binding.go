@@ -6,6 +6,7 @@
 package operation
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -37,7 +38,10 @@ func stagedKind(kind string) bool {
 // different endpoint generation or daemon identity. unreadable marks a row read
 // failure rather than a recorded mismatch: the lock still stays, but a later
 // recovery pass must be allowed to decide once the store is readable again.
+// daemonID is the node row's daemon ID when the row is at the generation the
+// operation recorded, so it also identifies an operation that recorded none.
 type bindingVerdict struct {
+	daemonID   string
 	reason     string
 	changed    bool
 	unreadable bool
@@ -98,7 +102,47 @@ func bindingReview(ctx context.Context, store any, op db.ServerOperation) bindin
 	if op.DaemonID != "" && node.DaemonID != "" && op.DaemonID != node.DaemonID {
 		return bindingVerdict{reason: fmt.Sprintf("the node for server %s now runs a different daemon identity than the operation recorded", op.ServerID), changed: true}
 	}
-	return bindingVerdict{}
+	if op.EndpointGeneration == 0 || node.EndpointGeneration == 0 {
+		return bindingVerdict{}
+	}
+	return bindingVerdict{daemonID: node.DaemonID}
+}
+
+// answeredElsewhere reports whether an observation came from a different remote
+// node or endpoint generation than the operation recorded. As in bindingReview,
+// a generation missing on either side is not compared. An observation that
+// names no node is accepted.
+func answeredElsewhere(op db.ServerOperation, observed Observed) bool {
+	if observed.NodeID == "" {
+		return false
+	}
+	if observed.NodeID != op.NodeID && (!localNodeBinding(observed.NodeID) || !localNodeBinding(op.NodeID)) {
+		return true
+	}
+	return op.EndpointGeneration != 0 && observed.EndpointGeneration != 0 && op.EndpointGeneration != observed.EndpointGeneration
+}
+
+// checkDaemon asks the daemon that answered for its ID and returns an error
+// unless it is the ID recorded for op or, if op has none, the one in verdict. A
+// node's generation also changes when only its address or credentials do, so a
+// new generation alone does not mean another daemon. With no ID in either there
+// is nothing to compare, and the answer is accepted.
+func checkDaemon(ctx context.Context, op db.ServerOperation, verdict bindingVerdict, observed Observed) error {
+	want := cmp.Or(op.DaemonID, verdict.daemonID)
+	if want == "" {
+		return nil
+	}
+	if observed.Daemon == nil {
+		return errors.New("the daemon that answered cannot be asked for its ID")
+	}
+	id, err := observed.Daemon.DaemonID(ctx)
+	if err != nil {
+		return fmt.Errorf("the daemon that answered did not give its ID: %w", err)
+	}
+	if id != want {
+		return errors.New("another daemon answered")
+	}
+	return nil
 }
 
 // missingNodeReview preserves the controller-local path when no node row

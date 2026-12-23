@@ -73,7 +73,8 @@ func retryOnce(ctx context.Context, store ReviewStore, observer Observer, log *l
 			}
 			continue
 		}
-		if verdict := bindingReview(ctx, store, *op); verdict.changed {
+		verdict := bindingReview(ctx, store, *op)
+		if verdict.changed {
 			detail := bindingHeldDetail(*op, verdict.reason)
 			if noteStore, ok := store.(interface {
 				NoteActiveServerOperation(ctx context.Context, id, detail string) error
@@ -94,6 +95,17 @@ func retryOnce(ctx context.Context, store ReviewStore, observer Observer, log *l
 		if observeErr != nil {
 			still = append(still, id)
 			continue
+		}
+		if answeredElsewhere(*op, observed) {
+			// The binding changed after the check above. Unless the same daemon
+			// answered, leave the operation to the next pass's check.
+			if err := checkDaemon(ctx, *op, verdict, observed); err != nil {
+				still = append(still, id)
+				if log != nil {
+					log.Warn("Interrupted %s operation %s for server %s stays locked: its node changed while it was being checked: %v", op.Kind, op.ID, op.ServerID, err)
+				}
+				continue
+			}
 		}
 		detail := describeObservation(observed) + "; observed after the daemon became reachable"
 		if err := store.AdvanceServerOperation(ctx, op.ID, op.Phase, db.ServerOperationRecovered, detail); err != nil {

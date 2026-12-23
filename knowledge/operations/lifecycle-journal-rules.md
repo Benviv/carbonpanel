@@ -38,6 +38,7 @@ sources:
 - A client `request_id` plus the action kind is idempotent for one server.
   Completing a key does not run the mutation again. A failure needs a new key.
 - Do not release a lock when the container state cannot be read; retry when the daemon returns.
+  If another remote node or endpoint generation answers `RetryReview`, release only on the known daemon ID, or on any if none is known.
 - `-operations resolve` clears the lock and writes a note; it must not stop, remove, or prune containers.
   Every resolve surface (CLI, operation RPC/UI, world RPC/UI/MCP) refuses an active `discard-update-batch`:
   restart for startup reconciliation, or CLI `-force` to release without it; RPC and UI expose no force option.
@@ -56,5 +57,4 @@ sources:
   socket or credential. See [ADR 0058](../../docs/adr/0058-operation-daemon-id-disclosure.md).
 - Credentials in recorded error text are redacted before it reaches a
   diagnostic. Hosts, paths and daemon messages stay: they are the evidence.
-- The activity feed stores the same client `request_id` as the journal row, so
-  operators can join them; an empty id stays empty.
+- The activity feed stores the journal row's client `request_id`, so operators can join them; an empty id stays empty.
