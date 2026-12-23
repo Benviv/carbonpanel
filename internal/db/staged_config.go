@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"time"
@@ -80,7 +81,11 @@ func stagedConfigStillMatches(live map[string]any, basePayload string) error {
 
 // MergeMaps returns base with every entry of overlay applied on top.
 func MergeMaps(base, overlay map[string]any) map[string]any {
-	out := make(map[string]any, len(base)+len(overlay))
+	capHint := len(base)
+	if len(overlay) <= math.MaxInt-capHint {
+		capHint += len(overlay)
+	}
+	out := make(map[string]any, capHint)
 	for k, v := range base {
 		out[k] = v
 	}

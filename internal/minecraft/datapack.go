@@ -222,7 +222,7 @@ func DownloadAllowsPrivate(indexerURL string) bool {
 func ProviderDownloadHosts(indexerURL string) []string {
 	hosts := []string{
 		"api.modrinth.com", "cdn.modrinth.com", "modrinth.com",
-		"api.curseforge.com", "api.curse.tools", "edge.forgecdn.net", "mediafile.forgecdn.net",
+		"api.curseforge.com", "api.curse.tools", "edge.forgecdn.net", "mediafile.forgecdn.net", "mediafilez.forgecdn.net",
 		"www.curseforge.com", "curseforge.com",
 		"hangar.papermc.io", "hangarcdn.papermc.io",
 	}

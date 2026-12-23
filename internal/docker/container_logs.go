@@ -13,7 +13,7 @@ import (
 	"io"
 	"strconv"
 
-	stdcopy "github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/athNdev/carbon-panel/pkg/logger"
 	"github.com/moby/moby/client"
 )
 
@@ -60,7 +60,7 @@ func (c *Client) TailContainerLogs(ctx context.Context, containerID string, tail
 			return nil, fmt.Errorf("read container logs: %w", err)
 		}
 	} else {
-		if _, err := stdcopy.StdCopy(&buf, &buf, reader); err != nil && err != io.EOF {
+		if _, err := logger.CopyDockerLogs(&buf, &buf, reader); err != nil && err != io.EOF {
 			return nil, fmt.Errorf("read container logs: %w", err)
 		}
 	}

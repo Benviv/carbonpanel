@@ -250,18 +250,31 @@ scheduling *does* touch and make the exclusions executable.
 - **Seam:** `executeBackupTask` (`internal/scheduler/backup.go:78-91`), the path checks in
   `runBackupArchive` (`:420`, `:454`), and the per-type payload switch in
   `CreateTask`/`UpdateTask` (`internal/rpc/services/task.go:301-341`, `:416-524`).
-- **Change:** extract one `parseBackupTaskConfig` that unmarshals and checks semantic bounds
-  (`retention_days >= 0`, `max_backups >= 0`, `min_backups >= 0`, `min_backups <= max_backups`
-  when `max_backups > 0`, `paths` entries relative and inside the data dir). Call it at edit time when
-  `TaskType == backup` and at execution. Execution keeps the check as a backstop for rows written
-  before the change.
-- **Why:** today only JSON syntax and path relativity are checked; a negative or inverted retention
-  value silently changes pruning rather than failing, and the error surfaces (if at all) hours
+- **Change:** extract one `parseBackupTaskConfig` that unmarshals (an empty config still means
+  defaults), and add a check of semantic bounds (`retention_days >= 0`, `max_backups >= 0`,
+  `min_backups >= 0`, `paths` entries relative and inside the data dir). Run both when a backup task
+  is created, and when an update sets `config` on a backup task or changes a task's type to `backup`,
+  so new invalid values are rejected. Any other update, and a toggle, leaves a stored config
+  unchecked. Execution uses only the parser and its existing path checks, so stored rows behave as
+  they do today: a negative value acts as 0 and the backup runs, while malformed JSON and invalid
+  paths fail the run. The task editor sends `config` on every save, so saving a legacy row there
+  means correcting its negative values first; the error should name the field.
+- **Why:** today only JSON syntax and path relativity are checked; a negative retention value is
+  silently treated as 0 rather than failing, and the error surfaces (if at all) hours
   later. This is the main reliability risk in "scheduled backup policies", and it is fixable
   without scheduling the policy.
-- **Tests:** malformed JSON, negative retention/min, and `min > max` rejected on create/update;
-  pre-existing bad rows still fail at execution with a typed message; a valid policy archives and
-  prunes as before.
+- **Not doing:** no rejection of `min_backups > max_backups`. That policy is supported: a
+  positive `max_backups` takes precedence over `min_backups` and 0 means unlimited
+  (`proto/carbonpanel/v1/task.proto:157`). Both pruners apply it as a cap on unlocked backups
+  (`internal/scheduler/backup.go:540-544`, `:666-670`). Also no rejection of stored negative values
+  at execution: scheduled backups that run today would stop after an upgrade. They already act as 0,
+  so no migration is needed either.
+- **Tests:** malformed JSON and negative retention/min/max rejected on create/update; `min > max`
+  accepted, with a positive `max_backups` still winning when pruning; a legacy row with negative
+  values still produces a backup after the upgrade and prunes as if they were 0; that row
+  can still be renamed without `config`, and toggled; changing a task's type to `backup` without
+  `config` checks the stored one; stored malformed JSON and invalid paths still fail at execution; a
+  valid policy archives and prunes as before.
 
 ### S3 — Make restore and the staged batch explicitly ordered
 

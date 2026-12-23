@@ -457,6 +457,11 @@ one at https://mozilla.org/MPL/2.0/.
 	reserveFloatingBar
 	class="routing-tab-panel"
 >
+	{#snippet chip()}
+		{#if hasChanges}
+			<span class="font-mono text-xs whitespace-nowrap text-warning-text"> 1 unsaved change </span>
+		{/if}
+	{/snippet}
 	{#snippet actions()}
 		{#if routingInfo?.proxyEnabled}
 			<CarbonButton
