@@ -311,6 +311,29 @@ func TestApplyConfigUpdates(t *testing.T) {
 	assert.Error(t, applyConfigUpdates(cfg, map[string]string{"port": "not-a-number"}))
 }
 
+func TestApplyConfigUpdates_RejectsInt32AndIntOverflow(t *testing.T) {
+	type intSample struct {
+		Count int   `json:"count"`
+		Port  int32 `json:"port"`
+		Big   int64 `json:"big"`
+	}
+
+	cfg := &intSample{}
+	require.NoError(t, applyConfigUpdates(cfg, map[string]string{
+		"count": "2147483647",
+		"port":  "2147483647",
+		"big":   "9223372036854775807",
+	}))
+	assert.Equal(t, int(2147483647), cfg.Count)
+	assert.Equal(t, int32(2147483647), cfg.Port)
+	assert.Equal(t, int64(9223372036854775807), cfg.Big)
+
+	assert.Error(t, applyConfigUpdates(cfg, map[string]string{"port": "2147483648"}))
+	assert.Error(t, applyConfigUpdates(cfg, map[string]string{"port": "-2147483649"}))
+	assert.Error(t, applyConfigUpdates(cfg, map[string]string{"count": "9223372036854775808"}))
+	assert.Equal(t, int32(2147483647), cfg.Port, "failed update must not overwrite existing value")
+}
+
 func TestGetSelectOptionsAndCategoryIndex(t *testing.T) {
 	assert.Equal(t, []string{"peaceful", "easy", "normal", "hard"}, getSelectOptions("difficulty"))
 	assert.Empty(t, getSelectOptions("no-such-key"))
