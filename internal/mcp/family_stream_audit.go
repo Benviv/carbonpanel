@@ -105,7 +105,7 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 			"/carbonpanel.v1.FileService/SaveUploadedFile",
 		},
 		Sources: []string{
-			"internal/rpc/server.go:291:mux.Handle(\"/api/v1/upload/\"",
+			"internal/rpc/server.go:299:mux.Handle(\"/api/v1/upload/\"",
 			"internal/rpc/handlers/upload.go:70:rbac.ResourceUploads, rbac.ActionCreate",
 			"internal/rpc/handlers/upload.go:124:Deliberately NOT returning the server-local temp path",
 		},
@@ -120,7 +120,7 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 			"/carbonpanel.v1.FileService/InitFileDownload", "/carbonpanel.v1.FileService/GetFile",
 		},
 		Sources: []string{
-			"internal/rpc/server.go:294:mux.Handle(\"/api/v1/download/\"",
+			"internal/rpc/server.go:302:mux.Handle(\"/api/v1/download/\"",
 			"internal/rpc/handlers/download.go:65:authorizeDownload(enforcer, user, session)",
 			"internal/rpc/handlers/download.go:117:rbac.ResourceFiles, rbac.ActionRead",
 		},
@@ -132,7 +132,7 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		ACL:             "settings/read on global object *",
 		TypedEquivalent: []string{"/carbonpanel.v1.ConfigService/ValidateProviderKey"},
 		Sources: []string{
-			"internal/rpc/server.go:300:mux.Handle(\"/api/v1/settings/validate-key\"",
+			"internal/rpc/server.go:308:mux.Handle(\"/api/v1/settings/validate-key\"",
 			"internal/rpc/handlers/key_validator.go:35:generated ConfigService.ValidateProviderKey RPC",
 			"internal/rpc/handlers/key_validator.go:45:rbac.ResourceSettings, rbac.ActionRead",
 		},
@@ -144,7 +144,7 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		ACL:             "nodes/read on global object *",
 		TypedEquivalent: []string{"/carbonpanel.v1.NodeService/PingNode"},
 		Sources: []string{
-			"internal/rpc/server.go:303:mux.Handle(\"/api/v1/nodes/scan\"",
+			"internal/rpc/server.go:311:mux.Handle(\"/api/v1/nodes/scan\"",
 			"internal/rpc/handlers/node_scan.go:50:rbac.ResourceNodes, rbac.ActionRead",
 		},
 	},
@@ -155,9 +155,9 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		ACL:             "none on the 410 shim; successor SearchMods enforces mods/read on server_id (global * when id is 'none')",
 		TypedEquivalent: []string{"/carbonpanel.v1.ModBrowseService/SearchMods"},
 		Sources: []string{
-			"internal/rpc/server.go:315:mux.Handle(\"/api/v1/servers/\"",
+			"internal/rpc/server.go:316:mux.Handle(\"/api/v1/servers/\"",
 			"internal/rpc/handlers/mod_browse_deprecated.go:33:func (h *DeprecatedModBrowseHandler) ServeHTTP",
-			"internal/rbac/mapping.go:161:ObjectIDField: \"server_id\"",
+			"internal/rbac/mapping.go:170:\"/carbonpanel.v1.ModBrowseService/SearchMods\"",
 		},
 	},
 	{
@@ -167,9 +167,9 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		ACL:             "none on the 410 shim; successor GetModVersions enforces mods/read on server_id (global * when id is 'none')",
 		TypedEquivalent: []string{"/carbonpanel.v1.ModBrowseService/GetModVersions"},
 		Sources: []string{
-			"internal/rpc/server.go:315:mux.Handle(\"/api/v1/servers/\"",
+			"internal/rpc/server.go:316:mux.Handle(\"/api/v1/servers/\"",
 			"internal/rpc/handlers/mod_browse_deprecated.go:33:func (h *DeprecatedModBrowseHandler) ServeHTTP",
-			"internal/rbac/mapping.go:162:ObjectIDField: \"server_id\"",
+			"internal/rbac/mapping.go:171:\"/carbonpanel.v1.ModBrowseService/GetModVersions\"",
 		},
 	},
 	{
@@ -179,9 +179,9 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		ACL:             "none on the 410 shim; successor InstallMods enforces mods/create on server_id (global * when id is 'none')",
 		TypedEquivalent: []string{"/carbonpanel.v1.ModBrowseService/InstallMods"},
 		Sources: []string{
-			"internal/rpc/server.go:315:mux.Handle(\"/api/v1/servers/\"",
+			"internal/rpc/server.go:316:mux.Handle(\"/api/v1/servers/\"",
 			"internal/rpc/handlers/mod_browse_deprecated.go:33:func (h *DeprecatedModBrowseHandler) ServeHTTP",
-			"internal/rbac/mapping.go:163:ObjectIDField: \"server_id\"",
+			"internal/rbac/mapping.go:172:\"/carbonpanel.v1.ModBrowseService/InstallMods\"",
 		},
 	},
 	{
@@ -190,8 +190,8 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		Reason: "Packwiz inventory reads have typed packwiz_list_packs and packwiz_get_pack tools. This mixed Studio route also serves update checks, mutations, multipart imports, exports and raw assets outside that bounded read contract.",
 		ACL:    "modpacks/read or modpacks/create on global object *",
 		Sources: []string{
-			"internal/rpc/server.go:314:mux.Handle(\"/api/v1/packwiz/\"",
-			"internal/rpc/handlers/packwiz.go:133:rbac.ResourceModpacks, action",
+			"internal/rpc/server.go:322:mux.Handle(\"/api/v1/packwiz/\"",
+			"internal/rpc/handlers/packwiz.go:138:rbac.ResourceModpacks, action",
 		},
 	},
 	{
@@ -201,8 +201,8 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		ACL:             "none (public Studio metadata bootstrap)",
 		TypedEquivalent: []string{"/carbonpanel.v1.MinecraftService/GetLoaderVersions"},
 		Sources: []string{
-			"internal/rpc/server.go:314:mux.Handle(\"/api/v1/packwiz/\"",
-			"internal/rpc/handlers/packwiz.go:99:Route /api/v1/packwiz/loaders",
+			"internal/rpc/server.go:322:mux.Handle(\"/api/v1/packwiz/\"",
+			"internal/rpc/handlers/packwiz.go:104:Route /api/v1/packwiz/loaders",
 		},
 	},
 	{
@@ -214,9 +214,9 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 			"/carbonpanel.v1.ModpackService/GetModpackConfig", "/carbonpanel.v1.ModpackService/GetModpackFiles",
 		},
 		Sources: []string{
-			"internal/rpc/server.go:314:mux.Handle(\"/api/v1/packwiz/\"",
-			"internal/rpc/handlers/packwiz.go:94:Raw pack file serving for container bootstrapping",
-			"internal/rpc/handlers/packwiz.go:115:ServePackFile(packID, relPath)",
+			"internal/rpc/server.go:322:mux.Handle(\"/api/v1/packwiz/\"",
+			"internal/rpc/handlers/packwiz.go:99:Raw pack file serving for container bootstrapping",
+			"internal/rpc/handlers/packwiz.go:120:ServePackFile(packID, relPath)",
 		},
 	},
 	{
@@ -225,7 +225,7 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		Reason: "Legacy staged-diff reader shares the operation with StagedConfigService.ListStagedChanges. MCP exposes bounded rollout metadata through list_staged_config_changes.",
 		ACL:    "server_config/read on serverID",
 		Sources: []string{
-			"internal/rpc/server.go:317:mux.Handle(\"/api/v1/staged-config/\"",
+			"internal/rpc/server.go:325:mux.Handle(\"/api/v1/staged-config/\"",
 			"internal/rpc/handlers/staged_config.go:85:rbac.ResourceServerConfig, action, serverID",
 		},
 	},
@@ -235,7 +235,7 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		Reason: "The adapter and StagedConfigService.StageConfigChange stage a diff under the same server_config/create grant. ConfigService.UpdateServerConfig uses a different operation and grant.",
 		ACL:    "server_config/create on serverID",
 		Sources: []string{
-			"internal/rpc/server.go:317:mux.Handle(\"/api/v1/staged-config/\"",
+			"internal/rpc/server.go:325:mux.Handle(\"/api/v1/staged-config/\"",
 			"internal/rpc/handlers/staged_config.go:85:rbac.ResourceServerConfig, action, serverID",
 		},
 	},
@@ -245,7 +245,7 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		Reason: "Apply, rollback and discard are shared with StagedConfigService. Both adapters check the record's owner before attempting the change. Use the panel staged changes workflow.",
 		ACL:    "server_config/create on serverID and on the staged record's owner",
 		Sources: []string{
-			"internal/rpc/server.go:317:mux.Handle(\"/api/v1/staged-config/\"",
+			"internal/rpc/server.go:325:mux.Handle(\"/api/v1/staged-config/\"",
 			"internal/rpc/handlers/staged_config.go:99:rbac.ResourceServerConfig, action, ownerID",
 			"internal/rpc/handlers/staged_config.go:112:parts[3] == \"apply\"",
 		},
@@ -256,7 +256,7 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		Reason: "Prometheus exposition for monitoring. Use an authenticated host metrics scrape for telemetry.",
 		ACL:    "servers/read on global object * (fail-closed via requireRequestObject)",
 		Sources: []string{
-			"internal/rpc/server.go:325:mux.Handle(\"/api/v2/metrics/\"",
+			"internal/rpc/server.go:333:mux.Handle(\"/api/v2/metrics/\"",
 			"internal/rpc/handlers/metrics.go:65:\"/api/v2/metrics/host\"",
 			"internal/rpc/handlers/metrics.go:75:rbac.ResourceServers, rbac.ActionRead, objectID",
 		},
@@ -267,7 +267,7 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		Reason: "Per-server Prometheus exposition for monitoring. GetServer includes the latest cached operational metrics for a scoped server.",
 		ACL:    "servers/read on id",
 		Sources: []string{
-			"internal/rpc/server.go:325:mux.Handle(\"/api/v2/metrics/\"",
+			"internal/rpc/server.go:333:mux.Handle(\"/api/v2/metrics/\"",
 			"internal/rpc/handlers/metrics.go:61:/api/v2/metrics/servers/",
 			"internal/rpc/handlers/metrics.go:75:rbac.ResourceServers, rbac.ActionRead, objectID",
 		},
@@ -278,7 +278,7 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		Reason: "Public generated documentation and discovery spec (openapi.go:25-28,152-170). The catalog source is the proto descriptor table, never this spec; there is no product data and no tool to expose.",
 		ACL:    "none (public documentation)",
 		Sources: []string{
-			"internal/rpc/server.go:297:mux.HandleFunc(\"/api/v1/openapi.yaml\"",
+			"internal/rpc/server.go:305:mux.HandleFunc(\"/api/v1/openapi.yaml\"",
 			"internal/rpc/handlers/openapi.go:28:func NewOpenAPIHandler(",
 		},
 	},
@@ -295,10 +295,10 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 			"/carbonpanel.v1.WorldViewService/ListMapOverlays",
 		},
 		Sources: []string{
-			"internal/rpc/server.go:331:mux.Handle(worldview.ProxyPrefix",
+			"internal/rpc/server.go:339:mux.Handle(worldview.ProxyPrefix",
 			"internal/worldview/config.go:28:ProxyPrefix = \"/api/v1/worldview/map/\"",
-			"internal/worldview/proxy.go:152:h.deps.Sessions.Resolve(key)",
-			"internal/worldview/proxy.go:184:rbac.ResourceWorldView, rbac.ActionRead, serverID",
+			"internal/worldview/proxy.go:153:h.deps.Sessions.Resolve(key)",
+			"internal/worldview/proxy.go:200:rbac.ResourceWorldView, rbac.ActionRead, serverID",
 		},
 	},
 	{
@@ -308,7 +308,7 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		Reason: "Browser IdP handshake; the exchange redeems a one-time code for a SPA session token with Cache-Control: no-store (oidc.go HandleExchange). A session token is not an MCP credential and must never be a tool argument or result.",
 		ACL:    "none (browser enrollment / session bootstrap)",
 		Sources: []string{
-			"internal/rpc/server.go:287:mux.HandleFunc(\"/api/v1/auth/oidc/exchange\"",
+			"internal/rpc/server.go:295:mux.HandleFunc(\"/api/v1/auth/oidc/exchange\"",
 			"internal/auth/oidc.go:693:func (h *OIDCHandler) HandleExchange",
 			"internal/auth/oidc.go:713:h.exchangeStore.consume(req.Code, clientIP(r))",
 		},
@@ -319,7 +319,7 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		Reason: "Browser console/log/event hub WebSocket upgrade. Private handshake; agents use typed RPC reads and events instead of a raw upgrade socket.",
 		ACL:    "authenticated WebSocket upgrade and refresh; servers/read and servers/command on the subscribed or commanded server",
 		Sources: []string{
-			"internal/rpc/server.go:273:mux.Handle(\"/ws\"",
+			"internal/rpc/server.go:277:mux.Handle(\"/ws\"",
 		},
 	},
 	{
@@ -328,8 +328,8 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		Reason: "Unauthenticated liveness/readiness and layered health probes (health.go:17-69). Read-only deployment signals with no product data and no typed client; no tool is needed.",
 		ACL:    "none (public probes)",
 		Sources: []string{
-			"internal/rpc/server.go:277:mux.HandleFunc(\"/healthz\"",
-			"internal/rpc/server.go:279:mux.HandleFunc(\"/health/detail\"",
+			"internal/rpc/server.go:281:mux.HandleFunc(\"/healthz\"",
+			"internal/rpc/server.go:287:mux.HandleFunc(\"/health/detail\"",
 			"internal/rpc/handlers/health.go:23:func NewHealthHandler(",
 		},
 	},
@@ -339,8 +339,8 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		Reason: "Reflection describes the same registered Connect service list the server checks against its mounted handlers.",
 		ACL:    "none (discovery endpoint)",
 		Sources: []string{
-			"internal/rpc/server.go:269:grpcreflect.NewHandlerV1",
-			"internal/rpc/server.go:270:grpcreflect.NewHandlerV1Alpha",
+			"internal/rpc/server.go:273:mux.Handle(grpcreflect.NewHandlerV1(reflector))",
+			"internal/rpc/server.go:274:grpcreflect.NewHandlerV1Alpha",
 		},
 	},
 	{
@@ -349,8 +349,8 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		Reason: "Static SvelteKit assets served for non-RPC routes (server.go:340-341,551-615). It is a transport fallback, not product data; raw arbitrary URLs are never exposed to the model.",
 		ACL:    "none (static assets)",
 		Sources: []string{
-			"internal/rpc/server.go:335:s.setupFrontend(mux)",
-			"internal/rpc/server.go:639:mux.Handle(\"/\", s.createFrontendHandler(fs))",
+			"internal/rpc/server.go:343:s.setupFrontend(mux)",
+			"internal/rpc/server.go:676:mux.Handle(\"/\", s.createFrontendHandler(fs))",
 		},
 	},
 }
