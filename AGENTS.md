@@ -33,6 +33,12 @@ plainly; isolate unrelated failures. Claim live acceptance only from the
 intended channel, and move Jira to Done after that evidence exists. See
 [Merging to main](docs/development.md#merging-to-main) for the merge queue.
 
+**Review.** Before asking for a merge, answer the questions in
+[REVIEW.md](REVIEW.md) and the area file it names for your paths, and have a
+reviewer that has not seen the description read the diff. A bot review is not a
+condition of merging. See
+[Reviewing your own change](CONTRIBUTING.md#reviewing-your-own-change).
+
 **Visual review.** For any PR that changes user-visible UI, exercise the affected
 routes and workflows in a browser at the exact PR head. This includes changes
 driven by the backend or generated output. Inspect screenshots of the affected
@@ -55,8 +61,9 @@ text after each link is the skill's own description; change both together.
   answers the review lenses, and records the evidence for one commit. Not for
   looking up a command.
 - [open-pr](.agents/skills/open-pr/SKILL.md): Use to write, open or update a
-  pull request title and description. Fills the template from recorded evidence
-  for the exact commit, and says what was not verified.
+  pull request title and description, and to tell the maintainer it is ready.
+  Fills the template from recorded evidence for the exact commit, and says what
+  was not verified.
 - [respond-to-review](.agents/skills/respond-to-review/SKILL.md): Use when a
   pull request has review comments from a person or a bot. Checks each finding
   against the code, fixes by cause in one push, and leaves every thread answered

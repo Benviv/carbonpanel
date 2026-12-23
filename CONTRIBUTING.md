@@ -11,6 +11,10 @@ Start with the [contributing page](https://carbonpanel.dev/docs/contributing/)
 for prerequisites, repository layout, the development loop and what a change
 needs. [AGENTS.md](AGENTS.md) holds the project rules, for people and agents.
 This file covers the checks to run and how a pull request is reviewed and merged.
+Three skills give the same work as steps, written for agents but readable by
+anyone: [verify-change](.agents/skills/verify-change/SKILL.md),
+[open-pr](.agents/skills/open-pr/SKILL.md) and
+[respond-to-review](.agents/skills/respond-to-review/SKILL.md).
 
 ## Finding work
 
@@ -73,7 +77,24 @@ check.
   21 December 2026, pull requests of that size that drew bot findings had a
   median of 9, and smaller ones 1 or 2.
 
+## Reviewing your own change
+
+A bot may not review your pull request, so do this before you ask for a merge:
+
+1. Answer the review questions in [REVIEW.md](REVIEW.md), and in the area file it
+   names for your paths, against your diff.
+2. Have the diff read by a reviewer who has not seen your description, so that it
+   does not steer them. Give them the diff and the review questions. If you work
+   with an agent, use a new subagent and give it only those two.
+3. Check each finding against the code, and fix the ones that hold. If you change
+   the diff after that, have the new part read too.
+
+If nobody has read the diff, or a later part of it, say so under
+**Not verified**.
+
 ## Bot review
+
+A bot review is welcome, but it is not a condition of merging.
 
 As of 22 December 2026, CodeRabbit does not review pull requests here
 automatically, because the repository has fewer than 10 stars. Comment
@@ -83,8 +104,8 @@ Reviews are limited. On
 [#1038](https://github.com/carbon-mine/carbonpanel/pull/1038) and
 [#1039](https://github.com/carbon-mine/carbonpanel/pull/1039), CodeRabbit
 reported an allowance of one included review per hour. Ask when the pull request
-is ready, not after every push. If it replies that the limit is reached, wait for
-the time it gives.
+is ready, not after every push. If it replies that the limit is reached, do not
+wait for it: carry on without a bot review.
 
 ## Answering review findings
 
@@ -97,6 +118,19 @@ and resolve the thread:
 
 If a finding appears only in the review summary, it has no thread, so answer it
 in a comment. This is a convention; no check enforces it.
+
+## Saying it is ready
+
+When your pull request is ready, comment on it. Tag the maintainer, name the head
+commit, and say whether anyone has reviewed it on GitHub yet. It is ready when:
+
+- it is not a draft and has no conflict with its target branch;
+- every check that ran has passed, and **Merge Queue Gate** is one of them;
+- every review thread and review comment has an answer.
+
+Comment once for each head commit. After you push again, wait for the checks and
+then comment again. If the only new commits are the maintainer's own update of
+your branch, your last comment still stands.
 
 ## Merging
 
