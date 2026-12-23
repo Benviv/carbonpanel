@@ -774,3 +774,52 @@ func TestCompatRedundantSeparatorsMatchCanonicalSpelling(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenWorldFSSkipsUnsafeZipEntries(t *testing.T) {
+	archivePath := filepath.Join(t.TempDir(), "unsafe.zip")
+	entries := []zipEntry{
+		{name: "world/level.dat", data: []byte("ok")},
+		{name: "../evil", data: []byte("no")},
+		{name: `..\evil`, data: []byte("no")},
+		{name: "/etc/passwd", data: []byte("no")},
+		{name: `\etc\passwd`, data: []byte("no")},
+		{name: "C:/evil", data: []byte("no")},
+		{name: `C:\evil`, data: []byte("no")},
+		{name: "a/../../evil", data: []byte("no")},
+		{name: "world/link", mode: os.ModeSymlink | 0o777, data: []byte("../../etc/passwd")},
+	}
+	writeTestZip(t, archivePath, entries...)
+
+	w, err := openWorldFS(context.Background(), archivePath, "")
+	if err != nil {
+		t.Fatalf("openWorldFS: %v", err)
+	}
+	defer func() { _ = w.Close() }()
+
+	if len(w.entries) != 1 || w.entries[0].name != "world/level.dat" {
+		t.Fatalf("entries = %+v, want only world/level.dat", w.entries)
+	}
+}
+
+func TestWorldFSReadFileRejectsTraversalInDirMode(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(filepath.Dir(root), "secret.txt")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatalf("write outside file: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Remove(outside) })
+
+	w := &worldFS{
+		dir: root,
+		entries: []worldEntry{
+			{name: "../secret.txt", size: 6},
+			{name: "a/../../secret.txt", size: 6},
+			{name: "/etc/passwd", size: 6},
+		},
+	}
+	for _, e := range w.entries {
+		if _, err := w.readFile(e.name); err == nil {
+			t.Errorf("readFile(%q) succeeded, want error", e.name)
+		}
+	}
+}
