@@ -547,7 +547,9 @@ func TestModOnlineManager_InstallRejectsDisallowedURLs(t *testing.T) {
 	t.Run("refuses redirect to different port on custom origin", func(t *testing.T) {
 		t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 
+		var otherHits atomic.Int32
 		other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			otherHits.Add(1)
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("wrong-port"))
 		}))
@@ -575,6 +577,7 @@ func TestModOnlineManager_InstallRejectsDisallowedURLs(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 		assert.False(t, resp.Success)
 		assert.Empty(t, resp.Installed)
+		assert.Zero(t, otherHits.Load())
 		require.Len(t, resp.Errors, 1)
 		assert.Contains(t, resp.Errors[0], "provider egress policy")
 	})

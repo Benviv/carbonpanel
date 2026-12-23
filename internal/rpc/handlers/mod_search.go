@@ -1183,9 +1183,10 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 	}
 
 	policy := providerEgressPolicyFor(m.modrinthBaseURL, m.curseForgeBaseURL, m.hangarBaseURL)
-	defaultHosts := make(map[string]struct{})
+	defaultHosts := make(map[string]string)
 	for _, h := range minecraft.ProviderDownloadHosts("") {
-		defaultHosts[strings.ToLower(strings.Trim(h, "."))] = struct{}{}
+		norm := strings.ToLower(strings.Trim(h, "."))
+		defaultHosts[norm] = norm
 	}
 	type allowedOrigin struct {
 		scheme        string
@@ -1211,6 +1212,9 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 		port := parsedOrigin.Port()
 		eff := port
 		hostHeader := hn
+		if strings.Contains(hn, ":") {
+			hostHeader = "[" + hn + "]"
+		}
 		if eff == "" {
 			if s == "https" {
 				eff = "443"
@@ -1253,8 +1257,8 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 			}
 		}
 		if eff == defaultPort {
-			if _, ok := defaultHosts[hn]; ok {
-				return scheme, hn, true
+			if canonical, ok := defaultHosts[hn]; ok {
+				return scheme, canonical, true
 			}
 		}
 		return "", "", false
