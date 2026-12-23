@@ -547,6 +547,7 @@ test('registry mirror deploy serialization matches its mutating job eligibility'
   assert.match(docker, /concurrency:\n      group: pages-deploy\n      cancel-in-progress: false\n      queue: max/);
   assert.match(ghcr, /concurrency:\n      group: pages-deploy\n      cancel-in-progress: false\n      queue: max/);
 
+  assert.match(gate, /attempts\/\$\{RUN_ATTEMPT\}\/jobs\?per_page=100/);
   const scriptSource = gate.match(/python3 - "\$jobs_file" <<'PY'\n([\s\S]*?)^ {10}PY$/m)?.[1];
   assert.ok(scriptSource, 'mirror gate evaluator is missing');
   const script = scriptSource.replace(/^ {10}/gm, '');
@@ -554,10 +555,14 @@ test('registry mirror deploy serialization matches its mutating job eligibility'
   const release = read('release.yml');
   assert.match(cd, /^name: Docker Hub CD$/m);
   assert.match(cd, /name: Qualified channel transaction \(both registries and docs\)/);
+  assert.match(cd, /name: Confirm final alias and canonical docs agreement/);
   assert.match(release, /^name: Carbon Panel Release$/m);
   assert.match(release, /name: Publish immutable version tag after fail-closed preflight/);
+  assert.match(release, /name: Verify the version tag digest and both architectures/);
   assert.match(release, /name: Qualified stable channel transaction \(docs marker bound\)/);
+  assert.match(release, /name: Verify the deployed public stable marker matches the exact revision/);
   assert.match(release, /name: Promote moving aliases from the verified digest/);
+  assert.match(release, /name: Verify promoted aliases by live observation before publication/);
 
   const python = process.platform === 'win32' ? 'python' : 'python3';
   const dir = mkdtempSync(join(tmpdir(), 'mirror-gate-test-'));
@@ -576,42 +581,57 @@ test('registry mirror deploy serialization matches its mutating job eligibility'
       return result;
     };
 
-    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [{ name: 'Qualified channel transaction (both registries and docs)', status: 'completed', conclusion: 'success' }] }]).stdout.trim(), 'true');
+    const nightlyJob = 'Qualified channel transaction (both registries and docs)';
+    const nightlyProof = 'Confirm final alias and canonical docs agreement';
+    const releaseProofs = {
+      'Publish immutable version tag after fail-closed preflight': 'Verify the version tag digest and both architectures',
+      'Qualified stable channel transaction (docs marker bound)': 'Verify the deployed public stable marker matches the exact revision',
+      'Promote moving aliases from the verified digest': 'Verify promoted aliases by live observation before publication',
+    };
+    const jobWithStep = (name, stepName, stepConclusion = 'success', jobConclusion = 'success', jobStatus = 'completed', stepStatus = 'completed') => ({
+      name,
+      status: jobStatus,
+      conclusion: jobConclusion,
+      steps: stepName ? [{ name: stepName, status: stepStatus, conclusion: stepConclusion }] : [],
+    });
+
+    // Real Nightly publication succeeds; no-op (stale main) with skipped proof step returns false.
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof)] }]).stdout.trim(), 'true');
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof, 'skipped')] }]).stdout.trim(), 'false');
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, 'Resolve the exact current main revision', 'success')] }]).stdout.trim(), 'false');
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof, 'success', 'success', 'completed', 'in_progress')] }]).stdout.trim(), 'false');
     for (const bad of ['skipped', 'cancelled', 'neutral', 'failure', null]) {
-      assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [{ name: 'Qualified channel transaction (both registries and docs)', status: 'completed', conclusion: bad }] }]).stdout.trim(), 'false');
+      assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof, 'success', bad)] }]).stdout.trim(), 'false');
+      assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof, bad, 'success')] }]).stdout.trim(), 'false');
     }
-    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [{ name: 'Qualified channel transaction (both registries and docs)', status: 'in_progress', conclusion: 'success' }] }]).stdout.trim(), 'false');
-    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [{ name: 'Build the Nightly image and stage its digest', status: 'completed', conclusion: 'success' }] }]).stdout.trim(), 'false');
-    for (const jobName of [
-      'Publish immutable version tag after fail-closed preflight',
-      'Qualified stable channel transaction (docs marker bound)',
-      'Promote moving aliases from the verified digest',
-    ]) {
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof, 'success', 'success', 'in_progress')] }]).stdout.trim(), 'false');
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep('Build the Nightly image and stage its digest', nightlyProof)] }]).stdout.trim(), 'false');
+    for (const [jobName, proofStep] of Object.entries(releaseProofs)) {
       assert.equal(runScript('Carbon Panel Release', [
-        { total_count: 2, jobs: [{ name: 'Validate release version and source', status: 'completed', conclusion: 'success' }] },
-        { total_count: 2, jobs: [{ name: jobName, status: 'completed', conclusion: 'success' }] },
+        { total_count: 2, jobs: [jobWithStep('Validate release version and source', null)] },
+        { total_count: 2, jobs: [jobWithStep(jobName, proofStep)] },
       ]).stdout.trim(), 'true');
+      assert.equal(runScript('Carbon Panel Release', [
+        { total_count: 2, jobs: [jobWithStep('Validate release version and source', null)] },
+        { total_count: 2, jobs: [jobWithStep(jobName, proofStep, 'skipped')] },
+      ]).stdout.trim(), 'false');
     }
     // Cross-workflow job name does not match.
-    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [{ name: 'Promote moving aliases from the verified digest', status: 'completed', conclusion: 'success' }] }]).stdout.trim(), 'false');
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep('Promote moving aliases from the verified digest', 'Verify promoted aliases by live observation before publication')] }]).stdout.trim(), 'false');
     // Fail closed on incomplete, changing, omitted, bool, oversized, malformed, duplicate, or unsupported payloads.
-    assert.equal(runScript('Carbon Panel Release', [{ total_count: 2, jobs: [{ name: 'Validate release version and source', status: 'completed', conclusion: 'success' }] }]).status, 1);
+    assert.equal(runScript('Carbon Panel Release', [{ total_count: 2, jobs: [jobWithStep('Validate release version and source', null)] }]).status, 1);
     assert.equal(runScript('Carbon Panel Release', [
-      { total_count: 2, jobs: [{ name: 'Validate release version and source', status: 'completed', conclusion: 'success' }] },
-      { total_count: 3, jobs: [{ name: 'Promote moving aliases from the verified digest', status: 'completed', conclusion: 'success' }] },
+      { total_count: 2, jobs: [jobWithStep('Validate release version and source', null)] },
+      { total_count: 3, jobs: [jobWithStep('Promote moving aliases from the verified digest', releaseProofs['Promote moving aliases from the verified digest'])] },
     ]).status, 1);
-    assert.equal(runScript('Docker Hub CD', [{ jobs: [{ name: 'Qualified channel transaction (both registries and docs)', status: 'completed', conclusion: 'success' }] }]).status, 1);
-    assert.equal(runScript('Docker Hub CD', [{ total_count: true, jobs: [{ name: 'Qualified channel transaction (both registries and docs)', status: 'completed', conclusion: 'success' }] }]).status, 1);
-    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [
-      { name: 'Validate release version and source', status: 'completed', conclusion: 'success' },
-      { name: 'Qualified channel transaction (both registries and docs)', status: 'completed', conclusion: 'success' },
-    ] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ jobs: [jobWithStep(nightlyJob, nightlyProof)] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: true, jobs: [jobWithStep(nightlyJob, nightlyProof)] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep('Validate release version and source', null), jobWithStep(nightlyJob, nightlyProof)] }]).status, 1);
     assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: null }]).status, 1);
-    assert.equal(runScript('Docker Hub CD', [{ total_count: 2, jobs: [
-      { name: 'Qualified channel transaction (both registries and docs)', status: 'completed', conclusion: 'success' },
-      { name: 'Qualified channel transaction (both registries and docs)', status: 'completed', conclusion: 'failure' },
-    ] }]).status, 1);
-    assert.equal(runScript('Other Workflow', [{ total_count: 1, jobs: [{ name: 'Qualified channel transaction (both registries and docs)', status: 'completed', conclusion: 'success' }] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [{ name: nightlyJob, status: 'completed', conclusion: 'success', steps: null }] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [{ name: nightlyJob, status: 'completed', conclusion: 'success', steps: [{ name: nightlyProof, status: 'completed', conclusion: 'success' }, { name: nightlyProof, status: 'completed', conclusion: 'skipped' }] }] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 2, jobs: [jobWithStep(nightlyJob, nightlyProof), jobWithStep(nightlyJob, nightlyProof, 'skipped', 'failure')] }]).status, 1);
+    assert.equal(runScript('Other Workflow', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof)] }]).status, 1);
     assert.equal(runScript('Docker Hub CD', []).status, 1);
     assert.equal(runScript('Docker Hub CD', [{ total_count: 0, jobs: [] }]).status, 1);
   } finally {

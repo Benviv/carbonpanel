@@ -41,6 +41,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
         run: |
           set -euo pipefail
@@ -56,20 +57,28 @@ jobs:
             echo "Invalid workflow run id" >&2
             exit 1
           fi
+          if [[ ! "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid workflow run attempt" >&2
+            exit 1
+          fi
           jobs_file="$(mktemp)"
           trap 'rm -f "$jobs_file"' EXIT
-          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100&filter=latest" > "$jobs_file"
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs?per_page=100" > "$jobs_file"
           publish="$(
             WORKFLOW_NAME="$WORKFLOW_NAME" python3 - "$jobs_file" <<'PY'
           import json, os, sys
           allowed = {
               "Docker Hub CD": {
-                  "Qualified channel transaction (both registries and docs)",
+                  "Qualified channel transaction (both registries and docs)":
+                      "Confirm final alias and canonical docs agreement",
               },
               "Carbon Panel Release": {
-                  "Publish immutable version tag after fail-closed preflight",
-                  "Qualified stable channel transaction (docs marker bound)",
-                  "Promote moving aliases from the verified digest",
+                  "Publish immutable version tag after fail-closed preflight":
+                      "Verify the version tag digest and both architectures",
+                  "Qualified stable channel transaction (docs marker bound)":
+                      "Verify the deployed public stable marker matches the exact revision",
+                  "Promote moving aliases from the verified digest":
+                      "Verify promoted aliases by live observation before publication",
               },
           }
           workflow = os.environ["WORKFLOW_NAME"]
@@ -110,7 +119,16 @@ jobs:
               if name in seen_expected:
                   raise SystemExit(f"Duplicate allowlisted job entry: {name!r}")
               seen_expected.add(name)
-              if job.get("status") == "completed" and job.get("conclusion") == "success":
+              if job.get("status") != "completed" or job.get("conclusion") != "success":
+                  continue
+              steps = job.get("steps")
+              if not isinstance(steps, list):
+                  raise SystemExit(f"Missing steps list for job {name!r}")
+              proof_step = expected[name]
+              step_hits = [s for s in steps if isinstance(s, dict) and s.get("name") == proof_step]
+              if len(step_hits) > 1:
+                  raise SystemExit(f"Duplicate proof step {proof_step!r} in job {name!r}")
+              if step_hits and step_hits[0].get("status") == "completed" and step_hits[0].get("conclusion") == "success":
                   matched = True
           print("true" if matched else "false")
           PY
