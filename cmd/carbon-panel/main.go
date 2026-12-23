@@ -75,7 +75,8 @@ func shouldAutoStartOnBoot(server *storage.Server) bool {
 
 func main() {
 	showVersion := flag.Bool("version", false, "Print version and build information, then exit")
-	var configPath = flag.String("config", "./config.yaml", "Path to configuration file")
+	configPath := flag.String("config", "",
+		"Configuration file, or a directory containing config.yaml. When omitted, config.yaml is searched for in ., ./config and /etc/carbon-panel; when given, the panel refuses to start if it is not found")
 	restorePanelBackup := flag.String("restore-panel-backup", "",
 		"Restore the panel database from a snapshot and exit; the panel must be stopped")
 	printRecoveryKey := flag.Bool("print-recovery-key", false,
@@ -85,6 +86,8 @@ func main() {
 	operationID := flag.String("operation-id", "", "Operation id for -operations resolve")
 	operationNote := flag.String("operation-note", "", "Note stored when -operations resolve releases a lock")
 	operationsForce := flag.Bool("force", false, "With -operations resolve, release an active staged discard without reconciling its batch; startup reconciliation will then not run for it")
+	healthcheckProbe := flag.Bool("healthcheck", false,
+		"Request /healthz from the panel running with this configuration, then exit: 0 when it answers 200, 1 otherwise. For container health checks; the image has no shell or wget")
 	serverID := flag.String("server-id", "", "Server id for -operations release-port")
 	flag.Parse()
 	if *showVersion {
@@ -92,7 +95,18 @@ func main() {
 		return
 	}
 
-	// Load configuration
+	// Load configuration. An explicit -config must resolve to a file; only an
+	// omitted flag searches the default locations (see config.Load).
+	configExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "config" {
+			configExplicit = true
+		}
+	})
+	if configExplicit && strings.TrimSpace(*configPath) == "" {
+		fmt.Fprintln(os.Stderr, "Failed to load configuration: -config was given an empty path")
+		os.Exit(1)
+	}
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to load configuration: %v\n", err)
@@ -101,6 +115,14 @@ func main() {
 	if err := cfg.Validate(); err != nil {
 		fmt.Fprintf(os.Stderr, "Configuration validation failed: %v\n", err)
 		os.Exit(1)
+	}
+
+	if *healthcheckProbe {
+		if err := runHealthcheck(cfg.Server.Host, cfg.Server.Port); err != nil {
+			fmt.Fprintf(os.Stderr, "Health check failed: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	// Init logger
@@ -115,6 +137,11 @@ func main() {
 	log := logger.NewWithConfig(logConfig)
 	defer log.Close()
 	docker.SetTransitionWarner(log.Warn)
+	if src := cfg.Source(); src != "" {
+		log.Info("Configuration loaded from %s", src)
+	} else {
+		log.Warn("No config.yaml found in %s; using defaults and CARBONPANEL_* environment variables", strings.Join(config.DefaultSearchPaths, ", "))
+	}
 
 	// Offline maintenance: restore the panel database from a snapshot and exit.
 	if *restorePanelBackup != "" {

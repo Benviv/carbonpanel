@@ -251,6 +251,8 @@ There are no new teleport/world/region RPCs and a map session key authorizes
 - **World/region files** → `FileService` RPCs (`files/*`).
 
 Those operations keep their own scopes, confirmation flows and activity audit.
+In **Administration**, use **Resume autosave** after **Pause autosave** to
+re-enable automatic world saves. **Save world now** requests an immediate save.
 A `world_view` grant, an overlay edit, or a map proxy key must never be treated
 as authorization for them.
 

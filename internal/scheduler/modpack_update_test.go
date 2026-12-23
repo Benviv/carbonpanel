@@ -8,6 +8,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -273,4 +275,190 @@ func TestModpackUpdate_MaintenanceWindow(t *testing.T) {
 
 	// Invalid cron expression should return false
 	assert.False(t, s.isWithinMaintenanceWindow("invalid cron", now))
+}
+
+// modpackStageFixture runs modpack tasks against a local repository.
+type modpackStageFixture struct {
+	t          *testing.T
+	s          *Scheduler
+	store      *storage.Store
+	server     *storage.Server
+	remoteRepo string
+	cacheDir   string
+}
+
+func newModpackStageFixture(t *testing.T) *modpackStageFixture {
+	t.Helper()
+	remoteRepo := createGitRepo(t)
+	t.Cleanup(func() { _ = os.RemoveAll(remoteRepo) })
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &storage.Server{ID: uuid.NewString(), Name: "modpack-retry", DataPath: t.TempDir(), Status: storage.StatusRunning}
+	require.NoError(t, store.CreateServer(context.Background(), server))
+
+	origClone, origFetch := cloneFn, fetchFn
+	t.Cleanup(func() { cloneFn, fetchFn = origClone, origFetch })
+	cloneFn = func(ctx context.Context, _ string, _ string, dir string) ([]byte, error) {
+		return exec.CommandContext(ctx, "git", "clone", "-b", "main", "--", remoteRepo, dir).CombinedOutput()
+	}
+	fetchFn = func(ctx context.Context, dir, branch string) ([]byte, error) {
+		return exec.CommandContext(ctx, "git", "-C", dir, "fetch", "origin", "--", branch).CombinedOutput()
+	}
+	return &modpackStageFixture{
+		t: t, s: NewScheduler(store, nil, nil, nil, nil, logger.New()), store: store, server: server,
+		remoteRepo: remoteRepo, cacheDir: filepath.Join(server.DataPath, ".carbon-panel_modpack_git"),
+	}
+}
+
+func (f *modpackStageFixture) task(name string) *storage.ScheduledTask {
+	f.t.Helper()
+	task := &storage.ScheduledTask{
+		ID: uuid.NewString(), ServerID: f.server.ID, Name: name, TaskType: storage.TaskTypeModpackUpdate,
+		Status: storage.TaskStatusEnabled, Schedule: storage.ScheduleTypeInterval, IntervalSecs: 3600,
+	}
+	f.setStaged(task, true)
+	require.NoError(f.t, f.store.CreateScheduledTask(context.Background(), task))
+	return task
+}
+
+func (f *modpackStageFixture) setStaged(task *storage.ScheduledTask, staged bool) {
+	f.t.Helper()
+	cfgJSON, err := json.Marshal(ModpackUpdateTaskConfig{GitURL: "https://example.invalid/modpack.git", StageIntoBatch: staged})
+	require.NoError(f.t, err)
+	task.Config = string(cfgJSON)
+}
+
+func (f *modpackStageFixture) push(version string) {
+	f.t.Helper()
+	require.NoError(f.t, os.WriteFile(filepath.Join(f.remoteRepo, "config", "modpack.json"), []byte(version), 0o644))
+	out, err := exec.Command("git", "-C", f.remoteRepo, "commit", "-am", "Bump modpack version").CombinedOutput()
+	require.NoError(f.t, err, string(out))
+}
+
+// run executes the task as the schedule does and checks its status and the
+// versions that are staged afterwards.
+func (f *modpackStageFixture) run(task *storage.ScheduledTask, status storage.ExecutionStatus, staged []string) *storage.TaskExecution {
+	f.t.Helper()
+	ctx := context.Background()
+	execution, _ := f.s.executeTask(ctx, task, "scheduled", 0, nil)
+	require.NotNil(f.t, execution)
+	require.Equal(f.t, status, execution.Status, "%s%s", execution.Output, execution.Error)
+	rows, err := f.store.ListStagedContent(ctx, f.server.ID)
+	require.NoError(f.t, err)
+	versions := []string{}
+	for _, row := range rows {
+		body, err := os.ReadFile(filepath.Join(f.server.DataPath, filepath.FromSlash(row.StagePath), "config", "modpack.json"))
+		require.NoError(f.t, err)
+		versions = append(versions, string(body))
+	}
+	require.Equal(f.t, staged, versions, "%s: %s", task.Name, execution.Output)
+	return execution
+}
+
+// A commit that was fetched but not staged stays due. The clone's HEAD already
+// matches the remote after a refused stage, so the next scheduled run has to
+// tell "fetched" from "staged" without a new Git commit.
+func TestModpackUpdate_RefusedStageIsRetriedWithoutNewCommit(t *testing.T) {
+	f := newModpackStageFixture(t)
+	ctx := context.Background()
+	task, other := f.task("git-modpack-retry"), f.task("git-modpack-other")
+	want := []string{}
+	refuse := func(kind string) {
+		t.Helper()
+		op, _, err := f.store.BeginServerOperation(ctx, f.server.ID, f.server.NodeID, "", uuid.NewString(), kind, "digest")
+		require.NoError(t, err)
+		refused := f.run(task, storage.ExecutionStatusFailed, want)
+		require.Contains(t, refused.Error, storage.ErrUpdateBatchConflict.Error())
+		require.Contains(t, refused.Error, fmt.Sprintf("server operation %s (%s)", op.ID, kind))
+		require.NoError(t, f.store.AdvanceServerOperation(ctx, op.ID, op.Phase, storage.ServerOperationComplete, ""))
+	}
+
+	// The first round clones the pack, the others fetch a new commit.
+	for round, kind := range []string{"restore", "restore", "apply-batch", "discard-update-batch"} {
+		version := fmt.Sprintf(`{"version": "1.%d.0"}`, round)
+		if round > 0 {
+			f.push(version)
+		}
+		refuse(kind)
+		want = append(want, version)
+		f.run(task, storage.ExecutionStatusCompleted, want)
+		settled := f.run(task, storage.ExecutionStatusCompleted, want)
+		require.Contains(t, settled.Output, "is up to date at commit")
+	}
+
+	// Another task may move the shared clone on and stage a newer commit. The
+	// refused task still has to stage.
+	f.push(`{"version": "2.0.0"}`)
+	refuse("restore")
+	f.push(`{"version": "2.1.0"}`)
+	for _, next := range []*storage.ScheduledTask{other, task} {
+		want = append(want, `{"version": "2.1.0"}`)
+		f.run(next, storage.ExecutionStatusCompleted, want)
+	}
+}
+
+// A panel that stops right after the first clone leaves a clone at the remote
+// commit and no record of it. That is not a commit the task has staged.
+func TestModpackUpdate_InterruptedFirstCloneIsStagedAfterRestart(t *testing.T) {
+	f := newModpackStageFixture(t)
+	task := f.task("git-modpack-restart")
+	out, err := cloneFn(context.Background(), "", "", f.cacheDir)
+	require.NoError(t, err, string(out))
+
+	f.s = NewScheduler(f.store, nil, nil, nil, nil, logger.New())
+	want := []string{`{"version": "1.0.0"}`}
+	f.run(task, storage.ExecutionStatusCompleted, want)
+
+	// A second restart finds the record in the clone.
+	f.s = NewScheduler(f.store, nil, nil, nil, nil, logger.New())
+	settled := f.run(task, storage.ExecutionStatusCompleted, want)
+	require.Contains(t, settled.Output, "is up to date at commit")
+}
+
+// A clone whose record cannot be written fails the run before it stages.
+// Otherwise every scheduled run would stage the same commit again.
+func TestModpackUpdate_UnwritableRecordStagesNothing(t *testing.T) {
+	f := newModpackStageFixture(t)
+	task := f.task("git-modpack-locked")
+	want := []string{`{"version": "1.0.0"}`}
+	f.run(task, storage.ExecutionStatusCompleted, want)
+
+	lock := filepath.Join(f.cacheDir, ".git", "refs", "carbon-panel", "delivered", task.ID+".lock")
+	require.NoError(t, os.WriteFile(lock, nil, 0o600))
+	f.push(`{"version": "1.1.0"}`)
+	for range 2 {
+		f.run(task, storage.ExecutionStatusFailed, want)
+	}
+	require.NoError(t, os.Remove(lock))
+	f.run(task, storage.ExecutionStatusCompleted, append(want, `{"version": "1.1.0"}`))
+}
+
+// A task that applies the pack directly does not need a record to be up to
+// date, and leaves one so that switching to staging does not repeat the commit.
+func TestModpackUpdate_SwitchFromDirectToStaged(t *testing.T) {
+	f := newModpackStageFixture(t)
+	task := f.task("git-modpack-switch")
+	f.setStaged(task, false)
+	f.run(task, storage.ExecutionStatusCompleted, []string{})
+
+	f.setStaged(task, true)
+	settled := f.run(task, storage.ExecutionStatusCompleted, []string{})
+	require.Contains(t, settled.Output, "is up to date at commit")
+
+	require.NoError(t, forgetDeliveredModpack(context.Background(), f.cacheDir, task.ID))
+	f.setStaged(task, false)
+	direct := f.run(task, storage.ExecutionStatusCompleted, []string{})
+	require.Contains(t, direct.Output, "is up to date at commit")
+
+	// A refused sync leaves no record of the commit that was live before it.
+	f.push(`{"version": "1.1.0"}`)
+	f.run(task, storage.ExecutionStatusCompleted, []string{})
+	f.push(`{"version": "1.2.0"}`)
+	held, err := docker.TryBeginServerTransition(f.server.ID)
+	require.NoError(t, err)
+	t.Cleanup(held.Release)
+	f.run(task, storage.ExecutionStatusFailed, []string{})
+	delivered, err := deliveredModpackCommit(context.Background(), f.cacheDir, task.ID)
+	require.NoError(t, err)
+	require.Empty(t, delivered)
 }

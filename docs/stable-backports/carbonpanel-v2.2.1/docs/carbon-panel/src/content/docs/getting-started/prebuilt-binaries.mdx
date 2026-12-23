@@ -1,0 +1,60 @@
+---
+title: Prebuilt Binaries
+description: Install Carbon Panel from prebuilt release binaries.
+---
+{/*
+SPDX-License-Identifier: MIT AND MPL-2.0
+This file includes DiscoPanel material under the MIT License,
+Copyright (c) 2025 Nicholas W. Heyer. The MIT license text is in LICENSE
+and still applies to that inherited material.
+Maintainer changes are licensed under the Mozilla Public License, v. 2.0.
+If a copy of the MPL was not distributed with this file, You can obtain
+one at https://mozilla.org/MPL/2.0/.
+*/}
+
+<span id="prerequisites" />
+<span id="download" />
+
+## Choose and verify a download
+
+The panel uses Docker to manage Minecraft servers. Install [Docker Engine](https://docs.docker.com/engine/install/) and make sure the user running the panel can reach it. Linux is the fully supported and tested deployment platform.
+
+1. Open the [Carbon Panel 2.2.1 release](https://github.com/carbon-mine/carbonpanel/releases/tag/carbonpanel-v2.2.1).
+2. Download its `checksums.txt` and the archive for your operating system and CPU.
+
+   | Platform | Archive name |
+   | --- | --- |
+   | Linux (x86-64 or ARM64) | `carbon-panel_v<VERSION>_linux_<ARCH>.tar.gz` |
+   | macOS (Intel or Apple silicon) | `carbon-panel_v<VERSION>_darwin_<ARCH>.tar.gz` |
+   | Windows (x86-64) | `carbon-panel_v<VERSION>_windows_amd64.zip` |
+
+   Use `amd64` for x86-64 and Intel, or `arm64` for ARM64 and Apple silicon. For this guide, replace `<VERSION>` with `2.2.1`.
+3. [Verify the archive checksum](https://github.com/carbon-mine/carbonpanel/blob/main/docs/releases.md#downloads) before extracting it.
+
+<span id="running" />
+
+## Start the panel
+
+Run the executable from the extracted directory. Use the same working directory on subsequent starts so the panel can find existing data.
+
+```bash
+./carbon-panel
+```
+
+On Windows, run `.\carbon-panel.exe` from PowerShell. Open `http://localhost:8080` on the host and create the first administrator.
+
+The panel reads `./config.yaml` when present. You can point the panel at a directory containing `config.yaml` with `-config /path/to/config-directory`. See [Configuration](/configuration/) for environment overrides.
+
+## Keep your data during upgrades
+
+The server data directory (`storage.data_dir`) defaults to `./data`. The controller database has a separate setting, `database.path`, which defaults to `./data/carbon-panel.db`. Resolve relative paths from the panel's working directory and check both settings before upgrading.
+
+Read the target release's upgrade notes. Obtain the snapshot helper from a Carbon Panel checkout at the installed version. On the install host, run it with Bash and SQLite or Python 3 with SQLite support. Pass the real data directory and database file as absolute paths:
+
+```bash
+bash scripts/snapshot-panel-db.sh --data-dir /absolute/path/to/data --db /absolute/path/to/carbon-panel.db
+```
+
+Before replacing the executable, [verify the snapshot](https://github.com/carbon-mine/carbonpanel/blob/main/docs/runbook-panel-db-restore.md#verifying-snapshots-without-restoring) with SQLite or Python 3. Proceed only if the integrity check prints `ok`.
+
+Stop the panel, replace the executable, then restart from the same working directory with the existing config. Keep the verified snapshot, data and backups. For recovery, see the [database runbook](https://github.com/carbon-mine/carbonpanel/blob/main/docs/runbook-panel-db-restore.md).

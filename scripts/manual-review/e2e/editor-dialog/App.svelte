@@ -1,5 +1,5 @@
 <script>
-  import FileEditor from '$lib/components/files/file-editor-dialog.svelte';
+  import FileEditor from '$lib/features/files/file-editor-dialog.svelte';
   import CodeEditor from '$lib/components/ui/code-editor.svelte';
   import * as monaco from 'monaco-editor';
   import { tick } from 'svelte';

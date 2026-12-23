@@ -21,7 +21,10 @@ one at https://mozilla.org/MPL/2.0/.
 	import { toast } from 'svelte-sonner';
 	import type { Module } from '$lib/proto/carbonpanel/v1/module_pb';
 	import { ModuleStatus } from '$lib/proto/carbonpanel/v1/module_pb';
-	import { moduleIdentityFromRecord, moduleStatusLabel } from '$lib/module-identity';
+	import {
+		moduleIdentityFromRecord,
+		moduleStatusLabel
+	} from '$lib/features/modules/module-identity';
 	import {
 		Loader2,
 		Play,

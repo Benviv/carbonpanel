@@ -41,7 +41,7 @@ conversion flag does not meet that bar.
 
 | Format / target | Documented import path (source) | Real clean import/boot evidence for our artifact | Decision |
 | --- | --- | --- | --- |
-| QCOW2 — Proxmox VE / KVM/libvirt | Native import and `qemu-img` inspection (P2) | The [image provenance report](../../packaging/node-vm/qualification/VM-BOOT-QUALIFICATION.md) verifies the upstream base. A [QEMU TCG probe](https://github.com/athNdev/carbonpanel/pull/589) exercised one Ubuntu first boot. | **Preview** for a dedicated VM with its own kernel. |
+| QCOW2 — Proxmox VE / KVM/libvirt | Native import and `qemu-img` inspection (P2) | The [image provenance report](../../packaging/node-vm/qualification/VM-BOOT-QUALIFICATION.md) verifies the upstream base. A [QEMU TCG probe](https://github.com/carbon-mine/carbonpanel/pull/589) exercised one Ubuntu first boot. | **Preview** for a dedicated VM with its own kernel. |
 | Unprivileged LXC rootfs — Proxmox VE | Rootfs template import | [Signed upstream archive retrieval](../../packaging/node-lxc/qualification/SIGNED-ARCHIVE-EVIDENCE.md) is verified. Proxmox import and nested runtime qualification remain open. | **Preview** with a shared host kernel and explicit nesting requirements. |
 | Portable Linux installer | Run inside a supported Linux guest | [Installer fixtures](../node-installer.md) cover guest-side selection, rendering and state handling. | Documented guest-side path where a qualified image is unavailable. |
 | Hyper-V VHDX | Microsoft spec (P1); `qemu-img` convert/check (P2) | **None.** Format documented, no guest import/boot performed. | **Not supported as a distinct artifact.** Use the portable installer inside a Linux guest on the target hypervisor. |

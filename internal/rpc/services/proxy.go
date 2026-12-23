@@ -670,8 +670,12 @@ func (s *ProxyService) UpdateServerRouting(ctx context.Context, req *connect.Req
 func (s *ProxyService) resolveRoutingTarget(ctx context.Context, server *storage.Server, rawHostname, rawListenerID string) (string, string, error) {
 	hostname := strings.TrimSpace(strings.ToLower(rawHostname))
 	if hostname != "" {
-		if strings.Contains(hostname, " ") || strings.Contains(hostname, "://") {
-			return "", "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid hostname format"))
+		// A server may already store a hostname this rule refuses, and one with
+		// an underscore still routes, so a save may leave the name unchanged.
+		if hostname != strings.ToLower(server.ProxyHostname) {
+			if err := routingpatch.ValidateHostname(hostname); err != nil {
+				return "", "", connect.NewError(connect.CodeInvalidArgument, err)
+			}
 		}
 
 		servers, err := s.store.ListServers(ctx)
@@ -731,6 +735,11 @@ func (s *ProxyService) StageServerRouting(ctx context.Context, req *connect.Requ
 	hostname, listenerID, err := s.resolveRoutingTarget(ctx, server, msg.ProxyHostname, msg.ProxyListenerId)
 	if err != nil {
 		return nil, err
+	}
+	// The publisher validates the whole item, including a hostname that did not
+	// change, so run its check here instead of failing the restart.
+	if err := (routingpatch.Patch{Hostname: &hostname, ListenerID: &listenerID}).Validate(); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	plan := routingpatch.PlanFor(server.ProxyHostname, server.ProxyListenerID, hostname, listenerID)
 	if !plan.HostnameChanged && !plan.ListenerChanged {

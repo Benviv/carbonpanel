@@ -8,7 +8,7 @@
 # daemon.
 #
 # Inspect before running:
-#   curl -fsSLO https://raw.githubusercontent.com/athNdev/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh
+#   curl -fsSLO https://raw.githubusercontent.com/carbon-mine/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh
 #   less install-carbon-panel.sh
 #   sudo bash install-carbon-panel.sh [install|update] [--dir DIR] [--image IMAGE] [--compose FILE]
 #
@@ -282,7 +282,7 @@ explain_native_update() {
   log "No Compose configuration found in $DIR. Native systemd evidence: $evidence"
   log "This script updates Docker Compose deployments only. For a native install,"
   log "follow the controller guidance in docs/getting-started/prebuilt-binaries/"
-  log "and https://github.com/athNdev/carbonpanel/releases"
+  log "and https://github.com/carbon-mine/carbonpanel/releases"
   log "It will not install, migrate, or invoke a legacy updater for a native install."
 }
 
