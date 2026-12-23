@@ -600,6 +600,29 @@ func TestRefusedStopKeepsADueInitCommand(t *testing.T) {
 	}
 }
 
+// A shutdown stops one module after another, so a daemon that let the kill time
+// out must not be asked about the container as well.
+func TestStopDoesNotAskADaemonThatTimedOut(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.startWithInitDue(t)
+	f.failStop.Store(true)
+	var killed atomic.Bool
+	f.onRequest = func(path string) {
+		if strings.HasSuffix(path, "/kill") {
+			killed.Store(true)
+			time.Sleep(11 * time.Second) // the client gives up after 10
+		} else if killed.Load() {
+			t.Errorf("request after the kill timed out: %s", path)
+		}
+	}
+	if err := f.manager.StopModule(context.Background(), f.module.ID); err != nil || !killed.Load() {
+		t.Fatalf("StopModule = %v, killed %v", err, killed.Load())
+	}
+	if pending := f.row(t).PendingStartContainerID; pending != startSetupContainer {
+		t.Fatalf("pending = %q, want the start still pending", pending)
+	}
+}
+
 // A command that comes due during an archive export is left to the next hook.
 func TestInitCommandDueDuringAnExportStaysPending(t *testing.T) {
 	f := newStartSetupFixture(t)

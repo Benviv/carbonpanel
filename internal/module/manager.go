@@ -10,6 +10,7 @@ package module
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -926,9 +927,12 @@ func (m *Manager) stopModule(ctx context.Context, moduleID string) error {
 	if err != nil {
 		m.logger.Error("Failed to stop module container: %v", err)
 		// The caller may have left before Docker answered, so look at the
-		// container. The client bounds this call.
-		status, inspectErr := dockerCli.GetContainerStatus(context.WithoutCancel(ctx), module.ContainerID)
-		stopped = inspectErr == nil && status == storage.StatusStopped
+		// container. The client bounds this call. A daemon that let the final
+		// kill time out cannot tell either, so do not wait for it again.
+		if !errors.Is(err, context.DeadlineExceeded) {
+			status, inspectErr := dockerCli.GetContainerStatus(context.WithoutCancel(ctx), module.ContainerID)
+			stopped = inspectErr == nil && status == storage.StatusStopped
+		}
 	}
 	if stopped {
 		module.PendingStartContainerID = ""
