@@ -6,21 +6,25 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/packwiz"
 	"github.com/athNdev/carbon-panel/pkg/logger"
@@ -142,11 +146,56 @@ func (f *deployFixture) deploy(t *testing.T, mode string) *httptest.ResponseReco
 
 func (f *deployFixture) deployWith(t *testing.T, ctx context.Context, mode string) *httptest.ResponseRecorder {
 	t.Helper()
-	body, err := json.Marshal(DeployPackRequest{ServerID: f.server.ID, Mode: mode})
-	require.NoError(t, err)
+	return f.deployPack(ctx, f.server.ID, mode, f.pack.ID)
+}
+
+// deployPack does not use testing.T, so a test can call it from a goroutine.
+func (f *deployFixture) deployPack(ctx context.Context, serverID, mode, packID string) *httptest.ResponseRecorder {
+	body := fmt.Sprintf(`{"server_id":%q,"mode":%q}`, serverID, mode)
 	rec := httptest.NewRecorder()
-	f.handler.handleDeploy(rec, httptest.NewRequestWithContext(ctx, http.MethodPost, "/deploy", bytes.NewReader(body)), f.pack.ID)
+	f.handler.handleDeploy(rec, httptest.NewRequestWithContext(ctx, http.MethodPost, "/deploy", strings.NewReader(body)), packID)
 	return rec
+}
+
+// failBakes makes every mapped bake fail after it has downloaded its mods: a
+// file is where the world directory goes.
+func (f *deployFixture) failBakes(t *testing.T) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(f.dataRoot, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(f.dataRoot, "world"), nil, 0o600))
+}
+
+// blockingPack is a pack whose mod download reports that it started and then
+// waits for release.
+func (f *deployFixture) blockingPack(t *testing.T, version, loader string) (pack *packwiz.Pack, started <-chan struct{}, release func()) {
+	t.Helper()
+	begun, done := make(chan struct{}), make(chan struct{})
+	var beginOnce, releaseOnce sync.Once
+	release = func() { releaseOnce.Do(func() { close(done) }) }
+	download := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		beginOnce.Do(func() { close(begun) })
+		<-done
+		_, _ = w.Write([]byte("jar"))
+	}))
+	t.Cleanup(download.Close)
+	t.Cleanup(release)
+	pack, err := f.mgr.CreatePack(&packwiz.Pack{
+		Name: loader, MCVersion: version, ModLoader: loader,
+		Mods: []packwiz.ModItem{{Name: loader, FileName: loader + ".jar", Side: "server", DownloadURL: download.URL}},
+	})
+	require.NoError(t, err)
+	return pack, begun, release
+}
+
+func receive[T any](t *testing.T, from <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-from:
+		return v
+	case <-time.After(20 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+		panic("unreachable")
+	}
 }
 
 func (f *deployFixture) read(t *testing.T) (*storage.Server, *storage.ServerConfig) {
@@ -334,9 +383,7 @@ func TestPackwizBakeRollsBackAfterTheClientLeaves(t *testing.T) {
 	ctx, leave := context.WithCancel(context.Background())
 	defer leave()
 	f.onDownload = leave
-	// A file where the world directory goes fails the bake after the download.
-	require.NoError(t, os.MkdirAll(f.dataRoot, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(f.dataRoot, "world"), nil, 0o600))
+	f.failBakes(t)
 
 	rec := f.deployWith(t, ctx, "bake")
 	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
@@ -347,6 +394,118 @@ func TestPackwizBakeRollsBackAfterTheClientLeaves(t *testing.T) {
 	require.Equal(t, storage.ModLoaderFabric, got.ModLoader)
 	require.Equal(t, "1.20.1", *cfg.Version)
 	require.Equal(t, "FABRIC", *cfg.Type)
+}
+
+// Two bakes of different packs overlap and both fail. Whatever the second one is
+// told, the server and its config must end as they were before both.
+func TestPackwizOverlappingBakesThatFailKeepTheOriginalRuntime(t *testing.T) {
+	f := newDeployFixture(t, false)
+	f.failBakes(t)
+	want, wantCfg := f.read(t)
+	first, firstStarted, releaseFirst := f.blockingPack(t, "1.21.1", "neoforge")
+	second, secondStarted, releaseSecond := f.blockingPack(t, "1.21.4", "quilt")
+	bake := func(pack *packwiz.Pack) <-chan *httptest.ResponseRecorder {
+		result := make(chan *httptest.ResponseRecorder, 1)
+		go func() { result <- f.deployPack(context.Background(), f.server.ID, "bake", pack.ID) }()
+		return result
+	}
+
+	firstDone := bake(first)
+	receive(t, firstStarted, "the first bake to download")
+	server, _ := f.read(t)
+	require.Equal(t, "1.21.1", server.MCVersion, "the first bake is past its write")
+
+	// The second one either is refused now or runs into its own download. The
+	// first to start then also fails first.
+	secondDone := bake(second)
+	var secondRec *httptest.ResponseRecorder
+	select {
+	case secondRec = <-secondDone:
+	case <-secondStarted:
+	case <-time.After(20 * time.Second):
+		t.Fatal("timed out waiting for the second bake")
+	}
+	releaseFirst()
+	firstRec := receive(t, firstDone, "the first bake to finish")
+	releaseSecond()
+	if secondRec == nil {
+		secondRec = receive(t, secondDone, "the second bake to finish")
+	}
+
+	requireOriginal := func() {
+		t.Helper()
+		got, cfg := f.read(t)
+		want.UpdatedAt, wantCfg.UpdatedAt = got.UpdatedAt, cfg.UpdatedAt
+		require.Equal(t, want, got)
+		require.Equal(t, wantCfg, cfg)
+	}
+	requireOriginal()
+	require.Equal(t, http.StatusInternalServerError, firstRec.Code, firstRec.Body.String())
+	require.Equal(t, http.StatusConflict, secondRec.Code, secondRec.Body.String())
+
+	// The refused one runs once the first has finished, and fails cleanly too.
+	retry := receive(t, bake(second), "the retried bake to finish")
+	require.Equal(t, http.StatusInternalServerError, retry.Code, retry.Body.String())
+	requireOriginal()
+}
+
+func TestPackwizDeployRefusesASecondOnTheSameServer(t *testing.T) {
+	ctx := context.Background()
+	f := newDeployFixture(t, false)
+	pack, started, release := f.blockingPack(t, "1.21.1", "neoforge")
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- f.deployPack(ctx, f.server.ID, "bake", pack.ID) }()
+	receive(t, started, "the bake to download")
+
+	// Only another deploy is refused. Stopping or backing up the server is not.
+	transition, err := docker.TryBeginServerTransition(f.server.ID)
+	require.NoError(t, err)
+	transition.Release()
+	want, wantCfg := f.read(t)
+	rec := f.deploy(t, "sync")
+	require.Equal(t, http.StatusConflict, rec.Code)
+	var body map[string]string
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Contains(t, body["error"], "a modpack deploy is already running on this server")
+	got, cfg := f.read(t)
+	require.Equal(t, want, got)
+	require.Equal(t, wantCfg, cfg)
+
+	// Another server is not held up.
+	other := seedRemoteModServer(t, f.store, "srv-other", filepath.Join(t.TempDir(), "other"), t.TempDir())
+	require.Equal(t, http.StatusOK, f.deployPack(ctx, other.ID, "sync", f.pack.ID).Code)
+
+	release()
+	require.Equal(t, http.StatusOK, receive(t, done, "the bake to finish").Code)
+	require.Equal(t, http.StatusOK, f.deploy(t, "sync").Code)
+}
+
+func TestPackwizDeployCanRunAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		mode  string
+		setup func(t *testing.T, f *deployFixture)
+		code  int
+	}{
+		{"sync", "sync", nil, http.StatusOK},
+		{"failed sync", "sync", func(t *testing.T, f *deployFixture) { f.failDeploy(t, "sync", nil) }, http.StatusInternalServerError},
+		{"bake", "bake", nil, http.StatusOK},
+		{"failed bake", "bake", func(t *testing.T, f *deployFixture) { f.failBakes(t) }, http.StatusInternalServerError},
+		{"missing server", "bake", func(t *testing.T, f *deployFixture) {
+			require.NoError(t, f.store.DeleteServer(context.Background(), f.server.ID))
+		}, http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDeployFixture(t, false)
+			if tc.setup != nil {
+				tc.setup(t, f)
+			}
+			for range 2 {
+				rec := f.deploy(t, tc.mode)
+				require.Equal(t, tc.code, rec.Code, rec.Body.String())
+			}
+		})
+	}
 }
 
 func TestPackwizDeployDoesNotBringBackADeletedServer(t *testing.T) {

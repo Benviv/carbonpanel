@@ -29,21 +29,26 @@ exception to the rule above. Tracking another container ends the retry, and so
 does a stop that finds the container gone: the next start then creates one from
 the stored values. In any other status the same values are saved without a retry.
 
-A packwiz deploy reads the server outside the lifecycle transition, so it saves
-no row it read earlier. A sync, and a bake that changes the runtime, write the
-Minecraft version and mod loader of the server row in one transaction with the
-type and version in the server config. A sync also sets the packwiz URL there; a
-bake also copies the port and player limit from the server row. The deploy
-leaves every other setting as it is at that point. This does not protect the
-deploy: a request that read the server or its config earlier and saves that copy
-afterwards can still replace values the deploy wrote.
+Packwiz deploys to one server run one at a time. From its first read of the
+server until it returns, including any rollback, a sync or bake makes another
+deploy to that server answer 409. On a mapped node a bake does not stop when its
+client leaves, so deploys stay refused until it ends. The claim is in the memory
+of one controller process and ends with it. A bake cut off that way is not rolled
+back, and a later bake that fails restores the values it left.
+
+A deploy does not hold the lifecycle transition, which would refuse a stop or a
+backup for as long as a bake runs, so it saves no row it read earlier. A sync,
+and a bake that changes the runtime, write the Minecraft version and mod loader
+of the server row in one transaction with the type and version in the server
+config. A sync also sets the packwiz URL there; a bake also copies the port and
+player limit from the server row. The deploy leaves every other setting as it is
+at that point. This does not protect the deploy: a request that read the server
+or its config earlier and saves that copy afterwards can still replace values the
+deploy wrote.
 
 A bake that fails puts back the version and loader it replaced, but only if the
 server still has the ones it wrote, and copies the port and player limit again.
 It does so even if its client has left by then. If that write fails, it is only
-logged. It cannot tell another deploy of the same version and loader apart. When
-two bakes of different versions or loaders overlap and the first to write also
-fails first, a failure of the second puts back the version and loader of the
-first, not the ones from before both. On a transport node, a bake whose client
-leaves during the downloads skips the ones that are left and does not count as
-failed, so it puts nothing back.
+logged. On a transport node, a bake whose client leaves during the downloads
+skips the ones that are left and does not count as failed, so it puts nothing
+back.

@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/athNdev/carbon-panel/internal/auth"
@@ -44,6 +45,8 @@ type PackwizHandler struct {
 	enforcer        *rbac.Enforcer
 	config          *config.Config
 	storageResolver *nodestorage.Resolver
+	// deploying holds the ID of every server a deploy is running on.
+	deploying sync.Map
 }
 
 // SetStorageResolver supplies the instance-owned node storage resolver so the
@@ -824,6 +827,17 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 		http.Error(w, "pack not found", http.StatusNotFound)
 		return
 	}
+
+	// One deploy at a time on a server, from the first read to the end of a
+	// rollback. A second would otherwise take this one's version and loader,
+	// which may still be rolled back, for the ones to restore.
+	if _, busy := h.deploying.LoadOrStore(req.ServerID, true); busy {
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": "a modpack deploy is already running on this server; wait for it to finish, then deploy again",
+		})
+		return
+	}
+	defer h.deploying.Delete(req.ServerID)
 
 	server, err := h.store.GetServer(r.Context(), req.ServerID)
 	if err != nil {
