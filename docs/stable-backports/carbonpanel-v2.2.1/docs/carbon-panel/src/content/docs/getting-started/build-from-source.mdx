@@ -1,0 +1,109 @@
+---
+title: Building from Source
+description: Build Carbon Panel from source code.
+---
+{/*
+SPDX-License-Identifier: MIT AND MPL-2.0
+This file includes DiscoPanel material under the MIT License,
+Copyright (c) 2025 Nicholas W. Heyer. The MIT license text is in LICENSE
+and still applies to that inherited material.
+Maintainer changes are licensed under the Mozilla Public License, v. 2.0.
+If a copy of the MPL was not distributed with this file, You can obtain
+one at https://mozilla.org/MPL/2.0/.
+*/}
+
+
+## Prerequisites
+
+Carbon Panel manages Minecraft servers as Docker containers, so Docker is required both at build time and runtime.
+
+- **Go** at the version declared by `go.mod`
+- **Bun** at the version recorded in `toolchain-versions.json`
+- **Docker** (also used to run [buf](https://buf.build/) for protobuf code generation)
+- **Make**
+
+## Build steps
+
+```bash
+# Clone the repo
+git clone --branch carbonpanel-v2.2.1 https://github.com/carbon-mine/carbonpanel.git
+cd carbonpanel
+
+# Install the pinned frontend dependencies used to format generated code
+cd web/carbon-panel && bun install --frozen-lockfile && cd ../..
+
+# Generate protobuf code (Go + TypeScript) via Docker buf, then build frontend
+make gen
+cd web/carbon-panel && bun run build && cd ../..
+
+# Build the Go binary with embedded frontend
+go build -o carbon-panel ./cmd/carbon-panel
+```
+
+The `//go:embed` directives bake the frontend build into the binary so it serves the UI without a separate web server.
+
+The container build defaults to the Go, Bun and Buf versions recorded in
+`toolchain-versions.json`. Operators can explicitly select compatible images
+using the `GO_IMAGE`, `BUN_IMAGE` and `BUF_IMAGE` Docker build arguments.
+Version tags are not immutable digests; use digest-pinned image references when
+your deployment requires immutable inputs.
+
+## Run a locally built image with Compose
+
+From the repository root, build the image:
+
+```bash
+docker build -f docker/Dockerfile.carbon-panel -t carbon-panel:local .
+```
+
+In `docker-compose.yml`, set `image: carbon-panel:local`. Review the [network and storage settings](/getting-started/docker-compose/) before starting it with `docker compose up -d --pull never`.
+
+## Live development (hot reloading)
+
+For active development with live reload for both backend and frontend:
+
+```bash
+# Using Bun (Recommended):
+bun run dev
+
+# Or using Make:
+make dev
+
+# Or Windows (PowerShell):
+.\scripts\dev.ps1
+
+# Or Linux/macOS (Bash):
+./scripts/dev.sh
+```
+
+- **Frontend (Vite HMR)**: `http://localhost:5174`
+- **Backend API**: `http://localhost:8080`
+
+The development profile binds to loopback by default. Select `bun run dev --lan`
+explicitly to expose development listeners to the LAN. Ctrl+C stops only the
+process trees owned by that session; a child failure stops its peer.
+
+## Running
+
+```bash
+# Using default config (./config.yaml if it exists, otherwise defaults)
+./carbon-panel
+
+# Or point to a directory containing config.yaml
+./carbon-panel -config /path/to/config-directory
+```
+
+All config options can also be set via environment variables with the `CARBONPANEL_` prefix. For example, `server.port` becomes `CARBONPANEL_SERVER_PORT`. Environment variables take precedence over the config file.
+
+:::tip[Host path mapping]
+When running the binary directly on a host (not in a Docker container), no path translation is needed: the Docker daemon sees the same filesystem the panel does, and the directories are used as-is. `CARBONPANEL_DATA_DIR` and `CARBONPANEL_HOST_DATA_PATH` are legacy overrides and are not required.
+
+The default data directory is `./data` relative to the working directory. To change it, set `CARBONPANEL_STORAGE_DATA_DIR` or add this setting to `config.yaml`:
+
+```yaml
+storage:
+  data_dir: /your/path
+```
+:::
+
+For all available configuration options, see [Configuration](/configuration/).

@@ -1085,6 +1085,9 @@ func (s *Store) DeleteUser(ctx context.Context, id string) error {
 		if err := tx.Where("user_id = ?", id).Delete(&UserRole{}).Error; err != nil {
 			return err
 		}
+		if err := deleteUserTwoFactorRows(tx, id); err != nil {
+			return err
+		}
 		result := tx.Delete(&User{}, "id = ?", id)
 		if result.Error != nil {
 			return result.Error
@@ -1407,7 +1410,8 @@ func (s *Store) CleanAllSessions(ctx context.Context) error {
 	return s.db.WithContext(ctx).Where("1 = 1").Delete(&Session{}).Error
 }
 
-// ResetAllUsers deletes all sessions, API tokens, user roles, registration invites, and users.
+// ResetAllUsers deletes all sessions, API tokens, user roles, registration
+// invites, two-factor secrets and recovery codes, and users.
 func (s *Store) ResetAllUsers(ctx context.Context) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("1 = 1").Delete(&Session{}).Error; err != nil {
@@ -1421,6 +1425,12 @@ func (s *Store) ResetAllUsers(ctx context.Context) error {
 		}
 		if err := tx.Where("1 = 1").Delete(&RegistrationInvite{}).Error; err != nil {
 			return fmt.Errorf("failed to delete registration invites: %w", err)
+		}
+		if err := tx.Where("1 = 1").Delete(&UserRecoveryCode{}).Error; err != nil {
+			return fmt.Errorf("failed to delete two-factor recovery codes: %w", err)
+		}
+		if err := tx.Where("1 = 1").Delete(&UserTOTP{}).Error; err != nil {
+			return fmt.Errorf("failed to delete two-factor secrets: %w", err)
 		}
 		if err := tx.Where("1 = 1").Delete(&User{}).Error; err != nil {
 			return fmt.Errorf("failed to delete users: %w", err)
@@ -2045,8 +2055,26 @@ func (s *Store) ListModulesByTemplate(ctx context.Context, templateID string) ([
 	return modules, err
 }
 
+// UpdateModule saves every column except PendingStartContainerID. Callers
+// outside the module lifecycle gate save rows they read earlier, which could
+// otherwise undo what a start recorded in between.
 func (s *Store) UpdateModule(ctx context.Context, module *Module) error {
+	return s.db.WithContext(ctx).Omit("PendingStartContainerID").Save(module).Error
+}
+
+// UpdateModuleStartState saves every column. The caller must hold the server's
+// module lifecycle gate.
+func (s *Store) UpdateModuleStartState(ctx context.Context, module *Module) error {
 	return s.db.WithContext(ctx).Save(module).Error
+}
+
+// ClearModulePendingStart records that the start of this container is finished.
+// It writes no other column, because settings may be saved while an init
+// command runs.
+func (s *Store) ClearModulePendingStart(ctx context.Context, id, containerID string) error {
+	return s.db.WithContext(ctx).Model(&Module{}).
+		Where("id = ? AND pending_start_container_id = ?", id, containerID).
+		Update("pending_start_container_id", "").Error
 }
 
 // UpdateModuleContainerID updates only the container_id column for a module,

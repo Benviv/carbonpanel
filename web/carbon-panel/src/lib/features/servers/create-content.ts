@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { isPluginLoader } from '$lib/mods/loader-directories';
+import { isPluginLoader } from '$lib/features/mods/loader-directories';
 import { ModLoader } from '$lib/proto/carbonpanel/v1/common_pb';
 import type { GetModVersionsRequest, ModVersion } from '$lib/proto/carbonpanel/v1/mod_browse_pb';
 

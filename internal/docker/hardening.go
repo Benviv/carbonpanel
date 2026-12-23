@@ -240,6 +240,31 @@ var (
 	ErrDockerNetworkModeNotAllowed = errors.New("docker network mode is not allowed")
 )
 
+// reservedLabelPrefix is the label namespace Carbon Panel uses to identify
+// the containers it manages.
+const reservedLabelPrefix = "carbon-panel."
+
+// ErrDockerLabelReserved is returned when an override sets a label key in
+// the panel's own namespace.
+var ErrDockerLabelReserved = errors.New("docker label keys cannot start with '" + reservedLabelPrefix + "', namespace reserved for internal management")
+
+func isReservedLabelKey(key string) bool {
+	return strings.HasPrefix(key, reservedLabelPrefix)
+}
+
+// ValidateDockerLabels rejects label keys in the panel's own namespace, for
+// all callers. It is separate from ValidateDockerOverridesConfinement because
+// that also runs at container creation, where a server stored with such a key
+// must still get a container; ApplyOverrides leaves the key out instead.
+func ValidateDockerLabels(labels map[string]string) error {
+	for key := range labels {
+		if isReservedLabelKey(key) {
+			return ErrDockerLabelReserved
+		}
+	}
+	return nil
+}
+
 // ServerOverrideSafeRoots returns the safe roots for per-server
 // DockerOverrides volume sources: the server's own data path, plus its
 // host-translated form for when the panel itself runs in a container

@@ -13,7 +13,7 @@ one at https://mozilla.org/MPL/2.0/.
 */}
 
 
-Answers to the questions that get asked over and over.
+Quick answers for installing, updating and operating Carbon Panel.
 
 <details>
   <summary>How do I update Carbon Panel?</summary>
@@ -21,13 +21,7 @@ Answers to the questions that get asked over and over.
   <details>
     <summary>Docker Compose</summary>
 
-In the folder where your `compose.yml` file is:
-
-1. `git pull`
-2. `docker build -f docker/Dockerfile.carbon-panel -t carbon-panel:latest .`
-3. `docker compose up -d`
-
-Your data and backups stay on the host paths named in the compose file; recreating the container does not delete them.
+Use the [Compose upgrade steps](/getting-started/docker-compose/#upgrade-the-image) to snapshot the controller database and recreate the panel with the image selected in your Compose file. Keep your data and backup bind mounts. If you built a local image, see [Building from source](/getting-started/build-from-source/) before switching your image reference.
 
   </details>
 
@@ -37,7 +31,7 @@ Your data and backups stay on the host paths named in the compose file; recreati
 If you installed the controller inside an existing Proxmox guest using Carbon Panel's [first-party installer script](/getting-started/proxmox/), run from the guest in the directory that holds the script:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/athNdev/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh
+curl -fsSLO https://raw.githubusercontent.com/carbon-mine/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh
 less install-carbon-panel.sh
 sudo bash install-carbon-panel.sh update --dir /opt/carbon-panel
 ```
@@ -51,7 +45,7 @@ For a prepared Debian 13 system CT, verify the archive with `sha256sum -c carbon
   <details>
     <summary>Source or prebuilt binary</summary>
 
-Stop the panel, replace the binary, and start it again. See [Building from source](/getting-started/build-from-source/) or [Prebuilt binaries](/getting-started/prebuilt-binaries/) for the full layout.
+Follow the [binary upgrade steps](/getting-started/prebuilt-binaries/#keep-your-data-during-upgrades) to snapshot and verify the configured database. Then stop the panel, replace the binary, and restart from the same working directory. See [Building from source](/getting-started/build-from-source/) if you build your own executable.
 
   </details>
 </details>
@@ -59,14 +53,7 @@ Stop the panel, replace the binary, and start it again. See [Building from sourc
 <details>
   <summary>I'm using host networking but something is already on port 8080. How do I change the port?</summary>
 
-If you're using `config.yaml`, set this option:
-
-```yaml
-server:
-  port: "8080"
-```
-
-Or set the `CARBONPANEL_SERVER_PORT` environment variable to whatever port you want.
+Set `CARBONPANEL_SERVER_PORT=8081` in the Compose service or set `server.port` to `"8081"` in your configuration file. Recreate the panel with `docker compose up -d --force-recreate carbon-panel` and open port 8081 on the Docker host. For bridge deployments, see [Choose a network mode](/getting-started/docker-compose/#choose-a-network-mode).
 
 </details>
 

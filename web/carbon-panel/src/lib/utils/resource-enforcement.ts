@@ -40,16 +40,31 @@ function warningsOf(enforcement: ResourceEnforcementLike | null | undefined): st
  * not warn that the daemon cannot apply the cap.
  */
 export function memoryLimitCopy(
-	enforcement: ResourceEnforcementLike | null | undefined
-): LimitCopy {
+	enforcement: ResourceEnforcementLike | null | undefined,
+	legacyMemoryMiB = 0,
+	legacyOverrideMiB: bigint | number = 0
+): LimitCopy & { bytes: number } {
+	const legacyRequestMiB = legacyOverrideMiB > 0 ? Number(legacyOverrideMiB) : legacyMemoryMiB;
+	const requested = enforcement
+		? Number(enforcement.requestedMemoryBytes ?? 0)
+		: legacyRequestMiB * 1024 ** 2;
+	const effective = Number(enforcement?.effectiveMemoryBytes ?? 0);
 	const warnings = warningsOf(enforcement);
 	if (warnings.some((code) => MEMORY_ADVISORY_WARNINGS.has(code))) {
-		return { kind: 'advisory', label: 'Advisory (not enforced by this engine)' };
+		return {
+			kind: 'advisory',
+			label: 'Advisory memory request (engine enforcement unavailable)',
+			bytes: requested
+		};
 	}
-	if (enforcement?.memoryEnforced) {
-		return { kind: 'enforced', label: 'Enforced' };
+	if (enforcement?.memoryEnforced && effective > 0) {
+		return { kind: 'enforced', label: 'Engine supports this memory limit', bytes: effective };
 	}
-	return { kind: 'configured', label: 'Configured' };
+	return {
+		kind: 'configured',
+		label: requested > 0 ? 'Configured memory limit' : 'Memory limit unavailable',
+		bytes: requested
+	};
 }
 
 /**

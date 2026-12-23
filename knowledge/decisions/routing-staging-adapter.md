@@ -49,12 +49,12 @@ path.
 - Routing recreation persists only the container identity and status columns,
   and its completion write updates only status, so a concurrent routing claim
   made during the replacement window is not clobbered by a whole-row save.
-- The direct-path claim and restore are independent of the deferred batch
-  adapter: no routing item, stage RPC or publisher is needed, so this fix can
-  land or revert alone. A future publisher must reuse `ClaimServerRouting`.
+- The staged publisher claims through the same write as the direct path.
+- Both routing RPCs check a new hostname with the publisher's own rule. Server
+  creation does not, so a stored one may break it: a live save may leave that name
+  unchanged, and staging a change that keeps it is refused.
 - The shared publisher still owns row creation, batch projection, discard and
   the staged definite/uncertain apply outcome. This subsystem does not add a
-  second batch model, a second window or generic payload replay; no staging RPC
-  or routing kind exists yet.
+  second batch model, a second window or generic payload replay.
 - Domain filtering of the batch projection is required before routing items can
   be exposed to config-only readers.

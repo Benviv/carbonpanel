@@ -75,7 +75,8 @@ func shouldAutoStartOnBoot(server *storage.Server) bool {
 
 func main() {
 	showVersion := flag.Bool("version", false, "Print version and build information, then exit")
-	var configPath = flag.String("config", "./config.yaml", "Path to configuration file")
+	configPath := flag.String("config", "",
+		"Configuration file, or a directory containing config.yaml. When omitted, config.yaml is searched for in ., ./config and /etc/carbon-panel; when given, the panel refuses to start if it is not found")
 	restorePanelBackup := flag.String("restore-panel-backup", "",
 		"Restore the panel database from a snapshot and exit; the panel must be stopped")
 	printRecoveryKey := flag.Bool("print-recovery-key", false,
@@ -92,7 +93,18 @@ func main() {
 		return
 	}
 
-	// Load configuration
+	// Load configuration. An explicit -config must resolve to a file; only an
+	// omitted flag searches the default locations (see config.Load).
+	configExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "config" {
+			configExplicit = true
+		}
+	})
+	if configExplicit && strings.TrimSpace(*configPath) == "" {
+		fmt.Fprintln(os.Stderr, "Failed to load configuration: -config was given an empty path")
+		os.Exit(1)
+	}
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to load configuration: %v\n", err)
@@ -115,6 +127,11 @@ func main() {
 	log := logger.NewWithConfig(logConfig)
 	defer log.Close()
 	docker.SetTransitionWarner(log.Warn)
+	if src := cfg.Source(); src != "" {
+		log.Info("Configuration loaded from %s", src)
+	} else {
+		log.Warn("No config.yaml found in %s; using defaults and CARBONPANEL_* environment variables", strings.Join(config.DefaultSearchPaths, ", "))
+	}
 
 	// Offline maintenance: restore the panel database from a snapshot and exit.
 	if *restorePanelBackup != "" {
