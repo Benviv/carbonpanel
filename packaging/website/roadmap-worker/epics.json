@@ -1,0 +1,86 @@
+{
+  "deployment-readiness": {
+    "title": "Deployment readiness",
+    "description": "Verify feature coverage and make supported installation paths easier to qualify."
+  },
+  "mod-updates": {
+    "title": "Server mod updates",
+    "description": "Update installed mods on demand or run updates on a schedule."
+  },
+  "world-data-safety": {
+    "title": "World data safety",
+    "description": "Strengthen backups, restores, storage migration, and recovery when operations are interrupted."
+  },
+  "runtime-lifecycle": {
+    "title": "Reliable server lifecycle",
+    "description": "Make start, stop, and recovery behavior safer when servers or the panel restart."
+  },
+  "world-library": {
+    "title": "World Library",
+    "description": "Manage worlds across servers, import saves, and switch worlds safely."
+  },
+  "live-world-view": {
+    "title": "Live World View",
+    "description": "Explore a running world in an interactive map workspace."
+  },
+  "console-quality": {
+    "title": "Console quality",
+    "description": "Improve mod management, terrain browsing, and how changes are saved."
+  },
+  "modpack-compatibility": {
+    "title": "Modpack compatibility",
+    "description": "Check real modpacks and improve the installation and upgrade experience."
+  },
+  "files-archives-logs": {
+    "title": "Server files, archives, and logs",
+    "description": "Make core server file, archive, and log operations consistent across the panel."
+  },
+  "console-design": {
+    "title": "Console redesign",
+    "description": "Make the server console easier to navigate and operate."
+  },
+  "interface-motion": {
+    "title": "Interface motion",
+    "description": "Clarify changes in the interface with consistent, accessible motion."
+  },
+  "maintainability": {
+    "title": "Codebase reliability",
+    "description": "Simplify core components and improve the reliability of everyday operations."
+  },
+  "managed-nodes": {
+    "title": "Managed server nodes",
+    "description": "Improve how Carbon Panel runs and manages servers across nodes."
+  },
+  "security-hardening": {
+    "title": "Security hardening",
+    "description": "Strengthen the defenses around the panel, server nodes, and Minecraft connections."
+  },
+  "operator-integration": {
+    "title": "Operator integration",
+    "description": "Make common server operations available through a typed MCP integration."
+  },
+  "release-follow-through": {
+    "title": "Post-release reliability",
+    "description": "Track reliability improvements and follow-up work after 2.1."
+  },
+  "interactive-demo": {
+    "title": "Interactive demo",
+    "description": "Make the Nightly experience available to try in an interactive public demo."
+  },
+  "project-context": {
+    "title": "Versioned project context",
+    "description": "Keep project decisions and engineering guidance searchable alongside the code."
+  },
+  "staged-updates": {
+    "title": "Staged server updates",
+    "description": "Stage server updates and apply them together in one maintenance window."
+  },
+  "single-sign-on": {
+    "title": "OpenID Connect sign-in",
+    "description": "Support single sign-on with providers such as Okta and authentik."
+  },
+  "server-portability": {
+    "title": "Server export and import",
+    "description": "Move a complete server using an archive and the create-server wizard."
+  }
+}

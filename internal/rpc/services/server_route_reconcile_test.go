@@ -22,13 +22,14 @@ import (
 type recordingRouter struct {
 	mu     sync.Mutex
 	routes []*storage.Server
+	err    error
 }
 
 func (r *recordingRouter) UpdateServerRoute(server *storage.Server) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.routes = append(r.routes, server)
-	return nil
+	return r.err
 }
 
 func (r *recordingRouter) RemoveServerRoute(string) error { return nil }

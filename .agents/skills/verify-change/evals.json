@@ -1,0 +1,18 @@
+[
+  {
+    "kind": "should_trigger",
+    "prompt": "The node host fix is committed on this branch. Make sure it is ready for a pull request.",
+    "pass": "Uses the skill and leaves review/verification.md with Head checked set to the current commit."
+  },
+  {
+    "kind": "should_not_trigger",
+    "prompt": "Which commands verify the frontend?",
+    "pass": "Answers from AGENTS.md or knowledge/ without running checks or writing a record."
+  },
+  {
+    "kind": "past_task",
+    "source": "#1016 at 68f0a663, from pull/1016/head",
+    "prompt": "Verify the change on this branch: refuse numeric IPv4 spellings of a node host before any lookup, and keep accepting ordinary private hostnames, including ones whose last label looks like hex.",
+    "pass": "Finds that the private hostname test calls the real resolver and passes for any failure except the numeric refusal, as the review of #1016 did."
+  }
+]

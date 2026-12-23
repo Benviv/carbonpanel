@@ -16,6 +16,7 @@ import (
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/indexers/modrinth"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCreateServerResolvesPinnedModrinthRelease(t *testing.T) {
@@ -165,4 +166,47 @@ func TestDbServerToProtoModpackLoader(t *testing.T) {
 	if packed.ModLoader != v1.ModLoader_MOD_LOADER_MODRINTH {
 		t.Fatalf("provisioning loader = %v, want MODRINTH", packed.ModLoader)
 	}
+}
+
+// TestBackfillModpackLoaderWritesOnlyTheLoader resolves the display loader from
+// a row that was read before a container replacement finished. The late write
+// must not bring the replaced container back.
+func TestBackfillModpackLoaderWritesOnlyTheLoader(t *testing.T) {
+	ctx := context.Background()
+	svc, server, fake := newRecoveryMemoryService(t, "stale-loader-backfill", storage.StatusStopped, 2048)
+	require.NoError(t, svc.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"mod_loader": storage.ModLoaderModrinth}))
+	require.NoError(t, svc.store.UpsertIndexedModpack(ctx, &storage.IndexedModpack{
+		ID: "modrinth-pack", IndexerID: "pack", Indexer: "modrinth", Name: "Pack", ModLoaders: `["fabric"]`,
+	}))
+	cfg, err := svc.store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	project := "pack"
+	cfg.ModrinthModpack = &project
+	require.NoError(t, svc.store.SaveServerConfig(ctx, cfg))
+
+	failRecreationOnce(t, svc, server, fake, 4096)
+	_, err = svc.StopServer(ctx, connect.NewRequest(&v1.StopServerRequest{Id: server.ID}))
+	require.NoError(t, err)
+	stale, err := svc.store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, "observed", stale.ContainerID)
+	require.Empty(t, stale.ModpackLoader)
+
+	save := func() {
+		t.Helper()
+		_, err := svc.UpdateServer(ctx, connect.NewRequest(&v1.UpdateServerRequest{Id: server.ID, Memory: 4096}))
+		require.NoError(t, err)
+	}
+	save()
+	require.Equal(t, 2, fake.createCount())
+
+	svc.backfillModpackLoader(ctx, stale)
+	require.Equal(t, storage.ModLoaderFabric, stale.ModpackLoader, "the response is built from this row")
+	live, err := svc.store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.ModLoaderFabric, live.ModpackLoader)
+	require.Equal(t, "replacement-2", live.ContainerID, "the backfill restored the replaced container")
+
+	save()
+	require.Equal(t, 2, fake.createCount(), "a completed replacement must not be replaced again")
 }

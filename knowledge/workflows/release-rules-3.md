@@ -4,7 +4,10 @@ title: "Release — Rules (part 3)"
 description: "the existing edge image is not a fresh nightly."
 status: stable
 owners: [oss-runtime]
+code_refs: [scripts/dockerhub_tag_cleanup.py, scripts/test_dockerhub_tag_cleanup.py]
 sources:
+  - title: Container channels
+    resource: ../../docs/releases.md
   - title: Parent concept
     resource: release.md
 ---
@@ -41,17 +44,13 @@ sources:
   checked consumers together and run the policy gate, staged generation check
   and applicable image builds before release; version tags are not digests.
 - Do not publish an image that was built from a dirty or unverified tree.
-- The Docker Hub repo is `atharvnaphade/carbonpanel`. OSS-535 two-tag policy:
-  Docker Hub carries only `latest` and `nightly`; immutable version/sha/build
-  tags are not published there. The GitHub owner name is not a Docker Hub
-  namespace mapping.
-- The release workflow alone publishes versioned images. Stable releases move
-  `latest` (Docker Hub + GHCR) and GHCR `stable`/minor aliases; prereleases do
-  not move them. Main CD publishes the immutable GHCR sha tag and, after the
-  qualified transaction, moves `nightly`. It does not handle tag pushes.
-- Versioned releases publish immutable images to GHCR (lowercased repo name) as
-  the provenance/rollback record. GHCR architectures are verified before
-  release publication.
+- Docker Hub (`atharvnaphade/carbonpanel`) and GHCR both carry the immutable
+  exact image tag for every published app version, including prereleases.
+  Cleanup protects those names and also refuses an allowed tag whose digest is
+  shared with any preserved tag: blocked-by-digest-share exits non-zero.
+- Stable promotion moves `stable` and `latest` together. Prereleases keep their
+  exact version. Qualified main CD stages by digest and moves `nightly`.
+  The [release guide](../../docs/releases.md#container-channels) defines the tags.
 - CD serialization belongs to its gated publishing job, never the outer workflow.
   Skipped PR and failed-CI events must not cancel an active publish. Image commit
   tags and revision labels identify the tested checkout, not a later branch tip.
