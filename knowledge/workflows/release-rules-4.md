@@ -27,6 +27,10 @@ sources:
   and exports it through `GITHUB_ENV`; `runner` is not an available context in
   job-level `env`, which makes the whole workflow fail before any job is
   scheduled. `scripts/workflow-contract.test.mjs` guards this rule.
+- `toolchain-policy.yml` runs a pinned actionlint and ShellCheck over the
+  workflow files. `.github/actionlint.yaml` lists the ignored findings; fix a
+  new finding instead of adding to it. See
+  [checking the workflow files](../../docs/development.md#checking-the-workflow-files).
 - Showcase review stacks use a marked per-session data directory and a matching
   container label before teardown. The selected port is inside that directory.
 - The same browser workflow verifies a real local WebSocket reconnect and
