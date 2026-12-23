@@ -633,11 +633,25 @@ func TestRecoverInterruptedUnboundJournalRetriesAnUnreadableNode(t *testing.T) {
 	if len(summary.ReviewIDs) != 1 || summary.ReviewIDs[0] != op.ID {
 		t.Fatalf("ReviewIDs = %v, want the operation kept for a later pass", summary.ReviewIDs)
 	}
+	held, err := store.GetServerOperation(ctx, op.ID)
+	if err != nil {
+		t.Fatalf("GetServerOperation: %v", err)
+	}
+	if held.Phase != db.ServerOperationExecuting || held.ActiveServer == nil {
+		t.Fatalf("operation = phase %q, active %v; want executing with the lock held", held.Phase, held.ActiveServer)
+	}
 
 	if still := retryOnce(ctx, store, observer, logger.New(), summary.ReviewIDs); len(still) != 0 {
 		t.Fatalf("retry still = %v, want the operation released once the node reads", still)
 	}
 	if observer.calls != 1 {
 		t.Fatalf("observer called %d times after the node became readable, want 1", observer.calls)
+	}
+	released, err := store.GetServerOperation(ctx, op.ID)
+	if err != nil {
+		t.Fatalf("GetServerOperation: %v", err)
+	}
+	if released.Phase != db.ServerOperationRecovered || released.ActiveServer != nil {
+		t.Fatalf("operation = phase %q, active %v; want recovered with the lock released", released.Phase, released.ActiveServer)
 	}
 }
