@@ -52,13 +52,15 @@ jobs:
             echo "Unexpected event: $EVENT_NAME" >&2
             exit 1
           fi
-          if [[ ! "$RUN_ID" =~ ^[0-9]+$ ]]; then
+          if [[ ! "$RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
             echo "Invalid workflow run id" >&2
             exit 1
           fi
-          payload="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100")"
+          jobs_file="$(mktemp)"
+          trap 'rm -f "$jobs_file"' EXIT
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100&filter=latest" > "$jobs_file"
           publish="$(
-            printf '%s' "$payload" | WORKFLOW_NAME="$WORKFLOW_NAME" python3 - <<'PY'
+            WORKFLOW_NAME="$WORKFLOW_NAME" python3 - "$jobs_file" <<'PY'
           import json, os, sys
           allowed = {
               "Docker Hub CD": {
@@ -74,20 +76,42 @@ jobs:
           expected = allowed.get(workflow)
           if not expected:
               raise SystemExit(f"Unsupported upstream workflow: {workflow!r}")
-          pages = json.load(sys.stdin)
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              pages = json.load(fh)
           if not isinstance(pages, list) or not pages:
               raise SystemExit("Empty jobs payload")
-          jobs = [job for page in pages for job in page.get("jobs", [])]
-          if not jobs:
-              raise SystemExit("Upstream run reported no jobs")
-          total = pages[0].get("total_count")
-          if isinstance(total, int) and len(jobs) < total:
+          total = None
+          jobs = []
+          for page in pages:
+              if not isinstance(page, dict):
+                  raise SystemExit("Malformed jobs page")
+              page_total = page.get("total_count")
+              if isinstance(page_total, bool) or not isinstance(page_total, int) or page_total <= 0:
+                  raise SystemExit(f"Invalid total_count: {page_total!r}")
+              if total is None:
+                  total = page_total
+              elif page_total != total:
+                  raise SystemExit(f"total_count changed mid-pagination: {total} vs {page_total}")
+              page_jobs = page.get("jobs")
+              if not isinstance(page_jobs, list):
+                  raise SystemExit("Malformed jobs list")
+              for job in page_jobs:
+                  if not isinstance(job, dict):
+                      raise SystemExit("Malformed job entry")
+                  jobs.append(job)
+          if len(jobs) != total:
               raise SystemExit(f"Incomplete jobs payload: got {len(jobs)} of {total}")
-          matched = [
-              job.get("name")
-              for job in jobs
-              if job.get("name") in expected and job.get("conclusion") == "success"
-          ]
+          seen_expected = set()
+          matched = False
+          for job in jobs:
+              name = job.get("name")
+              if name not in expected:
+                  continue
+              if name in seen_expected:
+                  raise SystemExit(f"Duplicate allowlisted job entry: {name!r}")
+              seen_expected.add(name)
+              if job.get("status") == "completed" and job.get("conclusion") == "success":
+                  matched = True
           print("true" if matched else "false")
           PY
           )"
@@ -131,6 +155,10 @@ jobs:
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.backfill
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       packages: write
