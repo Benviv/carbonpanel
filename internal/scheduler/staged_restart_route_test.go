@@ -18,12 +18,13 @@ import (
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // newStagedRouteScheduler returns a scheduler whose Docker API can restart or
 // replace the server's container, and a server with the routing patch staged for
-// its next restart.
-func newStagedRouteScheduler(t *testing.T, patch map[string]any) (*Scheduler, *db.Store, *db.Server) {
+// its next restart. containerGone makes Docker report no container to stop.
+func newStagedRouteScheduler(t *testing.T, patch map[string]any, containerGone bool) (*Scheduler, *db.Store, *db.Server) {
 	t.Helper()
 	ctx := context.Background()
 	store := setupTestStore(t)
@@ -50,6 +51,8 @@ func newStagedRouteScheduler(t *testing.T, patch map[string]any) (*Scheduler, *d
 			_, _ = w.Write([]byte(`{"Id":"replacement"}`))
 		case strings.HasSuffix(r.URL.Path, "/wait"):
 			_, _ = w.Write([]byte(`{"StatusCode":0}`))
+		case containerGone && strings.HasSuffix(r.URL.Path, "/stop"):
+			http.Error(w, `{"message":"No such container"}`, http.StatusNotFound)
 		case r.Method == http.MethodPost || r.Method == http.MethodDelete:
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -107,7 +110,7 @@ func TestScheduledLifecycleRefreshesRoute(t *testing.T) {
 		for _, task := range tasks {
 			t.Run(task.name+" "+tc.name, func(t *testing.T) {
 				ctx := context.Background()
-				s, store, server := newStagedRouteScheduler(t, tc.patch)
+				s, store, server := newStagedRouteScheduler(t, tc.patch, false)
 				var routed []*db.Server
 				s.SetRouteRefresher(func(ctx context.Context, serverID string) error {
 					row, err := store.GetServer(ctx, serverID)
@@ -131,5 +134,41 @@ func TestScheduledLifecycleRefreshesRoute(t *testing.T) {
 				require.Nil(t, batch, "the published batch must be closed")
 			})
 		}
+	}
+}
+
+// TestScheduledTaskRefreshesRouteWhenContainerIsGone proves a scheduled restart
+// or stop that finds no container still hands the stopped row to the refresher,
+// and that nothing is refreshed while the row still says the server runs.
+func TestScheduledTaskRefreshesRouteWhenContainerIsGone(t *testing.T) {
+	rename := map[string]any{"proxy_hostname": "new.example.com", "proxy_listener_id": "primary"}
+	for _, task := range []string{"restart", "stop"} {
+		t.Run(task, func(t *testing.T) {
+			ctx := context.Background()
+			s, store, server := newStagedRouteScheduler(t, rename, true)
+			var routed []*db.Server
+			s.SetRouteRefresher(func(ctx context.Context, serverID string) error {
+				row, err := store.GetServer(ctx, serverID)
+				routed = append(routed, row)
+				return errors.Join(err, errors.New("listener unavailable"))
+			})
+			run := s.executeRestartTask
+			if task == "stop" {
+				run = s.executeStopTask
+			}
+			message, err := run(ctx, server, nil)
+			require.NoError(t, err)
+			require.Equal(t, "container not found, marked as stopped", message)
+			require.Len(t, routed, 1, "expected one proxy route refresh")
+			require.Equal(t, db.StatusStopped, routed[0].Status)
+			require.Empty(t, routed[0].ContainerID)
+
+			require.NoError(t, store.DB().Callback().Update().Before("gorm:update").Register("test:refuse-update", func(tx *gorm.DB) {
+				_ = tx.AddError(errors.New("database is locked"))
+			}))
+			server.ContainerID = "old"
+			_, _ = run(ctx, server, nil)
+			require.Len(t, routed, 1, "the stopped status was not saved")
+		})
 	}
 }
