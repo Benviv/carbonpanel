@@ -82,6 +82,22 @@ the **Ruleset drift** run in the Actions tab for the result.
 follow the account that last changed the schedule and its Actions notification
 preferences.
 
+## Checking the workflow files
+
+The **Toolchain policy** workflow runs [actionlint](https://github.com/rhysd/actionlint)
+over `.github/workflows/` when a workflow changes, with
+[ShellCheck](https://www.shellcheck.net/) for the Bash `run` scripts. Both are
+pinned by version and checksum in `.github/workflows/toolchain-policy.yml`. To
+run it locally, install the ShellCheck version pinned there, since other versions
+can report different findings, and then:
+
+```bash
+go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+```
+
+Without ShellCheck on `PATH`, actionlint skips the scripts and still passes.
+`.github/actionlint.yaml` lists the findings that are ignored, and why.
+
 ## Git and container build inputs
 
 Local data, databases, generated output, keys, and local integration settings

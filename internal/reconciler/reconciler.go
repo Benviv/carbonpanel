@@ -1004,8 +1004,12 @@ func (r *Reconciler) ReconcileServer(ctx context.Context, serverID string) error
 	// Refresh the proxy route whenever the backend may have moved: a status
 	// transition changes whether the route should exist at all, and adopting,
 	// recreating, or re-addressing a container all change the target backend.
-	if statusChanged || adopted || selfHealed || backendMoved || dec.reconcileRoute {
-		r.updateRoute(ctx, server)
+	// None of those repeats once it is recorded, so an update that failed keeps
+	// the retry open and the next pass applies the stored route again.
+	if statusChanged || adopted || selfHealed || backendMoved || dec.reconcileRoute || r.retrying(server.ID) {
+		if !r.updateRoute(server) {
+			retry = true
+		}
 	}
 
 	r.scheduleServerChildModules(server.ID, adopted, selfHealed, statusChanged, server.Status)
@@ -1029,6 +1033,13 @@ func (r *Reconciler) beginRetry(serverID string) bool {
 	}
 	r.retries[serverID] = true
 	return true
+}
+
+// retrying reports whether the server's last convergence pass failed.
+func (r *Reconciler) retrying(serverID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.retries[serverID]
 }
 
 // clearRetry forgets a server's failure episode after a pass that needed no
@@ -1149,14 +1160,19 @@ func (r *Reconciler) selfHealRecreate(ctx context.Context, cli Client, server *d
 	return nil
 }
 
-// updateRoute re-points the proxy at the server's current backend.
-func (r *Reconciler) updateRoute(ctx context.Context, server *db.Server) {
+// updateRoute re-points the proxy at the server's current backend. It reports
+// false when the update failed.
+func (r *Reconciler) updateRoute(server *db.Server) bool {
 	if r.proxy == nil || (server.ProxyHostname == "" && server.Port <= 0) {
-		return
+		return true
 	}
-	if err := r.proxy.UpdateServerRoute(server); err != nil && r.log != nil {
-		r.log.Error("reconciler: failed to update proxy route for %s: %v", server.Name, err)
+	if err := r.proxy.UpdateServerRoute(server); err != nil {
+		if r.log != nil {
+			r.log.Error("reconciler: failed to update proxy route for %s: %v", server.Name, err)
+		}
+		return false
 	}
+	return true
 }
 
 // emitTransition publishes the lifecycle event corresponding to a status change.
