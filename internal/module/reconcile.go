@@ -437,8 +437,7 @@ func (m *Manager) restoreMissingModuleContainer(ctx context.Context, moduleID st
 		return denial
 	}
 	if mod.ContainerID != "" {
-		mod.ContainerID = ""
-		if err := m.store.UpdateModule(ctx, mod); err != nil {
+		if err := m.store.UpdateModuleContainerID(ctx, mod.ID, ""); err != nil {
 			return fmt.Errorf("clear vanished container id: %w", err)
 		}
 	}

@@ -762,6 +762,49 @@ func TestStartRecordsTheNodeOfItsContainer(t *testing.T) {
 	}
 }
 
+// Reconciliation reads the module without the lifecycle gate before it clears a
+// container that is gone. That must undo neither a settings update nor a move of
+// the server's modules saved after the read.
+func TestReconcileKeepsWhatWasSavedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	for _, moved := range []bool{false, true} {
+		f := newStartSetupFixture(t)
+		f.set(t, "init_command", "")
+		f.set(t, "status", storage.ModuleStatusRunning)
+		f.daemon.containers = nil
+		delete(f.daemon.inspect, startSetupContainer)
+		f.daemon.nextCreateID = "setup-sidecar-new"
+		saved, reads := 0, 0
+		if err := f.store.DB().Callback().Query().After("gorm:query").Register("fixture:save_after_read", func(tx *gorm.DB) {
+			row, ok := tx.Statement.Dest.(*storage.Module)
+			if !ok || row.ContainerID != startSetupContainer {
+				return
+			}
+			reads++
+			if !moved {
+				saved = 1000 + reads
+				f.set(t, "memory", saved)
+			} else if reads == 2 {
+				if err := f.store.MoveServerModulesToNode(ctx, f.module.ServerID, "elsewhere"); err != nil {
+					t.Error(err)
+				}
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.manager.ReconcileModule(ctx, f.module.ID)
+		row := f.row(t)
+		if moved {
+			// The other node does not exist here, so nothing can be created on it.
+			if creates, _, _ := f.daemon.snapshot(); err == nil || row.NodeID != "elsewhere" || creates != 0 {
+				t.Fatalf("ReconcileModule = %v, node %q after %d creates; want the module left on its new node", err, row.NodeID, creates)
+			}
+		} else if err != nil || row.Memory != saved || row.ContainerID != "setup-sidecar-new" {
+			t.Fatalf("ReconcileModule = %v, memory %d, container %q; want memory %d and a new container", err, row.Memory, row.ContainerID, saved)
+		}
+	}
+}
+
 // Status polls and settings updates save whole rows they read earlier. Such a
 // save must neither drop an outstanding start nor bring back a finished one.
 func TestStaleModuleSaveKeepsStartState(t *testing.T) {

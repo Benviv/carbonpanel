@@ -2102,6 +2102,12 @@ func (s *Store) UpdateModuleStatus(ctx context.Context, id string, status Module
 	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Update("status", status).Error
 }
 
+// RecordModuleStatus saves a status observed on a container, unless the module
+// has another container by now.
+func (s *Store) RecordModuleStatus(ctx context.Context, id, containerID string, status ModuleStatus) error {
+	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ? AND container_id = ?", id, containerID).Update("status", status).Error
+}
+
 // UpdateModuleHostExtensionApproval writes only the persisted host-extension
 // approval marker. It never touches live module fields or staged rows, so a
 // user grant can be refreshed without accidentally applying a staged change.
