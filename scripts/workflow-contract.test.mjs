@@ -528,12 +528,53 @@ test('merge-group CI cannot qualify as a main publication trigger', () => {
 
 test('registry mirror deploy serialization matches its mutating job eligibility', () => {
   const source = read('registry-mirror.yml');
-  const writer = jobSection(source, 'docker').match(/if: >-\n([\s\S]*?)\n    runs-on:/)[1]
-    .replace(/\s+/g, ' ').trim();
-  const concurrency = source.match(/concurrency:\n  group: >-\n    \$\{\{ ([\s\S]*?) \}\}\n/)[1]
-    .replace(/\s+/g, ' ').trim();
-  assert.equal(concurrency, writer + " && 'pages-deploy' || format('registry-mirror-skip-{0}', github.run_id)");
-  assert.match(source, /cancel-in-progress: false\n  queue: max/);
+  assert.doesNotMatch(source, /^concurrency:/m);
+  const gate = jobSection(source, 'gate');
+  const docker = jobSection(source, 'docker');
+  assert.match(gate, /permissions:\n      actions: read/);
+  assert.match(
+    gate,
+    /if: >-\n      github\.repository == 'carbon-mine\/carbonpanel' &&\n      \(\(github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'\) \|\|\n      \(github\.event_name == 'workflow_run' && github\.event\.workflow_run\.conclusion == 'success' &&\n      github\.event\.workflow_run\.head_repository\.full_name == github\.repository\)\)/
+  );
+  assert.doesNotMatch(gate, /pages-deploy/);
+  assert.match(docker, /needs: gate/);
+  assert.match(docker, /if: needs\.gate\.outputs\.publish == 'true'/);
+  assert.match(docker, /concurrency:\n      group: pages-deploy\n      cancel-in-progress: false\n      queue: max/);
+
+  const scriptSource = gate.match(/python3 - <<'PY'\n([\s\S]*?)^ {10}PY$/m)?.[1];
+  assert.ok(scriptSource, 'mirror gate evaluator is missing');
+  const script = scriptSource.replace(/^ {10}/gm, '');
+  const cd = read('cd.yml');
+  const release = read('release.yml');
+  assert.match(cd, /name: Qualified channel transaction \(both registries and docs\)/);
+  assert.match(release, /name: Publish immutable version tag after fail-closed preflight/);
+  assert.match(release, /name: Qualified stable channel transaction \(docs marker bound\)/);
+  assert.match(release, /name: Promote moving aliases from the verified digest/);
+
+  const python = process.platform === 'win32' ? 'python' : 'python3';
+  const runScript = (workflow, pages) => {
+    const result = spawnSync(python, ['-c', script], {
+      input: JSON.stringify(pages),
+      encoding: 'utf8',
+      env: { ...process.env, WORKFLOW_NAME: workflow },
+    });
+    assert.ifError(result.error);
+    return result;
+  };
+
+  assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [{ name: 'Qualified channel transaction (both registries and docs)', conclusion: 'success' }] }]).stdout.trim(), 'true');
+  assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [{ name: 'Qualified channel transaction (both registries and docs)', conclusion: 'skipped' }] }]).stdout.trim(), 'false');
+  assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [{ name: 'Build the Nightly image and stage its digest', conclusion: 'success' }] }]).stdout.trim(), 'false');
+  assert.equal(runScript('Carbon Panel Release', [
+    { total_count: 2, jobs: [{ name: 'Validate release version and source', conclusion: 'success' }] },
+    { total_count: 2, jobs: [{ name: 'Promote moving aliases from the verified digest', conclusion: 'success' }] },
+  ]).stdout.trim(), 'true');
+  assert.equal(runScript('Carbon Panel Release', [
+    { total_count: 2, jobs: [{ name: 'Validate release version and source', conclusion: 'success' }] },
+  ]).status, 1);
+  assert.equal(runScript('Other Workflow', [{ total_count: 1, jobs: [{ name: 'Qualified channel transaction (both registries and docs)', conclusion: 'success' }] }]).status, 1);
+  assert.equal(runScript('Docker Hub CD', []).status, 1);
+  assert.equal(runScript('Docker Hub CD', [{ total_count: 0, jobs: [] }]).status, 1);
 });
 
 test('PR race lanes share one aggregate dependency and main keeps the full lane', () => {

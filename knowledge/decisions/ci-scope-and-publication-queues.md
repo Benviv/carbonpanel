@@ -33,8 +33,11 @@ sources:
   Partition the long services race package on PRs from its compiled test inventory.
   Run the remaining race packages in parallel. Main retains the original unsharded
   race command for exact-commit publication qualification.
-- Mirror followers that cannot write use run-specific concurrency groups.
-  Every eligible mirror run still shares the non-cancelling publication lock.
+- Mirror followers that cannot write use no shared publication queue. A
+  read-only `gate` job verifies `workflow_dispatch` on `main` or a successful
+  mutating upstream job before the `docker` job enters the non-cancelling
+  `pages-deploy` publication lock. Missing, incomplete, unsupported, or skipped
+  upstream job evidence fails closed without locking the queue.
 
 # Read next
 
