@@ -29,7 +29,7 @@ it checks the named legacy phrasings and repository references, including the Te
 
 | # | Steps | Expected |
 | --- | --- | --- |
-| C1 | `docker exec <A> cat /app/data/installation-id` and same for B | Two different identities |
+| C1 | `docker cp <A>:/app/data/installation-id - \| tar -xO` and same for B | Two different identities |
 | C2 | In **B**, create a server (Vanilla, 1 GB, do not start) | Success; container carries B's installation label |
 | C3 | `docker restart <A>`; open A's logs | A ignores B's container: log line "belongs to another Carbon Panel installation"; B's container still exists |
 | C4 | `docker run -d --name review-orphan --label carbon-panel.managed=true --label carbon-panel.server.id=demo --label carbon-panel.installation=<A id> alpine sleep 600`, then restart A | A logs "Quarantining server container"; container still running; nothing deleted |

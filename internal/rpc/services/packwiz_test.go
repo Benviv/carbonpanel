@@ -84,6 +84,7 @@ func TestPackwizServiceUsesSharedOperation(t *testing.T) {
 // compatibility adapter hold the same PackwizOperations, so a mutation made
 // through the generated contract must be visible through the shared operation.
 func TestPackwizServiceModControlUsesSharedOperation(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	transport := packwizServiceFixtureTransport(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusOK,
@@ -147,7 +148,7 @@ func TestPackwizServiceModControlUsesSharedOperation(t *testing.T) {
 
 	urlMod, err := svc.AddUrlMod(ctx, connect.NewRequest(&v1.AddUrlModRequest{
 		PackId: packID, Name: "Beta", FileName: "beta.jar",
-		DownloadUrl: "https://fixture.invalid/beta.jar", Side: "client", Pinned: true,
+		DownloadUrl: "https://127.0.0.1/beta.jar", Side: "client", Pinned: true,
 	}))
 	if err != nil || urlMod.Msg.Mod == nil || urlMod.Msg.Mod.Slug == "" {
 		t.Fatalf("AddUrlMod: %v %v", urlMod, err)

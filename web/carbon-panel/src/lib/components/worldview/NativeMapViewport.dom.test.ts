@@ -70,6 +70,7 @@ async function open(
 		initialDimension?: string;
 		initialLocation?: MapPoint | null;
 		initialProxyPath?: string;
+		initialServerRunning?: boolean;
 	} = {}
 ) {
 	serveManifest(dimensions);
@@ -606,6 +607,54 @@ test('a two-finger pinch changes the map span while a single finger pans', async
 		await flush(20);
 		assert.notEqual(coordinates(ui.target), beforePan, 'a single finger still pans');
 		dispatch('pointerup', 3, 150, 100);
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
+function liveCheckbox(target: HTMLElement): HTMLInputElement {
+	const input = target.querySelector<HTMLInputElement>('[data-testid="native-map-live"]');
+	assert.ok(input, 'the Live toggle renders');
+	return input;
+}
+
+test('serverRunning=false starts with Live off', async () => {
+	const ui = await open(['overworld'], { initialServerRunning: false });
+	try {
+		assert.equal(
+			liveCheckbox(ui.target).checked,
+			false,
+			'Live starts off when the server is not running'
+		);
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test('serverRunning=true starts with Live on', async () => {
+	const ui = await open(['overworld'], { initialServerRunning: true });
+	try {
+		assert.equal(
+			liveCheckbox(ui.target).checked,
+			true,
+			'Live starts on when the server is running'
+		);
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test('the default (no prop) starts with Live on', async () => {
+	const ui = await open(['overworld']);
+	try {
+		assert.equal(
+			liveCheckbox(ui.target).checked,
+			true,
+			'Live defaults on for backward compatibility'
+		);
 	} finally {
 		ui.close();
 		globalThis.fetch = originalFetch;

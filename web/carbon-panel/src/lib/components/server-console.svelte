@@ -10,7 +10,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 <script lang="ts">
 	import { onDestroy, tick, untrack } from 'svelte';
-	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
+	import { rpcClient, silentCallOptions, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { create } from '@bufbuild/protobuf';
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import { ServerStatus } from '$lib/proto/carbonpanel/v1/common_pb';
@@ -38,6 +38,8 @@ one at https://mozilla.org/MPL/2.0/.
 	} from '@lucide/svelte';
 	import AnsiToHtml from 'ansi-to-html';
 	import { getStringForEnum } from '$lib/utils';
+	import { enablesWorldSaves } from '$lib/utils/console-command';
+	import { ListOperationsRequestSchema } from '$lib/proto/carbonpanel/v1/operation_pb';
 	import { wsClient } from '$lib/stores/websocket.svelte';
 	import { createRequestSequence } from '$lib/utils/request-sequence';
 	import {
@@ -87,6 +89,7 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	let command = $state('');
+	let backupOwnsServer = $state(false);
 	let loading = $state(false);
 	let autoScroll = $state(true);
 	// Command history (session-scoped): ArrowUp/ArrowDown recall.
@@ -261,6 +264,39 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 	});
 
+	// OSS-358/OSS-555: while a backup owns the server's lifecycle transition the
+	// backend refuses `save-on`. Surface that before the command is sent instead
+	// of letting the console swallow the operator's intent; every other command
+	// stays available. Polling is advisory, so failures leave the console usable
+	// and the backend refusal remains the source of truth.
+	$effect(() => {
+		const serverId = server.id;
+		if (!active) {
+			backupOwnsServer = false;
+			return;
+		}
+		let cancelled = false;
+		const refresh = async () => {
+			try {
+				const response = await rpcClient.operation.listOperations(
+					create(ListOperationsRequestSchema, { serverId, limit: 20 }),
+					silentCallOptions
+				);
+				if (!cancelled) {
+					backupOwnsServer = response.operations.some((op) => op.holdsLock && op.kind === 'backup');
+				}
+			} catch {
+				// Advisory only: a stale answer must not disable the console.
+			}
+		};
+		void refresh();
+		const timer = setInterval(() => void refresh(), 15000);
+		return () => {
+			cancelled = true;
+			clearInterval(timer);
+		};
+	});
+
 	function setupWebSocket() {
 		cleanupWebSocket();
 		wsClient.connect();
@@ -377,6 +413,12 @@ one at https://mozilla.org/MPL/2.0/.
 		if (server.status !== ServerStatus.RUNNING && server.status !== ServerStatus.UNHEALTHY) return;
 
 		const currentCommand = command.trim();
+		if (backupOwnsServer && enablesWorldSaves(currentCommand)) {
+			reportError(
+				'A backup owns this server right now, so world saves stay off until it finishes.'
+			);
+			return;
+		}
 		command = '';
 		histIdx = -1;
 		loading = true;
@@ -656,10 +698,20 @@ one at https://mozilla.org/MPL/2.0/.
 
 			<!-- Carbon Command Input Bar -->
 			<div class="flex flex-col bg-card">
+				{#if backupOwnsServer}
+					<p
+						class="border-b border-border px-3 py-2 font-mono text-xs text-warning-text"
+						role="status"
+						data-testid="console-backup-notice"
+					>
+						A backup owns this server. World saves stay off until it finishes.
+					</p>
+				{/if}
 				<div class="flex shrink-0 items-center gap-2 p-3">
 					<span class="font-mono text-sm font-bold text-accent-text select-none">$</span>
 					<input
 						type="text"
+						data-testid="console-command"
 						placeholder={server.status === ServerStatus.CREATING
 							? 'Server is creating…'
 							: server.status === ServerStatus.STARTING

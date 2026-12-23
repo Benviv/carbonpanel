@@ -1,14 +1,12 @@
 # SPDX-License-Identifier: MPL-2.0
 # Assemble the exact Linux binaries already built and smoke-tested for a release.
-FROM --platform=$BUILDPLATFORM alpine:3.24.4 AS certificates
-RUN apk add --no-cache ca-certificates
-
-FROM alpine:3.24.4
+# distroless/static has CA certificates and tzdata, but no shell or package
+# manager. It is pinned by digest, which Dependabot refreshes.
+FROM gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
 ARG TARGETARCH
 ARG APP_VERSION=dev
 ENV APP_VERSION=${APP_VERSION}
 WORKDIR /app
-COPY --from=certificates /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY linux_${TARGETARCH}/carbon-panel ./carbon-panel
 COPY linux_${TARGETARCH}/carbon-storage /usr/local/bin/carbon-storage
 COPY config.example.yaml ./config.example.yaml
