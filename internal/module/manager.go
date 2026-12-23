@@ -618,9 +618,10 @@ func (m *Manager) moduleStartInterrupted(module *storage.Module) bool {
 }
 
 // runInitCommand executes the init command of one start after an optional
-// delay, and clears the pending ID once the command, and the restart that may
-// follow it, have been tried. If the ID is not cleared, the next START hook
-// runs the command, for a second time if it had already begun.
+// delay. Unless a later start overtook it, it clears the pending ID once the
+// command, and the restart that may follow it, have been tried. If the ID is not
+// cleared, the next START hook runs the command, for a second time if it had
+// already begun.
 func (m *Manager) runInitCommand(run *initRun) {
 	ctx := context.Background()
 	module := run.module
