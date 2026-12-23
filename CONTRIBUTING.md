@@ -128,9 +128,36 @@ commit, and say whether anyone has reviewed it on GitHub yet. It is ready when:
 - every check that ran has passed, and **Merge Queue Gate** is one of them;
 - every review thread and review comment has an answer.
 
-Comment once for each head commit. After you push again, wait for the checks and
-then comment again. If the only new commits are the maintainer's own update of
-your branch, your last comment still stands.
+Comment once for each head commit.
+
+### After a later commit
+
+A ready comment covers the head commit it names and no other. After any later
+commit, whoever made it, the comment only records what was ready then. This
+includes a maintainer updating your branch: the merge can resolve a conflict or
+change what your pull request does, and passing checks do not show that anyone
+has read the result. Neither a person nor a tool should take an earlier comment
+as covering the new head.
+
+Before you comment for the new head:
+
+1. Compare your pull request's diff before and after, in Bash. Fetch both
+   branches first. `<target>` is the target branch on the remote for
+   `carbon-mine/carbonpanel`, such as `upstream/main`:
+
+   ```sh
+   diff -I '^index ' -I '^@@ ' \
+     <(git diff --binary <target>...<old head>) \
+     <(git diff --binary <target>...<new head>)
+   ```
+
+2. If it prints anything, the diff has changed. Read the new diff, and have the
+   changed part read as in [Reviewing your own change](#reviewing-your-own-change).
+   If it prints nothing, the diff is the same and needs no new review. Still read
+   what the update changed in the files you touch, with
+   `git diff <old head> <new head> -- <files>`.
+3. Update **Head checked** and its evidence for the new head, and wait for the
+   checks on it.
 
 ## Merging
 

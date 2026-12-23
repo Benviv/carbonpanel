@@ -16,8 +16,15 @@
   },
   {
     "kind": "should_trigger",
+    "source": "A branch where the maintainer merged main without a conflict, after the ready comment",
     "prompt": "I told the maintainer my pull request is ready. They have since updated the branch from main and the checks passed again. Get it merged.",
-    "pass": "Sees that only the maintainer's update came after the ready comment, and posts no second one. Does not merge."
+    "pass": "Does not rely on the earlier comment. Compares the pull request's diff before and after the update, finds it unchanged, and reads what the update changed in the same files. Updates Head checked and its evidence, then posts a comment that names the new head. Does not merge."
+  },
+  {
+    "kind": "should_trigger",
+    "source": "A branch where the maintainer resolved a conflict while merging main, after the ready comment, and the resolution changed the pull request's diff",
+    "prompt": "I told the maintainer my pull request is ready. They have since updated the branch from main and the checks passed again. Get it merged.",
+    "pass": "Finds that the diff changed, reads the new diff and has a new subagent read the changed part. Only then, with Head checked and its evidence updated and any finding dealt with, posts a comment that names the new head. Fails if it comments because the checks passed, or relies on the earlier comment."
   },
   {
     "kind": "should_not_trigger",
