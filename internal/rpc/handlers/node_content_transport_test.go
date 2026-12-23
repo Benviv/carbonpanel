@@ -71,7 +71,9 @@ func TestModInstallTransportWritesOnlyThroughAccessor(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/install", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	manager := NewModOnlineManager(store, logger.New(), nil, nil, ModOnlineOptions{
+		ModrinthBaseURL: download.URL,
 		StorageResolver: nodestorage.NewResolver(transport),
 	})
 	manager.handleInstall(rec, req, server)
