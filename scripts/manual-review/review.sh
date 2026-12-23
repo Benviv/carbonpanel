@@ -205,8 +205,10 @@ compose() {
   docker compose -f "$(compose_file "$dir")" -p "$(project_name "$sha")" "$@"
 }
 
-# Probed from the host: the panel image has no shell or HTTP client.
-healthy() { curl -fsS -m 3 -o /dev/null "http://127.0.0.1:$1/healthz" 2>/dev/null; }
+# Keep review health and credentials on the host's loopback even when
+# the reviewer has a curl config file or a proxy in their environment.
+loopback_curl() { curl --disable --noproxy '*' -fsS "$@"; }
+healthy() { loopback_curl --max-time 3 -o /dev/null "http://127.0.0.1:$1/healthz" 2>/dev/null; }
 
 wait_healthy() {
   local port="$1" deadline=$(( $(date +%s) + 240 ))
@@ -221,10 +223,10 @@ bootstrap_admin() {
   local port="$1"
   local payload response
   payload="{\"username\":\"$ADMIN_USER\",\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}"
-  curl -fsS -o /dev/null -H "Content-Type: application/json" --data "$payload" \
+  loopback_curl --max-time 10 -o /dev/null -H "Content-Type: application/json" --data "$payload" \
     "http://127.0.0.1:$port/carbonpanel.v1.AuthService/Register" 2>/dev/null || true
   # Registration may fail because the account already exists; prove login.
-  response="$(curl -fsS -H "Content-Type: application/json" \
+  response="$(loopback_curl --max-time 10 -H "Content-Type: application/json" \
     --data "{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASSWORD\"}" \
     "http://127.0.0.1:$port/carbonpanel.v1.AuthService/Login" 2>/dev/null || true)"
   printf '%s' "$response" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{if(!JSON.parse(s).token)throw Error()}catch(e){process.exitCode=1}})' ||
