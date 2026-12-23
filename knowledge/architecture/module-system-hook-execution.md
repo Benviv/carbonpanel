@@ -33,29 +33,26 @@ time, the proxy route, and the init command. The ID is cleared:
   tried once, whether or not they succeeded;
 - when the panel stops the container.
 
-If the panel exits before then, or the container start or the running write
-fails, the next START hook that observes that container alive takes the server's
-module lifecycle gate and replays all three steps, with the init command's full
-delay. If the start is still pending once the hook holds the gate and the
-container has exited meanwhile, the hook starts it again. With nothing pending it
-only corrects the recorded container ID and status.
+While the ID is set, the next START hook that observes that container alive takes
+the server's module lifecycle gate and replays all three steps, with the init
+command's full delay; if the container exited meanwhile, it starts it again. The
+hook does nothing if this panel is still due to run that start's init command.
+With nothing pending it only corrects the recorded container ID and status.
 
-A hook does not repeat an init command that this panel is still due to run. A
-later start that succeeds takes the command over, and a stop cancels it. A replay
-runs the command a second time only if the panel exited after the command began,
-or could not record that it had been tried. Every full start of a module,
-including auto-start on each server start, already runs its init command again,
-so a command has to tolerate that. An init command that cannot be tried when it
-is due stays pending for the next START hook: the container is not `running`, for
-example paused or with its health check still starting, or its row, its node or
-the lifecycle gate is unavailable.
+An init command that cannot be tried when due, for example because the container
+is paused or its health check is still starting, stays pending. A stop cancels a
+command that is due, and a later start that succeeds takes it over. If the later
+start fails, the earlier command still runs but the later start stays pending.
+
+A replay runs the command again if an earlier start's command already ran, the
+panel exited after it began, or its result was not recorded. A command has to
+tolerate that: every full start, such as auto-start, already runs it again.
 
 Only `UpdateModuleStartState`, called under the gate, sets the ID; `UpdateModule`
 leaves it alone because its callers may hold an older row. Reconciliation
 corrects the status but does not finish the start. A route that cannot be added
-is logged, not retried. A hook that arrives before the container is up waits for
-the gate and runs a full start, which repeats the setup if another start finished
-meanwhile.
+is logged, not retried. A hook that arrives before the container is up runs a
+full start, which repeats the setup if another start finished meanwhile.
 
 # Read next
 

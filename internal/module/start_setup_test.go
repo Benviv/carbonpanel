@@ -442,10 +442,11 @@ func TestInitCommandRunsOncePerStart(t *testing.T) {
 	// Each start's run is brought forward here instead of waiting for its delay.
 	runNow := func(run any) {
 		t.Helper()
-		start := *run.(*storage.Module)
+		start := *run.(*initRun).module
 		start.InitCommandDelay = 0
-		f.manager.initRuns.CompareAndSwap(f.module.ID, run, &start)
-		f.manager.runInitCommand(&start)
+		now := &initRun{module: &start}
+		f.manager.initRuns.CompareAndSwap(f.module.ID, run, now)
+		f.manager.runInitCommand(now)
 		if len(f.execs) != 0 {
 			t.Fatalf("the start at %v ran its init command, want it skipped", start.LastStarted)
 		}
@@ -466,7 +467,8 @@ func TestInitCommandRunsOncePerStart(t *testing.T) {
 }
 
 // A later start that fails must not cancel the command an earlier start still
-// owes: the container it started is up, and may have no hook to finish it.
+// owes, because the module may have no hook to run it. That command does not
+// finish the later start.
 func TestFailedStartKeepsAnEarlierInitCommand(t *testing.T) {
 	f := newStartSetupFixture(t)
 	f.set(t, "init_command_delay", 1)
@@ -483,6 +485,21 @@ func TestFailedStartKeepsAnEarlierInitCommand(t *testing.T) {
 		t.Fatal("the earlier start's init command did not run")
 	}
 	f.waitForInitRun(t)
+	f.set(t, "init_command_delay", 0)
+	f.hook(t)
+	f.requireFinished(t)
+}
+
+func TestStartHookFinishesAFailedRestartWhileAnEarlierCommandIsDue(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.startWithInitDue(t)
+	f.failRunningWrite.Store(true)
+	if err := f.manager.RestartModule(context.Background(), f.module.ID); err == nil {
+		t.Fatal("a restart whose final write failed reported success")
+	}
+	f.failRunningWrite.Store(false)
+	f.hook(t)
+	f.requireFinished(t)
 }
 
 func TestStartHookReportsSetupItCannotFinish(t *testing.T) {

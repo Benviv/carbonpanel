@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/athNdev/carbon-panel/internal/command"
@@ -47,10 +48,19 @@ type Manager struct {
 	// no configured hook is silently skipped.
 	hookSem chan struct{}
 
-	// initRuns maps a module ID to the row of the start whose init command this
-	// process is still due to run. The pointer identifies that one start, and a
-	// later start that succeeds replaces it.
+	// initRuns maps a module ID to the *initRun of the last start that scheduled
+	// an init command in this process.
 	initRuns sync.Map
+}
+
+// initRun is the init command one start owes. module is the row that start
+// saved, and is not changed after the run is scheduled.
+type initRun struct {
+	module *storage.Module
+	// overtaken is set once a later start has marked the module pending. The
+	// marker is then that start's, so this run must not clear it, and a START
+	// hook must not wait for this run.
+	overtaken atomic.Bool
 }
 
 // maxConcurrentHookActions caps concurrent module lifecycle actions.
@@ -471,6 +481,9 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
 		return fmt.Errorf("failed to update module status: %w", err)
 	}
+	if run, ok := m.initRuns.Load(module.ID); ok {
+		run.(*initRun).overtaken.Store(true)
+	}
 
 	// Start the container
 	if err := dockerCli.StartContainer(ctx, module.ContainerID); err != nil {
@@ -533,8 +546,9 @@ func (m *Manager) finishModuleStart(ctx context.Context, module *storage.Module,
 
 	// Run init command in background if configured
 	if module.InitCommand != "" {
-		m.initRuns.Store(module.ID, module)
-		go m.runInitCommand(module)
+		run := &initRun{module: module}
+		m.initRuns.Store(module.ID, run)
+		go m.runInitCommand(run)
 	} else {
 		m.settleModuleStart(ctx, module)
 	}
@@ -599,18 +613,18 @@ func moduleStartPending(module *storage.Module) bool {
 // moduleStartInterrupted reports whether a start is pending with nothing in
 // this process due to finish it.
 func (m *Manager) moduleStartInterrupted(module *storage.Module) bool {
-	_, scheduled := m.initRuns.Load(module.ID)
-	return moduleStartPending(module) && !scheduled
+	run, scheduled := m.initRuns.Load(module.ID)
+	return moduleStartPending(module) && (!scheduled || run.(*initRun).overtaken.Load())
 }
 
 // runInitCommand executes the init command of one start after an optional
-// delay. The start stays pending until the command, and the restart that may
-// follow it, have been tried once. If that is not recorded, because the command
-// could not be tried yet, the panel exited or the write failed, the next START
-// hook runs the command, for a second time if it had already begun.
-func (m *Manager) runInitCommand(module *storage.Module) {
+// delay, and clears the pending ID once the command, and the restart that may
+// follow it, have been tried. If the ID is not cleared, the next START hook
+// runs the command, for a second time if it had already begun.
+func (m *Manager) runInitCommand(run *initRun) {
 	ctx := context.Background()
-	defer m.initRuns.CompareAndDelete(module.ID, module)
+	module := run.module
+	defer m.initRuns.CompareAndDelete(module.ID, run)
 
 	if module.InitCommandDelay > 0 {
 		m.logger.Info("Init command: waiting %ds before executing for module %s", module.InitCommandDelay, module.Name)
@@ -628,14 +642,15 @@ func (m *Manager) runInitCommand(module *storage.Module) {
 	}
 	defer transition.Release()
 
-	// A stop or another start may have settled this start during the wait.
+	// During the wait a stop may have cancelled this run, or a later start may
+	// have scheduled its own.
 	current, err := m.store.GetModule(ctx, module.ID)
 	if err != nil {
 		m.logger.Error("Init command: failed to get module %s: %v", module.ID, err)
 		return
 	}
-	if run, _ := m.initRuns.Load(module.ID); run != module || !moduleStartPending(current) {
-		m.logger.Info("Init command: the start of module %s was superseded, skipping", module.Name)
+	if last, _ := m.initRuns.Load(module.ID); last != run || !moduleStartPending(current) {
+		m.logger.Info("Init command: the start of module %s was stopped or superseded, skipping", module.Name)
 		return
 	}
 
@@ -652,7 +667,9 @@ func (m *Manager) runInitCommand(module *storage.Module) {
 		m.logger.Error("Init command: %v", err)
 		return
 	}
-	defer m.settleModuleStart(ctx, module)
+	if !run.overtaken.Load() {
+		defer m.settleModuleStart(ctx, module)
+	}
 	output, err := dockerCli.Exec(ctx, module.ContainerID, []string{"sh", "-c", module.InitCommand})
 	if err != nil {
 		m.logger.Error("Init command: failed for module %s: %v", module.Name, err)
