@@ -415,8 +415,11 @@ type serverRouter interface {
 // container was being manipulated, and replaying the stale snapshot would
 // restore the old route until a later re-read (OSS-508). A row without a
 // hostname is passed on too, because applying it is what removes the route a
-// staged disable left behind. Failures only warn; the reconciler tries again on
-// the next status pass.
+// staged disable left behind. Failures only warn. The reconciler applies the
+// route again when it sees the status, container or address change, and retries
+// its own update if the proxy refuses it. It does not act on an out-of-date
+// hostname alone, and a resume has already saved its new status, so a refresh
+// that fails after a resume has no second attempt.
 func (s *ServerService) refreshProxyRouteAfterLifecycle(ctx context.Context, server *storage.Server, operation string) {
 	if s.proxy == nil {
 		return

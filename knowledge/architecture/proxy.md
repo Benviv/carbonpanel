@@ -40,7 +40,12 @@ The address builder handles IPv6 hosts without losing their brackets.
 - An RPC or scheduled start or restart that replaces a server's container applies
   the stored route again before it reports success. A cleared hostname is applied
   too, which removes the old route from this controller's listeners. A failure
-  only warns, and the reconciler tries again on its next pass.
+  only warns.
+- The reconciler applies the stored route when it sees a status, container or
+  address change. A failed update is tried again on each later pass that can
+  observe the server. An unhealthy server's route waits for its recovery. An
+  out-of-date hostname alone triggers nothing, and a resume saves its own status,
+  so a refresh that fails there waits for the next change or refresh.
 - TCP/UDP socket factories belong to each manager/proxy instance. Test adapters
   reject unintended public binds before the operating system sees them; backend
   UDP source-address selection stays independent from ingress binding.
