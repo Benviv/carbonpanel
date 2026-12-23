@@ -451,7 +451,8 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 	// Check if container still exists in Docker
 	_, err = dockerCli.GetContainerStatus(ctx, module.ContainerID)
 	if err != nil {
-		if ctx.Err() != nil {
+		// Any other error says nothing about whether the container exists.
+		if ctx.Err() != nil || !errdefs.IsNotFound(err) {
 			return fmt.Errorf("failed to inspect module container: %w", err)
 		}
 		// Container doesn't exist, recreate it

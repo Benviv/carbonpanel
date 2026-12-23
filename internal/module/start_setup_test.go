@@ -805,6 +805,34 @@ func TestReconcileKeepsWhatWasSavedMeanwhile(t *testing.T) {
 	}
 }
 
+// Only a daemon that says the container does not exist allows a new one.
+func TestStartReplacesOnlyAMissingContainer(t *testing.T) {
+	ctx := context.Background()
+	f := newStartSetupFixture(t)
+	f.failNextInspect.Store(true)
+	if err := f.manager.StartModule(ctx, f.module.ID); err == nil {
+		t.Error("a start that could not read the container's state reported success")
+	}
+	creates, deletes, _ := f.daemon.snapshot()
+	if id := f.row(t).ContainerID; id != startSetupContainer || creates != 0 || deletes != 0 || f.daemon.startCount() != 0 {
+		t.Fatalf("container %q after %d creates, %d deletes and %d starts; want it left alone", id, creates, deletes, f.daemon.startCount())
+	}
+
+	f.daemon.mu.Lock()
+	f.daemon.containers = nil
+	delete(f.daemon.inspect, startSetupContainer)
+	f.daemon.imagePresent = true
+	f.daemon.nextCreateID = "setup-sidecar-new"
+	f.daemon.mu.Unlock()
+	f.set(t, "init_command", "")
+	if err := f.manager.StartModule(ctx, f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	if creates, _, _ := f.daemon.snapshot(); creates != 1 || f.row(t).ContainerID != "setup-sidecar-new" {
+		t.Fatalf("container %q after %d creates, want the missing container replaced", f.row(t).ContainerID, creates)
+	}
+}
+
 // Status polls and settings updates save whole rows they read earlier. Such a
 // save must neither drop an outstanding start nor bring back a finished one.
 func TestStaleModuleSaveKeepsStartState(t *testing.T) {
@@ -916,5 +944,31 @@ func TestStartHookLeavesAContainerItCannotInspect(t *testing.T) {
 	}
 	f.requireStarts(t, 1)
 	f.hook(t)
+	f.requireFinished(t)
+}
+
+// The hook reads the state of a container that exited, and the start then reads
+// it again. A failure of that second read must not replace the container.
+func TestStartHookLeavesAnExitedContainerItCannotInspectAgain(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.failStart(t)
+	if err := f.hookDuring(t, func() {
+		f.setState(`"Status":"running","Running":true`, `"Status":"exited","Running":false`)
+		var inspects atomic.Int32
+		f.onRequest = func(path string) {
+			if strings.HasSuffix(path, "/containers/"+startSetupContainer+"/json") && inspects.Add(1) == 2 {
+				f.failNextInspect.Store(true)
+			}
+		}
+	}); err == nil {
+		t.Error("the hook reported success without knowing the container's state")
+	}
+	creates, deletes, _ := f.daemon.snapshot()
+	if id := f.row(t).ContainerID; id != startSetupContainer || creates != 0 || deletes != 0 {
+		t.Fatalf("container %q after %d creates and %d deletes, want it left alone", id, creates, deletes)
+	}
+	f.requireStarts(t, 1)
+	f.hook(t)
+	f.requireStarts(t, 2)
 	f.requireFinished(t)
 }
