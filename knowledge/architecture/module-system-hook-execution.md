@@ -39,10 +39,10 @@ command's full delay; if the container exited meanwhile, it starts it again. The
 hook does nothing if this panel is still due to run that start's init command.
 With nothing pending it only corrects the recorded container ID and status.
 
-An init command that cannot be tried when due, for example because the container
-is paused or its health check is still starting, stays pending. A stop cancels a
-command that is due; a later start that succeeds takes it over. If a later start
-of the same container fails, the earlier command still runs but the ID stays set.
+An init command that cannot be tried when due, for example in a container that is
+paused or still in its health check, stays pending. Stopping the container cancels
+it, and a later start that succeeds takes it over. If a later start of the same
+container fails after it set the ID, the earlier command runs but the ID stays.
 
 A replay runs the command again if an earlier start's command already ran, the
 panel exited after it began, or its result was not recorded. A command has to

@@ -518,6 +518,11 @@ func TestInitCommandRunsOncePerStart(t *testing.T) {
 	if err := f.manager.StartModule(context.Background(), f.module.ID); err != nil {
 		t.Fatal(err)
 	}
+	// The next start of the container fails, which sets the pending ID again.
+	f.failStartReply.Store(true)
+	if err := f.manager.StartModule(context.Background(), f.module.ID); err == nil {
+		t.Fatal("a start that Docker refused reported success")
+	}
 	if ran := f.runNow(t, second); ran != 0 {
 		t.Fatal("the earlier start's command ran after a later start without one")
 	}
@@ -544,15 +549,33 @@ func TestStopCancelsADueInitCommand(t *testing.T) {
 	f.requireFinished(t)
 }
 
+func TestRefusedStopKeepsADueInitCommand(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.startWithInitDue(t)
+	f.failStop.Store(true)
+	if err := f.manager.StopModule(context.Background(), f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ran := f.runNow(t, f.lastRun(t)); ran != 1 {
+		t.Fatalf("commands after a refused stop = %d, want the one that was due", ran)
+	}
+	if pending := f.row(t).PendingStartContainerID; pending != "" {
+		t.Fatalf("pending = %q, want the start settled", pending)
+	}
+}
+
 // A command that comes due during an archive export is left to the next hook.
 func TestInitCommandDueDuringAnExportStaysPending(t *testing.T) {
 	f := newStartSetupFixture(t)
+	f.startWithInitDue(t)
+	earlier := f.lastRun(t)
 	f.startWithInitDue(t)
 	export, err := TryBeginServerModuleArchive(f.module.ServerID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer export.Release()
+	f.runNow(t, earlier)
 	if ran := f.runNow(t, f.lastRun(t)); ran != 0 {
 		t.Fatal("the init command ran during an archive export")
 	}

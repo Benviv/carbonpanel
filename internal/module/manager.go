@@ -49,7 +49,7 @@ type Manager struct {
 	hookSem chan struct{}
 
 	// initRuns maps a module ID to the *initRun of the last start that scheduled
-	// an init command in this process.
+	// an init command in this process. Whatever clears the pending ID drops it.
 	initRuns sync.Map
 }
 
@@ -550,6 +550,7 @@ func (m *Manager) finishModuleStart(ctx context.Context, module *storage.Module,
 		m.initRuns.Store(module.ID, run)
 		go m.runInitCommand(run)
 	} else {
+		m.initRuns.Delete(module.ID)
 		m.settleModuleStart(ctx, module)
 	}
 
@@ -645,13 +646,13 @@ func (m *Manager) runInitCommand(run *initRun) {
 	defer m.initRuns.CompareAndDelete(module.ID, run)
 
 	// During the wait a stop may have cancelled this run, a later start may have
-	// scheduled its own, or the container may have been replaced.
+	// taken it over, or the container may have been replaced.
 	current, err := m.store.GetModule(ctx, module.ID)
 	if err != nil {
 		m.logger.Error("Init command: failed to get module %s: %v", module.ID, err)
 		return
 	}
-	if last, _ := m.initRuns.Load(module.ID); last != run || !moduleStartPending(current) || current.ContainerID != module.ContainerID {
+	if last, _ := m.initRuns.Load(module.ID); last != run || current.ContainerID != module.ContainerID {
 		m.logger.Info("Init command: the start of module %s was stopped or superseded, skipping", module.Name)
 		return
 	}
