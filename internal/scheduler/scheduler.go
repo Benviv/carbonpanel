@@ -1852,7 +1852,16 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		remoteHash = strings.TrimSpace(string(remoteOut))
 
 		if currentHash == remoteHash && currentHash != "" {
-			return fmt.Sprintf("Modpack is up to date at commit %s (no updates)", currentHash[:min(8, len(currentHash))]), nil
+			delivered := currentHash
+			if cfg.StageIntoBatch {
+				var err error
+				if delivered, err = deliveredModpackCommit(ctx, cacheDir, task.ID); err != nil {
+					return "", err
+				}
+			}
+			if delivered == currentHash {
+				return fmt.Sprintf("Modpack is up to date at commit %s (no updates)", currentHash[:min(8, len(currentHash))]), nil
+			}
 		}
 
 		// Inspect changed files between current commit and new FETCH_HEAD
@@ -1878,6 +1887,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		updateSummary = fmt.Sprintf("Updated modpack from commit %s to %s",
 			currentHash[:min(8, len(currentHash))],
 			remoteHash[:min(8, len(remoteHash))])
+		if currentHash == remoteHash {
+			updateSummary = fmt.Sprintf("Modpack commit %s was fetched earlier, with no record that this task staged it", remoteHash[:min(8, len(remoteHash))])
+		}
 	}
 
 	if hasUpdates {
@@ -1890,8 +1902,16 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			if remoteHash != "" {
 				label = "modpack " + remoteHash[:min(8, len(remoteHash))]
 			}
+			// This takes the lock that recording the delivery needs. Failing here
+			// stops a clone that cannot be written from staging on every run.
+			if err := forgetDeliveredModpack(ctx, cacheDir, task.ID); err != nil {
+				return updateSummary, err
+			}
 			if _, err := staging.StageModpackTree(ctx, s.store, server, srcDir, label, s.storageResolver); err != nil {
 				return updateSummary, fmt.Errorf("stage modpack into batch: %w", err)
+			}
+			if err := recordDeliveredModpack(ctx, cacheDir, task.ID, remoteHash); err != nil {
+				s.log.Warn("ModpackTask %s: the next run will stage this commit again: %v", task.Name, err)
 			}
 			return updateSummary + "; staged into the open batch", nil
 		}
@@ -1934,6 +1954,12 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			return updateSummary, err
 		}
 
+		// A sync that fails may have replaced part of the live pack, so the
+		// earlier record no longer holds.
+		if err := forgetDeliveredModpack(ctx, cacheDir, task.ID); err != nil {
+			s.log.Warn("ModpackTask %s: %v", task.Name, err)
+		}
+
 		// Sync files into the world on the node's storage (excluding internal
 		// directories). The copy holds the lifecycle transition and releases it
 		// before a restart, which claims that transition itself.
@@ -1942,6 +1968,10 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 				_ = s.snapshotEngine.Rollback(ctx, server, createdSnapshot.ID)
 			}
 			return out, syncErr
+		}
+		// Only a run that stages reads this, after the task is switched to that.
+		if err := recordDeliveredModpack(ctx, cacheDir, task.ID, remoteHash); err != nil {
+			s.log.Warn("ModpackTask %s: this commit will be staged again if the task is switched to staging: %v", task.Name, err)
 		}
 
 		// Check if maintenance window or immediate restart is triggered
