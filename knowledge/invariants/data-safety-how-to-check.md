@@ -41,10 +41,10 @@ sources:
   before the database row. A failed removal keeps the row so the delete
   can be retried. A remote node without shared storage does not have a
   controller-local directory removed in its place.
-- Every delete writes a disposition row first and keeps it after the panel
-  row is gone. The row records delete, keep_data, or detach, and it stays
-  unsettled until that choice is recorded. A retry of a delete whose row is
-  already gone only settles that record. It does not delete files again.
+- A delete must own the server operation before recording or updating its
+  choice of delete, keep_data, or detach. The disposition precedes resource
+  changes and survives panel row removal. A retry after removal settles
+  the recorded outcome without deleting files again.
 - Panel startup resumes an unsettled disposition. A pending delete continues
   the original choice. A disposition that already recorded the world outcome
   only removes the remaining panel row.

@@ -73,6 +73,7 @@ func TestModBrowseServiceSearchUsesSharedOperation(t *testing.T) {
 // through the generated service and the shared operation, then compares the
 // reported outcome and the bytes written to the mods directory.
 func TestModBrowseServiceInstallMatchesSharedOperation(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	store := setupTestStore(t)
 	server := seedModBrowseServer(t, store)
 	download := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -80,7 +81,7 @@ func TestModBrowseServiceInstallMatchesSharedOperation(t *testing.T) {
 	}))
 	defer download.Close()
 
-	manager := handlers.NewModOnlineManager(store, logger.New(), nil, nil)
+	manager := handlers.NewModOnlineManager(store, logger.New(), nil, nil, handlers.ModOnlineOptions{ModrinthBaseURL: download.URL})
 	svc := NewModBrowseService(store, manager)
 	items := []handlers.InstallModItem{{Name: "Example", FileName: "example.jar", DownloadURL: download.URL}}
 

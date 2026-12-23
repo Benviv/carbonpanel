@@ -658,6 +658,96 @@ func (x *DeleteUserResponse) GetMessage() string {
 	return ""
 }
 
+// User whose two-factor authentication to remove
+type ResetUserTwoFactorRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResetUserTwoFactorRequest) Reset() {
+	*x = ResetUserTwoFactorRequest{}
+	mi := &file_carbonpanel_v1_user_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResetUserTwoFactorRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResetUserTwoFactorRequest) ProtoMessage() {}
+
+func (x *ResetUserTwoFactorRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_user_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResetUserTwoFactorRequest.ProtoReflect.Descriptor instead.
+func (*ResetUserTwoFactorRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_user_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ResetUserTwoFactorRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+// Two-factor reset confirmation
+type ResetUserTwoFactorResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Message       string                 `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResetUserTwoFactorResponse) Reset() {
+	*x = ResetUserTwoFactorResponse{}
+	mi := &file_carbonpanel_v1_user_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResetUserTwoFactorResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResetUserTwoFactorResponse) ProtoMessage() {}
+
+func (x *ResetUserTwoFactorResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_user_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResetUserTwoFactorResponse.ProtoReflect.Descriptor instead.
+func (*ResetUserTwoFactorResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_user_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ResetUserTwoFactorResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
 var File_carbonpanel_v1_user_proto protoreflect.FileDescriptor
 
 const file_carbonpanel_v1_user_proto_rawDesc = "" +
@@ -697,7 +787,11 @@ const file_carbonpanel_v1_user_proto_rawDesc = "" +
 	"\x11DeleteUserRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\".\n" +
 	"\x12DeleteUserResponse\x12\x18\n" +
-	"\amessage\x18\x01 \x01(\tR\amessage2\x88\x04\n" +
+	"\amessage\x18\x01 \x01(\tR\amessage\"+\n" +
+	"\x19ResetUserTwoFactorRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"6\n" +
+	"\x1aResetUserTwoFactorResponse\x12\x18\n" +
+	"\amessage\x18\x01 \x01(\tR\amessage2\xf5\x04\n" +
 	"\vUserService\x12P\n" +
 	"\tListUsers\x12 .carbonpanel.v1.ListUsersRequest\x1a!.carbonpanel.v1.ListUsersResponse\x12J\n" +
 	"\aGetUser\x12\x1e.carbonpanel.v1.GetUserRequest\x1a\x1f.carbonpanel.v1.GetUserResponse\x12S\n" +
@@ -707,7 +801,8 @@ const file_carbonpanel_v1_user_proto_rawDesc = "" +
 	"UpdateUser\x12!.carbonpanel.v1.UpdateUserRequest\x1a\".carbonpanel.v1.UpdateUserResponse\x12S\n" +
 	"\n" +
 	"DeleteUser\x12!.carbonpanel.v1.DeleteUserRequest\x1a\".carbonpanel.v1.DeleteUserResponse\x12\\\n" +
-	"\rBeginOIDCLink\x12$.carbonpanel.v1.BeginOIDCLinkRequest\x1a%.carbonpanel.v1.BeginOIDCLinkResponseBHZFgithub.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1;carbonpanelv1b\x06proto3"
+	"\rBeginOIDCLink\x12$.carbonpanel.v1.BeginOIDCLinkRequest\x1a%.carbonpanel.v1.BeginOIDCLinkResponse\x12k\n" +
+	"\x12ResetUserTwoFactor\x12).carbonpanel.v1.ResetUserTwoFactorRequest\x1a*.carbonpanel.v1.ResetUserTwoFactorResponseBHZFgithub.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1;carbonpanelv1b\x06proto3"
 
 var (
 	file_carbonpanel_v1_user_proto_rawDescOnce sync.Once
@@ -721,43 +816,47 @@ func file_carbonpanel_v1_user_proto_rawDescGZIP() []byte {
 	return file_carbonpanel_v1_user_proto_rawDescData
 }
 
-var file_carbonpanel_v1_user_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_carbonpanel_v1_user_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_carbonpanel_v1_user_proto_goTypes = []any{
-	(*BeginOIDCLinkRequest)(nil),  // 0: carbonpanel.v1.BeginOIDCLinkRequest
-	(*BeginOIDCLinkResponse)(nil), // 1: carbonpanel.v1.BeginOIDCLinkResponse
-	(*ListUsersRequest)(nil),      // 2: carbonpanel.v1.ListUsersRequest
-	(*ListUsersResponse)(nil),     // 3: carbonpanel.v1.ListUsersResponse
-	(*GetUserRequest)(nil),        // 4: carbonpanel.v1.GetUserRequest
-	(*GetUserResponse)(nil),       // 5: carbonpanel.v1.GetUserResponse
-	(*CreateUserRequest)(nil),     // 6: carbonpanel.v1.CreateUserRequest
-	(*CreateUserResponse)(nil),    // 7: carbonpanel.v1.CreateUserResponse
-	(*UpdateUserRequest)(nil),     // 8: carbonpanel.v1.UpdateUserRequest
-	(*LocalRoleSelection)(nil),    // 9: carbonpanel.v1.LocalRoleSelection
-	(*UpdateUserResponse)(nil),    // 10: carbonpanel.v1.UpdateUserResponse
-	(*DeleteUserRequest)(nil),     // 11: carbonpanel.v1.DeleteUserRequest
-	(*DeleteUserResponse)(nil),    // 12: carbonpanel.v1.DeleteUserResponse
-	(*User)(nil),                  // 13: carbonpanel.v1.User
+	(*BeginOIDCLinkRequest)(nil),       // 0: carbonpanel.v1.BeginOIDCLinkRequest
+	(*BeginOIDCLinkResponse)(nil),      // 1: carbonpanel.v1.BeginOIDCLinkResponse
+	(*ListUsersRequest)(nil),           // 2: carbonpanel.v1.ListUsersRequest
+	(*ListUsersResponse)(nil),          // 3: carbonpanel.v1.ListUsersResponse
+	(*GetUserRequest)(nil),             // 4: carbonpanel.v1.GetUserRequest
+	(*GetUserResponse)(nil),            // 5: carbonpanel.v1.GetUserResponse
+	(*CreateUserRequest)(nil),          // 6: carbonpanel.v1.CreateUserRequest
+	(*CreateUserResponse)(nil),         // 7: carbonpanel.v1.CreateUserResponse
+	(*UpdateUserRequest)(nil),          // 8: carbonpanel.v1.UpdateUserRequest
+	(*LocalRoleSelection)(nil),         // 9: carbonpanel.v1.LocalRoleSelection
+	(*UpdateUserResponse)(nil),         // 10: carbonpanel.v1.UpdateUserResponse
+	(*DeleteUserRequest)(nil),          // 11: carbonpanel.v1.DeleteUserRequest
+	(*DeleteUserResponse)(nil),         // 12: carbonpanel.v1.DeleteUserResponse
+	(*ResetUserTwoFactorRequest)(nil),  // 13: carbonpanel.v1.ResetUserTwoFactorRequest
+	(*ResetUserTwoFactorResponse)(nil), // 14: carbonpanel.v1.ResetUserTwoFactorResponse
+	(*User)(nil),                       // 15: carbonpanel.v1.User
 }
 var file_carbonpanel_v1_user_proto_depIdxs = []int32{
-	13, // 0: carbonpanel.v1.ListUsersResponse.users:type_name -> carbonpanel.v1.User
-	13, // 1: carbonpanel.v1.GetUserResponse.user:type_name -> carbonpanel.v1.User
-	13, // 2: carbonpanel.v1.CreateUserResponse.user:type_name -> carbonpanel.v1.User
+	15, // 0: carbonpanel.v1.ListUsersResponse.users:type_name -> carbonpanel.v1.User
+	15, // 1: carbonpanel.v1.GetUserResponse.user:type_name -> carbonpanel.v1.User
+	15, // 2: carbonpanel.v1.CreateUserResponse.user:type_name -> carbonpanel.v1.User
 	9,  // 3: carbonpanel.v1.UpdateUserRequest.local_roles_update:type_name -> carbonpanel.v1.LocalRoleSelection
-	13, // 4: carbonpanel.v1.UpdateUserResponse.user:type_name -> carbonpanel.v1.User
+	15, // 4: carbonpanel.v1.UpdateUserResponse.user:type_name -> carbonpanel.v1.User
 	2,  // 5: carbonpanel.v1.UserService.ListUsers:input_type -> carbonpanel.v1.ListUsersRequest
 	4,  // 6: carbonpanel.v1.UserService.GetUser:input_type -> carbonpanel.v1.GetUserRequest
 	6,  // 7: carbonpanel.v1.UserService.CreateUser:input_type -> carbonpanel.v1.CreateUserRequest
 	8,  // 8: carbonpanel.v1.UserService.UpdateUser:input_type -> carbonpanel.v1.UpdateUserRequest
 	11, // 9: carbonpanel.v1.UserService.DeleteUser:input_type -> carbonpanel.v1.DeleteUserRequest
 	0,  // 10: carbonpanel.v1.UserService.BeginOIDCLink:input_type -> carbonpanel.v1.BeginOIDCLinkRequest
-	3,  // 11: carbonpanel.v1.UserService.ListUsers:output_type -> carbonpanel.v1.ListUsersResponse
-	5,  // 12: carbonpanel.v1.UserService.GetUser:output_type -> carbonpanel.v1.GetUserResponse
-	7,  // 13: carbonpanel.v1.UserService.CreateUser:output_type -> carbonpanel.v1.CreateUserResponse
-	10, // 14: carbonpanel.v1.UserService.UpdateUser:output_type -> carbonpanel.v1.UpdateUserResponse
-	12, // 15: carbonpanel.v1.UserService.DeleteUser:output_type -> carbonpanel.v1.DeleteUserResponse
-	1,  // 16: carbonpanel.v1.UserService.BeginOIDCLink:output_type -> carbonpanel.v1.BeginOIDCLinkResponse
-	11, // [11:17] is the sub-list for method output_type
-	5,  // [5:11] is the sub-list for method input_type
+	13, // 11: carbonpanel.v1.UserService.ResetUserTwoFactor:input_type -> carbonpanel.v1.ResetUserTwoFactorRequest
+	3,  // 12: carbonpanel.v1.UserService.ListUsers:output_type -> carbonpanel.v1.ListUsersResponse
+	5,  // 13: carbonpanel.v1.UserService.GetUser:output_type -> carbonpanel.v1.GetUserResponse
+	7,  // 14: carbonpanel.v1.UserService.CreateUser:output_type -> carbonpanel.v1.CreateUserResponse
+	10, // 15: carbonpanel.v1.UserService.UpdateUser:output_type -> carbonpanel.v1.UpdateUserResponse
+	12, // 16: carbonpanel.v1.UserService.DeleteUser:output_type -> carbonpanel.v1.DeleteUserResponse
+	1,  // 17: carbonpanel.v1.UserService.BeginOIDCLink:output_type -> carbonpanel.v1.BeginOIDCLinkResponse
+	14, // 18: carbonpanel.v1.UserService.ResetUserTwoFactor:output_type -> carbonpanel.v1.ResetUserTwoFactorResponse
+	12, // [12:19] is the sub-list for method output_type
+	5,  // [5:12] is the sub-list for method input_type
 	5,  // [5:5] is the sub-list for extension type_name
 	5,  // [5:5] is the sub-list for extension extendee
 	0,  // [0:5] is the sub-list for field type_name
@@ -776,7 +875,7 @@ func file_carbonpanel_v1_user_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_carbonpanel_v1_user_proto_rawDesc), len(file_carbonpanel_v1_user_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

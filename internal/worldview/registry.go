@@ -8,8 +8,19 @@ package worldview
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"sync"
 	"time"
+)
+
+var (
+	// ErrSessionCapacity reports that the registry is at its live-session
+	// ceiling and refused to issue a new map key. Callers should surface this
+	// as a retryable resource-exhausted condition, not an internal failure.
+	ErrSessionCapacity = errors.New("worldview: map session capacity reached")
+	// errSessionKeyGeneration reports that key entropy was unavailable. It is a
+	// hard failure distinct from a capacity refusal.
+	errSessionKeyGeneration = errors.New("worldview: map session key generation failed")
 )
 
 // session binds an opaque map key to one user and one concrete world. The key
@@ -25,6 +36,11 @@ type session struct {
 	discovered bool
 }
 
+// maxSessions bounds the in-memory registry so repeated session issuance
+// cannot grow without limit. At the ceiling new keys are refused rather than
+// evicting another user's live session.
+const maxSessions = 4096
+
 // SessionRegistry is a mutex-protected, in-memory registry with lazy expiry
 // cleanup. Lazy cleanup avoids an unowned background goroutine while expired
 // keys are still removed on every Issue and Resolve.
@@ -32,39 +48,50 @@ type SessionRegistry struct {
 	mu    sync.Mutex
 	byKey map[string]*session
 	now   func() time.Time
+	limit int
 }
 
 func NewSessionRegistry() *SessionRegistry {
-	return &SessionRegistry{byKey: make(map[string]*session), now: time.Now}
+	return &SessionRegistry{byKey: make(map[string]*session), now: time.Now, limit: maxSessions}
 }
 
 // Issue creates a new key. serverID/userID must be non-empty; callers derive
-// them from the authenticated RPC context rather than from request input.
+// them from the authenticated RPC context rather than from request input. It
+// returns an empty key when key entropy is unavailable or the registry is at
+// capacity; existing sessions remain resolvable until they expire. Callers
+// that need to distinguish the two failures can use issue.
 func (r *SessionRegistry) Issue(serverID, worldKey, userID string, ttl time.Duration) (string, time.Time) {
-	return r.issue(serverID, worldKey, userID, ttl, nativeScope{}, false)
+	key, expires, _ := r.issue(serverID, worldKey, userID, ttl, nativeScope{}, false)
+	return key, expires
 }
 
-func (r *SessionRegistry) issue(serverID, worldKey, userID string, ttl time.Duration, native nativeScope, discovered bool) (string, time.Time) {
+// issue is the internal issuance path. It reports ErrSessionCapacity when the
+// registry is full and errSessionKeyGeneration when key entropy is unavailable
+// so the RPC handler can map each to the right client-visible code.
+func (r *SessionRegistry) issue(serverID, worldKey, userID string, ttl time.Duration, native nativeScope, discovered bool) (string, time.Time, error) {
 	if ttl <= 0 {
 		ttl = DefaultSessionTTL
 	}
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
-		// crypto/rand failure is a hard failure; return an empty key so the
-		// caller reports an unavailable session rather than a predictable one.
-		return "", time.Time{}
+		// crypto/rand failure is a hard failure; return no key so the caller
+		// reports an unavailable session rather than a predictable one.
+		return "", time.Time{}, errSessionKeyGeneration
 	}
 	key := base64.RawURLEncoding.EncodeToString(buf)
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	now := r.currentTime()
+	r.cleanupLocked(now)
+	if r.limit > 0 && len(r.byKey) >= r.limit {
+		return "", time.Time{}, ErrSessionCapacity
+	}
 	s := &session{
 		Key: key, ServerID: serverID, WorldKey: worldKey,
 		UserID: userID, Expires: now.Add(ttl), native: native, discovered: discovered,
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.cleanupLocked(now)
 	r.byKey[key] = s
-	return key, s.Expires
+	return key, s.Expires, nil
 }
 
 // Resolve returns a live session or ok=false. Expired keys are removed and
@@ -73,9 +100,9 @@ func (r *SessionRegistry) Resolve(key string) (session, bool) {
 	if key == "" {
 		return session{}, false
 	}
-	now := r.currentTime()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := r.currentTime()
 	r.cleanupLocked(now)
 	s, ok := r.byKey[key]
 	if !ok || !now.Before(s.Expires) {

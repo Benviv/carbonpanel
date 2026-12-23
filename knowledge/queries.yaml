@@ -81,3 +81,6 @@
 
 - query: What exact bytes does SIG_CLAIM sign for node enrollment?
   expect: architecture/shared-enrollment-boundary
+
+- query: Which review questions should I ask of my own diff before opening a pull request?
+  expect: workflows/review-lenses

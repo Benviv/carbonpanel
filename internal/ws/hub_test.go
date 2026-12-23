@@ -250,3 +250,35 @@ func TestHandleCommand_StatusAwareRejections(t *testing.T) {
 		})
 	}
 }
+
+// TestHandleCommand_RefusesSaveOnWhileBackupOwnsServer is the WebSocket half of
+// the OSS-358 guard: the operator console defaults to this path, so the same
+// refusal the gRPC handler returns must come back here, and nothing may be
+// dispatched.
+func TestHandleCommand_RefusesSaveOnWhileBackupOwnsServer(t *testing.T) {
+	_, c, store := newCommandTestHub(t, "running")
+	ctx := context.Background()
+	if err := store.CreateServer(ctx, &storage.Server{
+		ID: "s1", Name: "S", ModLoader: storage.ModLoaderVanilla,
+		MCVersion: "1.21", ContainerID: "c1", DataPath: t.TempDir(),
+	}); err != nil {
+		t.Fatalf("CreateServer: %v", err)
+	}
+	op, _, err := store.BeginServerOperation(ctx, "s1", "local", "c1", "ws-guard-backup", "backup", "digest")
+	if err != nil {
+		t.Fatalf("BeginServerOperation: %v", err)
+	}
+
+	c.handleCommand(&v1.CommandMessage{ServerId: "s1", Command: "/save-on"})
+	msgs := drainClient(t, c)
+	if len(msgs) != 1 {
+		t.Fatalf("messages = %v, want one command result", msgs)
+	}
+	result := msgs[0].GetCommandResult()
+	if result == nil || result.GetSuccess() {
+		t.Fatalf("command result = %v, want a failure", msgs)
+	}
+	if !strings.Contains(result.GetError(), op.ID) || !strings.Contains(result.GetError(), "world saves stay off") {
+		t.Fatalf("error = %q, want it to name backup %s and the save state", result.GetError(), op.ID)
+	}
+}
