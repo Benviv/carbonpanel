@@ -8,11 +8,13 @@
 	let {
 		initialDimension = undefined,
 		initialLocation = null,
-		initialProxyPath = '/api/v1/worldview/map/session_test/'
+		initialProxyPath = '/api/v1/worldview/map/session_test/',
+		initialServerRunning = true
 	}: {
 		initialDimension?: NativeDimension;
 		initialLocation?: MapPoint | null;
 		initialProxyPath?: string;
+		initialServerRunning?: boolean;
 	} = $props();
 	let requestedDimension = $state<NativeDimension | undefined>(initialDimension);
 	let location = $state<MapPoint | null>(initialLocation ? { ...initialLocation } : null);
@@ -45,6 +47,7 @@
 	preservePositionOnRenewal
 	{location}
 	{requestedDimension}
+	serverRunning={initialServerRunning}
 	onDimensionChange={(dimension) => {
 		dimensionChanges.push(dimension);
 		// The workspace writes the selected dimension to the URL and drops the

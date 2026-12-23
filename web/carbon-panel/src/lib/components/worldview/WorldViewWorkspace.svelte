@@ -104,12 +104,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		worldKey,
 		presentation = 'page',
 		enabled = true,
+		serverRunning: serverRunningProp,
 		onexpand
 	}: {
 		serverId: string;
 		worldKey?: string;
 		presentation?: 'page' | 'preview' | 'dialog';
 		enabled?: boolean;
+		serverRunning?: boolean;
 		onexpand?: () => void;
 	} = $props();
 
@@ -149,6 +151,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let rendererControlsAvailable = $derived(
 		view === 'ready' || view === 'stale' || view === 'saved'
 	);
+	let derivedServerRunning = $derived(
+		!statusUnavailable && view !== 'stopped' && view !== 'unknown'
+	);
+	let serverRunning = $derived(serverRunningProp ?? derivedServerRunning);
 
 	let canRead = $derived(checkPermission(auth.permissions, 'world_view', 'read', serverId));
 	let canObserve = $derived(
@@ -1086,6 +1092,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									markersUnavailable={Boolean(
 										overlaysError && overlayErrorDimension === nativeDimension
 									)}
+									{serverRunning}
 									onReopen={() => void loadSession()}
 								/>
 							{/key}
