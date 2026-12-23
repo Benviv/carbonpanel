@@ -190,3 +190,14 @@ func TestModpackService_ImportRemoteModpack_ExceedsMaxSize(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "exceeds maximum allowed size")
 }
+
+func TestParseJavaVersionInt32(t *testing.T) {
+	assert.Equal(t, int32(0), parseJavaVersionInt32(""))
+	assert.Equal(t, int32(0), parseJavaVersionInt32("invalid"))
+	assert.Equal(t, int32(8), parseJavaVersionInt32("8"))
+	assert.Equal(t, int32(21), parseJavaVersionInt32("21"))
+	assert.Equal(t, int32(2147483647), parseJavaVersionInt32("2147483647"))
+	assert.Equal(t, int32(0), parseJavaVersionInt32("2147483648"))
+	assert.Equal(t, int32(0), parseJavaVersionInt32("-2147483649"))
+	assert.Equal(t, int32(0), parseJavaVersionInt32("9223372036854775807"))
+}

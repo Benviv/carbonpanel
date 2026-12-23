@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -99,6 +100,16 @@ func mapIndexerError(err error, msg string) *connect.Error {
 	return connect.NewError(connect.CodeInternal, fmt.Errorf("%s: %w", msg, err))
 }
 
+// parseJavaVersionInt32 parses a stored Java major version string into int32,
+// returning 0 when blank, non-numeric, or outside int32 bounds.
+func parseJavaVersionInt32(raw string) int32 {
+	v, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil || v < math.MinInt32 || v > math.MaxInt32 {
+		return 0
+	}
+	return int32(v)
+}
+
 // SearchModpacks searches for modpacks
 func (s *ModpackService) SearchModpacks(ctx context.Context, req *connect.Request[v1.SearchModpacksRequest]) (*connect.Response[v1.SearchModpacksResponse], error) {
 	msg := req.Msg
@@ -126,7 +137,7 @@ func (s *ModpackService) SearchModpacks(ctx context.Context, req *connect.Reques
 	for i, modpack := range modpacks {
 		isFavorited, _ := s.store.IsModpackFavorited(ctx, modpack.ID)
 
-		javaVersionInt, _ := strconv.Atoi(modpack.JavaVersion)
+		javaVersion := parseJavaVersionInt32(modpack.JavaVersion)
 
 		protoModpacks[i] = &v1.IndexedModpack{
 			Id:             modpack.ID,
@@ -147,7 +158,7 @@ func (s *ModpackService) SearchModpacks(ctx context.Context, req *connect.Reques
 			DateModified:   timestamppb.New(modpack.DateModified),
 			DateReleased:   timestamppb.New(modpack.DateReleased),
 			McVersion:      modpack.MCVersion,
-			JavaVersion:    int32(javaVersionInt),
+			JavaVersion:    javaVersion,
 			DockerImage:    modpack.DockerImage,
 			RecommendedRam: int32(modpack.RecommendedRAM),
 			IsFavorited:    isFavorited,
@@ -173,7 +184,7 @@ func (s *ModpackService) GetModpack(ctx context.Context, req *connect.Request[v1
 	// Check if favorited
 	isFavorited, _ := s.store.IsModpackFavorited(ctx, req.Msg.Id)
 
-	javaVersionInt, _ := strconv.Atoi(modpack.JavaVersion)
+	javaVersion := parseJavaVersionInt32(modpack.JavaVersion)
 
 	protoModpack := &v1.IndexedModpack{
 		Id:             modpack.ID,
@@ -194,7 +205,7 @@ func (s *ModpackService) GetModpack(ctx context.Context, req *connect.Request[v1
 		DateModified:   timestamppb.New(modpack.DateModified),
 		DateReleased:   timestamppb.New(modpack.DateReleased),
 		McVersion:      modpack.MCVersion,
-		JavaVersion:    int32(javaVersionInt),
+		JavaVersion:    javaVersion,
 		DockerImage:    modpack.DockerImage,
 		RecommendedRam: int32(modpack.RecommendedRAM),
 		IsFavorited:    isFavorited,
@@ -218,7 +229,7 @@ func (s *ModpackService) GetModpackBySlug(ctx context.Context, req *connect.Requ
 		return connect.NewResponse(&v1.GetModpackBySlugResponse{}), nil
 	}
 
-	javaVersionInt, _ := strconv.Atoi(modpack.JavaVersion)
+	javaVersion := parseJavaVersionInt32(modpack.JavaVersion)
 
 	protoModpack := &v1.IndexedModpack{
 		Id:             modpack.ID,
@@ -239,7 +250,7 @@ func (s *ModpackService) GetModpackBySlug(ctx context.Context, req *connect.Requ
 		DateModified:   timestamppb.New(modpack.DateModified),
 		DateReleased:   timestamppb.New(modpack.DateReleased),
 		McVersion:      modpack.MCVersion,
-		JavaVersion:    int32(javaVersionInt),
+		JavaVersion:    javaVersion,
 		DockerImage:    modpack.DockerImage,
 		RecommendedRam: int32(modpack.RecommendedRAM),
 		IndexError:     modpack.IndexError,
@@ -261,7 +272,7 @@ func (s *ModpackService) GetModpackByURL(ctx context.Context, req *connect.Reque
 		return connect.NewResponse(&v1.GetModpackByURLResponse{}), nil
 	}
 
-	javaVersionInt, _ := strconv.Atoi(modpack.JavaVersion)
+	javaVersion := parseJavaVersionInt32(modpack.JavaVersion)
 
 	protoModpack := &v1.IndexedModpack{
 		Id:             modpack.ID,
@@ -282,7 +293,7 @@ func (s *ModpackService) GetModpackByURL(ctx context.Context, req *connect.Reque
 		DateModified:   timestamppb.New(modpack.DateModified),
 		DateReleased:   timestamppb.New(modpack.DateReleased),
 		McVersion:      modpack.MCVersion,
-		JavaVersion:    int32(javaVersionInt),
+		JavaVersion:    javaVersion,
 		DockerImage:    modpack.DockerImage,
 		RecommendedRam: int32(modpack.RecommendedRAM),
 		IndexError:     modpack.IndexError,
@@ -703,7 +714,7 @@ func (s *ModpackService) ImportUploadedModpack(ctx context.Context, req *connect
 	s.log.Info("Successfully imported uploaded modpack '%s' (id: %s) from session %s", manifest.Name, modpackID, msg.UploadSessionId)
 
 	// Convert to proto format for response
-	javaVersionInt, _ := strconv.Atoi(dbModpack.JavaVersion)
+	javaVersionNum := parseJavaVersionInt32(dbModpack.JavaVersion)
 
 	protoModpack := &v1.IndexedModpack{
 		Id:             dbModpack.ID,
@@ -724,7 +735,7 @@ func (s *ModpackService) ImportUploadedModpack(ctx context.Context, req *connect
 		DateModified:   timestamppb.New(dbModpack.DateModified),
 		DateReleased:   timestamppb.New(dbModpack.DateReleased),
 		McVersion:      dbModpack.MCVersion,
-		JavaVersion:    int32(javaVersionInt),
+		JavaVersion:    javaVersionNum,
 		DockerImage:    dbModpack.DockerImage,
 		RecommendedRam: int32(dbModpack.RecommendedRAM),
 		IsFavorited:    false,
@@ -1028,7 +1039,7 @@ func (s *ModpackService) ImportRemoteModpack(ctx context.Context, req *connect.R
 
 	s.log.Info("Successfully imported remote modpack '%s' (id: %s) from %s", packName, modpackID, redactedURL)
 
-	javaVersionInt, _ := strconv.Atoi(dbModpack.JavaVersion)
+	javaVersionNum := parseJavaVersionInt32(dbModpack.JavaVersion)
 	protoModpack := &v1.IndexedModpack{
 		Id:             dbModpack.ID,
 		IndexerId:      dbModpack.IndexerID,
@@ -1048,7 +1059,7 @@ func (s *ModpackService) ImportRemoteModpack(ctx context.Context, req *connect.R
 		DateModified:   timestamppb.New(dbModpack.DateModified),
 		DateReleased:   timestamppb.New(dbModpack.DateReleased),
 		McVersion:      dbModpack.MCVersion,
-		JavaVersion:    int32(javaVersionInt),
+		JavaVersion:    javaVersionNum,
 		DockerImage:    dbModpack.DockerImage,
 		RecommendedRam: int32(dbModpack.RecommendedRAM),
 		IsFavorited:    false,
@@ -1161,7 +1172,7 @@ func (s *ModpackService) ListFavorites(ctx context.Context, req *connect.Request
 	// Convert to proto format
 	protoModpacks := make([]*v1.IndexedModpack, len(modpacks))
 	for i, modpack := range modpacks {
-		javaVersionInt, _ := strconv.Atoi(modpack.JavaVersion)
+		javaVersion := parseJavaVersionInt32(modpack.JavaVersion)
 
 		protoModpacks[i] = &v1.IndexedModpack{
 			Id:             modpack.ID,
@@ -1182,7 +1193,7 @@ func (s *ModpackService) ListFavorites(ctx context.Context, req *connect.Request
 			DateModified:   timestamppb.New(modpack.DateModified),
 			DateReleased:   timestamppb.New(modpack.DateReleased),
 			McVersion:      modpack.MCVersion,
-			JavaVersion:    int32(javaVersionInt),
+			JavaVersion:    javaVersion,
 			DockerImage:    modpack.DockerImage,
 			RecommendedRam: int32(modpack.RecommendedRAM),
 			IsFavorited:    true, // All returned modpacks are favorited
