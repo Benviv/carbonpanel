@@ -36,8 +36,10 @@ maintainer so.
    file it names for your paths.
    - Check each finding against the code. Fix the ones that hold, commit, and
      return to step 1.
-   - Note in `review/verification.md` which commit was read. Next time, give the
-     reviewer only the parts that step 8 finds need a new review, whoever changed
+   - Note in `review/verification.md` which commit was read. When you come back to
+     this step, compare that commit with `HEAD` as
+     [CONTRIBUTING.md](../../../CONTRIBUTING.md#after-a-later-commit) shows, and
+     give the reviewer only the parts it says need a new review, whoever changed
      them. If there are none, skip this step.
    - Two passes on one round of changes are enough. Put a finding you leave open
      under Review focus, and whatever no reviewer has read under Not verified.
@@ -59,11 +61,8 @@ maintainer so.
    - If the task asks only for the text, hand over the title and description.
 8. After every later push, by anyone, start again at step 1. A maintainer's
    update of the branch counts: it can resolve a conflict or change what the pull
-   request does. Compare the diff with the last one reviewed, and read what
-   changed in the same files, as
-   [CONTRIBUTING.md](../../../CONTRIBUTING.md#after-a-later-commit) shows. Do
-   step 4 for any part that it says needs a new review. If the pull request is a
-   draft only because of a `fail`, mark it ready once none is left.
+   request does, and step 4 finds that. If the pull request is a draft only
+   because of a `fail`, mark it ready once none is left.
 9. If your task includes asking for the merge, tell the maintainer when the pull
    request is ready, as
    [CONTRIBUTING.md](../../../CONTRIBUTING.md#saying-it-is-ready) describes:
