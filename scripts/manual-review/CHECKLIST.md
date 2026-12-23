@@ -3,6 +3,11 @@
 Record outcomes on the linked Jira items. Screenshots are optional evidence;
 paste only redacted material.
 
+**Reviewed code head:** `7b6758b9edbdc6640b40b81ef5de510880bfa208` (main). **Validated:** 2026-12-10 (UTC).
+
+Editing this checklist? Run `node --test` on `scripts/manual-review/checklist-rot-guard.test.mjs`;
+it checks the named legacy phrasings and repository references, including the Teardown script.
+
 ## A. Shell and auth
 
 | # | Steps | Expected |
@@ -17,7 +22,7 @@ paste only redacted material.
 | --- | --- | --- |
 | B1 | Tab through sidebar, server tabs, dialogs | Visible focus; focus trapped in dialogs; Escape closes |
 | B2 | Inspect dark-surface text and icon-only buttons | Readable contrast; icon buttons have accessible names |
-| B3 | Settings -> additional ports; resize to 390px; add an invalid row | Fields stack, errors are indexed and announced, nothing clips |
+| B3 | Create server -> Step 3: Resources & Network -> Additional Ports; resize to 390px; enter an invalid host port and focus its field with a screen reader | Fields stack without clipping. The error is associated with the numbered host-port field and can be read when that field has focus |
 | B4 | Resize 1280 / 1024 / 768 / 390 on dashboard and server detail | No horizontal page scroll; tables scroll in-container |
 
 ## C. Ownership and quarantine (PR #230)
@@ -38,15 +43,7 @@ paste only redacted material.
 | D2 | After recovery, start then stop the same server | No "operation ... requires completion" errors; both succeed |
 | D3 | `docker logs <A>` after a normal start | Journal completion is logged only on failure; no repeated recovery |
 
-## E. Known gaps (reproduce, do not expect fixed)
-
-| # | Steps | Current expected (Jira) |
-| --- | --- | --- |
-| E1 | Dashboard "Recent Activity"; start or wait for deep sleep | Red pip for non-error states (OSS-229 sibling item: MINE-294) |
-| E2 | Open Changelog | Markdown rendered as raw `#` text (MINE-296) |
-| E3 | Inspect the header | "CARBON UI" badge, legacy logo, no profile menu (MINE-295) |
-| E4 | Switch server detail tabs | Choppy indicator/content transition (MINE-297) |
-| E5 | Modpack Studio at ~880px | Card action buttons clipped (MINE-298) |
+_Section E was removed 2026-12-10. It listed five historical reports (MINE-294 through MINE-298). Re-verify any symptom in the reviewed build before adding it back._
 
 ## F. Docs (PR #226)
 

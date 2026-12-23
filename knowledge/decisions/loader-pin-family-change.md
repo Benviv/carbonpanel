@@ -54,7 +54,7 @@ or a deliberate replacement.
 # Scope and follow-up
 
 This covers the pin-aware immediate and staged edit paths. Modpack attachment
-(`internal/rpc/services/server.go:2291`, `:2301`) and a packwiz apply
-(`internal/rpc/handlers/packwiz.go:848`) still assign `ModLoader` directly and
+(`internal/rpc/services/server.go:2572`, `:2582`) and a packwiz apply
+(`internal/rpc/handlers/packwiz.go:863`) still assign `ModLoader` directly and
 can leave a stale pin. They are recorded as OSS-524 follow-up, not widened into
 this change.

@@ -15,6 +15,7 @@
 //        node a11y-check.mjs --dashboard-telemetry-only
 //        node a11y-check.mjs --engine=firefox   (cross-engine smoke)
 //        node a11y-check.mjs --engine=webkit    (cross-engine smoke)
+//   Add --packaged-routes-only to a cross-engine smoke to omit the component fixture.
 //   REVIEW_CHROME may point at an explicit owned Chromium executable.
 //   The packaged-route half requires `bun run build` in web/carbon-panel first.
 
@@ -23,17 +24,13 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
+import { parseA11yOptions } from './a11y-options.mjs';
 import { verifyDashboardTelemetry } from './dashboard-telemetry.mjs';
 import { launchReviewBrowser, reviewBrowserPath, reviewDriver } from '../../review/browser.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../../..');
 const webDir = resolve(repo, 'web/carbon-panel');
-
-function requestedEngine() {
-	const arg = process.argv.find((value) => value.startsWith('--engine='));
-	return arg ? arg.slice('--engine='.length) : 'chromium';
-}
 
 async function runShellJourney(browser, base) {
 	const root = base.replace(/\/$/, '');
@@ -130,7 +127,13 @@ async function runShellJourney(browser, base) {
 		}
 		await check('server detail: resource meters paint a measured RAM and CPU sample', async () => {
 			await page.setViewportSize({ width: 1440, height: 900 });
-			const measured = { ...FLEET[0], containerId: 'fixture-container', memoryUsage: '1024', cpuPercent: 35 };
+			const measured = {
+				...FLEET[0], containerId: 'fixture-container', memoryUsage: '1024', cpuPercent: 35,
+				dockerOverrides: { memoryLimit: '4096' },
+				resourceEnforcement: {
+					requestedMemoryBytes: '4294967296', effectiveMemoryBytes: '4294967296', memoryEnforced: true
+				}
+			};
 			await page.route('**/carbonpanel.v1.ServerService/GetServer', (route) => route.fulfill({
 				contentType: 'application/json', body: JSON.stringify({ server: measured })
 			}));
@@ -149,11 +152,12 @@ async function runShellJourney(browser, base) {
 						visibleFill: getComputedStyle(fill).backgroundColor !== getComputedStyle(track).backgroundColor
 					};
 				});
-				if (bars[0].percent === 50 && bars[1].percent === 35) return bars;
+				if (bars[0].percent === 25 && bars[1].percent === 35) return bars;
 			}, null, { timeout: 10000 });
 			const geometry = await sample.jsonValue();
 			await sample.dispose();
-			assert.deepEqual(geometry.map((bar) => bar.percent), [50, 35]);
+			assert.deepEqual(geometry.map((bar) => bar.percent), [25, 35]);
+			await page.getByText('1 GiB / 4 GiB', { exact: true }).waitFor();
 			assert.ok(geometry.every((bar) => bar.height >= 10 && bar.visibleFill));
 			if (process.env.UI_PASS_SHOTS)
 				await page.screenshot({ path: `${process.env.UI_PASS_SHOTS}/server-resource-meters.png`, animations: 'disabled' });
@@ -2261,10 +2265,8 @@ async function runCrossEngineSmoke(browser, base, engine) {
 	}
 }
 
-const engine = requestedEngine();
-const dashboardOnly = process.argv.includes('--dashboard-telemetry-only');
-const shellOnly = process.argv.includes('--shell-only');
-const fixture = dashboardOnly || shellOnly ? null : startFixture();
+const { engine, dashboardOnly, shellOnly, needsComponentFixture } = parseA11yOptions(process.argv.slice(2));
+const fixture = needsComponentFixture ? startFixture() : null;
 const packaged = startPackagedServer();
 let browser;
 try {

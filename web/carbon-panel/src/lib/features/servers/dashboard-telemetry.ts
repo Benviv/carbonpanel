@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { ServerStatus, type Server } from '../../proto/carbonpanel/v1/common_pb';
-import { joinIsPlayable } from '../../server-join';
+import { joinIsPlayable } from './server-join';
 
 type TelemetryServer = Pick<
 	Server,

@@ -7,6 +7,7 @@ owners: [oss-runtime]
 code_refs:
   - .github/workflows/cd.yml
   - scripts/nightly_recovery.py
+  - scripts/wait_pages_artifact.py
   - scripts/test_nightly_recovery.py
 sources:
   - title: Nightly recovery runbook
@@ -22,12 +23,19 @@ sources:
   qualified immutable image digests, platform provenance and main CI. Stage only
   a non-canonical candidate path before moving Hub, then deploy and probe
   canonical HTML and OpenAPI before creating GHCR Nightly.
+- Recovery moves only the `nightly` alias. `stable` and `latest` both follow the
+  Stable release, so each phase checks them against the Stable docs. Only the
+  legacy `v1.0.40` may lack `stable`, and then on both registries.
 - Both docs builds consume the verified public Stable release identity. Recovery
   stops if that identity or its registry evidence changes. Each rendered build
   must pass `scripts/check_website.py` with the exact pinned identities before a
   staged write; authored cross-page links must resolve under the pinned route
   (site-root paths are rebased by the renderer, while a lone `../` on a nested
   page resolves inside its own directory and fails the check).
+- Forward Pages recovery waits for the named artifact with bounded queries,
+  then rechecks live state and the candidate against current main. Exact-prior
+  Pages restoration rechecks live state and can proceed after main advances or
+  when the artifact REST listing is unavailable.
 - Replay one explicitly selected mutation under the shared Pages lock. Observe
   its exact pre-state or post-state. Keep all immutable references. Before GHCR
   creation the prior Hub and exact Pages can be restored independently. Creation

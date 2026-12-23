@@ -29,6 +29,8 @@ blind retry.
 - A mutation that reached Docker but recorded no completion is `unknown` until
   something observes the container. Startup recovery observes first, then
   settles the row.
+- A journal with no recorded node is controller-local. If the server's node ID is
+  not a local alias, recovery accepts the journal only on a node marked local.
 - `executing` reads as `running` only while the row was advanced within
   `operation.ExecutionStaleAfter`; after that it degrades to `unknown` with the
   `resolve_operation` escape hatch.

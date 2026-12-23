@@ -111,8 +111,8 @@ func (s *ServerService) confirmStoppedForRuntimeChange(ctx context.Context, serv
 }
 
 // confirmPendingRecreationCanProceed gates the retry of a failed recreation.
-// The stored row already carries the requested runtime values and StatusError,
-// so there are no changed fields for confirmStoppedForRuntimeChange to check.
+// The stored row already carries the requested runtime values, so there are no
+// changed fields for confirmStoppedForRuntimeChange to check.
 // Before persisting anything, require the owning node to confirm that the
 // tracked container is still stopped (or already gone). A concurrent start or
 // an unknown container state must refuse the retry and leave the pending row

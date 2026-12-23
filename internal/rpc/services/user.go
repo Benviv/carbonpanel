@@ -244,7 +244,48 @@ func (s *UserService) userWithRoleSources(ctx context.Context, user *storage.Use
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to get OIDC roles"))
 	}
+	item.TwoFactorEnabled, err = s.store.UserTwoFactorEnabled(ctx, user.ID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to get two-factor status"))
+	}
 	return item, nil
+}
+
+// ResetUserTwoFactor removes another user's second factor and signs them out.
+// It is the recovery path for a user who lost both their authenticator and
+// their recovery codes; administrators turn off their own second factor from
+// their security settings instead.
+func (s *UserService) ResetUserTwoFactor(ctx context.Context, req *connect.Request[v1.ResetUserTwoFactorRequest]) (*connect.Response[v1.ResetUserTwoFactorResponse], error) {
+	id := req.Msg.Id
+	if id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("user ID is required"))
+	}
+	target, err := s.store.GetUser(ctx, id)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("user not found"))
+	}
+
+	if err := s.authManager.ResetUserTwoFactor(ctx, auth.GetUserFromContext(ctx), id); err != nil {
+		switch {
+		case errors.Is(err, auth.ErrUserNotFound):
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("user not found"))
+		case errors.Is(err, auth.ErrTwoFactorSelfReset), errors.Is(err, auth.ErrTwoFactorNotEnabled):
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		default:
+			s.log.Error("Failed to reset two-factor authentication for %s: %v", id, err)
+			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to reset two-factor authentication"))
+		}
+	}
+
+	writeAudit(ctx, s.store, s.log, auditFields{
+		Event:      activity.EventUserTwoFactorReset,
+		SubjectTyp: "user",
+		SubjectID:  id,
+	}, map[string]any{"username": target.Username})
+
+	return connect.NewResponse(&v1.ResetUserTwoFactorResponse{
+		Message: "two-factor authentication reset",
+	}), nil
 }
 
 func (s *UserService) DeleteUser(ctx context.Context, req *connect.Request[v1.DeleteUserRequest]) (*connect.Response[v1.DeleteUserResponse], error) {

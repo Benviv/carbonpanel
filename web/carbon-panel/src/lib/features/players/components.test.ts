@@ -242,10 +242,7 @@ test('undo is disabled unless the result supports it and shows a reason otherwis
 });
 
 test('skin reads are scoped to the player server for server-scoped moderators', () => {
-	const avatar = readFileSync(
-		new URL('../../components/player-avatar.svelte', import.meta.url),
-		'utf8'
-	);
+	const avatar = readFileSync(new URL('./player-avatar.svelte', import.meta.url), 'utf8');
 	assert.match(avatar, /getPlayerSkin/, 'skins come from the same-origin RPC');
 	assert.match(avatar, /serverId: scope/, 'the skin read carries the known server scope');
 	assert.match(avatar, /kind: 'face'/, 'the face asset is requested');
@@ -275,10 +272,7 @@ test('player detail can load a public skin before a scoped roster row exists', (
 });
 
 test('player detail renders a static full-body canvas while list rows stay face-only', () => {
-	const avatar = readFileSync(
-		new URL('../../components/player-avatar.svelte', import.meta.url),
-		'utf8'
-	);
+	const avatar = readFileSync(new URL('./player-avatar.svelte', import.meta.url), 'utf8');
 	assert.match(
 		avatar,
 		/renderSkinPortrait\(/,
