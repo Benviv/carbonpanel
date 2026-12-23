@@ -54,6 +54,8 @@ type startSetupFixture struct {
 	failExec atomic.Bool
 	// failNextInspect makes the daemon fail once to report the container's state.
 	failNextInspect atomic.Bool
+	// onRequest, if set, is called with the path of each request to the daemon.
+	onRequest func(path string)
 	// onRoute, if set, is called while the module's route is being added.
 	onRoute func()
 	// routesAtClear is the number of routes when the pending ID was cleared.
@@ -78,6 +80,9 @@ func newStartSetupFixture(t *testing.T) *startSetupFixture {
 	f.daemon.setContainerStateLocked(startSetupContainer, "exited", false)
 	engine := f.daemon.handler()
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.onRequest != nil {
+			f.onRequest(r.URL.Path)
+		}
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/"+startSetupContainer+"/exec") {
 			body, _ := io.ReadAll(r.Body)
 			// A stop first asks the sidecar to stop itself; that is not setup.
@@ -158,11 +163,11 @@ func newStartSetupFixture(t *testing.T) *startSetupFixture {
 
 	if err := errors.Join(
 		f.store.DB().Callback().Update().Before("gorm:update").Register("fixture:fail_running_write", func(tx *gorm.DB) {
-			row, ok := tx.Statement.Dest.(*storage.Module)
-			if ok && row.Status == storage.ModuleStatusRunning && f.failRunningWrite.Load() {
+			columns, _ := tx.Statement.Dest.(map[string]any)
+			if _, start := columns["last_started"]; start && columns["status"] == storage.ModuleStatusRunning && f.failRunningWrite.Load() {
 				_ = tx.AddError(errors.New("database is unavailable"))
 			}
-			if columns, ok := tx.Statement.Dest.(map[string]any); ok && columns["pending_start_container_id"] == "" {
+			if columns["pending_start_container_id"] == "" {
 				f.routesAtClear = len(f.proxy.GetRoutes())
 			}
 		}),
@@ -659,6 +664,102 @@ func TestStartReadsTheServerOnlyForARoute(t *testing.T) {
 		t.Fatalf("a start with no proxied port: %v", err)
 	}
 	f.waitForInitRun(t)
+}
+
+// A settings update does not wait for the lifecycle gate, so an action that
+// began earlier must not undo it.
+func TestLifecycleWritesKeepSettingsSavedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	refuse := func(f *startSetupFixture, what string) error {
+		if err := f.manager.StartModule(ctx, f.module.ID); err == nil {
+			return errors.New("a start reported success " + what)
+		}
+		return nil
+	}
+	for name, act := range map[string]func(f *startSetupFixture) error{
+		"start": func(f *startSetupFixture) error { return f.manager.StartModule(ctx, f.module.ID) },
+		"start that fails": func(f *startSetupFixture) error {
+			f.failStartReply.Store(true)
+			return refuse(f, "although Docker refused it")
+		},
+		"replay": func(f *startSetupFixture) error {
+			f.failRunningWrite.Store(true)
+			if err := refuse(f, "although its final write failed"); err != nil {
+				return err
+			}
+			f.failRunningWrite.Store(false)
+			return f.manager.resumeModuleStart(ctx, f.cli, f.module.ID)
+		},
+		"stop": func(f *startSetupFixture) error { return f.manager.StopModule(ctx, f.module.ID) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newStartSetupFixture(t)
+			// Without a command, nothing runs on after the call returns.
+			f.set(t, "init_command", "")
+			// Each read of the module has to find the value saved after the one
+			// before it, whatever the action wrote in between.
+			saved := 1000
+			f.set(t, "memory", saved)
+			if err := f.store.DB().Callback().Query().After("gorm:query").Register("fixture:save_after_read", func(tx *gorm.DB) {
+				if row, ok := tx.Statement.Dest.(*storage.Module); ok {
+					if row.Memory != saved {
+						t.Errorf("memory = %d, want %d, the last value saved", row.Memory, saved)
+					}
+					saved++
+					f.set(t, "memory", saved)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := act(f); err != nil {
+				t.Fatal(err)
+			}
+			f.row(t)
+		})
+	}
+}
+
+// A settings update that read the row before the container existed saves it
+// without a container ID. The start that runs meanwhile has to record it again.
+func TestStartRestoresTheContainerIDAStaleSaveDropped(t *testing.T) {
+	f := newStartSetupFixture(t)
+	stale := f.row(t)
+	stale.ContainerID = ""
+	f.onRequest = func(path string) {
+		if strings.HasSuffix(path, "/start") && !strings.Contains(path, "/exec/") {
+			if err := f.store.UpdateModule(context.Background(), stale); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if err := f.manager.StartModule(context.Background(), f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.requireFinished(t)
+	if got := f.row(t).ContainerID; got != startSetupContainer {
+		t.Fatalf("container ID = %q, want the running container recorded", got)
+	}
+}
+
+// A container ID only means something on its node. If the server's modules are
+// moved while one of them starts, its row must still say where the container is.
+func TestStartRecordsTheNodeOfItsContainer(t *testing.T) {
+	ctx := context.Background()
+	f := newStartSetupFixture(t)
+	f.onRequest = func(path string) {
+		if strings.HasSuffix(path, "/containers/"+startSetupContainer+"/start") {
+			if err := f.store.MoveServerModulesToNode(ctx, f.module.ServerID, "elsewhere"); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if err := f.manager.StartModule(ctx, f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.requireFinished(t)
+	if row := f.row(t); row.NodeID != f.module.NodeID || row.ContainerID != startSetupContainer {
+		t.Fatalf("container %q on node %q, want %q on %q", row.ContainerID, row.NodeID, startSetupContainer, f.module.NodeID)
+	}
 }
 
 // Status polls and settings updates save whole rows they read earlier. Such a

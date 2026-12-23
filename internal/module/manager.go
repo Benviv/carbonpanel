@@ -488,7 +488,9 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 	// Start the container
 	if err := dockerCli.StartContainer(ctx, module.ContainerID); err != nil {
 		module.Status = storage.ModuleStatusError
-		m.store.UpdateModule(ctx, module)
+		if updateErr := m.store.UpdateModuleStartState(ctx, module); updateErr != nil {
+			m.logger.Error("Failed to mark module %s as errored: %v", module.Name, updateErr)
+		}
 		return fmt.Errorf("failed to start module container: %w", err)
 	}
 
@@ -897,7 +899,7 @@ func (m *Manager) stopModule(ctx context.Context, moduleID string) error {
 
 	// Update status
 	module.Status = storage.ModuleStatusStopping
-	if err := m.store.UpdateModule(ctx, module); err != nil {
+	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
 		return fmt.Errorf("failed to update module status: %w", err)
 	}
 

@@ -2062,10 +2062,22 @@ func (s *Store) UpdateModule(ctx context.Context, module *Module) error {
 	return s.db.WithContext(ctx).Omit("PendingStartContainerID").Save(module).Error
 }
 
-// UpdateModuleStartState saves every column. The caller must hold the server's
-// module lifecycle gate.
+// UpdateModuleStartState saves only what a start or stop decides, so it keeps
+// settings saved since the row was read. That includes the container ID, which
+// an UpdateModule with an older row may have undone, and the node it is on. The
+// caller must hold the server's module lifecycle gate.
 func (s *Store) UpdateModuleStartState(ctx context.Context, module *Module) error {
-	return s.db.WithContext(ctx).Save(module).Error
+	result := s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", module.ID).Updates(map[string]any{
+		"node_id":                    module.NodeID,
+		"container_id":               module.ContainerID,
+		"status":                     module.Status,
+		"last_started":               module.LastStarted,
+		"pending_start_container_id": module.PendingStartContainerID,
+	})
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 // ClearModulePendingStart records that the start of this container is finished.
