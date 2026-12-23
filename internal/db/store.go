@@ -2068,6 +2068,15 @@ func (s *Store) UpdateModuleStartState(ctx context.Context, module *Module) erro
 	return s.db.WithContext(ctx).Save(module).Error
 }
 
+// ClearModulePendingStart records that the start of this container is finished.
+// It writes no other column, because settings may be saved while an init
+// command runs.
+func (s *Store) ClearModulePendingStart(ctx context.Context, id, containerID string) error {
+	return s.db.WithContext(ctx).Model(&Module{}).
+		Where("id = ? AND pending_start_container_id = ?", id, containerID).
+		Update("pending_start_container_id", "").Error
+}
+
 // UpdateModuleContainerID updates only the container_id column for a module,
 // avoiding the full-row clobber that UpdateModule's Save performs.
 func (s *Store) UpdateModuleContainerID(ctx context.Context, id string, containerID string) error {

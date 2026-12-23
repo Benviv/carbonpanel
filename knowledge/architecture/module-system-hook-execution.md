@@ -25,18 +25,34 @@ local non-interference, command/exit behavior and cancellation.
 
 A START hook that observes a live container does not start it again. A start
 records the container ID in `PendingStartContainerID` before it starts the
-container, and clears it in the write that records the module as running. If a
-start fails between the two, the next START hook that observes that container
-alive takes the server's module lifecycle gate and finishes the start: running
-status, proxy route and init command. With nothing pending it only corrects the
-recorded container ID and status. Stopping the container clears the pending ID.
-Only `UpdateModuleStartState`, called under the gate, writes it; `UpdateModule`
+container, and the setup it owes is the proxy route, the running status and the
+init command. The ID is cleared:
+
+- in the write that records the module as running, after the route was tried, if
+  the module has no init command;
+- otherwise after the init command was tried once, whether or not it succeeded;
+- when the panel stops the container.
+
+If the panel exits or a step fails before then, the next START hook that observes
+that container alive takes the server's module lifecycle gate and replays the
+route, the running status and the init command, with its full delay. If the
+container exited while the hook waited for the gate, the hook starts it again.
+With nothing pending it only corrects the recorded container ID and status.
+
+An init command is not repeated while this panel is still due to run it: a hook
+leaves it to that run, a later start takes it over, and a stop cancels it. It is
+repeated if the panel exits while the command is running, or cannot record that
+it ran. Every full start of a module, including auto-start on each server start,
+already runs its init command again, so a command has to tolerate that. An init
+command that is due while the container is not `running`, for example paused or
+with its health check still starting, is left pending for the next START hook.
+
+Only `UpdateModuleStartState`, called under the gate, sets the ID; `UpdateModule`
 leaves it alone because its callers may hold an older row. Reconciliation
-corrects the status but does not finish the start. A route or init command that
-fails after the running write is logged, not retried, and an init command is
-skipped if the container is not `running` when it is due. A hook that arrives
-before the container is up waits for the gate and runs a full start, which
-repeats the setup if another start finished meanwhile.
+corrects the status but does not finish the start. A route that cannot be added
+is logged, not retried. A hook that arrives before the container is up waits for
+the gate and runs a full start, which repeats the setup if another start finished
+meanwhile.
 
 # Read next
 

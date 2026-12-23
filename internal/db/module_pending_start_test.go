@@ -41,8 +41,23 @@ func TestModuleUpgradeAddsPendingStartContainerID(t *testing.T) {
 	if err := store.UpdateModuleStartState(ctx, got); err != nil {
 		t.Fatalf("save to the upgraded table: %v", err)
 	}
-	saved, err := store.GetModule(ctx, "legacy")
-	if err != nil || saved.PendingStartContainerID != "existing" {
-		t.Fatalf("saved module = %+v, %v", saved, err)
+	requirePending := func(want string) {
+		t.Helper()
+		saved, err := store.GetModule(ctx, "legacy")
+		if err != nil || saved.PendingStartContainerID != want {
+			t.Fatalf("saved module = %+v, %v; want pending %q", saved, err, want)
+		}
 	}
+	got.PendingStartContainerID = ""
+	if err := store.UpdateModule(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ClearModulePendingStart(ctx, "legacy", "another"); err != nil {
+		t.Fatal(err)
+	}
+	requirePending("existing")
+	if err := store.ClearModulePendingStart(ctx, "legacy", "existing"); err != nil {
+		t.Fatal(err)
+	}
+	requirePending("")
 }

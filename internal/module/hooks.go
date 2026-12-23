@@ -208,7 +208,7 @@ func (m *Manager) ensureModuleStarted(ctx context.Context, module *storage.Modul
 				}
 				module.Status = status
 			}
-			return m.resumeModuleStart(ctx, module.ID, obs.ContainerID)
+			return m.resumeModuleStart(ctx, cli, module.ID)
 		}
 		return m.StartModule(ctx, module.ID)
 	}

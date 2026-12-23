@@ -31,26 +31,41 @@ import (
 
 const startSetupContainer = "setup-sidecar"
 
+// startSetupExec is a command the daemon was asked to run, with the setup that
+// was in place at that moment.
+type startSetupExec struct {
+	command string
+	pending string
+	routes  int
+}
+
 // startSetupFixture is a sidecar that needs a proxy route and an init command
 // after its container starts.
 type startSetupFixture struct {
 	daemon *moduleDaemon
 	store  *storage.Store
 	cli    *docker.Client
-	proxy  *proxy.Manager
 	cfg    *config.Config
-	// execs receives the request for each command the daemon is asked to run.
-	execs chan string
+	// proxy and manager are those of the running panel.
+	proxy   *proxy.Manager
+	manager *Manager
+	execs   chan startSetupExec
+	// pendingAtStart is the pending ID stored when the container was started.
+	pendingAtStart string
+	// failStartReply starts the container but answers with an error.
+	failStartReply atomic.Bool
 	// failStop makes the daemon refuse to stop or kill the container.
 	failStop atomic.Bool
-	// failRunningWrite makes the write that records a finished start fail.
+	// failRunningWrite makes the write that records the module as running fail.
 	failRunningWrite atomic.Bool
-	module           *storage.Module
+	// failServerRead makes every read of a server fail.
+	failServerRead atomic.Bool
+	module         *storage.Module
 }
 
 func newStartSetupFixture(t *testing.T) *startSetupFixture {
 	t.Helper()
-	f := &startSetupFixture{daemon: newModuleDaemon(), execs: make(chan string, 8)}
+	f := &startSetupFixture{daemon: newModuleDaemon(), execs: make(chan startSetupExec, 8)}
 	f.daemon.setRunning(startSetupContainer, "/carbon-panel-module-setup", 19132)
 	f.daemon.setContainerStateLocked(startSetupContainer, "exited", false)
 	engine := f.daemon.handler()
@@ -59,7 +74,7 @@ func newStartSetupFixture(t *testing.T) *startSetupFixture {
 			body, _ := io.ReadAll(r.Body)
 			// A stop first asks the sidecar to stop itself; that is not setup.
 			if !strings.Contains(string(body), `"rcon-cli"`) {
-				f.execs <- string(body)
+				f.execs <- startSetupExec{string(body), f.row(t).PendingStartContainerID, len(f.proxy.GetRoutes())}
 			}
 			http.Error(w, `{"message":"the fixture only records commands"}`, http.StatusInternalServerError)
 			return
@@ -68,15 +83,22 @@ func newStartSetupFixture(t *testing.T) *startSetupFixture {
 			http.Error(w, `{"message":"cannot stop container"}`, http.StatusInternalServerError)
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "/start") {
+			f.pendingAtStart = f.row(t).PendingStartContainerID
+			if f.failStartReply.Load() {
+				engine(httptest.NewRecorder(), r)
+				http.Error(w, `{"message":"the reply was lost"}`, http.StatusInternalServerError)
+				return
+			}
+		}
 		engine(w, r)
 	}))
 	t.Cleanup(api.Close)
 
 	f.store = setupTestStore(t)
 	t.Cleanup(func() { _ = f.store.Close() })
-	log := logger.New()
 	var err error
-	if f.cli, err = docker.NewClient(strings.Replace(api.URL, "http://", "tcp://", 1), log); err != nil {
+	if f.cli, err = docker.NewClient(strings.Replace(api.URL, "http://", "tcp://", 1), logger.New()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.cli.Close() })
@@ -98,21 +120,28 @@ func newStartSetupFixture(t *testing.T) *startSetupFixture {
 	}
 	f.module = mod
 
-	if err := f.store.DB().Callback().Update().Before("gorm:update").
-		Register("fixture:fail_running_write", func(tx *gorm.DB) {
+	if err := errors.Join(
+		f.store.DB().Callback().Update().Before("gorm:update").Register("fixture:fail_running_write", func(tx *gorm.DB) {
 			row, ok := tx.Statement.Dest.(*storage.Module)
 			if ok && row.Status == storage.ModuleStatusRunning && f.failRunningWrite.Load() {
 				_ = tx.AddError(errors.New("database is unavailable"))
 			}
-		}); err != nil {
+		}),
+		f.store.DB().Callback().Query().Before("gorm:query").Register("fixture:fail_server_read", func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*storage.Server); ok && f.failServerRead.Load() {
+				_ = tx.AddError(errors.New("database is unavailable"))
+			}
+		}),
+	); err != nil {
 		t.Fatal(err)
 	}
+	f.startPanel(t)
 	return f
 }
 
-// newManager returns a module manager with an empty proxy over the fixture's
-// stored state. A second one stands for the panel after a restart.
-func (f *startSetupFixture) newManager(t *testing.T) *Manager {
+// startPanel gives the fixture a module manager with an empty proxy over the
+// stored state. A second call stands for the panel after a restart.
+func (f *startSetupFixture) startPanel(t *testing.T) {
 	t.Helper()
 	routes := proxy.NewManagerWithListeners(f.store, f.cfg, logger.New(), proxy.ListenerFactory{
 		// Any free loopback port, so the test cannot collide with a listener.
@@ -128,39 +157,121 @@ func (f *startSetupFixture) newManager(t *testing.T) *Manager {
 	}})
 	t.Cleanup(func() { _ = routes.Stop() })
 	f.proxy = routes
-	return NewManager(f.store, f.cli, nil, f.cfg, f.proxy, logger.New())
+	f.manager = NewManager(f.store, f.cli, nil, f.cfg, routes, logger.New())
 }
 
-// failStart starts the module with the final write failing.
-func (f *startSetupFixture) failStart(t *testing.T, m *Manager) {
+// failStart starts the module with the write that records it as running failing.
+func (f *startSetupFixture) failStart(t *testing.T) {
 	t.Helper()
 	f.failRunningWrite.Store(true)
-	if err := m.StartModule(context.Background(), f.module.ID); err == nil {
+	if err := f.manager.StartModule(context.Background(), f.module.ID); err == nil {
 		t.Fatal("a start whose final write failed reported success")
 	}
 	f.failRunningWrite.Store(false)
-	if starts := f.daemon.startCount(); starts != 1 {
-		t.Fatalf("container starts = %d, want one", starts)
+	f.requireStarts(t, 1)
+	if f.pendingAtStart != startSetupContainer {
+		t.Fatalf("pending ID when the container started = %q, want it recorded first", f.pendingAtStart)
+	}
+	if routes := f.proxy.GetRoutes(); len(routes) != 1 {
+		t.Fatalf("routes = %+v, want the route added before the write that can finish the start", routes)
 	}
 	f.requireUnfinished(t)
+}
+
+// startWithInitDue starts the module and returns once the start has succeeded,
+// with its init command due only long after the test.
+func (f *startSetupFixture) startWithInitDue(t *testing.T) {
+	t.Helper()
+	f.set(t, "init_command_delay", 3600)
+	if err := f.manager.StartModule(context.Background(), f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.set(t, "init_command_delay", 0)
+	if row := f.row(t); row.Status != storage.ModuleStatusRunning {
+		t.Fatalf("status = %s, want the start recorded", row.Status)
+	}
+}
+
+func (f *startSetupFixture) set(t *testing.T, column string, value any) {
+	t.Helper()
+	if err := f.store.DB().Model(&storage.Module{}).Where("id = ?", f.module.ID).Update(column, value).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// setState replaces part of what the daemon reports about the container.
+func (f *startSetupFixture) setState(from, to string) {
+	f.daemon.mu.Lock()
+	defer f.daemon.mu.Unlock()
+	f.daemon.inspect[startSetupContainer] = strings.Replace(f.daemon.inspect[startSetupContainer], from, to, 1)
 }
 
 func (f *startSetupFixture) row(t *testing.T) *storage.Module {
 	t.Helper()
 	row, err := f.store.GetModule(context.Background(), f.module.ID)
 	if err != nil {
-		t.Fatal(err)
+		t.Error(err)
+		return &storage.Module{}
 	}
 	return row
 }
 
+// hook runs the module's START hook with the row it loads when an event arrives.
+func (f *startSetupFixture) hook(t *testing.T) {
+	t.Helper()
+	if err := f.manager.ensureModuleStarted(context.Background(), f.row(t)); err != nil {
+		t.Fatalf("start hook: %v", err)
+	}
+}
+
+// hookDuring runs the START hook while another action holds the lifecycle gate,
+// and calls action once the hook can only be waiting for it.
+func (f *startSetupFixture) hookDuring(t *testing.T, action func()) {
+	t.Helper()
+	ctx := context.Background()
+	stale := f.row(t)
+	transition, err := beginServerModuleMutation(ctx, f.module.ServerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer transition.Release()
+	read := make(chan struct{}, 1)
+	if err := f.store.DB().Callback().Query().After("gorm:query").
+		Register("fixture:hook_read", func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*storage.Module); ok {
+				select {
+				case read <- struct{}{}:
+				default:
+				}
+			}
+		}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.manager.ensureModuleStarted(ctx, stale) }()
+	select {
+	case <-read:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the hook did not read the module")
+	}
+	action()
+	transition.Release()
+	if err := <-done; err != nil {
+		t.Fatalf("start hook: %v", err)
+	}
+}
+
+func (f *startSetupFixture) requireStarts(t *testing.T, want int) {
+	t.Helper()
+	if starts := f.daemon.startCount(); starts != want {
+		t.Fatalf("container starts = %d, want %d", starts, want)
+	}
+}
+
+// requireUnfinished checks that nothing recorded the module as running, which
+// is the write that also schedules the init command.
 func (f *startSetupFixture) requireUnfinished(t *testing.T) {
 	t.Helper()
-	if routes := f.proxy.GetRoutes(); len(routes) != 0 {
-		t.Fatalf("routes = %+v, want none before the setup is finished", routes)
-	}
-	// Finishing a start records its time in the same call that schedules the
-	// init command, so an unset time means no command is on its way.
 	if row := f.row(t); row.LastStarted != nil {
 		t.Fatalf("last started = %v, want the start unfinished", row.LastStarted)
 	}
@@ -169,124 +280,178 @@ func (f *startSetupFixture) requireUnfinished(t *testing.T) {
 func (f *startSetupFixture) requireFinished(t *testing.T) {
 	t.Helper()
 	select {
-	case command := <-f.execs:
-		if !strings.Contains(command, `"setup"`) {
-			t.Fatalf("command = %s, want the init command", command)
+	case exec := <-f.execs:
+		if !strings.Contains(exec.command, `"setup"`) || exec.pending != startSetupContainer || exec.routes != 1 {
+			t.Fatalf("exec = %+v, want the init command, with the route added and the start pending", exec)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the init command did not run")
 	}
-	if routes := f.proxy.GetRoutes(); len(routes) != 1 {
-		t.Fatalf("routes = %+v, want the module's route", routes)
-	}
+	f.waitForInitRun(t)
 	row := f.row(t)
 	if row.Status != storage.ModuleStatusRunning || row.LastStarted == nil || row.PendingStartContainerID != "" {
 		t.Fatalf("module = status %s, last started %v, pending %q", row.Status, row.LastStarted, row.PendingStartContainerID)
 	}
 }
 
+// waitForInitRun returns once the panel has run its init command or given it up.
+func (f *startSetupFixture) waitForInitRun(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, due := f.manager.initRuns.Load(f.module.ID); !due {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the init command is still due")
+		}
+	}
+}
+
 func TestStartHookFinishesInterruptedStart(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
-		name    string
-		between func(t *testing.T, f *startSetupFixture, m *Manager) *Manager
+		name      string
+		interrupt func(t *testing.T, f *startSetupFixture)
 	}{
-		{"directly", func(_ *testing.T, _ *startSetupFixture, m *Manager) *Manager { return m }},
-		{"after the reconciler recorded it as running", func(t *testing.T, f *startSetupFixture, m *Manager) *Manager {
-			if outcome, err := m.ReconcileModule(ctx, f.module.ID); err != nil || outcome != ReconcileAdopted {
+		{"running write failed", func(t *testing.T, f *startSetupFixture) { f.failStart(t) }},
+		{"running write failed, then reconciled", func(t *testing.T, f *startSetupFixture) {
+			f.failStart(t)
+			if outcome, err := f.manager.ReconcileModule(ctx, f.module.ID); err != nil || outcome != ReconcileAdopted {
 				t.Fatalf("ReconcileModule = %s, %v", outcome, err)
 			}
-			return m
 		}},
-		{"after a panel restart", func(t *testing.T, f *startSetupFixture, _ *Manager) *Manager {
-			restarted := f.newManager(t)
-			if err := restarted.Start(); err != nil {
+		{"running write failed, then the panel restarted", func(t *testing.T, f *startSetupFixture) {
+			f.failStart(t)
+			f.startPanel(t)
+			if err := f.manager.Start(); err != nil {
 				t.Fatal(err)
 			}
-			return restarted
+		}},
+		{"panel exited after the running write", func(t *testing.T, f *startSetupFixture) {
+			f.startWithInitDue(t)
+			// Its routes are not restored, so the hook has to add the route.
+			f.startPanel(t)
+		}},
+		{"container started but Docker reported an error", func(t *testing.T, f *startSetupFixture) {
+			f.failStartReply.Store(true)
+			if err := f.manager.StartModule(ctx, f.module.ID); err == nil {
+				t.Fatal("a start that Docker refused reported success")
+			}
+		}},
+		{"stop refused", func(t *testing.T, f *startSetupFixture) {
+			f.failStart(t)
+			f.failStop.Store(true)
+			if err := f.manager.StopModule(ctx, f.module.ID); err != nil {
+				t.Fatal(err)
+			}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newStartSetupFixture(t)
-			manager := f.newManager(t)
-			f.failStart(t, manager)
-			manager = tc.between(t, f, manager)
-
-			// The hook holds the row it loaded when the event arrived.
-			if err := manager.ensureModuleStarted(ctx, f.row(t)); err != nil {
-				t.Fatalf("hook after the interrupted start: %v", err)
-			}
+			tc.interrupt(t, f)
+			f.hook(t)
 			f.requireFinished(t)
 			finished := *f.row(t).LastStarted
 
-			if err := manager.ensureModuleStarted(ctx, f.row(t)); err != nil {
-				t.Fatalf("hook after the finished start: %v", err)
-			}
+			f.hook(t)
 			if again := *f.row(t).LastStarted; !again.Equal(finished) {
 				t.Fatalf("a hook on a finished start repeated the setup at %v", again)
 			}
-			if starts := f.daemon.startCount(); starts != 1 {
-				t.Fatalf("container starts = %d, want one", starts)
-			}
+			f.requireStarts(t, 1)
 		})
 	}
 }
 
-func TestStartHookReportsSetupItCannotFinish(t *testing.T) {
-	ctx := context.Background()
-	f := newStartSetupFixture(t)
-	manager := f.newManager(t)
-	f.failStart(t, manager)
-
-	f.failRunningWrite.Store(true)
-	if err := manager.ensureModuleStarted(ctx, f.row(t)); err == nil {
-		t.Fatal("the hook reported success with the setup unfinished")
+// An init command that is due but cannot run yet must stay pending.
+func TestInitCommandWaitsForARunningContainer(t *testing.T) {
+	const running = `"Status":"running"`
+	for _, state := range []string{`"Health":{"Status":"starting"},` + running, `"Health":{"Status":"unhealthy"},` + running, `"Status":"paused"`} {
+		t.Run(state, func(t *testing.T) {
+			f := newStartSetupFixture(t)
+			f.failStart(t)
+			f.setState(running, state)
+			f.hook(t)
+			f.waitForInitRun(t)
+			if len(f.execs) != 0 {
+				t.Fatal("the init command ran in a container that was not running")
+			}
+			f.setState(state, running)
+			f.hook(t)
+			f.requireFinished(t)
+		})
 	}
-	f.requireUnfinished(t)
+}
 
-	f.failRunningWrite.Store(false)
-	if err := manager.ensureModuleStarted(ctx, f.row(t)); err != nil {
+// While this panel is still due to run the init command, a hook leaves it to
+// that run, a later start takes it over, and a stop cancels it.
+func TestInitCommandRunsOncePerStart(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.startWithInitDue(t)
+	started := *f.row(t).LastStarted
+	f.hook(t)
+	if again := *f.row(t).LastStarted; !again.Equal(started) {
+		t.Fatalf("a hook repeated a start whose init command was still due, at %v", again)
+	}
+
+	// Each start's run is brought forward here instead of waiting for its delay.
+	runNow := func(run any) {
+		t.Helper()
+		start := *run.(*storage.Module)
+		start.InitCommandDelay = 0
+		f.manager.initRuns.CompareAndSwap(f.module.ID, run, &start)
+		f.manager.runInitCommand(&start)
+		if len(f.execs) != 0 {
+			t.Fatalf("the start at %v ran its init command, want it skipped", start.LastStarted)
+		}
+	}
+	first, _ := f.manager.initRuns.Load(f.module.ID)
+	f.startWithInitDue(t)
+	second, _ := f.manager.initRuns.Load(f.module.ID)
+	runNow(first)
+	if row := f.row(t); row.PendingStartContainerID != startSetupContainer {
+		t.Fatalf("pending %q, want the command left to the later start", row.PendingStartContainerID)
+	}
+
+	if err := f.manager.StopModule(context.Background(), f.module.ID); err != nil {
 		t.Fatal(err)
 	}
+	f.daemon.setRunning(startSetupContainer, "/carbon-panel-module-setup", 19132)
+	runNow(second)
+}
+
+func TestStartHookReportsSetupItCannotFinish(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.failStart(t)
+	for name, fail := range map[string]*atomic.Bool{"running write": &f.failRunningWrite, "route server read": &f.failServerRead} {
+		fail.Store(true)
+		if err := f.manager.ensureModuleStarted(context.Background(), f.row(t)); err == nil {
+			t.Fatalf("the hook reported success after a failed %s", name)
+		}
+		f.requireUnfinished(t)
+		fail.Store(false)
+	}
+	f.hook(t)
 	f.requireFinished(t)
 }
 
-// A start that cannot read the route's server must not leave a container without
-// its route, and a hook that cannot read it must keep the start outstanding.
-func TestStartNeedsTheRouteServer(t *testing.T) {
+// Only a start that needs a route depends on reading the server for it.
+func TestStartReadsTheServerOnlyForARoute(t *testing.T) {
 	ctx := context.Background()
 	f := newStartSetupFixture(t)
-	manager := f.newManager(t)
-	var failServerRead atomic.Bool
-	if err := f.store.DB().Callback().Query().Before("gorm:query").
-		Register("fixture:fail_server_read", func(tx *gorm.DB) {
-			if _, ok := tx.Statement.Dest.(*storage.Server); ok && failServerRead.Load() {
-				_ = tx.AddError(errors.New("database is unavailable"))
-			}
-		}); err != nil {
-		t.Fatal(err)
-	}
-
-	failServerRead.Store(true)
-	if err := manager.StartModule(ctx, f.module.ID); err == nil {
+	f.failServerRead.Store(true)
+	if err := f.manager.StartModule(ctx, f.module.ID); err == nil {
 		t.Fatal("a start that could not read the route's server reported success")
 	}
-	if starts := f.daemon.startCount(); starts != 0 {
-		t.Fatalf("container starts = %d, want none", starts)
-	}
-	failServerRead.Store(false)
+	f.requireStarts(t, 0)
 
-	f.failStart(t, manager)
-	failServerRead.Store(true)
-	if err := manager.ensureModuleStarted(ctx, f.row(t)); err == nil {
-		t.Fatal("the hook reported success without the route's server")
-	}
-	f.requireUnfinished(t)
-	failServerRead.Store(false)
-	if err := manager.ensureModuleStarted(ctx, f.row(t)); err != nil {
+	f.module.Ports[0].ProxyEnabled = false
+	if err := f.store.UpdateModule(ctx, f.module); err != nil {
 		t.Fatal(err)
 	}
-	f.requireFinished(t)
+	if err := f.manager.StartModule(ctx, f.module.ID); err != nil {
+		t.Fatalf("a start that needs no route: %v", err)
+	}
+	f.waitForInitRun(t)
 }
 
 // Status polls and settings updates save whole rows they read earlier. Such a
@@ -294,120 +459,76 @@ func TestStartNeedsTheRouteServer(t *testing.T) {
 func TestStaleModuleSaveKeepsStartState(t *testing.T) {
 	ctx := context.Background()
 	f := newStartSetupFixture(t)
-	manager := f.newManager(t)
-
 	beforeStart := f.row(t)
-	f.failStart(t, manager)
+	f.failStart(t)
 	duringStart := f.row(t)
 	if err := f.store.UpdateModule(ctx, beforeStart); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.ensureModuleStarted(ctx, f.row(t)); err != nil {
-		t.Fatal(err)
-	}
+	f.hook(t)
 	f.requireFinished(t)
 
 	if err := f.store.UpdateModule(ctx, duringStart); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.ensureModuleStarted(ctx, f.row(t)); err != nil {
-		t.Fatal(err)
-	}
+	f.hook(t)
 	// The stale save also cleared the start time; finishing again would set it.
-	if row := f.row(t); row.LastStarted != nil || len(f.execs) != 0 {
-		t.Fatalf("the hook repeated a finished start: last started %v, commands %d", row.LastStarted, len(f.execs))
-	}
-}
-
-func TestFailedStopKeepsStartOutstanding(t *testing.T) {
-	ctx := context.Background()
-	f := newStartSetupFixture(t)
-	manager := f.newManager(t)
-	f.failStart(t, manager)
-	f.failStop.Store(true)
-	if err := manager.StopModule(ctx, f.module.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := manager.ensureModuleStarted(ctx, f.row(t)); err != nil {
-		t.Fatal(err)
-	}
-	f.requireFinished(t)
+	f.requireUnfinished(t)
 }
 
 func TestStartHookLeavesSettledStartAlone(t *testing.T) {
-	ctx := context.Background()
-
 	t.Run("start finished while the hook waited", func(t *testing.T) {
 		f := newStartSetupFixture(t)
-		manager := f.newManager(t)
-		f.failStart(t, manager)
-		stale := f.row(t)
+		f.failStart(t)
+		f.hookDuring(t, func() { f.set(t, "pending_start_container_id", "") })
+		f.requireUnfinished(t)
+	})
 
-		// Hold the gate as a start in progress does, until the hook has read the
-		// outstanding setup and can only be waiting.
-		transition, err := beginServerModuleMutation(ctx, f.module.ServerID)
+	t.Run("nothing pending while another action holds the gate", func(t *testing.T) {
+		f := newStartSetupFixture(t)
+		f.failStart(t)
+		f.set(t, "pending_start_container_id", "")
+		transition, err := beginServerModuleMutation(context.Background(), f.module.ServerID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer transition.Release()
-		read := make(chan struct{}, 1)
-		if err := f.store.DB().Callback().Query().After("gorm:query").
-			Register("fixture:hook_read", func(tx *gorm.DB) {
-				if _, ok := tx.Statement.Dest.(*storage.Module); ok {
-					select {
-					case read <- struct{}{}:
-					default:
-					}
-				}
-			}); err != nil {
-			t.Fatal(err)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := f.manager.ensureModuleStarted(ctx, f.row(t)); err != nil {
+			t.Fatalf("the hook waited with nothing to finish: %v", err)
 		}
-		done := make(chan error, 1)
-		go func() { done <- manager.ensureModuleStarted(ctx, stale) }()
-		select {
-		case <-read:
-		case <-time.After(10 * time.Second):
-			t.Fatal("the hook did not read the module")
-		}
-		if err := f.store.DB().Model(&storage.Module{}).Where("id = ?", f.module.ID).
-			Update("pending_start_container_id", "").Error; err != nil {
-			t.Fatal(err)
-		}
-		transition.Release()
-
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
-		f.requireUnfinished(t)
 	})
 
 	t.Run("module stopped, then its container started outside the panel", func(t *testing.T) {
 		f := newStartSetupFixture(t)
-		manager := f.newManager(t)
-		f.failStart(t, manager)
-		if err := manager.StopModule(ctx, f.module.ID); err != nil {
+		f.failStart(t)
+		if err := f.manager.StopModule(context.Background(), f.module.ID); err != nil {
 			t.Fatal(err)
 		}
 		f.daemon.setRunning(startSetupContainer, "/carbon-panel-module-setup", 19132)
-
-		if err := manager.ensureModuleStarted(ctx, f.row(t)); err != nil {
-			t.Fatal(err)
-		}
+		f.hook(t)
 		f.requireUnfinished(t)
 	})
 
 	t.Run("container replaced outside the panel", func(t *testing.T) {
 		f := newStartSetupFixture(t)
-		manager := f.newManager(t)
-		f.failStart(t, manager)
+		f.failStart(t)
 		f.daemon.setRunning("replacement", "/carbon-panel-module-setup", 19132)
-
-		if err := manager.ensureModuleStarted(ctx, f.row(t)); err != nil {
-			t.Fatal(err)
-		}
+		f.hook(t)
 		if row := f.row(t); row.ContainerID != "replacement" {
 			t.Fatalf("container id = %q, want the replacement", row.ContainerID)
 		}
 		f.requireUnfinished(t)
 	})
+}
+
+func TestStartHookStartsAContainerThatExitedWhileItWaited(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.failStart(t)
+	f.hookDuring(t, func() {
+		f.setState(`"Status":"running","Running":true`, `"Status":"exited","Running":false`)
+	})
+	f.requireStarts(t, 2)
+	f.requireFinished(t)
 }
