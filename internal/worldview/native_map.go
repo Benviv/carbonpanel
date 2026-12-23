@@ -132,10 +132,12 @@ func (m *NativeMap) inspect(ctx context.Context, server *storage.Server, ref *v1
 			// A sibling is only a world when it has the same save-folder
 			// shape discovery advertises: level.dat plus its own region/.
 			if info, statErr := acc.Stat(path.Join(scope.level, "region")); statErr != nil || !info.IsDir() {
-				return nativeScope{}, errNativeSourceAbsent
+				err = errNativeSourceAbsent
 			}
 		}
-		_, err = readNativeLevel(ctx, acc, scope.level)
+		if err == nil {
+			_, err = readNativeLevel(ctx, acc, scope.level)
+		}
 	}
 	if ctx.Err() != nil {
 		if budget != nil && time.Since(started) >= limit {
@@ -149,14 +151,28 @@ func (m *NativeMap) inspect(ctx context.Context, server *storage.Server, ref *v1
 	return scope, nil
 }
 
-// siblingLevels lists immediate child save folders that can be read as a
-// server-local world: a directory with level.dat and its own region/. It uses
-// the node's confined accessor, never a controller path, and skips the
-// configured primary so the inventory cannot duplicate it. Results are sorted
-// so every inventory response has the same order.
-func (m *NativeMap) siblingLevels(ctx context.Context, server *storage.Server) []string {
+// maxSiblingEntriesScanned bounds directory scans during inventory discovery.
+const maxSiblingEntriesScanned = 64
+
+// siblingLevels lists immediate child overworld-shaped save folders (a
+// directory with level.dat and top-level region/) using the node's confined
+// accessor and the caller's inventory budget. It skips the configured primary
+// so the inventory cannot duplicate it. Results are sorted deterministically.
+func (m *NativeMap) siblingLevels(ctx context.Context, server *storage.Server, budget *nativeInventoryBudget) []string {
 	if m == nil || m.storage == nil {
 		return nil
+	}
+	started := time.Now()
+	limit := nativeTimeout
+	if budget != nil {
+		if budget.remaining <= 0 || budget.timeLeft <= 0 {
+			return nil
+		}
+		if budget.timeLeft < limit {
+			limit = budget.timeLeft
+		}
+		budget.remaining--
+		defer func() { budget.timeLeft -= time.Since(started) }()
 	}
 	scope, primary, err := resolveNativeStorage(ctx, m.store, server)
 	if err != nil {
@@ -167,7 +183,7 @@ func (m *NativeMap) siblingLevels(ctx context.Context, server *storage.Server) [
 	}
 	defer func() { <-m.slots }()
 
-	ctx, stop := context.WithTimeout(ctx, nativeTimeout)
+	ctx, stop := context.WithDeadline(ctx, started.Add(limit))
 	defer stop()
 	acc, err := m.storage.ForNode(ctx, scope.node, scope.dataRoot)
 	if err != nil {
@@ -179,11 +195,16 @@ func (m *NativeMap) siblingLevels(ctx context.Context, server *storage.Server) [
 		return nil
 	}
 	levels := make([]string, 0, len(entries))
+	scanned := 0
 	for _, entry := range entries {
+		if ctx.Err() != nil || scanned >= maxSiblingEntriesScanned {
+			break
+		}
 		name := entry.Name()
 		if !entry.IsDir() || name == primary || storage.PlainLevelName(name) != name {
 			continue
 		}
+		scanned++
 		if info, err := acc.Stat(path.Join(name, "level.dat")); err != nil || info.IsDir() {
 			continue
 		}

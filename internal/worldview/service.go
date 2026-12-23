@@ -96,15 +96,16 @@ func (s *Service) ListWorldViewTargets(ctx context.Context, _ *connect.Request[v
 		}
 		target, _, _ := s.targetFor(ctx, server, nil, &budget)
 		targets = append(targets, target)
-		if s.deps.Native == nil {
+		rt := target.GetRendererType()
+		if s.deps.Native == nil || (rt != v1.RendererType_RENDERER_TYPE_UNSPECIFIED && rt != v1.RendererType_RENDERER_TYPE_NATIVE) {
 			continue
 		}
-		// Bukkit-style servers keep the Nether, End and custom dimensions as
-		// sibling save folders rather than subfolders of the primary level.
-		// The confined accessor reports only folders with level.dat + region/;
-		// each becomes its own server-local target so the existing World View
-		// link and session flow can open it without a new RPC field.
-		for _, level := range s.deps.Native.siblingLevels(ctx, server) {
+		// Discover overworld-shaped sibling save folders (level.dat + region/)
+		// only when native rendering handles the server so configured external
+		// renderers are never duplicated under sibling level names. Bukkit
+		// DIM-1/DIM1 sibling layouts and modded dimension folders stay out of
+		// scope.
+		for _, level := range s.deps.Native.siblingLevels(ctx, server, &budget) {
 			sibling, _, _ := s.targetFor(ctx, server, &v1.WorldRef{
 				Kind: v1.WorldRef_KIND_SERVER_LOCAL, ServerId: server.ID, LevelName: level,
 			}, &budget)
