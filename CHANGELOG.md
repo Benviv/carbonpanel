@@ -12,7 +12,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- The panel, MCP and status images are built on distroless instead of Alpine. They no longer contain a shell, `wget` or a package manager, so `docker exec carbon-panel sh` and a health check that calls `wget` stop working. Use `/app/carbon-panel -healthcheck` for the health check, and `docker logs` or `docker cp` to inspect a container. The panel still runs as the same user, with the same paths and command.
+- The panel, MCP and status images are built on distroless instead of Alpine. They no longer contain a shell, `wget` or a package manager, so `docker exec carbon-panel sh` and a health check that calls `wget` stop working. **If your Compose file has a health check that uses `wget` or `CMD-SHELL`, replace it with `["CMD", "/app/carbon-panel", "-healthcheck"]` when you upgrade**, or Docker reports a working panel as unhealthy. Pass the same `-config` value to the check if the panel is started with one. See [Container health check](https://carbonpanel.dev/docs/getting-started/docker-compose/#container-health-check). Use `docker logs` or `docker cp` to inspect a container. The panel still runs as the same user, with the same paths and command.
 
 ### Fixed
 

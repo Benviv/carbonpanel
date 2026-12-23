@@ -8,6 +8,7 @@ code_refs:
   - docker
   - cmd/carbon-panel/healthcheck.go
   - .github/dependabot.yml
+  - scripts/panel-image-smoke.sh
 sources:
   - title: Docker Compose guide
     resource: ../../docs/carbon-panel/src/content/docs/getting-started/docker-compose.mdx
@@ -35,5 +36,10 @@ Alpine had a fix for each of its own.
 
 Nothing may run `sh`, `wget`, `cat` or `apk` inside these images. Scripts probe
 the published port or use `docker cp`, and a container health check runs
-`/app/carbon-panel -healthcheck`. A pinned digest does not move by itself:
-Dependabot's `docker` entry refreshes it.
+`/app/carbon-panel -healthcheck`. The probe is its own process: when the panel
+is started with `-config`, the check needs the same value.
+`scripts/panel-image-smoke.sh` starts the panel and release images both ways,
+and the panel image job in CI runs it on amd64.
+
+A pinned digest does not move by itself: Dependabot's `docker` entry refreshes
+it.

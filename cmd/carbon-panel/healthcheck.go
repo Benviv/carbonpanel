@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -29,7 +30,9 @@ func healthcheckURL(host, port string) string {
 			host = "::1"
 		}
 	}
-	return "http://" + net.JoinHostPort(host, port) + "/healthz"
+	// url.URL escapes the % of a scoped IPv6 address, which http.Client requires.
+	target := url.URL{Scheme: "http", Host: net.JoinHostPort(host, port), Path: "/healthz"}
+	return target.String()
 }
 
 // runHealthcheck asks a running panel for /healthz. It ignores proxy settings

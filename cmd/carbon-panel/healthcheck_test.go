@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -22,10 +23,14 @@ func TestHealthcheckURL(t *testing.T) {
 		{"127.0.0.1", "http://127.0.0.1:8080/healthz"},
 		{"192.0.2.10", "http://192.0.2.10:8080/healthz"},
 		{"[2001:db8::1]", "http://[2001:db8::1]:8080/healthz"},
+		{"[fe80::1%eth0]", "http://[fe80::1%25eth0]:8080/healthz"},
 		{"panel.example", "http://panel.example:8080/healthz"},
 	} {
 		if got := healthcheckURL(tc.host, "8080"); got != tc.want {
 			t.Errorf("healthcheckURL(%q) = %q, want %q", tc.host, got, tc.want)
+		}
+		if _, err := url.Parse(tc.want); err != nil {
+			t.Errorf("the client cannot parse %q: %v", tc.want, err)
 		}
 	}
 }
