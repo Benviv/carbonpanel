@@ -1281,6 +1281,97 @@ func TestReconcileKeepsWhatWasSavedMeanwhile(t *testing.T) {
 	}
 }
 
+// A container that another action creates while reconciliation looks for the old
+// one is kept. If the module's new ID is of a missing container too, which a stale
+// save can do, the same pass still settles the module. If the server moved, the
+// module runs on the new node.
+func TestReconcileLooksAgainIfTheContainerWasReplaced(t *testing.T) {
+	ctx := context.Background()
+	const newer = "setup-sidecar-new"
+	for name, tc := range map[string]struct {
+		recorded storage.ModuleStatus
+		alive    bool
+		outcome  ReconcileOutcome
+		id       string
+		creates  int
+	}{
+		"running, new one runs":  {storage.ModuleStatusRunning, true, ReconcileInSync, newer, 0},
+		"stopped, new one runs":  {storage.ModuleStatusStopped, true, ReconcileInSync, newer, 0},
+		"running, new one gone":  {storage.ModuleStatusRunning, false, ReconcileRecreated, "another-sidecar", 1},
+		"stopping, new one gone": {storage.ModuleStatusStopping, false, ReconcileStopped, "", 0},
+		"running, server moved":  {storage.ModuleStatusRunning, false, ReconcileRecreated, "another-sidecar", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newStartSetupFixture(t)
+			f.set(t, "init_command", "")
+			f.set(t, "status", tc.recorded)
+			f.daemon.containers = nil
+			delete(f.daemon.inspect, startSetupContainer)
+			f.daemon.nextCreateID = "another-sidecar"
+			// Both paths read the template or the server after the last look at the
+			// daemon and before their first write.
+			looks, replaced := 0, false
+			f.onRequest = func(path string) {
+				if strings.HasSuffix(path, "/containers/json") {
+					looks++
+				}
+			}
+			wantLooks := 1
+			if tc.recorded == storage.ModuleStatusRunning {
+				wantLooks = 2
+			}
+			if err := f.store.DB().Callback().Query().After("gorm:query").Register("fixture:replace", func(tx *gorm.DB) {
+				_, server := tx.Statement.Dest.(*storage.Server)
+				_, template := tx.Statement.Dest.(*storage.ModuleTemplate)
+				if (server || template) && looks >= wantLooks && !replaced {
+					replaced = true
+					if strings.HasSuffix(name, "server moved") {
+						if err := f.store.MoveServerModulesToNode(ctx, f.module.ServerID, "default"); err != nil {
+							t.Error(err)
+						}
+						return
+					}
+					f.set(t, "container_id", newer)
+					if tc.alive {
+						f.set(t, "status", storage.ModuleStatusRunning)
+						f.daemon.setRunning(newer, "/carbon-panel-module-setup", 19132)
+					}
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			outcome, err := f.manager.ReconcileModule(ctx, f.module.ID)
+			if err != nil || outcome != tc.outcome || !replaced {
+				t.Fatalf("ReconcileModule = %s, %v, replaced %v; want %s", outcome, err, replaced, tc.outcome)
+			}
+			want := storage.ModuleStatusRunning
+			if tc.id == "" {
+				want = storage.ModuleStatusStopped
+			}
+			creates, _, _ := f.daemon.snapshot()
+			if row := f.row(t); row.ContainerID != tc.id || row.Status != want || creates != tc.creates {
+				t.Fatalf("module = container %q, status %s after %d creates; want %q, %s after %d", row.ContainerID, row.Status, creates, tc.id, want, tc.creates)
+			}
+		})
+	}
+}
+
+// A row whose container ID is NULL has no container either.
+func TestReconcileStopsAModuleWithANullContainerID(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.daemon.containers = nil
+	delete(f.daemon.inspect, startSetupContainer)
+	f.set(t, "container_id", nil)
+	f.set(t, "status", storage.ModuleStatusRunning)
+	if err := f.store.DB().Model(&storage.Server{}).Where("id = ?", f.module.ServerID).Update("status", storage.StatusStopped).Error; err != nil {
+		t.Fatal(err)
+	}
+	outcome, err := f.manager.ReconcileModule(context.Background(), f.module.ID)
+	if row := f.row(t); err != nil || outcome != ReconcileStopped || row.Status != storage.ModuleStatusStopped {
+		t.Fatalf("ReconcileModule = %s, %v, status %s; want it stopped", outcome, err, row.Status)
+	}
+}
+
 // Only a daemon that says the container does not exist allows a new one.
 func TestStartReplacesOnlyAMissingContainer(t *testing.T) {
 	ctx := context.Background()

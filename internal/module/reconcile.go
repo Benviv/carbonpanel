@@ -197,6 +197,18 @@ func applyReconcileGates(mod *storage.Module, action moduleAction, gates reconci
 // daemon is not evidence that the container is gone. Missing or orphaned
 // containers are never removed with volumes so sidecar data is not purged.
 func (m *Manager) ReconcileModule(ctx context.Context, moduleID string) (ReconcileOutcome, error) {
+	outcome, err := m.reconcileModule(ctx, moduleID)
+	if errors.Is(err, errContainerReplaced) {
+		// The container that was not found is no longer the module's.
+		outcome, err = m.reconcileModule(ctx, moduleID)
+	}
+	return outcome, err
+}
+
+// errContainerReplaced ends a pass whose module got another container meanwhile.
+var errContainerReplaced = errors.New("the module's container was replaced during reconciliation")
+
+func (m *Manager) reconcileModule(ctx context.Context, moduleID string) (ReconcileOutcome, error) {
 	if strings.TrimSpace(moduleID) == "" {
 		return ReconcileSkipped, nil
 	}
@@ -257,13 +269,12 @@ func (m *Manager) ReconcileModule(ctx context.Context, moduleID string) (Reconci
 		return ReconcileInSync, nil
 
 	case actionMarkGone:
-		if err := m.store.UpdateModuleStatus(ctx, mod.ID, storage.ModuleStatusStopped); err != nil {
+		recorded, err := m.store.RecordModuleContainerGone(ctx, mod.ID, mod.ContainerID)
+		if err != nil {
 			return ReconcileSkipped, fmt.Errorf("record module %s as stopped: %w", mod.Name, err)
 		}
-		if mod.ContainerID != "" {
-			if err := m.store.UpdateModuleContainerID(ctx, mod.ID, ""); err != nil {
-				return ReconcileSkipped, fmt.Errorf("clear container id for module %s: %w", mod.Name, err)
-			}
+		if !recorded {
+			return ReconcileSkipped, fmt.Errorf("module %s: %w", mod.Name, errContainerReplaced)
 		}
 		m.logger.Info("Module %s has no container; recorded as stopped", mod.Name)
 		return ReconcileStopped, nil
@@ -443,8 +454,18 @@ func (m *Manager) restoreMissingModuleContainer(ctx context.Context, moduleID st
 		return denial
 	}
 	if mod.ContainerID != "" {
-		if err := m.store.UpdateModuleContainerID(ctx, mod.ID, ""); err != nil {
+		cleared, err := m.store.ClearModuleContainerID(ctx, mod.ID, mod.ContainerID)
+		if err != nil {
 			return fmt.Errorf("clear vanished container id: %w", err)
+		}
+		if !cleared {
+			current, err := m.store.GetModule(ctx, mod.ID)
+			if err != nil {
+				return fmt.Errorf("get module: %w", err)
+			}
+			if current.ContainerID != "" {
+				return errContainerReplaced
+			}
 		}
 	}
 	return m.CreateAndStartModule(ctx, moduleID, true)

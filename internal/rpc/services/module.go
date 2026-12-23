@@ -664,7 +664,7 @@ func (s *ModuleService) ListModules(ctx context.Context, req *connect.Request[v1
 			// Give it some grace period (30 seconds) before marking as error
 			if time.Since(m.UpdatedAt) > 30*time.Second {
 				m.Status = storage.ModuleStatusError
-				if err := s.store.RecordModuleStatus(ctx, m.ID, m.ContainerID, m.Status); err != nil {
+				if err := s.store.RecordStalledModuleCreation(ctx, m.ID); err != nil {
 					s.log.Error("Failed to record the status of module %s: %v", m.Name, err)
 				}
 			}

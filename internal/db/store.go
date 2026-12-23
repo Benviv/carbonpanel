@@ -2102,6 +2102,13 @@ func (s *Store) UpdateModuleContainerID(ctx context.Context, id string, containe
 	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Update("container_id", containerID).Error
 }
 
+// ClearModuleContainerID records that a container is gone and reports whether it
+// did. It leaves a module that has another container by now alone.
+func (s *Store) ClearModuleContainerID(ctx context.Context, id, containerID string) (bool, error) {
+	result := s.db.WithContext(ctx).Model(&Module{}).Where("id = ? AND container_id = ?", id, containerID).Update("container_id", "")
+	return result.RowsAffected > 0, result.Error
+}
+
 // UpdateModuleStatus is a targeted column update. Reconciliation must never
 // write a whole module row: another subsystem may be writing ContainerID at
 // the same time.
@@ -2119,6 +2126,24 @@ func (s *Store) CorrectModuleStatus(ctx context.Context, id string, from, to Mod
 // has another container by now.
 func (s *Store) RecordModuleStatus(ctx context.Context, id, containerID string, status ModuleStatus) error {
 	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ? AND container_id = ?", id, containerID).Update("status", status).Error
+}
+
+// RecordModuleContainerGone records a module whose container is gone as stopped
+// and reports whether it did. It leaves a module that has another container by
+// now alone.
+func (s *Store) RecordModuleContainerGone(ctx context.Context, id, containerID string) (bool, error) {
+	result := s.db.WithContext(ctx).Model(&Module{}).
+		Where("id = ? AND COALESCE(container_id, '') = ?", id, containerID).
+		Updates(map[string]any{"container_id": "", "status": ModuleStatusStopped})
+	return result.RowsAffected > 0, result.Error
+}
+
+// RecordStalledModuleCreation marks a creation that produced no container as
+// failed, unless it has ended by now.
+func (s *Store) RecordStalledModuleCreation(ctx context.Context, id string) error {
+	return s.db.WithContext(ctx).Model(&Module{}).
+		Where("id = ? AND container_id = ? AND status = ?", id, "", ModuleStatusCreating).
+		Update("status", ModuleStatusError).Error
 }
 
 // RecordModuleStopped saves that a container was stopped, unless the module has
