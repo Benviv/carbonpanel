@@ -16,6 +16,11 @@ Never assume it is local. Node-to-daemon resolution, lifecycle claims,
 idle-power sweeps, proxy `PlanFor` and worldstore are the five seams in
 [runtime seams](runtime-seams.md). See [node resolution](node-resolution.md).
 
+Label keys starting with `carbon-panel.` belong to the panel. Server create
+refuses them in Docker overrides, as does an update that changes the overrides,
+and configuration loading refuses them in `docker.labels`. Container creation
+leaves out one already stored on a server, so the panel's own values stay.
+
 A Minecraft server image is a tag on `itzg/minecraft-server`, or a full
 reference to `itzg/minecraft-server` or `itzg/minecraft-bedrock-server`.
 Other repositories are rejected. A tag stays a tag in the database so the
