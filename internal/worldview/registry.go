@@ -79,16 +79,16 @@ func (r *SessionRegistry) issue(serverID, worldKey, userID string, ttl time.Dura
 		return "", time.Time{}, errSessionKeyGeneration
 	}
 	key := base64.RawURLEncoding.EncodeToString(buf)
-	now := r.currentTime()
-	s := &session{
-		Key: key, ServerID: serverID, WorldKey: worldKey,
-		UserID: userID, Expires: now.Add(ttl), native: native, discovered: discovered,
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := r.currentTime()
 	r.cleanupLocked(now)
 	if r.limit > 0 && len(r.byKey) >= r.limit {
 		return "", time.Time{}, ErrSessionCapacity
+	}
+	s := &session{
+		Key: key, ServerID: serverID, WorldKey: worldKey,
+		UserID: userID, Expires: now.Add(ttl), native: native, discovered: discovered,
 	}
 	r.byKey[key] = s
 	return key, s.Expires, nil
@@ -100,9 +100,9 @@ func (r *SessionRegistry) Resolve(key string) (session, bool) {
 	if key == "" {
 		return session{}, false
 	}
-	now := r.currentTime()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := r.currentTime()
 	r.cleanupLocked(now)
 	s, ok := r.byKey[key]
 	if !ok || !now.Before(s.Expires) {
