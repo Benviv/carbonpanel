@@ -4,7 +4,7 @@ title: "Server lifecycle policy — Policy (part 2)"
 description: "scheduled staged publication retain the AutoCurseForge name-derived slug"
 status: stable
 owners: [oss-runtime]
-code_refs: [internal/serverruntime, internal/rpc/services/server.go, internal/rpc/services/config.go, internal/rpc/handlers/packwiz.go, internal/scheduler/scheduler.go, internal/scheduler/staged_config.go, cmd/carbon-panel/main.go]
+code_refs: [internal/serverruntime, internal/db/server_runtime.go, internal/rpc/services/server.go, internal/rpc/services/config.go, internal/rpc/handlers/packwiz.go, internal/scheduler/scheduler.go, internal/scheduler/staged_config.go, cmd/carbon-panel/main.go]
 sources:
   - title: Parent concept
     resource: server-lifecycle.md
@@ -29,6 +29,11 @@ exception to the rule above. Tracking another container ends the retry, and so
 does a stop that finds the container gone: the next start then creates one from
 the stored values. In any other status the same values are saved without a retry.
 
-A packwiz deploy reads the server outside the lifecycle transition. Its write
-and its rollback change only the Minecraft version and mod loader of the server
-row, so a container replaced in the meantime stays recorded.
+A packwiz deploy reads the server outside the lifecycle transition, so it saves
+no row it read earlier. A sync, and a bake that changes the runtime, write the
+Minecraft version and mod loader of the server row in one transaction with the
+type and version in the server config. A sync also sets the packwiz URL there; a
+bake also copies the port and player limit from the server row. Every other
+setting keeps the value it has at that point. A bake that fails puts the
+replaced version and loader back only if the server still has the ones it wrote;
+it cannot tell another deploy of the same version and loader apart.

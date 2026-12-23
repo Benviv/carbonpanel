@@ -18,18 +18,71 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/packwiz"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 )
 
-// afterDeployReadsServer runs change once, after the deploy handler has read
-// the server and its config and before it writes either.
-func afterDeployReadsServer(t *testing.T, store *storage.Store, change func()) {
+// deployFixture is a stopped Fabric 1.20.1 server and a NeoForge 1.21.1 pack.
+type deployFixture struct {
+	store   *storage.Store
+	server  *storage.Server
+	mgr     *packwiz.Manager
+	pack    *packwiz.Pack
+	handler *PackwizHandler
+}
+
+func newDeployFixture(t *testing.T, transport bool) *deployFixture {
+	t.Helper()
+	// A database file, as in production: the requests here overlap, and an
+	// in-memory database locks differently.
+	store, err := storage.NewSQLiteStore(&config.Config{Database: config.DatabaseConfig{
+		Path: filepath.Join(t.TempDir(), "panel.db"), AutoMigrate: true, MaxConnections: 5,
+	}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	dir, nodeRoot := t.TempDir(), t.TempDir()
+	storageRoot := nodeRoot
+	if transport {
+		storageRoot = filepath.Join(dir, "node-only-root")
+	}
+	server := seedRemoteModServer(t, store, "srv-deploy", filepath.Join(dir, "controller", "srv-data"), storageRoot)
+	require.NoError(t, store.UpdateServerFields(context.Background(), server.ID, map[string]any{
+		"container_id": "old-container", "pending_recreation_container_id": "old-container",
+		"status": storage.StatusStopped, "port": 25565, "max_players": 20,
+	}))
+	// The seed adds a config beside the one the server was created with.
+	require.NoError(t, store.DB().Where("server_id = ? AND id <> ?", server.ID, server.ID+"-cfg").Delete(&storage.ServerConfig{}).Error)
+	server, err = store.GetServer(context.Background(), server.ID)
+	require.NoError(t, err)
+	require.NoError(t, store.SyncServerConfigWithServer(context.Background(), server))
+
+	download := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("jar"))
+	}))
+	t.Cleanup(download.Close)
+	mgr := packwiz.NewManager(t.TempDir(), logger.New())
+	pack, err := mgr.CreatePack(&packwiz.Pack{
+		Name: "Deploy", MCVersion: "1.21.1", ModLoader: "neoforge",
+		Mods: []packwiz.ModItem{{Name: "Example", FileName: "example.jar", Side: "server", DownloadURL: download.URL}},
+	})
+	require.NoError(t, err)
+
+	handler := NewPackwizHandler(mgr, store, nil, logger.New(), nil, nil, nil)
+	if transport {
+		handler.SetStorageResolver(nodestorage.NewResolver(&fakeNodeTransport{root: nodeRoot}))
+	}
+	return &deployFixture{store: store, server: server, mgr: mgr, pack: pack, handler: handler}
+}
+
+// afterRead runs change once, after the deploy handler has read the server and
+// its config and before it writes either.
+func (f *deployFixture) afterRead(t *testing.T, change func()) {
 	t.Helper()
 	done := false
-	require.NoError(t, store.DB().Callback().Query().After("gorm:query").Register("test:after_deploy_read", func(tx *gorm.DB) {
+	require.NoError(t, f.store.DB().Callback().Query().After("gorm:query").Register("test:after_deploy_read", func(tx *gorm.DB) {
 		if done || tx.Statement.Table != "server_configs" {
 			return
 		}
@@ -38,24 +91,67 @@ func afterDeployReadsServer(t *testing.T, store *storage.Store, change func()) {
 	}))
 }
 
-func deployPack(t *testing.T, handler *PackwizHandler, serverID, mode, packID string) *httptest.ResponseRecorder {
+// failDeploy makes the deploy fail after its first write to the server. A sync
+// cannot save the config. A bake finds its pack gone, and beforeRollback, when
+// it is set, then runs once before the rollback writes.
+func (f *deployFixture) failDeploy(t *testing.T, mode string, beforeRollback func()) {
 	t.Helper()
-	body, err := json.Marshal(DeployPackRequest{ServerID: serverID, Mode: mode})
+	deployed, rolledBack := false, false
+	require.NoError(t, f.store.DB().Callback().Update().Before("gorm:begin_transaction").Register("test:fail_deploy", func(tx *gorm.DB) {
+		switch {
+		case mode == "sync":
+			if writesPackwizURL(tx.Statement.Dest) {
+				_ = tx.AddError(errors.New("config save failed"))
+			}
+		case !deployed && tx.Statement.Table == "server_configs":
+			deployed = true
+			require.NoError(t, f.mgr.DeletePack(f.pack.ID))
+		case deployed && !rolledBack && tx.Statement.Table == "servers":
+			rolledBack = true
+			if beforeRollback != nil {
+				beforeRollback()
+			}
+		}
+	}))
+}
+
+func writesPackwizURL(dest any) bool {
+	switch d := dest.(type) {
+	case map[string]any:
+		return d["packwiz_url"] != nil
+	case *storage.ServerConfig:
+		return d.PackwizURL != nil
+	}
+	return false
+}
+
+func (f *deployFixture) deploy(t *testing.T, mode string) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(DeployPackRequest{ServerID: f.server.ID, Mode: mode})
 	require.NoError(t, err)
 	rec := httptest.NewRecorder()
-	handler.handleDeploy(rec, httptest.NewRequest(http.MethodPost, "/deploy", bytes.NewReader(body)), packID)
+	f.handler.handleDeploy(rec, httptest.NewRequest(http.MethodPost, "/deploy", bytes.NewReader(body)), f.pack.ID)
 	return rec
 }
 
-func TestPackwizDeployWritesOnlyTheRuntimeColumns(t *testing.T) {
+func (f *deployFixture) read(t *testing.T) (*storage.Server, *storage.ServerConfig) {
+	t.Helper()
+	server, err := f.store.GetServer(context.Background(), f.server.ID)
+	require.NoError(t, err)
+	cfg, err := f.store.GetServerConfig(context.Background(), f.server.ID)
+	require.NoError(t, err)
+	return server, cfg
+}
+
+func TestPackwizDeployWritesOnlyWhatItChanges(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		mode      string
 		transport bool
-		fail      bool // the deploy fails after its first write and rolls back
+		fail      bool // the deploy fails after its first write
 	}{
 		{name: "sync", mode: "sync"},
-		{name: "sync rollback", mode: "sync", fail: true},
+		{name: "failed sync", mode: "sync", fail: true},
 		{name: "bake", mode: "bake"},
 		{name: "bake rollback", mode: "bake", fail: true},
 		{name: "transport bake", mode: "bake", transport: true},
@@ -63,116 +159,137 @@ func TestPackwizDeployWritesOnlyTheRuntimeColumns(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			store := setupTestStore(t)
-			dir := t.TempDir()
-			nodeRoot := t.TempDir()
-			storageRoot := nodeRoot
-			if tc.transport {
-				storageRoot = filepath.Join(dir, "node-only-root")
-			}
-			server := seedRemoteModServer(t, store, "srv-deploy", filepath.Join(dir, "controller", "srv-data"), storageRoot)
-			require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]any{
-				"container_id": "old-container", "pending_recreation_container_id": "old-container",
-				"status": storage.StatusStopped, "port": 25565, "max_players": 20,
-			}))
+			f := newDeployFixture(t, tc.transport)
 
-			// Another request replaces the container while the deploy still
-			// holds the row it read.
-			replaced := false
+			// Another request replaces the container and edits the server and
+			// its config while the deploy still holds what it read.
 			var want *storage.Server
-			replaceContainer := func() {
-				replaced = true
-				require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]any{
+			var wantCfg *storage.ServerConfig
+			edit := func() {
+				require.NoError(t, f.store.UpdateServerFields(ctx, f.server.ID, map[string]any{
 					"container_id": "new-container", "pending_recreation_container_id": "",
 					"status": storage.StatusRunning, "port": 25570, "max_players": 50,
 					"name": "renamed", "description": "edited", "memory": 8192,
-					"docker_image": "java21", "data_path": filepath.Join(dir, "moved"), "auto_start": true,
+					"docker_image": "java21", "data_path": filepath.Join(t.TempDir(), "moved"), "auto_start": true,
 				}))
-				var err error
-				want, err = store.GetServer(ctx, server.ID)
-				require.NoError(t, err)
+				_, cfg := f.read(t)
+				motd, opts, view := "edited", "-Dedited=true", 6
+				cfg.MOTD, cfg.JVMOpts, cfg.ViewDistance = &motd, &opts, &view
+				if tc.mode == "sync" {
+					// Not the server row's values: a sync must not copy those.
+					port, players := 26000, 60
+					cfg.ServerPort, cfg.MaxPlayers = &port, &players
+				}
+				require.NoError(t, f.store.SaveServerConfig(ctx, cfg))
+				want, wantCfg = f.read(t)
 			}
-			download := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte("jar"))
-			}))
-			t.Cleanup(download.Close)
-			mgr := packwiz.NewManager(t.TempDir(), logger.New())
-			pack, err := mgr.CreatePack(&packwiz.Pack{
-				Name: "Deploy", MCVersion: "1.21.1", ModLoader: "neoforge",
-				Mods: []packwiz.ModItem{{Name: "Example", FileName: "example.jar", Side: "server", DownloadURL: download.URL}},
-			})
-			require.NoError(t, err)
-
 			switch {
-			case !tc.fail:
-				afterDeployReadsServer(t, store, replaceContainer)
-			case tc.mode == "sync":
-				require.NoError(t, store.DB().Callback().Update().Before("gorm:begin_transaction").Register("test:fail_sync_config", func(tx *gorm.DB) {
-					if cfg, ok := tx.Statement.Dest.(*storage.ServerConfig); ok && cfg.PackwizURL != nil {
-						replaceContainer()
-						_ = tx.AddError(errors.New("config save failed"))
-					}
-				}))
+			case tc.fail && tc.mode == "bake":
+				f.failDeploy(t, tc.mode, edit)
+			case tc.fail:
+				f.afterRead(t, edit)
+				f.failDeploy(t, tc.mode, nil)
 			default:
-				// A pack that is gone when the bake starts fails the bake.
-				require.NoError(t, store.DB().Callback().Update().After("gorm:commit_or_rollback_transaction").Register("test:fail_bake", func(tx *gorm.DB) {
-					if replaced || tx.Statement.Table != "servers" {
-						return
-					}
-					replaceContainer()
-					require.NoError(t, mgr.DeletePack(pack.ID))
-				}))
+				f.afterRead(t, edit)
 			}
 
-			handler := NewPackwizHandler(mgr, store, nil, logger.New(), nil, nil, nil)
-			if tc.transport {
-				handler.SetStorageResolver(nodestorage.NewResolver(&fakeNodeTransport{root: nodeRoot}))
-			}
-
-			rec := deployPack(t, handler, server.ID, tc.mode, pack.ID)
+			rec := f.deploy(t, tc.mode)
 			wantCode, wantVersion, wantLoader := http.StatusOK, "1.21.1", storage.ModLoaderNeoForge
 			if tc.fail {
 				wantCode, wantVersion, wantLoader = http.StatusInternalServerError, "1.20.1", storage.ModLoaderFabric
 			}
 			require.Equal(t, wantCode, rec.Code, rec.Body.String())
-			require.True(t, replaced)
+			require.NotNil(t, wantCfg, "the concurrent edit did not run")
 
-			got, err := store.GetServer(ctx, server.ID)
-			require.NoError(t, err)
+			got, cfg := f.read(t)
 			require.Equal(t, "new-container", got.ContainerID)
 			require.Empty(t, got.PendingRecreationContainerID)
 			want.MCVersion, want.ModLoader, want.UpdatedAt = wantVersion, wantLoader, got.UpdatedAt
 			require.Equal(t, want, got)
 
-			cfg, err := store.GetServerConfig(ctx, server.ID)
-			require.NoError(t, err)
-			require.NotNil(t, cfg.Version)
-			require.NotNil(t, cfg.Type)
-			require.Equal(t, wantVersion, *cfg.Version)
-			require.Equal(t, storage.NormalizeModLoaderForType(wantLoader), *cfg.Type)
-			// A successful sync then saves the config it read at the start.
-			if tc.mode == "bake" || tc.fail {
-				require.Equal(t, 25570, *cfg.ServerPort)
-				require.Equal(t, 50, *cfg.MaxPlayers)
+			wantPort, wantPlayers := 26000, 60
+			if tc.mode == "bake" {
+				// A bake copies these from the server row as it is now.
+				wantPort, wantPlayers = 25570, 50
 			}
+			require.Equal(t, wantPort, *cfg.ServerPort)
+			require.Equal(t, wantPlayers, *cfg.MaxPlayers)
+			wantCfg.ServerPort, wantCfg.MaxPlayers = &wantPort, &wantPlayers
+			// A failed sync leaves the config as the edit saved it.
+			if tc.mode == "bake" || !tc.fail {
+				wantType := storage.NormalizeModLoaderForType(wantLoader)
+				wantCfg.Type, wantCfg.Version, wantCfg.UpdatedAt = &wantType, &wantVersion, cfg.UpdatedAt
+			}
+			if tc.mode == "sync" && !tc.fail {
+				packURL := "http://example.com/api/v1/packwiz/" + f.pack.ID + "/pack.toml"
+				wantCfg.PackwizURL = &packURL
+			}
+			require.Equal(t, wantCfg, cfg)
+		})
+	}
+}
+
+func TestPackwizFailedDeployKeepsANewerRuntime(t *testing.T) {
+	const afterRead, beforeRollback = "after the read", "before the rollback"
+	for _, tc := range []struct {
+		name      string
+		mode      string
+		transport bool
+		when      string
+		version   string
+		loader    storage.ModLoader
+	}{
+		{"sync, changed after the read", "sync", false, afterRead, "1.21.4", storage.ModLoaderQuilt},
+		{"bake, changed after the read", "bake", false, afterRead, "1.21.4", storage.ModLoaderQuilt},
+		{"bake, changed before the rollback", "bake", false, beforeRollback, "1.21.4", storage.ModLoaderQuilt},
+		{"bake, only the version changed", "bake", false, beforeRollback, "1.21.4", storage.ModLoaderNeoForge},
+		{"bake, only the loader changed", "bake", false, beforeRollback, "1.21.1", storage.ModLoaderQuilt},
+		{"transport bake, changed after the read", "bake", true, afterRead, "1.21.4", storage.ModLoaderQuilt},
+		{"transport bake, changed before the rollback", "bake", true, beforeRollback, "1.21.4", storage.ModLoaderQuilt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newDeployFixture(t, tc.transport)
+			changed := false
+			change := func() {
+				changed = true
+				server, _ := f.read(t)
+				server.MCVersion, server.ModLoader = tc.version, tc.loader
+				require.NoError(t, f.store.UpdateServer(ctx, server))
+			}
+			if tc.when == afterRead {
+				f.afterRead(t, change)
+				f.failDeploy(t, tc.mode, nil)
+			} else {
+				f.failDeploy(t, tc.mode, change)
+			}
+
+			rec := f.deploy(t, tc.mode)
+			require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+			require.True(t, changed)
+
+			got, cfg := f.read(t)
+			require.Equal(t, tc.version, got.MCVersion)
+			require.Equal(t, tc.loader, got.ModLoader)
+			require.Equal(t, tc.version, *cfg.Version)
+			require.Equal(t, storage.NormalizeModLoaderForType(tc.loader), *cfg.Type)
 		})
 	}
 }
 
 func TestPackwizDeployDoesNotBringBackADeletedServer(t *testing.T) {
-	ctx := context.Background()
-	store := setupTestStore(t)
-	server := seedRemoteModServer(t, store, "srv-deleted", filepath.Join(t.TempDir(), "srv-data"), t.TempDir())
-	afterDeployReadsServer(t, store, func() { require.NoError(t, store.DeleteServer(ctx, server.ID)) })
+	for _, mode := range []string{"sync", "bake"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			f := newDeployFixture(t, false)
+			f.afterRead(t, func() { require.NoError(t, f.store.DeleteServer(ctx, f.server.ID)) })
 
-	mgr := packwiz.NewManager(t.TempDir(), logger.New())
-	pack, err := mgr.CreatePack(&packwiz.Pack{Name: "Deploy", MCVersion: "1.21.1", ModLoader: "neoforge"})
-	require.NoError(t, err)
-
-	rec := deployPack(t, NewPackwizHandler(mgr, store, nil, logger.New(), nil, nil, nil), server.ID, "sync", pack.ID)
-	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
-	_, err = store.GetServer(ctx, server.ID)
-	require.ErrorIs(t, err, storage.ErrServerNotFound)
-	_, err = store.GetServerConfig(ctx, server.ID)
-	require.ErrorIs(t, err, storage.ErrServerConfigNotFound)
+			rec := f.deploy(t, mode)
+			require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+			_, err := f.store.GetServer(ctx, f.server.ID)
+			require.ErrorIs(t, err, storage.ErrServerNotFound)
+			_, err = f.store.GetServerConfig(ctx, f.server.ID)
+			require.ErrorIs(t, err, storage.ErrServerConfigNotFound)
+		})
+	}
 }
