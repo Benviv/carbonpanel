@@ -156,8 +156,9 @@ def make_bundle(root, artifact, *, marker=None, provenance=True,
     sbom = ra.build_sbom(VERSION, artifact, SHA, files, root=root)
     (root / "sbom.cdx.json").write_text(ra.sbom_json(sbom), encoding="utf-8")
     oidc = ra.expected_certificate_identity()
-    signature = ra.signature_binding(VERSION, artifact, SHA, manifest, oidc, "c2lnbmF0dXJl")
-    (root / "signature.json").write_text(json.dumps(signature), encoding="utf-8")
+    # Public cosign verification fixture (non-secret metadata and dummy base64).
+    binding_record = ra.signature_binding(VERSION, artifact, SHA, manifest, oidc, "c2lnbmF0dXJl")
+    (root / "signature.json").write_text(json.dumps(binding_record), encoding="utf-8")
     (root / "signature.sig").write_bytes(b"c2lnbmF0dXJl")
     (root / "signature.bundle").write_bytes(b"{}")
     return files

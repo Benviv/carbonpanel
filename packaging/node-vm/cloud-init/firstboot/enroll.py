@@ -375,17 +375,33 @@ def safe_bundle(bundle):
     return {k: v for k, v in bundle.items() if k in allowed}
 
 
+def _write_private_bytes(path, data):
+    """Create or truncate a file directly with mode 0600 to avoid a chmod race."""
+    flags = (os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+             | getattr(os, "O_NOFOLLOW", 0)
+             | getattr(os, "O_BINARY", 0))
+    fd = os.open(path, flags, 0o600)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            fd = None
+            handle.write(data)
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 def write_identity(bundle, secret, out_dir):
-    """Persist the safe bundle and the root-only secret as separate files."""
+    """Persist the safe bundle and the root-only secret as separate 0600 files."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     os.chmod(out, 0o700)
     bundle_path = out / "enrollment-bundle.json"
     secret_path = out / "enrollment-secret.bin"
-    bundle_path.write_text(json.dumps(safe_bundle(bundle), sort_keys=True, indent=2) + "\n")
-    os.chmod(bundle_path, 0o600)
-    secret_path.write_bytes(secret)
-    os.chmod(secret_path, 0o600)
+    bundle_bytes = (json.dumps(safe_bundle(bundle), sort_keys=True, indent=2) + "\n").encode("utf-8")
+    _write_private_bytes(bundle_path, bundle_bytes)
+    _write_private_bytes(secret_path, secret)
     return str(bundle_path), str(secret_path)
 
 

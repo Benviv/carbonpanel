@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 import zipfile
 from unittest.mock import MagicMock, patch
 
@@ -63,6 +64,16 @@ def make_publish_fixture(directory, git_tag="carbonpanel-v2.0.0", semver="2.0.0"
     return output, internal
 
 
+def _is_github_api_url(value):
+    parsed = urllib.parse.urlparse(str(value))
+    return parsed.scheme == "https" and parsed.netloc == "api.github.com"
+
+
+def _is_ghcr_ref(value):
+    parsed = urllib.parse.urlsplit(f"//{value}")
+    return parsed.hostname == "ghcr.io" and bool(parsed.path.lstrip("/"))
+
+
 def publish_github_reply(notes_holder, generated_args_holder, published=(("v1.0.40",),), output=None):
     """Offline gh fixture: verified stable list, generate-notes, assets and edit."""
     def reply(*args):
@@ -76,7 +87,7 @@ def publish_github_reply(notes_holder, generated_args_holder, published=(("v1.0.
             return "athNdev/carbonpanel"
         if args[:2] == ("release", "view"):
             return "https://api.github.com/repos/owner/panel/releases/123"
-        if args and args[0] == "api" and str(args[1]).startswith("https://api.github.com"):
+        if args and args[0] == "api" and _is_github_api_url(args[1]):
             assets = [{"name": path.name, "digest": "sha256:" + release.sha256(path)}
                       for path in sorted(output.iterdir()) if path.is_file()] if output else []
             return json.dumps({"draft": True, "assets": assets})
@@ -3647,7 +3658,7 @@ class NightlyGhcrMirrorTests(unittest.TestCase):
             calls.append(("observe", ref))
             if ref.startswith(release.DOCKER_HUB_IMAGE):
                 return hub
-            return ghcr_present if len([c for c in calls if c[1].startswith("ghcr.io/")]) > 1 else ghcr_absent
+            return ghcr_present if len([c for c in calls if _is_ghcr_ref(c[1])]) > 1 else ghcr_absent
 
         with patch.object(release, "observe_reference", side_effect=observe), \
              patch.object(release, "platform_manifest_revisions", return_value=self.revisions()), \
@@ -3658,7 +3669,7 @@ class NightlyGhcrMirrorTests(unittest.TestCase):
         cmd = run.call_args[0][0]
         self.assertEqual(cmd[:4], ["docker", "buildx", "imagetools", "create"])
         self.assertIn(f"{release.DOCKER_HUB_IMAGE}@{self.DIGEST}", cmd)
-        self.assertTrue(any("ghcr.io/" in str(x) for x in cmd))
+        self.assertTrue(any(_is_ghcr_ref(x) for x in cmd))
 
     def test_ensure_mirror_unauthorized_absent_writes_nothing(self):
         with patch.object(release, "observe_reference", side_effect=[self.hub_obs(), ("absent", {})]), \

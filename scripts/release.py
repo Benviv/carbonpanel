@@ -637,8 +637,8 @@ def verify_sha_identity(commit, digest, observation, revisions, index_digest=Non
     return True, "sha identity verified from platform configs"
 
 
-def trusted_pinned_evidence(commit, digest, ci_verified, observation, revisions,
-                            index_digest=None):
+def verified_commit_evidence(commit, digest, ci_verified, observation, revisions,
+                             index_digest=None):
     """Verify independent pinned-build evidence before moving a shared alias.
 
     Requires exact-commit CI confirmation, the observed index digest, both
@@ -1094,7 +1094,7 @@ def sha_tag_decision(commit, observation, expected_digest=None, evidence=None,
         return "refuse", "", "sha tag digest conflicts with the verified expected digest"
     if evidence and evidence.get("digest") != expected_digest:
         return "refuse", "", "expected digest is not backed by the pinned build evidence"
-    ok, reason = trusted_pinned_evidence(
+    ok, reason = verified_commit_evidence(
         commit, expected_digest, ci_verified, observation, revisions or {},
         index_digest)
     if not ok:
@@ -1185,7 +1185,7 @@ def nightly_promotion_decision(commit, digest, immutable_observation,
         return False, "missing or invalid verified digest"
     if evidence and evidence.get("digest") != digest:
         return False, "expected digest is not backed by pinned build evidence"
-    ok, reason = trusted_pinned_evidence(
+    ok, reason = verified_commit_evidence(
         commit, digest, ci_verified, immutable_observation, revisions or {},
         index_digest)
     if not ok:
@@ -2006,7 +2006,7 @@ def nightly_schedule_sha_gate(args):
         digest = info["digest"]
         index_digest, revisions = platform_manifest_revisions(
             reference, anchor_digest=digest)
-        ok, detail = trusted_pinned_evidence(
+        ok, detail = verified_commit_evidence(
             args.commit, digest, args.ci_verified, observation, revisions,
             index_digest)
         if ok:
