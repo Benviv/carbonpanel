@@ -5,7 +5,7 @@ import { adminActions, buildAdminRequest } from './admin';
 
 test('admin actions are permission-gated with explicit consequences', () => {
 	const denied = adminActions(false);
-	assert.equal(denied.length, 3);
+	assert.equal(denied.length, 4);
 	assert.ok(denied.every((action) => !action.allowed));
 	assert.ok(denied.every((action) => action.consequence.length > 0));
 	assert.match(denied[0].deniedReason, /servers\/command/);
@@ -14,12 +14,13 @@ test('admin actions are permission-gated with explicit consequences', () => {
 });
 
 test('a denied action builds no request regardless of map state', () => {
-	const denied = adminActions(false)[0];
-	assert.equal(buildAdminRequest(denied, 'srv-1', { x: 1, z: 2 }), null);
+	for (const denied of adminActions(false)) {
+		assert.equal(buildAdminRequest(denied, 'srv-1', { x: 1, z: 2 }), null, denied.id);
+	}
 });
 
 test('allowed actions reuse SendCommand with honest commands', () => {
-	const [teleport, save, pause] = adminActions(true);
+	const [teleport, save, pause, resume] = adminActions(true);
 	assert.deepEqual(buildAdminRequest(teleport, 'srv-1', { x: 1.5, z: -2 }), {
 		serverId: 'srv-1',
 		command: '/execute at @s run tp @s 1.5 ~ -2'
@@ -27,6 +28,11 @@ test('allowed actions reuse SendCommand with honest commands', () => {
 	assert.equal(buildAdminRequest(teleport, 'srv-1', null), null);
 	assert.equal(buildAdminRequest(save, 'srv-1', null)?.command, 'save-all flush');
 	assert.equal(buildAdminRequest(pause, 'srv-1', null)?.command, 'save-off');
+	assert.deepEqual(buildAdminRequest(resume, 'srv-1', null), {
+		serverId: 'srv-1',
+		command: 'save-on'
+	});
+	assert.equal(buildAdminRequest(resume, '', null), null);
 });
 
 test('End and Nether teleports run in the selected dimension', () => {

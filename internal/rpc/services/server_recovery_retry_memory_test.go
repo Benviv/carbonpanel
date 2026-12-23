@@ -126,6 +126,9 @@ func newRecoveryDockerAPI(t *testing.T) (*httptest.Server, *recoveryDockerAPI) {
 			_, _ = fmt.Fprintf(w, `{"Id":"replacement-%d"}`, attempt)
 		case strings.HasSuffix(r.URL.Path, "/wait"):
 			_, _ = w.Write([]byte(`{"StatusCode":0}`))
+		case strings.HasSuffix(r.URL.Path, "/stop"):
+			fake.setStatus("exited")
+			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost || r.Method == http.MethodDelete:
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -293,4 +296,102 @@ func TestUpdateServerIdenticalMemoryRetryIsIdempotentAfterRecovery(t *testing.T)
 	}))
 	require.NoError(t, err, "the already-applied value is a normal no-op")
 	require.Equal(t, 1, fake.createCount(), "a completed replacement must not be replaced again")
+}
+
+// failRecreationOnce leaves a server with its requested memory stored and its
+// old container still tracked, as a failed replacement does.
+func failRecreationOnce(t *testing.T, svc *ServerService, server *storage.Server, fake *recoveryDockerAPI, memory int32) {
+	t.Helper()
+	fake.setFirstCreate(func(context.Context) { panic(http.ErrAbortHandler) })
+	_, err := svc.UpdateServer(context.Background(), connect.NewRequest(&v1.UpdateServerRequest{Id: server.ID, Memory: memory}))
+	require.ErrorContains(t, err, "pending and were not applied")
+	require.Equal(t, 1, fake.createCount())
+	row, err := svc.store.GetServer(context.Background(), server.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.StatusError, row.Status)
+	require.Equal(t, int(memory), row.Memory)
+	require.Equal(t, "observed", row.ContainerID)
+}
+
+// TestUpdateServerRetriesPendingRecreationAfterStop follows the instruction the
+// refused retry gives: stop the server, then send the same Save. The stop
+// records its own status, so the pending replacement must not depend on it.
+func TestUpdateServerRetriesPendingRecreationAfterStop(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// adopted is a status another writer records before the stop.
+		adopted storage.ServerStatus
+	}{
+		{name: "error status until the stop"},
+		{name: "running status recorded before the stop", adopted: storage.StatusRunning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			svc, server, fake := newRecoveryMemoryService(t, "pending-recreation-stop", storage.StatusStopped, 2048)
+			save := func() error {
+				_, err := svc.UpdateServer(ctx, connect.NewRequest(&v1.UpdateServerRequest{Id: server.ID, Memory: 4096}))
+				return err
+			}
+			failRecreationOnce(t, svc, server, fake, 4096)
+
+			fake.setStatus("running")
+			if tc.adopted == "" {
+				require.ErrorContains(t, save(), "stop the server and retry the same Save")
+			} else {
+				require.NoError(t, svc.store.UpdateServerStatus(ctx, server.ID, tc.adopted))
+			}
+
+			_, err := svc.StopServer(ctx, connect.NewRequest(&v1.StopServerRequest{Id: server.ID}))
+			require.NoError(t, err)
+			stopped, err := svc.store.GetServer(ctx, server.ID)
+			require.NoError(t, err)
+			require.Equal(t, storage.StatusStopped, stopped.Status)
+			require.Equal(t, "observed", stopped.ContainerID)
+			require.Equal(t, 1, fake.createCount())
+
+			require.NoError(t, save())
+			require.Equal(t, 2, fake.createCount(), "the same Save after the stop must replace the container")
+			live, err := svc.store.GetServer(ctx, server.ID)
+			require.NoError(t, err)
+			require.Equal(t, "replacement-2", live.ContainerID)
+			require.Equal(t, storage.StatusStopped, live.Status)
+			require.Equal(t, 4096, live.Memory)
+
+			require.NoError(t, save())
+			require.Equal(t, 2, fake.createCount(), "a completed replacement must not be replaced again")
+		})
+	}
+}
+
+// TestUpdateServerRefusesPendingRecreationAfterStopWhileRunning covers a
+// container that runs again after the stop while the row still says stopped.
+func TestUpdateServerRefusesPendingRecreationAfterStopWhileRunning(t *testing.T) {
+	ctx := context.Background()
+	svc, server, fake := newRecoveryMemoryService(t, "pending-recreation-running", storage.StatusStopped, 2048)
+	failRecreationOnce(t, svc, server, fake, 4096)
+	_, err := svc.StopServer(ctx, connect.NewRequest(&v1.StopServerRequest{Id: server.ID}))
+	require.NoError(t, err)
+	fake.setStatus("running")
+
+	_, err = svc.UpdateServer(ctx, connect.NewRequest(&v1.UpdateServerRequest{Id: server.ID, Memory: 4096}))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	require.ErrorContains(t, err, "stop the server and retry the same Save")
+	require.Equal(t, 1, fake.createCount(), "a refused retry must not touch Docker")
+}
+
+// TestUpdateServerPendingRecreationEndsWithTheContainer covers a row that
+// tracks another container than the one the failed update had to replace.
+// Nothing is pending for it, so the same values are a no-op.
+func TestUpdateServerPendingRecreationEndsWithTheContainer(t *testing.T) {
+	ctx := context.Background()
+	svc, server, fake := newRecoveryMemoryService(t, "pending-recreation-replaced", storage.StatusStopped, 2048)
+	failRecreationOnce(t, svc, server, fake, 4096)
+	require.NoError(t, svc.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+		"container_id": "replaced-elsewhere",
+		"status":       storage.StatusStopped,
+	}))
+
+	_, err := svc.UpdateServer(ctx, connect.NewRequest(&v1.UpdateServerRequest{Id: server.ID, Memory: 4096}))
+	require.NoError(t, err)
+	require.Equal(t, 1, fake.createCount(), "a container replaced since the failure must not be replaced again")
 }

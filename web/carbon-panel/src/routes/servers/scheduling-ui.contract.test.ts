@@ -380,3 +380,26 @@ test('the card and dialog lock content actions during a replacement read or remo
 	assert.match(dialog, /disabled=\{busy\}/);
 	assert.match(dialog, /onclick=\{\(\) => void askRemove\(item\.id\)\}/);
 });
+
+test('both server-page world mounts pass the real server state to the Live toggle', () => {
+	assert.match(
+		route,
+		/import \{[^}]*\bServerStatus\b[^}]*\} from '\$lib\/proto\/carbonpanel\/v1\/common_pb'/
+	);
+	assert.match(
+		route,
+		/serverRunning=\{server\.status === ServerStatus\.RUNNING \|\|\s*server\.status === ServerStatus\.STARTING\}/
+	);
+	assert.equal(
+		route.match(
+			/serverRunning=\{server\.status === ServerStatus\.RUNNING \|\|\s*server\.status === ServerStatus\.STARTING\}/g
+		)?.length,
+		2,
+		'the preview card and the dialog both report the server state'
+	);
+	assert.doesNotMatch(
+		route,
+		/<WorldViewWorkspace[^>]*serverRunning=\{true\}/,
+		'no mount hard-codes the Live toggle on'
+	);
+});
