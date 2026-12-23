@@ -34,12 +34,13 @@ jobs:
       - name: Checkout the pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.pinned.outputs.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Assert checked-out HEAD equals the pinned commit
         env:
-          EXPECTED_SHA: ${{ steps.pinned.outputs.sha }}
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
           actual=$(git rev-parse HEAD)
           if [ "$actual" != "$EXPECTED_SHA" ]; then
