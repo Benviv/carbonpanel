@@ -407,8 +407,31 @@ try {
   );
   results.push("servers/command write denial keeps the readable map view (write was attempted)");
 
-  // 4. Genuine read denial still shows the explicit no-access state.
   denyWrite = "";
+  await dumpOnFailure("resume-autosave", async () => {
+    const resume = page.getByRole("button", { name: "Resume autosave", exact: true });
+    const confirm = page.getByRole("dialog", { name: "Resume autosave", exact: true });
+    const beforeResume = writeCalls.length;
+    await resume.click();
+    await confirm.getByText("Re-enables automatic world saves on this server.", { exact: true }).waitFor();
+    await confirm.screenshot({ path: path.join(evidence, "resume-autosave-confirmation.png"), animations: "disabled" });
+    await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
+    await confirm.waitFor({ state: "hidden" });
+    assert.equal(writeCalls.length, beforeResume, "canceling must not send the command");
+
+    await resume.click();
+    const sent = page.waitForResponse((response) => response.url().endsWith("/SendCommand"));
+    await confirm.getByRole("button", { name: "Run command", exact: true }).click();
+    assert.equal((await sent).ok(), true);
+    await confirm.waitFor({ state: "hidden" });
+    assert.deepEqual(writeCalls.slice(beforeResume), [
+      { method: "SendCommand", payload: { id: "srv-1", command: "save-on" } },
+    ]);
+    await assertReadView("resume-autosave");
+  });
+  results.push("Resume autosave sends only the server-scoped save-on command after confirmation");
+
+  // 4. Genuine read denial still shows the explicit no-access state.
   readDenied = true;
   await dumpOnFailure("read-denial", async () => {
     await page.reload();
@@ -524,6 +547,11 @@ try {
     await page.getByRole("region", { name: /World map/i }).waitFor({ timeout: 60000 });
     assert.equal(fleetCalls, globalBaseline, "concrete server access must not call the fleet RPC");
     assert.ok(scopedCalls > scopedBaseline, "the World tab uses the concrete per-server status RPC");
+    const admin = page.getByRole("button", { name: /^Administration/ });
+    if ((await admin.getAttribute("aria-expanded")) !== "true") await admin.click();
+    const resume = page.getByRole("button", { name: "Resume autosave", exact: true });
+    await resume.waitFor();
+    assert.equal(await resume.isDisabled(), true, "map read access cannot authorize an autosave command");
     scopedPermission = false;
   });
   results.push("a server-scoped reader opens the dialog from the World tab using concrete reads only");
