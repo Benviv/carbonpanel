@@ -12,8 +12,8 @@ one at https://mozilla.org/MPL/2.0/.
 	import { onMount } from 'svelte';
 	import ServerConfiguration from '$lib/components/server-configuration.svelte';
 	import ScrollToTop from '$lib/components/scroll-to-top.svelte';
-	import UserSettings from '$lib/components/user-settings.svelte';
-	import RoleSettings from '$lib/components/role-settings.svelte';
+	import UserSettings from '$lib/features/settings/user-settings.svelte';
+	import RoleSettings from '$lib/features/settings/role-settings.svelte';
 	import {
 		CarbonTabs,
 		CarbonInlineLoading,
@@ -23,12 +23,12 @@ one at https://mozilla.org/MPL/2.0/.
 	import { toast } from 'svelte-sonner';
 	import type { ConfigCategory } from '$lib/proto/carbonpanel/v1/config_pb';
 	import { rpcClient } from '$lib/api/rpc-client';
-	import RoutingSettings from '$lib/components/routing-settings.svelte';
-	import NodeSettings from '$lib/components/node-settings.svelte';
-	import AuthSettings from '$lib/components/auth-settings.svelte';
-	import SupportSettings from '$lib/components/support-settings.svelte';
-	import LogsSettings from '$lib/components/logs-settings.svelte';
-	import ApiKeysSettings from '$lib/components/api-keys-settings.svelte';
+	import RoutingSettings from '$lib/features/settings/routing-settings.svelte';
+	import NodeSettings from '$lib/features/settings/node-settings.svelte';
+	import AuthSettings from '$lib/features/settings/auth-settings.svelte';
+	import SupportSettings from '$lib/features/settings/support-settings.svelte';
+	import LogsSettings from '$lib/features/settings/logs-settings.svelte';
+	import ApiKeysSettings from '$lib/features/settings/api-keys-settings.svelte';
 	import { canReadSettings, canReadUsers, canReadRoles, authEnabled } from '$lib/stores/auth';
 	import { page } from '$app/state';
 

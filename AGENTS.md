@@ -8,10 +8,18 @@ cluster.
 ## Build and verification
 
 - Backend tests: `go test ./...` (`make test`).
-- Backend static checks: `go vet ./...`.
-- Frontend: `cd web/carbon-panel && bun install --frozen-lockfile && bun run check && bun run test`.
+- Backend static checks: `go vet ./...` and
+  `golangci-lint run --new-from-merge-base=origin/main ./...`, which like CI
+  reports only findings on lines the branch changes. Fetch first. If the PR
+  targets a branch other than `main`, compare with that branch; in a fork clone,
+  use the remote for `carbon-mine/carbonpanel` instead of `origin`. Use the
+  linter version pinned in `.github/workflows/ci.yml`.
+- Frontend: `cd web/carbon-panel && bun install --frozen-lockfile && bun run check && bun run lint && bun run test`.
 - Production frontend build: `bash scripts/web-build.sh`.
 - Proto lint: `make proto-lint`.
+- Merge gate checks that run locally, in one command: `make verify-fast`, or
+  `make verify` with the tests. See
+  [checking a change locally](docs/development.md#checking-a-change-locally).
 
 Run the narrowest relevant checks while iterating, then run the checks for every
 affected surface before merging. Add regression coverage for fixed bugs at the
@@ -22,7 +30,14 @@ entry point over representative pre-existing data and refusal cases, inspect
 promised rendered output, and require applicable checks to pass on that head.
 Record head, commands, results and receipt in the PR. Name fixture-only limits
 plainly; isolate unrelated failures. Claim live acceptance only from the
-intended channel, and move Jira to Done after that evidence exists.
+intended channel, and move Jira to Done after that evidence exists. See
+[Merging to main](docs/development.md#merging-to-main) for the merge queue.
+
+**Review.** Before asking for a merge, answer the questions in
+[REVIEW.md](REVIEW.md) and the area file it names for your paths, and have a
+reviewer that has not seen the description read the diff. A bot review is not a
+condition of merging. See
+[Reviewing your own change](CONTRIBUTING.md#reviewing-your-own-change).
 
 **Visual review.** For any PR that changes user-visible UI, exercise the affected
 routes and workflows in a browser at the exact PR head. This includes changes
@@ -33,6 +48,26 @@ Carbon design consistency, layout, overflow, and keyboard interactions. Use the
 reviewed head, routes and states, viewport and theme coverage, screenshot links,
 and fixture limits in the PR receipt. Refresh the evidence before merging if
 the head changes.
+
+## Skills
+
+Step-by-step procedures for work that repeats. Some agents load these
+themselves. If yours does not, open the file when its description matches. The
+text after each link is the skill's own description; change both together.
+
+- [verify-change](.agents/skills/verify-change/SKILL.md): Use when a change is
+  finished and before its pull request opens, and again after every later
+  commit. Runs the checks for the areas changed, proves new tests can fail,
+  answers the review lenses, and records the evidence for one commit. Not for
+  looking up a command.
+- [open-pr](.agents/skills/open-pr/SKILL.md): Use to write, open or update a
+  pull request title and description, and to tell the maintainer it is ready.
+  Fills the template from recorded evidence for the exact commit, and says what
+  was not verified.
+- [respond-to-review](.agents/skills/respond-to-review/SKILL.md): Use when a
+  pull request has review comments from a person or a bot. Checks each finding
+  against the code, fixes by cause in one push, and leaves every thread answered
+  as fixed, declined or deferred, and resolved.
 
 ## Project boundaries
 
@@ -53,8 +88,10 @@ the head changes.
 
 - Keep changes portable across supported operating systems and deployment
   modes; use configuration instead of machine-specific paths or addresses.
-- Update Compose, Docker, Helm, Terraform, and release documentation when their
-  behavior changes.
+- Update Compose, Docker, and release documentation when their behavior changes.
+- When documentation and code disagree, follow the code and report the conflict.
+  Code that breaks a project boundary above or an `Invariant` concept is a bug
+  to report, not behavior to follow.
 - Keep generated files reproducible from the checked-in source and pinned tool
   versions where feasible.
 - Never commit secrets, local databases, server worlds, or build artifacts.

@@ -21,3 +21,4 @@
 - [Release — Rules (part 3)](release-rules-3.md) — the existing edge image is not a fresh nightly.
 - [Release — Rules (part 4)](release-rules-4.md) — or reclassified as a successful check.
 - [Release — Steps](release-steps.md) — Update CHANGELOG.md and any user-facing docs affected by the change.
+- [Review lenses](review-lenses.md) — The recurring review questions to ask of your own diff before opening a pull request, where they live, and how to change them.

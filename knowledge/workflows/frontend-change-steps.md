@@ -19,6 +19,7 @@ sources:
 cd web/carbon-panel
 bun install --frozen-lockfile
 bun run check
+bun run lint
 bun run test
 ```
 

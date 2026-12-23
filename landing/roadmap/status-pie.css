@@ -1,0 +1,85 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+
+.carbon-status-pie {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--carbon-space-4, 1rem) var(--carbon-space-6, 1.5rem);
+  --pie-planned: var(--status-planned, var(--muted-foreground));
+  --pie-active: var(--status-active, var(--chart-1));
+  --pie-done: var(--status-done, var(--chart-2));
+}
+
+.carbon-status-pie__plot {
+  flex: 0 0 clamp(7rem, 13vw, 10rem);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--pie-planned) 0 var(--planned-share),
+    var(--pie-active) var(--planned-share) var(--active-end),
+    var(--pie-done) var(--active-end) 100%
+  );
+  outline: 1px solid var(--border-strong, var(--border));
+  outline-offset: 2px;
+}
+
+.carbon-status-pie__legend {
+  flex: 1 1 9rem;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.carbon-status-pie__legend > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.carbon-status-pie__legend dt {
+  display: grid;
+  grid-template-columns: 0.5rem auto;
+  align-items: baseline;
+  gap: 0 0.5rem;
+}
+
+.carbon-status-pie__legend dt::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  background: var(--pie-swatch);
+}
+
+.carbon-status-pie__legend [data-state="notStarted"] { --pie-swatch: var(--pie-planned); }
+.carbon-status-pie__legend [data-state="inProgress"] { --pie-swatch: var(--pie-active); }
+.carbon-status-pie__legend [data-state="done"] { --pie-swatch: var(--pie-done); }
+
+.carbon-status-pie__legend small {
+  grid-column: 2;
+  color: var(--text-muted, var(--muted-foreground));
+  font-size: 0.75rem;
+}
+
+.carbon-status-pie__legend dd {
+  margin: 0;
+  font-family: var(--carbon-font-mono, "JetBrains Mono Variable", monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (forced-colors: active) {
+  .carbon-status-pie__plot,
+  .carbon-status-pie__legend dt::before {
+    display: none;
+  }
+
+  .carbon-status-pie__legend dt {
+    grid-template-columns: auto;
+  }
+
+  .carbon-status-pie__legend small {
+    grid-column: 1;
+  }
+}

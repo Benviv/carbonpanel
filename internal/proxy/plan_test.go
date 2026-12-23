@@ -155,6 +155,15 @@ func TestPlanFor(t *testing.T) {
 			want: RoutePlan{Knock: KnockStop, ServerID: "srv-1", ServerName: "survival", Hostname: "survival.mc.test", ListenerPort: 25565},
 		},
 		{
+			name: "stopped without a proxy hostname removes no generated route",
+			in: func() PlanInput {
+				in := base(db.StatusStopped)
+				in.Server.ProxyHostname = ""
+				return in
+			}(),
+			want: RoutePlan{Knock: KnockStop, ServerID: "srv-1", ServerName: "survival", Hostname: "survival.mc.test", ListenerPort: 25565},
+		},
+		{
 			name: "no proxies leaves policy inert",
 			in: func() PlanInput {
 				in := base(db.StatusRunning)

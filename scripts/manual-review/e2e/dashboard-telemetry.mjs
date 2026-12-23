@@ -29,11 +29,14 @@ export async function verifyDashboardTelemetry(page, root, state) {
 		{
 			name: 'observed-zero-players',
 			fleet: [
-				server('empty-but-playable', 4096, { joinObservationKind: 'playable', memoryUsage: '1024' }),
+				server('empty-but-playable', 4096, {
+					joinObservationKind: 'playable', memoryUsage: '1024',
+					dockerOverrides: { memoryLimit: '8192' }
+				}),
 				server('stopped', 2048, { status: 'SERVER_STATUS_STOPPED' })
 			],
 			players: [/\b0\s*all running servers reporting/i, /40 slots configured/i],
-			memory: [/1\.0 GiB/, /25% of reporting limits/i, /6\.0 GiB allocated/i]
+			memory: [/1\.0 GiB/, /25% of reporting servers’ allocated RAM/i, /6\.0 GiB allocated/i]
 		},
 		{
 			name: 'playable-without-current-ram',
@@ -55,7 +58,7 @@ export async function verifyDashboardTelemetry(page, root, state) {
 			players: [/\b3\s*1 of 2 servers reporting/i],
 			memory: [
 				/1\.0 GiB/,
-				/25% of reporting limits/i,
+				/25% of reporting servers’ allocated RAM/i,
 				/1 of 2 servers reporting/i,
 				/12\.0 GiB allocated/i
 			]

@@ -1,0 +1,9 @@
+Mod loader and server engine logos used nominatively to indicate compatibility:
+
+- paper.svg: PaperMC official logomark (https://assets.papermc.io/brand/papermc_logo.min.svg),
+  used unaltered per PaperMC Art Assets guidelines for representing Paper server software.
+- fabric.png: FabricMC official logo (https://github.com/FabricMC/fabricmc.net/blob/main/assets/logo.png).
+- forge.svg: Minecraft Forge anvil mark (https://files.minecraftforge.net/static/images/logo.svg).
+- neoforge.svg: NeoForged official logo (https://github.com/neoforged/Documentation/blob/main/static/img/logo.svg).
+- purpur.svg: PurpurMC official logo (https://github.com/PurpurMC/PurpurWebsite/blob/master/public/images/purpur.svg).
+- vanilla.svg: Original isometric grass-block icon created for Carbon Panel.

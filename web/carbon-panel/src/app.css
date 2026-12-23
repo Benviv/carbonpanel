@@ -304,6 +304,30 @@ one at https://mozilla.org/MPL/2.0/.
 		text-transform: uppercase;
 		color: var(--accent-text);
 	}
+	/* Sentence-case section kickers and editorial eyebrows for multi-word titles
+	 * and page sections where all-caps monospace labels read too heavily. */
+	.section-kicker {
+		font-family: var(--carbon-font-sans);
+		font-size: 0.8125rem;
+		line-height: 1.4;
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		font-feature-settings:
+			'cv05' 1,
+			'ss01' 1;
+		color: var(--foreground);
+	}
+	.section-kicker-muted {
+		font-family: var(--carbon-font-sans);
+		font-size: 0.8125rem;
+		line-height: 1.45;
+		font-weight: 500;
+		letter-spacing: -0.01em;
+		font-feature-settings:
+			'cv05' 1,
+			'ss01' 1;
+		color: var(--muted-foreground);
+	}
 	.focus-ring:focus-visible {
 		outline: 2px solid var(--ring);
 		outline-offset: 2px;

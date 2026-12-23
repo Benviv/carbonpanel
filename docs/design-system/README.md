@@ -63,6 +63,17 @@ The CSS fallback is written as `:where(:root)` to yield to those previews.
 Test contrast in the actual adjacent surfaces, including hover, selection and
 focus states.
 
+### Status pie
+
+Use the [status pie stylesheet](../../landing/roadmap/status-pie.css) for three
+mutually exclusive statuses in one population. The circle shows shares and
+the adjacent definition list shows the exact counts. Keep category order and
+colour consistent. Set `--planned-share` to the first category's percentage and
+`--active-end` to the cumulative percentage of the first two. Hide the circle
+when the total is zero and keep the known zero counts visible. If a snapshot
+is unavailable, show the failure and omit unknown values. Forced-colours mode
+uses the text legend.
+
 ### Type, spacing and geometry
 
 Inter is the interface face and JetBrains Mono is for code, addresses,

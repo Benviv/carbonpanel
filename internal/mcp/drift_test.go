@@ -101,8 +101,10 @@ func TestCoverageDriftGate(t *testing.T) {
 	// OSS-387 added the three controller-owned bounded-frame transport RPCs
 	// (OpenStream/ReadStreamFrame/CloseStream) to the mounted FileService.
 	// OSS-508 added ProxyService.StageServerRouting for staged routing changes.
-	if len(mounted) != 247 {
-		t.Fatalf("expected 247 mounted RPCs, got %d", len(mounted))
+	// Local two-factor sign-in added six AuthService RPCs and
+	// UserService.ResetUserTwoFactor.
+	if len(mounted) != 254 {
+		t.Fatalf("expected 254 mounted RPCs, got %d", len(mounted))
 	}
 
 	// Catalog is the declared table after exposure overrides are applied.

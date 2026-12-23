@@ -453,6 +453,41 @@ test('the dashboard waits for the scheduled read so the slot never mounts at zer
 	}
 });
 
+test('one server overview mount shares the overlapping scheduled-batch reads', async () => {
+	const originalGetUpdateBatch = rpcClient.config.getUpdateBatch;
+	let reads = 0;
+	const serverIds: string[] = [];
+	rpcClient.config.getUpdateBatch = async (request) => {
+		reads += 1;
+		serverIds.push(request.serverId ?? '');
+		return originalGetUpdateBatch(request);
+	};
+
+	try {
+		target = document.createElement('div');
+		document.body.appendChild(target);
+		mounted = mount(ServerDetailPage, { target });
+		await flush(300);
+
+		assert.ok(reads >= 1, 'the overview reads the scheduled batch');
+		assert.ok(
+			reads <= 3,
+			`the overview issues at most 3 GetUpdateBatch reads for one server, got ${reads}`
+		);
+		assert.deepEqual(
+			[...new Set(serverIds)],
+			[server.id],
+			'every scheduled-batch read targets the current server'
+		);
+		assert.ok(
+			target.querySelector('[data-schedule-card]'),
+			'the scheduled card renders from the shared read'
+		);
+	} finally {
+		rpcClient.config.getUpdateBatch = originalGetUpdateBatch;
+	}
+});
+
 test('stale player telemetry shows Unavailable without an explanatory sentence', async () => {
 	serversStore.set([
 		{

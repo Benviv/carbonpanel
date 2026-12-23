@@ -7,7 +7,7 @@ owners: [oss-runtime]
 code_refs: [internal/docker, internal/docker/locator.go, internal/module, internal/snapshot, internal/docker/freezer.go, internal/metrics, internal/nodestorage]
 sources:
   - title: Fail-closed node resolution change
-    resource: https://github.com/athNdev/carbon-panel/pull/225
+    resource: https://github.com/carbon-mine/carbonpanel/pull/225
 ---
 
 # Parts
