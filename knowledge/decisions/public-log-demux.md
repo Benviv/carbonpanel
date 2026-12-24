@@ -10,9 +10,11 @@ sources:
     resource: https://carbonpanel.atlassian.net/browse/OSS-288
 ---
 
-The package `pkg/dockerlogs` owns `CopyDockerLogs`. A downstream consumer
-can import it alongside `pkg/files` without compiling Panel protobuf. Passing
-one writer for both streams preserves frame order.
+The package `pkg/dockerlogs` owns `CopyDockerLogs`, decoding Docker
+multiplexed frames with a fixed streaming buffer bounded by `MaxFrameBytes`
+(no Panel protobuf or Moby `stdcopy` dependency). Truncated headers or
+payloads return `io.ErrUnexpectedEOF`; passing one writer for both streams
+preserves frame order.
 
 The existing `pkg/logger.CopyDockerLogs` forwards to the same decoder.
 Panel's `LogStreamer` and its callers keep their typed log entries.
