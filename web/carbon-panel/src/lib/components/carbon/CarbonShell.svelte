@@ -589,3 +589,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	<PreferencesDialog bind:open={prefsOpen} onclose={() => void restoreProfileFocus()} />
 </div>
+
+<style>
+	/* The demo banner reserves its measured band below the scrolling shell. */
+	#carbon-main {
+		margin-bottom: var(--carbon-bottom-inset, 0px);
+		scroll-padding-bottom: var(--carbon-bottom-inset, 0px);
+	}
+</style>
