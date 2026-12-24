@@ -10,10 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -359,6 +361,37 @@ func (s *BackupService) refuseOpenBatch(ctx context.Context, req connect.AnyRequ
 	return nil
 }
 
+// NewBackupHandler returns the path and the HTTP handler of the backup service.
+// It lets RestoreBackup set its own write deadline.
+func NewBackupHandler(s *BackupService, opts ...connect.HandlerOption) (string, http.Handler) {
+	path, handler := carbonpanelv1connect.NewBackupServiceHandler(s, opts...)
+	return path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == carbonpanelv1connect.BackupServiceRestoreBackupProcedure {
+			set := http.NewResponseController(w).SetWriteDeadline
+			r = r.WithContext(WithArchiveResponseDeadline(r.Context(), set))
+		}
+		handler.ServeHTTP(w, r)
+	})
+}
+
+// restoreAnswerTime is how long the answer to a restore may take to send.
+const restoreAnswerTime = time.Minute
+
+// liftWriteDeadline keeps the HTTP server's write timeout from ending a restore.
+// Past it, HTTP/1.1 loses the answer, and HTTP/2 cancels the request, which can
+// leave the server stopped with its restore unfinished. A longer limit would do
+// the same to a larger backup, so the work has none. Call the returned function
+// when the answer is ready.
+func (s *BackupService) liftWriteDeadline(ctx context.Context) (answerReady func()) {
+	set := func(deadline time.Time) {
+		if err := setArchiveResponseDeadline(ctx, deadline); err != nil {
+			s.log.Warn("Set backup restore response deadline: %v", err)
+		}
+	}
+	set(time.Time{})
+	return func() { set(time.Now().Add(restoreAnswerTime)) }
+}
+
 func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[v1.RestoreBackupRequest]) (*connect.Response[v1.RestoreBackupResponse], error) {
 	rec, err := s.store.GetBackupRecord(ctx, req.Msg.Id)
 	if err != nil {
@@ -370,6 +403,7 @@ func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[
 		s.auditRestore(ctx, req, activity.EventBackupRestoreRefused, rec.ServerID, rec.ID, "authorization_denied")
 		return nil, err
 	}
+	defer s.liftWriteDeadline(ctx)()
 	server, err := s.store.GetServer(ctx, rec.ServerID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
