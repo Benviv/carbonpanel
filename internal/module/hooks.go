@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/athNdev/carbon-panel/internal/alias"
+	"github.com/athNdev/carbon-panel/internal/command"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/events"
@@ -236,7 +237,7 @@ func (m *Manager) execInModule(ctx context.Context, module *storage.Module, comm
 }
 
 // Sends an RCON command to the parent server via the command sender
-func (m *Manager) sendRCON(ctx context.Context, serverID string, command string) error {
+func (m *Manager) sendRCON(ctx context.Context, serverID string, rconCommand string) error {
 	server, err := m.store.GetServer(ctx, serverID)
 	if err != nil {
 		return err
@@ -247,7 +248,17 @@ func (m *Manager) sendRCON(ctx context.Context, serverID string, command string)
 		return nil
 	}
 
-	_, err = m.sender.SendCommand(ctx, server.ID, command)
+	// A module lifecycle hook is unattended, so a hook that turns world saves
+	// back on has to take the same guard the console entry points take.
+	// Otherwise a module start or stop can resume world writes in the middle
+	// of a backup (OSS-358).
+	guard, err := command.HoldSaveCommandGuard(ctx, m.store, server, rconCommand)
+	if err != nil {
+		return err
+	}
+	defer guard.Release()
+
+	_, err = m.sender.SendCommand(ctx, server.ID, rconCommand)
 	return err
 }
 

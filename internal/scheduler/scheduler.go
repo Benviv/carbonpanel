@@ -1005,6 +1005,20 @@ func (s *Scheduler) executeCommandTask(ctx context.Context, server *storage.Serv
 		return "", fmt.Errorf("server has no container")
 	}
 
+	// A scheduled console command is unattended. If it is the command that
+	// turns world saves back on, it must take the same guard the two console
+	// entry points take, or a schedule can resume world writes in the middle of
+	// a backup whose own resume path is deliberately unguarded (OSS-358).
+	var guard *command.SaveCommandGuard
+	if s.store != nil {
+		held, err := command.HoldSaveCommandGuard(ctx, s.store, server, config.Command)
+		if err != nil {
+			return "", err
+		}
+		guard = held
+		defer guard.Release()
+	}
+
 	output, err := s.sender.SendCommand(ctx, server.ID, config.Command)
 	return output, err
 }
