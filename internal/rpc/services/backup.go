@@ -280,6 +280,7 @@ func (s *BackupService) CreateBackup(ctx context.Context, req *connect.Request[v
 	if err := s.authorizeServerBackup(ctx, server.ID, rbac.ActionCreate); err != nil {
 		return nil, err
 	}
+	defer s.liftWriteDeadline(ctx)()
 	if s.scheduler == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("backup runner is not configured"))
 	}
@@ -362,11 +363,13 @@ func (s *BackupService) refuseOpenBatch(ctx context.Context, req connect.AnyRequ
 }
 
 // NewBackupHandler returns the path and the HTTP handler of the backup service.
-// It lets RestoreBackup set its own write deadline.
+// It lets CreateBackup and RestoreBackup set their own write deadline.
 func NewBackupHandler(s *BackupService, opts ...connect.HandlerOption) (string, http.Handler) {
 	path, handler := carbonpanelv1connect.NewBackupServiceHandler(s, opts...)
 	return path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == carbonpanelv1connect.BackupServiceRestoreBackupProcedure {
+		switch r.URL.Path {
+		case carbonpanelv1connect.BackupServiceCreateBackupProcedure,
+			carbonpanelv1connect.BackupServiceRestoreBackupProcedure:
 			set := http.NewResponseController(w).SetWriteDeadline
 			r = r.WithContext(WithArchiveResponseDeadline(r.Context(), set))
 		}
@@ -374,22 +377,23 @@ func NewBackupHandler(s *BackupService, opts ...connect.HandlerOption) (string, 
 	})
 }
 
-// restoreAnswerTime is how long the answer to a restore may take to send.
-const restoreAnswerTime = time.Minute
+// backupAnswerTime is how long the answer to a backup or a restore may take to
+// send.
+const backupAnswerTime = time.Minute
 
-// liftWriteDeadline keeps the HTTP server's write timeout from ending a restore.
-// Past it, HTTP/1.1 loses the answer, and HTTP/2 cancels the request, which can
-// leave the server stopped with its restore unfinished. A longer limit would do
-// the same to a larger backup, so the work has none. Call the returned function
-// when the answer is ready.
+// liftWriteDeadline keeps the HTTP server's write timeout from ending a backup or
+// a restore. Past it, HTTP/1.1 loses the answer, and HTTP/2 cancels the request,
+// which can leave the server stopped and a restore unfinished. A longer limit
+// would do the same to a larger backup, so the work has none. Call the returned
+// function when the answer is ready.
 func (s *BackupService) liftWriteDeadline(ctx context.Context) (answerReady func()) {
 	set := func(deadline time.Time) {
 		if err := setArchiveResponseDeadline(ctx, deadline); err != nil {
-			s.log.Warn("Set backup restore response deadline: %v", err)
+			s.log.Warn("Set backup response deadline: %v", err)
 		}
 	}
 	set(time.Time{})
-	return func() { set(time.Now().Add(restoreAnswerTime)) }
+	return func() { set(time.Now().Add(backupAnswerTime)) }
 }
 
 func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[v1.RestoreBackupRequest]) (*connect.Response[v1.RestoreBackupResponse], error) {

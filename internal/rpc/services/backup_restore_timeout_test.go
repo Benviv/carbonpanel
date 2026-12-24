@@ -19,8 +19,10 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/auth"
+	appconfig "github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/internal/scheduler"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1/carbonpanelv1connect"
@@ -38,20 +40,27 @@ func (w deadlineWriter) SetWriteDeadline(deadline time.Time) error {
 	return http.NewResponseController(w.ResponseWriter).SetWriteDeadline(deadline)
 }
 
-// TestRestoreOutlastsTheWriteTimeout restores a server that takes longer to stop
-// than the HTTP server allows for a response. The restore must finish, start the
-// server again, and tell its caller.
-func TestRestoreOutlastsTheWriteTimeout(t *testing.T) {
+// TestBackupAndRestoreOutlastTheWriteTimeout backs up and restores a server that
+// takes longer to stop than the HTTP server allows for a response. Each must
+// finish, start the server again, and tell its caller.
+func TestBackupAndRestoreOutlastTheWriteTimeout(t *testing.T) {
 	const writeTimeout = 2 * time.Second
 	oldTimeout := restorePlayabilityTimeout
 	restorePlayabilityTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { restorePlayabilityTimeout = oldTimeout })
-	for _, version := range []int{1, 2} {
-		t.Run(fmt.Sprintf("HTTP/%d", version), func(t *testing.T) {
+	for _, tc := range []struct {
+		operation string
+		version   int
+	}{{"backup", 1}, {"backup", 2}, {"restore", 1}, {"restore", 2}} {
+		version := tc.version
+		t.Run(fmt.Sprintf("%s over HTTP/%d", tc.operation, version), func(t *testing.T) {
 			svc, store, serverID, dataDir := restoreFixture(t)
 			ctx := restoreContext(t)
-			restoreBackupRecord(t, store, ctx, "b-slow-stop", serverID, "motd=Restored\n")
-			require.NoError(t, store.UpdateServerFields(ctx, serverID, map[string]any{"container_id": "original", "status": storage.StatusRunning}))
+			status := storage.StatusRunning
+			if tc.operation == "backup" {
+				status = storage.StatusUnhealthy // It is stopped, but gets no commands first.
+			}
+			require.NoError(t, store.UpdateServerFields(ctx, serverID, map[string]any{"container_id": "original", "status": status}))
 
 			var called, deadline atomic.Pointer[time.Time]
 			var unlimited atomic.Bool
@@ -92,6 +101,10 @@ func TestRestoreOutlastsTheWriteTimeout(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = client.Close() })
 			svc.docker = client
+			dir := t.TempDir()
+			svc.SetScheduler(scheduler.NewScheduler(store, client, nil, &appconfig.Config{Storage: appconfig.StorageConfig{
+				DataDir: dir, BackupDir: filepath.Join(dir, "backups"),
+			}}, nil, logger.New()))
 
 			_, handler := NewBackupHandler(svc)
 			var served atomic.Int32
@@ -113,18 +126,29 @@ func TestRestoreOutlastsTheWriteTimeout(t *testing.T) {
 			t.Cleanup(transport.CloseIdleConnections)
 			caller := carbonpanelv1connect.NewBackupServiceClient(&http.Client{Transport: transport}, panel.URL)
 
-			resp, err := caller.RestoreBackup(context.Background(), connect.NewRequest(&v1.RestoreBackupRequest{Id: "b-slow-stop"}))
-			require.NoError(t, err)
-			require.True(t, resp.Msg.Success)
+			id := "b-slow-stop"
+			if tc.operation == "backup" {
+				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "server.properties"), []byte("motd=Live\n"), 0o600))
+				resp, err := caller.CreateBackup(context.Background(), connect.NewRequest(&v1.CreateBackupRequest{ServerId: serverID, StopForBackup: true}))
+				require.NoError(t, err)
+				require.True(t, resp.Msg.Success)
+				id = resp.Msg.Backup.Id
+			} else {
+				restoreBackupRecord(t, store, ctx, id, serverID, "motd=Restored\n")
+				resp, err := caller.RestoreBackup(context.Background(), connect.NewRequest(&v1.RestoreBackupRequest{Id: id}))
+				require.NoError(t, err)
+				require.True(t, resp.Msg.Success)
+				restored, err := os.ReadFile(filepath.Join(dataDir, "server.properties"))
+				require.NoError(t, err)
+				require.Equal(t, "motd=Restored\n", string(restored))
+			}
 			require.EqualValues(t, version, served.Load())
-			require.True(t, unlimited.Load(), "the restore had a write deadline while the server stopped, or did not stop it")
+			require.True(t, unlimited.Load(), "the "+tc.operation+" had a write deadline while the server stopped, or did not stop it")
 			require.True(t, running.Load(), "the server was left stopped")
-			rec, err := store.GetBackupRecord(ctx, "b-slow-stop")
+			require.NoError(t, store.AssertNoServerOperation(ctx, serverID))
+			rec, err := store.GetBackupRecord(ctx, id)
 			require.NoError(t, err)
 			require.Equal(t, "complete", rec.Status)
-			restored, err := os.ReadFile(filepath.Join(dataDir, "server.properties"))
-			require.NoError(t, err)
-			require.Equal(t, "motd=Restored\n", string(restored))
 		})
 	}
 }
