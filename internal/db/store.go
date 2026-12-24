@@ -2138,6 +2138,16 @@ func (s *Store) RecordModuleContainerGone(ctx context.Context, id, containerID s
 	return result.RowsAffected > 0, result.Error
 }
 
+// SettleModuleWithoutContainer records a module as stopped if it is starting or
+// stopping and has no container, and reports whether it did. Nothing else would
+// settle these two.
+func (s *Store) SettleModuleWithoutContainer(ctx context.Context, id string) (bool, error) {
+	result := s.db.WithContext(ctx).Model(&Module{}).
+		Where("id = ? AND COALESCE(container_id, '') = '' AND status IN ?", id, []ModuleStatus{ModuleStatusStarting, ModuleStatusStopping}).
+		Update("status", ModuleStatusStopped)
+	return result.RowsAffected > 0, result.Error
+}
+
 // RecordModuleContainerRemoved clears the container ID and saves the status in one
 // write, so that nothing reads one without the other. The caller must hold the
 // server's module lifecycle gate.

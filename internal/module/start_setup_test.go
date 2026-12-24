@@ -1344,6 +1344,51 @@ func TestReconcileLooksAgainIfTheContainerWasReplaced(t *testing.T) {
 	}
 }
 
+// If the container ID is cleared during a pass, nothing else settles a module that
+// is starting or stopping. The other statuses say more than "stopped", or are
+// settled elsewhere.
+func TestReconcileSettlesAModuleThatLostItsContainer(t *testing.T) {
+	for _, tc := range []struct {
+		status, want storage.ModuleStatus
+		null         bool
+		outcome      ReconcileOutcome
+	}{
+		{storage.ModuleStatusStarting, storage.ModuleStatusStopped, false, ReconcileStopped},
+		{storage.ModuleStatusStopping, storage.ModuleStatusStopped, false, ReconcileStopped},
+		{storage.ModuleStatusStopping, storage.ModuleStatusStopped, true, ReconcileStopped},
+		{storage.ModuleStatusRunning, storage.ModuleStatusRunning, false, ReconcileSkipped},
+		{storage.ModuleStatusCreating, storage.ModuleStatusCreating, false, ReconcileSkipped},
+		{storage.ModuleStatusError, storage.ModuleStatusError, false, ReconcileSkipped},
+	} {
+		name, id := string(tc.status), any("")
+		if tc.null {
+			name, id = name+", ID is NULL", nil
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newStartSetupFixture(t)
+			f.daemon.containers = nil
+			delete(f.daemon.inspect, startSetupContainer)
+			f.set(t, "status", storage.ModuleStatusStopped)
+			// Just before the pass writes what it decided.
+			cleared := false
+			if err := f.store.DB().Callback().Update().Before("gorm:begin_transaction").Register("fixture:clear", func(tx *gorm.DB) {
+				if tx.Statement.Table == "modules" && !cleared {
+					cleared = true
+					f.set(t, "container_id", id)
+					f.set(t, "status", tc.status)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			outcome, err := f.manager.ReconcileModule(context.Background(), f.module.ID)
+			creates, _, _ := f.daemon.snapshot()
+			if row := f.row(t); err != nil || !cleared || outcome != tc.outcome || row.Status != tc.want || row.ContainerID != "" || creates != 0 {
+				t.Fatalf("ReconcileModule = %s, %v, module %s with container %q after %d creates; want %s, %s", outcome, err, row.Status, row.ContainerID, creates, tc.outcome, tc.want)
+			}
+		})
+	}
+}
+
 // A row whose container ID is NULL has no container either.
 func TestReconcileStopsAModuleWithANullContainerID(t *testing.T) {
 	f := newStartSetupFixture(t)

@@ -285,6 +285,10 @@ func (m *Manager) reconcileModule(ctx context.Context, moduleID string) (Reconci
 
 	case actionMarkGone:
 		recorded, err := m.store.RecordModuleContainerGone(ctx, mod.ID, mod.ContainerID)
+		if err == nil && !recorded {
+			// Its ID has changed. If it was cleared, the status may need settling.
+			recorded, err = m.store.SettleModuleWithoutContainer(ctx, mod.ID)
+		}
 		if err != nil {
 			return ReconcileSkipped, fmt.Errorf("record module %s as stopped: %w", mod.Name, err)
 		}
