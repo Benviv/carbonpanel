@@ -357,7 +357,7 @@ func (m *Manager) createAndStartModule(ctx context.Context, moduleID string, sta
 
 	// Update status to creating
 	module.Status = storage.ModuleStatusCreating
-	if err := m.store.UpdateModule(ctx, module); err != nil {
+	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
 		return fmt.Errorf("failed to update module status: %w", err)
 	}
 
@@ -378,7 +378,7 @@ func (m *Manager) createAndStartModule(ctx context.Context, moduleID string, sta
 	dockerCli, err := m.resolveDockerContext(ctx, module.NodeID)
 	if err != nil {
 		module.Status = storage.ModuleStatusError
-		if updateErr := m.store.UpdateModule(ctx, module); updateErr != nil {
+		if updateErr := m.store.UpdateModuleStartState(ctx, module); updateErr != nil {
 			m.logger.Error("Failed to mark module %s as errored: %v", module.Name, updateErr)
 		}
 		return fmt.Errorf("failed to create module %s: %w", module.Name, err)
@@ -388,14 +388,16 @@ func (m *Manager) createAndStartModule(ctx context.Context, moduleID string, sta
 	containerID, err := dockerCli.CreateModuleContainer(ctx, module, template, server, serverConfig, m.config, siblingModules)
 	if err != nil {
 		module.Status = storage.ModuleStatusError
-		m.store.UpdateModule(ctx, module)
+		if updateErr := m.store.UpdateModuleStartState(ctx, module); updateErr != nil {
+			m.logger.Error("Failed to mark module %s as errored: %v", module.Name, updateErr)
+		}
 		return fmt.Errorf("failed to create module container: %w", err)
 	}
 
 	// Update module with container ID
 	module.ContainerID = containerID
 	module.Status = storage.ModuleStatusStopped
-	if err := m.store.UpdateModule(ctx, module); err != nil {
+	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
 		if ctx.Err() != nil {
 			// Preserve the created container and its stopped state together
 			// when cancellation interrupted the initial write.
@@ -459,7 +461,7 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 		// Container doesn't exist, recreate it
 		m.logger.Info("Container for module %s no longer exists, recreating", module.Name)
 		forgetContainer(module)
-		if err := m.store.UpdateModule(ctx, module); err != nil {
+		if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
 			return fmt.Errorf("failed to clear module container ID: %w", err)
 		}
 		return m.createAndStartModule(ctx, moduleID, true)
@@ -1096,7 +1098,11 @@ func (m *Manager) recreateModule(ctx context.Context, moduleID string) error {
 			m.logger.Error("Failed to remove old module container: %v", err)
 		}
 		forgetContainer(module)
-		m.store.UpdateModule(ctx, module)
+		// The status from before the stop lets reconciliation bring a running
+		// module back if the creation below does not get far.
+		if err := m.store.RecordModuleContainerRemoved(ctx, module.ID, module.Status); err != nil {
+			m.logger.Error("Failed to record the removed container of module %s: %v", module.Name, err)
+		}
 	}
 
 	// Create new container
