@@ -205,12 +205,14 @@ func Prune(db *gorm.DB, olderThan time.Time, minKeep int) (int64, error) {
 	return res.RowsAffected, res.Error
 }
 
-// List returns newest-first records filtered by server, actor and time.
+// List returns newest-first records filtered by server, actor and time. Two
+// records can share a timestamp, so rowid, which follows the order of the
+// inserts, decides between them. The id is random and says nothing about order.
 func List(db *gorm.DB, serverID, actor string, since time.Time, limit int) ([]storage.ActivityLog, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	q := db.Model(&storage.ActivityLog{}).Order("created_at DESC, id DESC").Limit(limit)
+	q := db.Model(&storage.ActivityLog{}).Order("created_at DESC, rowid DESC").Limit(limit)
 	if serverID != "" {
 		q = q.Where(`(server_id = ? OR
 			((server_id IS NULL OR server_id = '') AND subject_type = ? AND subject_id = ?))`,
