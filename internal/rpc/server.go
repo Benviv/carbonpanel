@@ -575,7 +575,7 @@ func (s *Server) registerServices(mux connectHandlerMux, opts []connect.HandlerO
 	blueprintPath, blueprintHandler := carbonpanelv1connect.NewBlueprintServiceHandler(blueprintService, opts...)
 	mux.Handle(blueprintPath, blueprintHandler)
 
-	backupPath, backupHandler := carbonpanelv1connect.NewBackupServiceHandler(backupService, opts...)
+	backupPath, backupHandler := services.NewBackupHandler(backupService, opts...)
 	mux.Handle(backupPath, backupHandler)
 
 	userPath, userHandler := carbonpanelv1connect.NewUserServiceHandler(userService, opts...)

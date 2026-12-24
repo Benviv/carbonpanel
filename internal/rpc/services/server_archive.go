@@ -368,18 +368,26 @@ func archiveMountKey(source, target string, readOnly bool) string {
 
 type archiveDeadlineContextKey struct{}
 
-// WithArchiveResponseDeadline lets the mounted Connect handler extend the
-// HTTP write deadline only after it identifies an archive operation.
+// WithArchiveResponseDeadline lets the mounted Connect handler hand its write
+// deadline to a server archive operation or a backup restore, which can outlast
+// the HTTP server's write timeout.
 func WithArchiveResponseDeadline(ctx context.Context, extend func(time.Time) error) context.Context {
 	return context.WithValue(ctx, archiveDeadlineContextKey{}, extend)
 }
 
+// setArchiveResponseDeadline does nothing for a request that did not come
+// through a handler that allows it.
+func setArchiveResponseDeadline(ctx context.Context, deadline time.Time) error {
+	if set, ok := ctx.Value(archiveDeadlineContextKey{}).(func(time.Time) error); ok {
+		return set(deadline)
+	}
+	return nil
+}
+
 func (s *ServerService) beginArchiveRequest(ctx context.Context) (context.Context, context.CancelFunc) {
 	deadline := time.Now().Add(time.Hour)
-	if extend, ok := ctx.Value(archiveDeadlineContextKey{}).(func(time.Time) error); ok {
-		if err := extend(deadline); err != nil {
-			s.log.Warn("Set server archive response deadline: %v", err)
-		}
+	if err := setArchiveResponseDeadline(ctx, deadline); err != nil {
+		s.log.Warn("Set server archive response deadline: %v", err)
 	}
 	return context.WithDeadline(ctx, deadline)
 }

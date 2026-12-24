@@ -672,6 +672,15 @@ func (s *Scheduler) executeTask(ctx context.Context, task *storage.ScheduledTask
 // maxChainDepth caps reaction-chain nesting (MINE-142).
 const maxChainDepth = 4
 
+// recordContext is for recording what a run did after its caller has left. A run
+// without a caller, such as a scheduled one, keeps its context, which never ends.
+func recordContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx.Done() == nil {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+}
+
 func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.ScheduledTask, trigger string, eventType v1.TriggeredEventType, eventData map[string]any, depth int) (*storage.TaskExecution, error) {
 
 	// Check if server exists
@@ -699,7 +708,11 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 		}
 		now := time.Now()
 		execution.EndedAt = &now
-		s.store.CreateTaskExecution(ctx, execution)
+		recordCtx, recorded := recordContext(ctx)
+		if err := s.store.CreateTaskExecution(recordCtx, execution); err != nil {
+			s.log.Error("Task %s: failed to record the skipped run: %v", task.Name, err)
+		}
+		recorded()
 
 		// Skipped steps still fan out to children (each child applies its
 		// own online gate), so chains degrade to per-step skip records.
@@ -783,7 +796,7 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 		}
 		execution.RetryNum = attempt + 1
 	}
-	if execErr != nil && task.TaskType == storage.TaskTypeCommand && task.RetryCount > 0 {
+	if execErr != nil && task.TaskType == storage.TaskTypeCommand && task.RetryCount > 0 && !errors.Is(execErr, operation.ErrDataBeingReplaced) {
 		if output != "" {
 			output += "\n"
 		}
@@ -797,7 +810,7 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 	execution.Output = output
 
 	if execErr != nil {
-		if execCtx.Err() == context.DeadlineExceeded {
+		if execCtx.Err() == context.DeadlineExceeded && !errors.Is(execErr, operation.ErrDataBeingReplaced) {
 			execution.Status = storage.ExecutionStatusTimeout
 			execution.Error = "execution timed out"
 		} else if execCtx.Err() == context.Canceled {
@@ -813,7 +826,13 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 		s.log.Info("Task %s: completed successfully", task.Name)
 	}
 
-	s.store.UpdateTaskExecution(ctx, execution)
+	// The caller of a manual run may have left. A row that stays "running" keeps
+	// the task and a restore of its server refused.
+	recordCtx, recorded := recordContext(ctx)
+	if err := s.store.UpdateTaskExecution(recordCtx, execution); err != nil {
+		s.log.Error("Task execution %s: failed to record the result: %v", execution.ID, err)
+	}
+	recorded()
 
 	// Reaction chain (MINE-142): run enabled children in step order when the
 	// parent succeeded, or when it failed but allows continuation. A child
@@ -839,12 +858,19 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 // the child where the chain stopped; later children were not started. A
 // non-nil error means the child list itself could not be read.
 func (s *Scheduler) runChildChain(ctx context.Context, parent *storage.ScheduledTask, trigger string, eventType v1.TriggeredEventType, eventData map[string]any, depth int) (string, error) {
-	children, err := s.store.ListChildTasks(ctx, parent.ID)
+	// Listed even if the caller has left, so that the record names the step.
+	listCtx, listed := recordContext(ctx)
+	children, err := s.store.ListChildTasks(listCtx, parent.ID)
+	listed()
 	if err != nil {
 		s.log.Error("Task %s: failed to list child tasks: %v", parent.Name, err)
 		return "", err
 	}
 	for _, child := range children {
+		if ctx.Err() != nil {
+			s.log.Info("Task %s: chain cancelled before step %s", parent.Name, child.Name)
+			return child.Name, nil
+		}
 		if child.TimeOffsetSecs > 0 {
 			s.log.Info("Task %s: waiting %ds before child step %s", parent.Name, child.TimeOffsetSecs, child.Name)
 			// Cancellable wait: an uninterruptible time.Sleep meant a cancel or
@@ -879,13 +905,26 @@ func (s *Scheduler) recordChainStop(ctx context.Context, execution *storage.Task
 		execution.Output += "\n"
 	}
 	execution.Output += note
-	if err := s.store.UpdateTaskExecution(ctx, execution); err != nil {
+	recordCtx, recorded := recordContext(ctx)
+	defer recorded()
+	if err := s.store.UpdateTaskExecution(recordCtx, execution); err != nil {
 		s.log.Error("Task execution %s: failed to record chain stop: %v", execution.ID, err)
 	}
 }
 
 // runTaskType dispatches a single execution attempt to the type-specific executor
 func (s *Scheduler) runTaskType(ctx context.Context, server *storage.Server, task *storage.ScheduledTask, eventType v1.TriggeredEventType, eventData map[string]any) (string, error) {
+	switch task.TaskType {
+	case storage.TaskTypeWebhook, storage.TaskTypeStart, storage.TaskTypeStop, storage.TaskTypeRestart, storage.TaskTypeBackup:
+		// A webhook does not touch the server, and the others need its lifecycle
+		// transition, which a restore holds.
+	default:
+		end, err := operation.BeginDataWork(server.ID)
+		if err != nil {
+			return "", err
+		}
+		defer end()
+	}
 	switch task.TaskType {
 	case storage.TaskTypeCommand:
 		return s.executeCommandTask(ctx, server, task)
