@@ -84,10 +84,6 @@ changing the default does not silently rewrite a running Geyser configuration.
 | Kubernetes manifests | **Not shipped.** |
 | Windows containers | **Not supported.** A Windows controller talking to Linux Docker (Desktop/WSL) is a different mode from running the panel image as a Windows container. |
 
-`AGENTS.md` still says to update Compose, Docker, Helm, Terraform and release
-docs when those artifacts change. That is a reminder for when they exist, not a
-claim that Helm or Terraform is a supported OSS install.
-
 ## Hosted Compose qualification
 
 Run [Compose release qualification](../.github/workflows/compose-release-qualification.yml)

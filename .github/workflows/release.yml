@@ -101,12 +101,14 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ inputs.revision || github.ref }}
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: inputs.publish
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           path: .trusted-release
+          persist-credentials: false
       - name: Verify trusted ref and exact main CI for an explicit publication
         id: trusted
         if: inputs.publish
@@ -160,9 +162,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.22.1'
+          package-manager-cache: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.2'
@@ -214,6 +218,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -226,7 +231,6 @@ jobs:
             APP_COMMIT=${{ needs.plan.outputs.commit }}
             BUILD_DATE=${{ needs.plan.outputs.date }}
           cache-from: type=gha,scope=source-image
-          cache-to: type=gha,mode=max,scope=source-image
 
   binaries:
     name: Release archive (${{ matrix.goos }}/${{ matrix.goarch }})
@@ -245,9 +249,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-build-inputs
@@ -307,6 +313,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-build-inputs
@@ -341,7 +348,6 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           build-args: APP_VERSION=${{ needs.plan.outputs.semver }}
           cache-from: type=gha,scope=release-image
-          cache-to: type=gha,mode=max,scope=release-image
       - name: Verify the exact local OCI candidate (build evidence only)
         id: local_oci
         env:
@@ -413,9 +419,11 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.commit }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.22.1'
+          package-manager-cache: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.2'
@@ -768,7 +776,7 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-prior-stable
-          retention-days: 30
+          retention-days: 90
           path: .website-build/prior-site
           include-hidden-files: true
       - name: Render both channels from the release and the verified live Nightly
@@ -840,7 +848,7 @@ jobs:
             --live "$INDEX" --revision "$CARBONPANEL_STABLE_REVISION"
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          retention-days: 30
+          retention-days: 90
           path: .website-build/site
           include-hidden-files: true
       - name: Provision Chromium and pin expectations for stable live browser QA
@@ -946,10 +954,17 @@ jobs:
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-stable-probe
+          retention-days: 90
           path: .website-build/probe-site
           include-hidden-files: true
+      - name: Wait for the Stable candidate probe artifact to be listed before deploy-pages
+        id: probe_artifact_wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages-stable-probe
       - name: Deploy the off-path Stable candidate probe
         id: deploy_probe
+        if: steps.probe_artifact_wait.outcome == 'success'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: github-pages-stable-probe
@@ -960,8 +975,14 @@ jobs:
           curl -fsSL "$URL" | jq -e --arg revision "$CARBONPANEL_STABLE_REVISION" \
             --arg digest "$CARBONPANEL_STABLE_DIGEST" \
             '.channel == "stable" and .canonical == false and .candidate_commit == $revision and .candidate_digest == $digest'
+      - name: Wait for the canonical Pages artifact to be listed before deploy-pages
+        id: canonical_artifact_wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages
       - name: Deploy the synchronized stable docs marker once
         id: deploy
+        if: steps.canonical_artifact_wait.outcome == 'success'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
       - name: Verify the deployed public stable marker matches the exact revision
         id: marker
@@ -1017,6 +1038,21 @@ jobs:
       # If the new stable marker was deployed but qualification/decision did not
       # authorize alias promotion, restore the exact prior docs bytes so the
       # public marker cannot stay ahead of unchanged aliases.
+      # The wait is only needed on that compensation path: on a qualified
+      # promotion it would add a needless failure point before the alias move.
+      - name: Wait for the prior Stable artifact to be listed before deploy-pages
+        id: compensate_artifact_wait
+        if: >-
+          always() && (steps.deploy_probe.outcome == 'success' || steps.deploy.outcome == 'success') &&
+          (steps.marker.outcome != 'success' || steps.transaction.outcome != 'success' ||
+           steps.action_gate.outcome != 'success' ||
+           steps.transaction.outputs.action == 'refuse' ||
+           steps.transaction.outputs.action == 'rollback' ||
+           steps.transaction.outputs.action == 'reconcile' ||
+           steps.transaction.outputs.action == '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages-prior-stable
       - name: Restore prior stable docs after a failed synchronized transaction
         id: docs_compensate
         if: >-
@@ -1026,7 +1062,8 @@ jobs:
            steps.transaction.outputs.action == 'refuse' ||
            steps.transaction.outputs.action == 'rollback' ||
            steps.transaction.outputs.action == 'reconcile' ||
-           steps.transaction.outputs.action == '')
+           steps.transaction.outputs.action == '') &&
+          steps.compensate_artifact_wait.outcome == 'success'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: github-pages-prior-stable
@@ -1278,6 +1315,14 @@ jobs:
 
       # Compensation for a failed dual-registry stable alias write: restore
       # the stable alias and the EXACT prior docs bytes, then fail the run.
+      - name: Check out the trusted workflow revision for the artifact wait
+        if: always() && needs.plan.outputs.channel == 'stable' && (steps.stable_aliases.outcome != 'success' || steps.alias_verify.outcome != 'success')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          path: .trusted-release
+          persist-credentials: false
       - name: Restore prior stable alias after a failed dual-registry write
         id: stable_compensate
         if: always() && needs.plan.outputs.channel == 'stable' && (steps.stable_aliases.outcome != 'success' || steps.alias_verify.outcome != 'success')
@@ -1287,9 +1332,15 @@ jobs:
         run: |
           test -n "$PRIOR" || { echo "::error::no prior stable receipt to restore"; exit 1; }
           python3 scripts/release.py channel-rollback --receipt "$PRIOR" --candidate-digest "$CANDIDATE_DIGEST" --apply
+      - name: Wait for the prior Stable artifact to be listed before deploy-pages
+        id: compensate_artifact_wait
+        if: always() && steps.stable_compensate.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages-prior-stable
       - name: Deploy the exact prior stable docs bytes
         id: stable_compensate_docs
-        if: always() && steps.stable_compensate.outcome == 'success'
+        if: always() && steps.stable_compensate.outcome == 'success' && steps.compensate_artifact_wait.outcome == 'success'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: github-pages-prior-stable

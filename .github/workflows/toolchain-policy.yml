@@ -11,6 +11,7 @@ on:
       - 'scripts/check-toolchain-policy*'
       - 'scripts/workflow-contract*'
       - '.github/workflows/**'
+      - '.github/actionlint.yaml'
   push:
     branches: [main]
     paths:
@@ -22,6 +23,7 @@ on:
       - 'scripts/check-toolchain-policy*'
       - 'scripts/workflow-contract*'
       - '.github/workflows/**'
+      - '.github/actionlint.yaml'
 permissions:
   contents: read
 jobs:
@@ -35,3 +37,27 @@ jobs:
       - run: bun scripts/check-toolchain-policy.mjs
       - run: bun test scripts/check-toolchain-policy.test.mjs
       - run: bun test scripts/workflow-contract.test.mjs
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # ShellCheck is pinned too, so a runner image update cannot change the result.
+      - name: Install checksum-pinned actionlint and ShellCheck
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          curl -fsSL --retry 3 -o shellcheck.tar.gz \
+            https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.gz
+          sha256sum --check --strict <<'SUMS'
+          8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz
+          b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6  shellcheck.tar.gz
+          SUMS
+          tar -xzf actionlint.tar.gz actionlint
+          tar -xzf shellcheck.tar.gz --strip-components=1 shellcheck-v0.11.0/shellcheck
+      - name: Lint the workflow files
+        run: '"$RUNNER_TEMP/actionlint" -color -shellcheck "$RUNNER_TEMP/shellcheck"'

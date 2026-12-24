@@ -153,6 +153,37 @@ func advanceServerOperation(db *gorm.DB, id, from, to, detail string) error {
 	return nil
 }
 
+// ServerBinding is the node a server used, and that node's endpoint, when a
+// container observation was accepted. With an endpoint generation of zero only
+// the node is compared. An empty daemon ID was not known, and is not compared.
+type ServerBinding struct {
+	NodeID             string
+	EndpointGeneration int64
+	DaemonID           string
+}
+
+// RecoverServerOperation releases an operation on the strength of a container
+// observation, only while the server still has the binding the observation was
+// accepted for. The binding is compared in the update itself, so no node edit
+// can fall between the comparison and the release.
+func (s *Store) RecoverServerOperation(ctx context.Context, id, from, detail string, binding ServerBinding) error {
+	q := s.db.WithContext(ctx).Model(&ServerOperation{}).
+		Where("id = ? AND phase = ? AND active_server IS NOT NULL", id, from).
+		Where("EXISTS (SELECT 1 FROM servers WHERE servers.id = server_operations.server_id AND COALESCE(servers.node_id, '') = ?)", binding.NodeID)
+	if binding.EndpointGeneration != 0 {
+		q = q.Where("EXISTS (SELECT 1 FROM nodes WHERE nodes.id = ? AND nodes.endpoint_generation = ? AND (? = '' OR COALESCE(nodes.daemon_id, '') IN ('', ?)))",
+			binding.NodeID, binding.EndpointGeneration, binding.DaemonID, binding.DaemonID)
+	}
+	r := q.Updates(map[string]any{"phase": ServerOperationRecovered, "active_server": nil, "last_error": detail, "updated_at": time.Now().UTC()})
+	if r.Error != nil {
+		return r.Error
+	}
+	if r.RowsAffected != 1 {
+		return fmt.Errorf("operation %s was not released: its phase or its server's node binding changed", id)
+	}
+	return nil
+}
+
 // ListActiveServerOperations returns every operation that still owns a server lock.
 // Startup recovery observes the container state for each one before any retry is
 // allowed, instead of treating an interrupted mutation as if it never happened.

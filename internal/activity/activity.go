@@ -56,6 +56,11 @@ const (
 	EventTaskTrigger = "task.trigger"
 	EventTaskCancel  = "task.cancel"
 
+	// These events describe committed changes to the live config row during a
+	// due batch. A revert restores the prior values and makes the item retryable.
+	EventStagedConfigApply  = "staged_config.apply"
+	EventStagedConfigRevert = "staged_config.revert"
+
 	// EventServerCommand records one attempted console command, including a
 	// failed send. Properties carry only the command verb (bounded to 64
 	// bytes), the original command's byte length, the silent flag and the
@@ -118,6 +123,18 @@ const (
 	// actor is intentionally empty because system paths never impersonate a
 	// user.
 	EventModuleHostExtensionProvisionDenied = "module.host_extension.provision_denied"
+
+	// Two-factor sign-in changes. Subject type is "user" and subject id the
+	// account whose second factor changed. Secrets, authenticator codes and
+	// recovery codes are never copied into properties. A two-factor sign-in
+	// itself is recorded as EventAuthLogin or EventAuthLoginFailed with a
+	// "factor" property.
+	EventTwoFactorEnable                  = "auth.two_factor.enable"
+	EventTwoFactorDisable                 = "auth.two_factor.disable"
+	EventTwoFactorRecoveryCodesRegenerate = "auth.two_factor.recovery_codes_regenerate"
+	// EventUserTwoFactorReset records an administrator removing another
+	// user's second factor.
+	EventUserTwoFactorReset = "user.two_factor_reset"
 )
 
 // Entry is a single audit record.
@@ -133,8 +150,8 @@ type Entry struct {
 	RequestID  string
 }
 
-// Log appends one audit record. Failures are returned; callers log and
-// continue — auditing must never break the operation being audited.
+// Log appends one audit record and returns any write error. Best-effort callers
+// can log and continue. Transactional callers return the error to abort the commit.
 func Log(db *gorm.DB, e Entry) error {
 	return db.Create(&storage.ActivityLog{
 		ID:         uuid.New().String(),

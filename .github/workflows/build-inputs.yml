@@ -27,6 +27,11 @@ on:
       - 'docker/Dockerfile.geyser'
       - 'docker/Dockerfile.status'
       - 'docker/Dockerfile.carbon-panel'
+      - 'docker/Dockerfile.release'
+      - 'scripts/panel-image-smoke.sh'
+      - 'cmd/carbon-panel/healthcheck.go'
+      # Not in the push list: cd.yml builds the main tip once CI passes.
+      - 'scripts/web-build.sh'
       - 'cmd/geyser/**'
       - 'cmd/status/**'
       - 'pkg/proto/**'
@@ -187,4 +192,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build without publishing
-        run: docker buildx build --platform linux/amd64 --file docker/Dockerfile.carbon-panel .
+        run: docker buildx build --load --tag carbon-panel:smoke --platform linux/amd64 --file docker/Dockerfile.carbon-panel .
+      - name: Start the panel and release images with the native probe
+        run: bash scripts/panel-image-smoke.sh carbon-panel:smoke

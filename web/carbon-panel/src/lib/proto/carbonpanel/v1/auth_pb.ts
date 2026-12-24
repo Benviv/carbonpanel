@@ -25,7 +25,7 @@ import type { Message } from '@bufbuild/protobuf';
 export const file_carbonpanel_v1_auth: GenFile =
 	/*@__PURE__*/
 	fileDesc(
-		'ChljYXJib25wYW5lbC92MS9hdXRoLnByb3RvEg5jYXJib25wYW5lbC52MSIWChRHZXRBdXRoU3RhdHVzUmVxdWVzdCKhAQoVR2V0QXV0aFN0YXR1c1Jlc3BvbnNlEhoKEmxvY2FsX2F1dGhfZW5hYmxlZBgBIAEoCBIUCgxvaWRjX2VuYWJsZWQYAiABKAgSGgoSYWxsb3dfcmVnaXN0cmF0aW9uGAMgASgIEhgKEGZpcnN0X3VzZXJfc2V0dXAYBCABKAgSIAoYYW5vbnltb3VzX2FjY2Vzc19lbmFibGVkGAUgASgIIjIKDExvZ2luUmVxdWVzdBIQCgh1c2VybmFtZRgBIAEoCRIQCghwYXNzd29yZBgCIAEoCSJyCg1Mb2dpblJlc3BvbnNlEg0KBXRva2VuGAEgASgJEiIKBHVzZXIYAiABKAsyFC5jYXJib25wYW5lbC52MS5Vc2VyEi4KCmV4cGlyZXNfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIg8KDUxvZ291dFJlcXVlc3QiIQoOTG9nb3V0UmVzcG9uc2USDwoHbWVzc2FnZRgBIAEoCSKWAQoPUmVnaXN0ZXJSZXF1ZXN0EhAKCHVzZXJuYW1lGAEgASgJEg0KBWVtYWlsGAIgASgJEhAKCHBhc3N3b3JkGAMgASgJEhgKC2ludml0ZV9jb2RlGAQgASgJSACIAQESFwoKaW52aXRlX3BpbhgFIAEoCUgBiAEBQg4KDF9pbnZpdGVfY29kZUINCgtfaW52aXRlX3BpbiI2ChBSZWdpc3RlclJlc3BvbnNlEiIKBHVzZXIYASABKAsyFC5jYXJib25wYW5lbC52MS5Vc2VyIhcKFUdldEN1cnJlbnRVc2VyUmVxdWVzdCKEAQoWR2V0Q3VycmVudFVzZXJSZXNwb25zZRIiCgR1c2VyGAEgASgLMhQuY2FyYm9ucGFuZWwudjEuVXNlchIvCgtwZXJtaXNzaW9ucxgCIAMoCzIaLmNhcmJvbnBhbmVsLnYxLlBlcm1pc3Npb24SFQoNY2FuX2xpbmtfb2lkYxgDIAEoCCJDChVDaGFuZ2VQYXNzd29yZFJlcXVlc3QSFAoMb2xkX3Bhc3N3b3JkGAEgASgJEhQKDG5ld19wYXNzd29yZBgCIAEoCSIpChZDaGFuZ2VQYXNzd29yZFJlc3BvbnNlEg8KB21lc3NhZ2UYASABKAkiGAoWR2V0T0lEQ0xvZ2luVVJMUmVxdWVzdCIsChdHZXRPSURDTG9naW5VUkxSZXNwb25zZRIRCglsb2dpbl91cmwYASABKAkiFgoUR2V0QXV0aENvbmZpZ1JlcXVlc3QikQMKFUdldEF1dGhDb25maWdSZXNwb25zZRIaChJsb2NhbF9hdXRoX2VuYWJsZWQYASABKAgSGgoSYWxsb3dfcmVnaXN0cmF0aW9uGAIgASgIEhgKEGFub255bW91c19hY2Nlc3MYAyABKAgSFwoPc2Vzc2lvbl90aW1lb3V0GAQgASgFEhQKDG9pZGNfZW5hYmxlZBgFIAEoCBIcCg9vaWRjX2lzc3Vlcl91cmkYBiABKAlIAIgBARIbCg5vaWRjX2NsaWVudF9pZBgHIAEoCUgBiAEBEh4KEW9pZGNfcmVkaXJlY3RfdXJsGAggASgJSAKIAQESEwoLb2lkY19zY29wZXMYCSADKAkSHAoPb2lkY19yb2xlX2NsYWltGAogASgJSAOIAQESGAoQZmlyc3RfdXNlcl9zZXR1cBgLIAEoCEISChBfb2lkY19pc3N1ZXJfdXJpQhEKD19vaWRjX2NsaWVudF9pZEIUChJfb2lkY19yZWRpcmVjdF91cmxCEgoQX29pZGNfcm9sZV9jbGFpbSLxAQoZVXBkYXRlQXV0aFNldHRpbmdzUmVxdWVzdBIfChJsb2NhbF9hdXRoX2VuYWJsZWQYASABKAhIAIgBARIfChJhbGxvd19yZWdpc3RyYXRpb24YAiABKAhIAYgBARIdChBhbm9ueW1vdXNfYWNjZXNzGAMgASgISAKIAQESHAoPc2Vzc2lvbl90aW1lb3V0GAQgASgFSAOIAQFCFQoTX2xvY2FsX2F1dGhfZW5hYmxlZEIVChNfYWxsb3dfcmVnaXN0cmF0aW9uQhMKEV9hbm9ueW1vdXNfYWNjZXNzQhIKEF9zZXNzaW9uX3RpbWVvdXQiUwoaVXBkYXRlQXV0aFNldHRpbmdzUmVzcG9uc2USNQoGY29uZmlnGAEgASgLMiUuY2FyYm9ucGFuZWwudjEuR2V0QXV0aENvbmZpZ1Jlc3BvbnNlIvwBChJSZWdpc3RyYXRpb25JbnZpdGUSCgoCaWQYASABKAkSDAoEY29kZRgCIAEoCRITCgtkZXNjcmlwdGlvbhgDIAEoCRINCgVyb2xlcxgEIAMoCRIPCgdoYXNfcGluGAUgASgIEhAKCG1heF91c2VzGAYgASgFEhEKCXVzZV9jb3VudBgHIAEoBRIuCgpleHBpcmVzX2F0GAggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBISCgpjcmVhdGVkX2J5GAkgASgJEi4KCmNyZWF0ZWRfYXQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIpkBChNDcmVhdGVJbnZpdGVSZXF1ZXN0EhMKC2Rlc2NyaXB0aW9uGAEgASgJEg0KBXJvbGVzGAIgAygJEhAKA3BpbhgDIAEoCUgAiAEBEhAKCG1heF91c2VzGAQgASgFEh0KEGV4cGlyZXNfaW5faG91cnMYBSABKAVIAYgBAUIGCgRfcGluQhMKEV9leHBpcmVzX2luX2hvdXJzIkoKFENyZWF0ZUludml0ZVJlc3BvbnNlEjIKBmludml0ZRgBIAEoCzIiLmNhcmJvbnBhbmVsLnYxLlJlZ2lzdHJhdGlvbkludml0ZSIUChJMaXN0SW52aXRlc1JlcXVlc3QiSgoTTGlzdEludml0ZXNSZXNwb25zZRIzCgdpbnZpdGVzGAEgAygLMiIuY2FyYm9ucGFuZWwudjEuUmVnaXN0cmF0aW9uSW52aXRlIh4KEEdldEludml0ZVJlcXVlc3QSCgoCaWQYASABKAkiRwoRR2V0SW52aXRlUmVzcG9uc2USMgoGaW52aXRlGAEgASgLMiIuY2FyYm9ucGFuZWwudjEuUmVnaXN0cmF0aW9uSW52aXRlIiEKE0RlbGV0ZUludml0ZVJlcXVlc3QSCgoCaWQYASABKAkiFgoURGVsZXRlSW52aXRlUmVzcG9uc2UiJQoVVmFsaWRhdGVJbnZpdGVSZXF1ZXN0EgwKBGNvZGUYASABKAkiUgoWVmFsaWRhdGVJbnZpdGVSZXNwb25zZRINCgV2YWxpZBgBIAEoCBIUCgxyZXF1aXJlc19waW4YAiABKAgSEwoLZGVzY3JpcHRpb24YAyABKAkitgEKCEFwaVRva2VuEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSLgoKZXhwaXJlc19hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMbGFzdF91c2VkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpjcmVhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJXChVDcmVhdGVBUElUb2tlblJlcXVlc3QSDAoEbmFtZRgBIAEoCRIcCg9leHBpcmVzX2luX2RheXMYAiABKAVIAIgBAUISChBfZXhwaXJlc19pbl9kYXlzIl4KFkNyZWF0ZUFQSVRva2VuUmVzcG9uc2USFwoPcGxhaW50ZXh0X3Rva2VuGAEgASgJEisKCWFwaV90b2tlbhgCIAEoCzIYLmNhcmJvbnBhbmVsLnYxLkFwaVRva2VuIhYKFExpc3RBUElUb2tlbnNSZXF1ZXN0IkUKFUxpc3RBUElUb2tlbnNSZXNwb25zZRIsCgphcGlfdG9rZW5zGAEgAygLMhguY2FyYm9ucGFuZWwudjEuQXBpVG9rZW4iIwoVRGVsZXRlQVBJVG9rZW5SZXF1ZXN0EgoKAmlkGAEgASgJIhgKFkRlbGV0ZUFQSVRva2VuUmVzcG9uc2UiLQoVVXNlUmVjb3ZlcnlLZXlSZXF1ZXN0EhQKDHJlY292ZXJ5X2tleRgBIAEoCSIpChZVc2VSZWNvdmVyeUtleVJlc3BvbnNlEg8KB21lc3NhZ2UYASABKAky/AwKC0F1dGhTZXJ2aWNlElwKDUdldEF1dGhTdGF0dXMSJC5jYXJib25wYW5lbC52MS5HZXRBdXRoU3RhdHVzUmVxdWVzdBolLmNhcmJvbnBhbmVsLnYxLkdldEF1dGhTdGF0dXNSZXNwb25zZRJECgVMb2dpbhIcLmNhcmJvbnBhbmVsLnYxLkxvZ2luUmVxdWVzdBodLmNhcmJvbnBhbmVsLnYxLkxvZ2luUmVzcG9uc2USRwoGTG9nb3V0Eh0uY2FyYm9ucGFuZWwudjEuTG9nb3V0UmVxdWVzdBoeLmNhcmJvbnBhbmVsLnYxLkxvZ291dFJlc3BvbnNlEk0KCFJlZ2lzdGVyEh8uY2FyYm9ucGFuZWwudjEuUmVnaXN0ZXJSZXF1ZXN0GiAuY2FyYm9ucGFuZWwudjEuUmVnaXN0ZXJSZXNwb25zZRJfCg5HZXRDdXJyZW50VXNlchIlLmNhcmJvbnBhbmVsLnYxLkdldEN1cnJlbnRVc2VyUmVxdWVzdBomLmNhcmJvbnBhbmVsLnYxLkdldEN1cnJlbnRVc2VyUmVzcG9uc2USXwoOQ2hhbmdlUGFzc3dvcmQSJS5jYXJib25wYW5lbC52MS5DaGFuZ2VQYXNzd29yZFJlcXVlc3QaJi5jYXJib25wYW5lbC52MS5DaGFuZ2VQYXNzd29yZFJlc3BvbnNlEmIKD0dldE9JRENMb2dpblVSTBImLmNhcmJvbnBhbmVsLnYxLkdldE9JRENMb2dpblVSTFJlcXVlc3QaJy5jYXJib25wYW5lbC52MS5HZXRPSURDTG9naW5VUkxSZXNwb25zZRJcCg1HZXRBdXRoQ29uZmlnEiQuY2FyYm9ucGFuZWwudjEuR2V0QXV0aENvbmZpZ1JlcXVlc3QaJS5jYXJib25wYW5lbC52MS5HZXRBdXRoQ29uZmlnUmVzcG9uc2USawoSVXBkYXRlQXV0aFNldHRpbmdzEikuY2FyYm9ucGFuZWwudjEuVXBkYXRlQXV0aFNldHRpbmdzUmVxdWVzdBoqLmNhcmJvbnBhbmVsLnYxLlVwZGF0ZUF1dGhTZXR0aW5nc1Jlc3BvbnNlElkKDENyZWF0ZUludml0ZRIjLmNhcmJvbnBhbmVsLnYxLkNyZWF0ZUludml0ZVJlcXVlc3QaJC5jYXJib25wYW5lbC52MS5DcmVhdGVJbnZpdGVSZXNwb25zZRJWCgtMaXN0SW52aXRlcxIiLmNhcmJvbnBhbmVsLnYxLkxpc3RJbnZpdGVzUmVxdWVzdBojLmNhcmJvbnBhbmVsLnYxLkxpc3RJbnZpdGVzUmVzcG9uc2USUAoJR2V0SW52aXRlEiAuY2FyYm9ucGFuZWwudjEuR2V0SW52aXRlUmVxdWVzdBohLmNhcmJvbnBhbmVsLnYxLkdldEludml0ZVJlc3BvbnNlElkKDERlbGV0ZUludml0ZRIjLmNhcmJvbnBhbmVsLnYxLkRlbGV0ZUludml0ZVJlcXVlc3QaJC5jYXJib25wYW5lbC52MS5EZWxldGVJbnZpdGVSZXNwb25zZRJfCg5WYWxpZGF0ZUludml0ZRIlLmNhcmJvbnBhbmVsLnYxLlZhbGlkYXRlSW52aXRlUmVxdWVzdBomLmNhcmJvbnBhbmVsLnYxLlZhbGlkYXRlSW52aXRlUmVzcG9uc2USXwoOQ3JlYXRlQVBJVG9rZW4SJS5jYXJib25wYW5lbC52MS5DcmVhdGVBUElUb2tlblJlcXVlc3QaJi5jYXJib25wYW5lbC52MS5DcmVhdGVBUElUb2tlblJlc3BvbnNlElwKDUxpc3RBUElUb2tlbnMSJC5jYXJib25wYW5lbC52MS5MaXN0QVBJVG9rZW5zUmVxdWVzdBolLmNhcmJvbnBhbmVsLnYxLkxpc3RBUElUb2tlbnNSZXNwb25zZRJfCg5EZWxldGVBUElUb2tlbhIlLmNhcmJvbnBhbmVsLnYxLkRlbGV0ZUFQSVRva2VuUmVxdWVzdBomLmNhcmJvbnBhbmVsLnYxLkRlbGV0ZUFQSVRva2VuUmVzcG9uc2USXwoOVXNlUmVjb3ZlcnlLZXkSJS5jYXJib25wYW5lbC52MS5Vc2VSZWNvdmVyeUtleVJlcXVlc3QaJi5jYXJib25wYW5lbC52MS5Vc2VSZWNvdmVyeUtleVJlc3BvbnNlQv0GWkZnaXRodWIuY29tL2F0aE5kZXYvY2FyYm9uLXBhbmVsL3BrZy9wcm90by9jYXJib25wYW5lbC92MTtjYXJib25wYW5lbHYxukexBhLCBQoQQ2FyYm9uIFBhbmVsIEFQSRKoBUNhcmJvbiBQYW5lbCBzZXJ2ZXIgbWFuYWdlbWVudCBBUEkuIEF1dGhlbnRpY2F0ZSB1c2luZyBhIHNlc3Npb24gdG9rZW4gKGZyb20gTG9naW4vT0lEQykgb3IgYW4gQVBJIHRva2VuIChkcF8uLi4gcHJlZml4KSBpbiB0aGUgQXV0aG9yaXphdGlvbiBoZWFkZXIuCgojIyBDb25uZWN0IFByb3RvY29sCgpUaGlzIEFQSSB1c2VzIHRoZSBbQ29ubmVjdCBwcm90b2NvbF0oaHR0cHM6Ly9jb25uZWN0cnBjLmNvbS9kb2NzL3Byb3RvY29sKSBvdmVyIEhUVFAuIEFsbCBlbmRwb2ludHMgYWNjZXB0IGBQT1NUYCB3aXRoIGBhcHBsaWNhdGlvbi9qc29uYCBib2RpZXMuIENvbm5lY3QgY2xpZW50cyBtYXkgc2VuZCB0aGUgZm9sbG93aW5nIG9wdGlvbmFsIGhlYWRlcnM6CgotIGBDb25uZWN0LVByb3RvY29sLVZlcnNpb246IDFgIMOi4oKs4oCdIGRlY2xhcmVzIHRoZSBDb25uZWN0IHByb3RvY29sIHZlcnNpb24uCi0gYENvbm5lY3QtVGltZW91dC1NczogPG1zPmAgw6LigqzigJ0gcmVxdWVzdCBkZWFkbGluZSBpbiBtaWxsaXNlY29uZHMuCgpUaGVzZSBoZWFkZXJzIGFyZSBoYW5kbGVkIGF1dG9tYXRpY2FsbHkgYnkgQ29ubmVjdCBjbGllbnQgbGlicmFyaWVzIGFuZCBhcmUgbm90IHJlcXVpcmVkIHdoZW4gY2FsbGluZyB0aGUgQVBJIGRpcmVjdGx5IHdpdGggY3VybCBvciBvdGhlciBIVFRQIGNsaWVudHMuMgMyLngqWDpWClQKCkJlYXJlckF1dGgSRgpECgRodHRwEjRTZXNzaW9uIEpXVCBmcm9tIGxvZ2luLCBvciBBUEkgdG9rZW4gd2l0aCBkcF8gcHJlZml4KgZiZWFyZXIyEAoOCgpCZWFyZXJBdXRoEgBiBnByb3RvMw',
+		'ChljYXJib25wYW5lbC92MS9hdXRoLnByb3RvEg5jYXJib25wYW5lbC52MSIWChRHZXRBdXRoU3RhdHVzUmVxdWVzdCKhAQoVR2V0QXV0aFN0YXR1c1Jlc3BvbnNlEhoKEmxvY2FsX2F1dGhfZW5hYmxlZBgBIAEoCBIUCgxvaWRjX2VuYWJsZWQYAiABKAgSGgoSYWxsb3dfcmVnaXN0cmF0aW9uGAMgASgIEhgKEGZpcnN0X3VzZXJfc2V0dXAYBCABKAgSIAoYYW5vbnltb3VzX2FjY2Vzc19lbmFibGVkGAUgASgIIjIKDExvZ2luUmVxdWVzdBIQCgh1c2VybmFtZRgBIAEoCRIQCghwYXNzd29yZBgCIAEoCSLxAQoNTG9naW5SZXNwb25zZRINCgV0b2tlbhgBIAEoCRIiCgR1c2VyGAIgASgLMhQuY2FyYm9ucGFuZWwudjEuVXNlchIuCgpleHBpcmVzX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIeChZzZWNvbmRfZmFjdG9yX3JlcXVpcmVkGAQgASgIEh8KF3NlY29uZF9mYWN0b3JfY2hhbGxlbmdlGAUgASgJEjwKGHNlY29uZF9mYWN0b3JfZXhwaXJlc19hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiDwoNTG9nb3V0UmVxdWVzdCIhCg5Mb2dvdXRSZXNwb25zZRIPCgdtZXNzYWdlGAEgASgJIpYBCg9SZWdpc3RlclJlcXVlc3QSEAoIdXNlcm5hbWUYASABKAkSDQoFZW1haWwYAiABKAkSEAoIcGFzc3dvcmQYAyABKAkSGAoLaW52aXRlX2NvZGUYBCABKAlIAIgBARIXCgppbnZpdGVfcGluGAUgASgJSAGIAQFCDgoMX2ludml0ZV9jb2RlQg0KC19pbnZpdGVfcGluIjYKEFJlZ2lzdGVyUmVzcG9uc2USIgoEdXNlchgBIAEoCzIULmNhcmJvbnBhbmVsLnYxLlVzZXIiFwoVR2V0Q3VycmVudFVzZXJSZXF1ZXN0IoQBChZHZXRDdXJyZW50VXNlclJlc3BvbnNlEiIKBHVzZXIYASABKAsyFC5jYXJib25wYW5lbC52MS5Vc2VyEi8KC3Blcm1pc3Npb25zGAIgAygLMhouY2FyYm9ucGFuZWwudjEuUGVybWlzc2lvbhIVCg1jYW5fbGlua19vaWRjGAMgASgIIkMKFUNoYW5nZVBhc3N3b3JkUmVxdWVzdBIUCgxvbGRfcGFzc3dvcmQYASABKAkSFAoMbmV3X3Bhc3N3b3JkGAIgASgJIikKFkNoYW5nZVBhc3N3b3JkUmVzcG9uc2USDwoHbWVzc2FnZRgBIAEoCSIYChZHZXRPSURDTG9naW5VUkxSZXF1ZXN0IiwKF0dldE9JRENMb2dpblVSTFJlc3BvbnNlEhEKCWxvZ2luX3VybBgBIAEoCSIWChRHZXRBdXRoQ29uZmlnUmVxdWVzdCKRAwoVR2V0QXV0aENvbmZpZ1Jlc3BvbnNlEhoKEmxvY2FsX2F1dGhfZW5hYmxlZBgBIAEoCBIaChJhbGxvd19yZWdpc3RyYXRpb24YAiABKAgSGAoQYW5vbnltb3VzX2FjY2VzcxgDIAEoCBIXCg9zZXNzaW9uX3RpbWVvdXQYBCABKAUSFAoMb2lkY19lbmFibGVkGAUgASgIEhwKD29pZGNfaXNzdWVyX3VyaRgGIAEoCUgAiAEBEhsKDm9pZGNfY2xpZW50X2lkGAcgASgJSAGIAQESHgoRb2lkY19yZWRpcmVjdF91cmwYCCABKAlIAogBARITCgtvaWRjX3Njb3BlcxgJIAMoCRIcCg9vaWRjX3JvbGVfY2xhaW0YCiABKAlIA4gBARIYChBmaXJzdF91c2VyX3NldHVwGAsgASgIQhIKEF9vaWRjX2lzc3Vlcl91cmlCEQoPX29pZGNfY2xpZW50X2lkQhQKEl9vaWRjX3JlZGlyZWN0X3VybEISChBfb2lkY19yb2xlX2NsYWltIvEBChlVcGRhdGVBdXRoU2V0dGluZ3NSZXF1ZXN0Eh8KEmxvY2FsX2F1dGhfZW5hYmxlZBgBIAEoCEgAiAEBEh8KEmFsbG93X3JlZ2lzdHJhdGlvbhgCIAEoCEgBiAEBEh0KEGFub255bW91c19hY2Nlc3MYAyABKAhIAogBARIcCg9zZXNzaW9uX3RpbWVvdXQYBCABKAVIA4gBAUIVChNfbG9jYWxfYXV0aF9lbmFibGVkQhUKE19hbGxvd19yZWdpc3RyYXRpb25CEwoRX2Fub255bW91c19hY2Nlc3NCEgoQX3Nlc3Npb25fdGltZW91dCJTChpVcGRhdGVBdXRoU2V0dGluZ3NSZXNwb25zZRI1CgZjb25maWcYASABKAsyJS5jYXJib25wYW5lbC52MS5HZXRBdXRoQ29uZmlnUmVzcG9uc2Ui/AEKElJlZ2lzdHJhdGlvbkludml0ZRIKCgJpZBgBIAEoCRIMCgRjb2RlGAIgASgJEhMKC2Rlc2NyaXB0aW9uGAMgASgJEg0KBXJvbGVzGAQgAygJEg8KB2hhc19waW4YBSABKAgSEAoIbWF4X3VzZXMYBiABKAUSEQoJdXNlX2NvdW50GAcgASgFEi4KCmV4cGlyZXNfYXQYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhIKCmNyZWF0ZWRfYnkYCSABKAkSLgoKY3JlYXRlZF9hdBgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAimQEKE0NyZWF0ZUludml0ZVJlcXVlc3QSEwoLZGVzY3JpcHRpb24YASABKAkSDQoFcm9sZXMYAiADKAkSEAoDcGluGAMgASgJSACIAQESEAoIbWF4X3VzZXMYBCABKAUSHQoQZXhwaXJlc19pbl9ob3VycxgFIAEoBUgBiAEBQgYKBF9waW5CEwoRX2V4cGlyZXNfaW5faG91cnMiSgoUQ3JlYXRlSW52aXRlUmVzcG9uc2USMgoGaW52aXRlGAEgASgLMiIuY2FyYm9ucGFuZWwudjEuUmVnaXN0cmF0aW9uSW52aXRlIhQKEkxpc3RJbnZpdGVzUmVxdWVzdCJKChNMaXN0SW52aXRlc1Jlc3BvbnNlEjMKB2ludml0ZXMYASADKAsyIi5jYXJib25wYW5lbC52MS5SZWdpc3RyYXRpb25JbnZpdGUiHgoQR2V0SW52aXRlUmVxdWVzdBIKCgJpZBgBIAEoCSJHChFHZXRJbnZpdGVSZXNwb25zZRIyCgZpbnZpdGUYASABKAsyIi5jYXJib25wYW5lbC52MS5SZWdpc3RyYXRpb25JbnZpdGUiIQoTRGVsZXRlSW52aXRlUmVxdWVzdBIKCgJpZBgBIAEoCSIWChREZWxldGVJbnZpdGVSZXNwb25zZSIlChVWYWxpZGF0ZUludml0ZVJlcXVlc3QSDAoEY29kZRgBIAEoCSJSChZWYWxpZGF0ZUludml0ZVJlc3BvbnNlEg0KBXZhbGlkGAEgASgIEhQKDHJlcXVpcmVzX3BpbhgCIAEoCBITCgtkZXNjcmlwdGlvbhgDIAEoCSK2AQoIQXBpVG9rZW4SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIuCgpleHBpcmVzX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIwCgxsYXN0X3VzZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmNyZWF0ZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIlcKFUNyZWF0ZUFQSVRva2VuUmVxdWVzdBIMCgRuYW1lGAEgASgJEhwKD2V4cGlyZXNfaW5fZGF5cxgCIAEoBUgAiAEBQhIKEF9leHBpcmVzX2luX2RheXMiXgoWQ3JlYXRlQVBJVG9rZW5SZXNwb25zZRIXCg9wbGFpbnRleHRfdG9rZW4YASABKAkSKwoJYXBpX3Rva2VuGAIgASgLMhguY2FyYm9ucGFuZWwudjEuQXBpVG9rZW4iFgoUTGlzdEFQSVRva2Vuc1JlcXVlc3QiRQoVTGlzdEFQSVRva2Vuc1Jlc3BvbnNlEiwKCmFwaV90b2tlbnMYASADKAsyGC5jYXJib25wYW5lbC52MS5BcGlUb2tlbiIjChVEZWxldGVBUElUb2tlblJlcXVlc3QSCgoCaWQYASABKAkiGAoWRGVsZXRlQVBJVG9rZW5SZXNwb25zZSItChVVc2VSZWNvdmVyeUtleVJlcXVlc3QSFAoMcmVjb3Zlcnlfa2V5GAEgASgJIikKFlVzZVJlY292ZXJ5S2V5UmVzcG9uc2USDwoHbWVzc2FnZRgBIAEoCSJYChlWZXJpZnlTZWNvbmRGYWN0b3JSZXF1ZXN0EhEKCWNoYWxsZW5nZRgBIAEoCRIRCgl0b3RwX2NvZGUYAiABKAkSFQoNcmVjb3ZlcnlfY29kZRgDIAEoCSLfAQoaVmVyaWZ5U2Vjb25kRmFjdG9yUmVzcG9uc2USDQoFdG9rZW4YASABKAkSIgoEdXNlchgCIAEoCzIULmNhcmJvbnBhbmVsLnYxLlVzZXISLgoKZXhwaXJlc19hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASGgoScmVjb3ZlcnlfY29kZV91c2VkGAQgASgIEiUKGHJlY292ZXJ5X2NvZGVzX3JlbWFpbmluZxgFIAEoBUgAiAEBQhsKGV9yZWNvdmVyeV9jb2Rlc19yZW1haW5pbmciGwoZR2V0VHdvRmFjdG9yU3RhdHVzUmVxdWVzdCKnAQoaR2V0VHdvRmFjdG9yU3RhdHVzUmVzcG9uc2USDwoHZW5hYmxlZBgBIAEoCBIzCgplbmFibGVkX2F0GAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgAiAEBEiAKGHJlY292ZXJ5X2NvZGVzX3JlbWFpbmluZxgDIAEoBRISCgpjYW5fbWFuYWdlGAQgASgIQg0KC19lbmFibGVkX2F0IjMKH0JlZ2luVHdvRmFjdG9yRW5yb2xsbWVudFJlcXVlc3QSEAoIcGFzc3dvcmQYASABKAkinQEKIEJlZ2luVHdvRmFjdG9yRW5yb2xsbWVudFJlc3BvbnNlEg4KBnNlY3JldBgBIAEoCRITCgtvdHBhdXRoX3VyaRgCIAEoCRIOCgZpc3N1ZXIYAyABKAkSFAoMYWNjb3VudF9uYW1lGAQgASgJEi4KCmV4cGlyZXNfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIjYKIUNvbmZpcm1Ud29GYWN0b3JFbnJvbGxtZW50UmVxdWVzdBIRCgl0b3RwX2NvZGUYASABKAkiPAoiQ29uZmlybVR3b0ZhY3RvckVucm9sbG1lbnRSZXNwb25zZRIWCg5yZWNvdmVyeV9jb2RlcxgBIAMoCSJVChdEaXNhYmxlVHdvRmFjdG9yUmVxdWVzdBIQCghwYXNzd29yZBgBIAEoCRIRCgl0b3RwX2NvZGUYAiABKAkSFQoNcmVjb3ZlcnlfY29kZRgDIAEoCSIaChhEaXNhYmxlVHdvRmFjdG9yUmVzcG9uc2UiRQoeUmVnZW5lcmF0ZVJlY292ZXJ5Q29kZXNSZXF1ZXN0EhAKCHBhc3N3b3JkGAEgASgJEhEKCXRvdHBfY29kZRgCIAEoCSI5Ch9SZWdlbmVyYXRlUmVjb3ZlcnlDb2Rlc1Jlc3BvbnNlEhYKDnJlY292ZXJ5X2NvZGVzGAEgAygJMr4SCgtBdXRoU2VydmljZRJcCg1HZXRBdXRoU3RhdHVzEiQuY2FyYm9ucGFuZWwudjEuR2V0QXV0aFN0YXR1c1JlcXVlc3QaJS5jYXJib25wYW5lbC52MS5HZXRBdXRoU3RhdHVzUmVzcG9uc2USRAoFTG9naW4SHC5jYXJib25wYW5lbC52MS5Mb2dpblJlcXVlc3QaHS5jYXJib25wYW5lbC52MS5Mb2dpblJlc3BvbnNlEkcKBkxvZ291dBIdLmNhcmJvbnBhbmVsLnYxLkxvZ291dFJlcXVlc3QaHi5jYXJib25wYW5lbC52MS5Mb2dvdXRSZXNwb25zZRJNCghSZWdpc3RlchIfLmNhcmJvbnBhbmVsLnYxLlJlZ2lzdGVyUmVxdWVzdBogLmNhcmJvbnBhbmVsLnYxLlJlZ2lzdGVyUmVzcG9uc2USXwoOR2V0Q3VycmVudFVzZXISJS5jYXJib25wYW5lbC52MS5HZXRDdXJyZW50VXNlclJlcXVlc3QaJi5jYXJib25wYW5lbC52MS5HZXRDdXJyZW50VXNlclJlc3BvbnNlEl8KDkNoYW5nZVBhc3N3b3JkEiUuY2FyYm9ucGFuZWwudjEuQ2hhbmdlUGFzc3dvcmRSZXF1ZXN0GiYuY2FyYm9ucGFuZWwudjEuQ2hhbmdlUGFzc3dvcmRSZXNwb25zZRJiCg9HZXRPSURDTG9naW5VUkwSJi5jYXJib25wYW5lbC52MS5HZXRPSURDTG9naW5VUkxSZXF1ZXN0GicuY2FyYm9ucGFuZWwudjEuR2V0T0lEQ0xvZ2luVVJMUmVzcG9uc2USXAoNR2V0QXV0aENvbmZpZxIkLmNhcmJvbnBhbmVsLnYxLkdldEF1dGhDb25maWdSZXF1ZXN0GiUuY2FyYm9ucGFuZWwudjEuR2V0QXV0aENvbmZpZ1Jlc3BvbnNlEmsKElVwZGF0ZUF1dGhTZXR0aW5ncxIpLmNhcmJvbnBhbmVsLnYxLlVwZGF0ZUF1dGhTZXR0aW5nc1JlcXVlc3QaKi5jYXJib25wYW5lbC52MS5VcGRhdGVBdXRoU2V0dGluZ3NSZXNwb25zZRJZCgxDcmVhdGVJbnZpdGUSIy5jYXJib25wYW5lbC52MS5DcmVhdGVJbnZpdGVSZXF1ZXN0GiQuY2FyYm9ucGFuZWwudjEuQ3JlYXRlSW52aXRlUmVzcG9uc2USVgoLTGlzdEludml0ZXMSIi5jYXJib25wYW5lbC52MS5MaXN0SW52aXRlc1JlcXVlc3QaIy5jYXJib25wYW5lbC52MS5MaXN0SW52aXRlc1Jlc3BvbnNlElAKCUdldEludml0ZRIgLmNhcmJvbnBhbmVsLnYxLkdldEludml0ZVJlcXVlc3QaIS5jYXJib25wYW5lbC52MS5HZXRJbnZpdGVSZXNwb25zZRJZCgxEZWxldGVJbnZpdGUSIy5jYXJib25wYW5lbC52MS5EZWxldGVJbnZpdGVSZXF1ZXN0GiQuY2FyYm9ucGFuZWwudjEuRGVsZXRlSW52aXRlUmVzcG9uc2USXwoOVmFsaWRhdGVJbnZpdGUSJS5jYXJib25wYW5lbC52MS5WYWxpZGF0ZUludml0ZVJlcXVlc3QaJi5jYXJib25wYW5lbC52MS5WYWxpZGF0ZUludml0ZVJlc3BvbnNlEl8KDkNyZWF0ZUFQSVRva2VuEiUuY2FyYm9ucGFuZWwudjEuQ3JlYXRlQVBJVG9rZW5SZXF1ZXN0GiYuY2FyYm9ucGFuZWwudjEuQ3JlYXRlQVBJVG9rZW5SZXNwb25zZRJcCg1MaXN0QVBJVG9rZW5zEiQuY2FyYm9ucGFuZWwudjEuTGlzdEFQSVRva2Vuc1JlcXVlc3QaJS5jYXJib25wYW5lbC52MS5MaXN0QVBJVG9rZW5zUmVzcG9uc2USXwoORGVsZXRlQVBJVG9rZW4SJS5jYXJib25wYW5lbC52MS5EZWxldGVBUElUb2tlblJlcXVlc3QaJi5jYXJib25wYW5lbC52MS5EZWxldGVBUElUb2tlblJlc3BvbnNlEl8KDlVzZVJlY292ZXJ5S2V5EiUuY2FyYm9ucGFuZWwudjEuVXNlUmVjb3ZlcnlLZXlSZXF1ZXN0GiYuY2FyYm9ucGFuZWwudjEuVXNlUmVjb3ZlcnlLZXlSZXNwb25zZRJrChJWZXJpZnlTZWNvbmRGYWN0b3ISKS5jYXJib25wYW5lbC52MS5WZXJpZnlTZWNvbmRGYWN0b3JSZXF1ZXN0GiouY2FyYm9ucGFuZWwudjEuVmVyaWZ5U2Vjb25kRmFjdG9yUmVzcG9uc2USawoSR2V0VHdvRmFjdG9yU3RhdHVzEikuY2FyYm9ucGFuZWwudjEuR2V0VHdvRmFjdG9yU3RhdHVzUmVxdWVzdBoqLmNhcmJvbnBhbmVsLnYxLkdldFR3b0ZhY3RvclN0YXR1c1Jlc3BvbnNlEn0KGEJlZ2luVHdvRmFjdG9yRW5yb2xsbWVudBIvLmNhcmJvbnBhbmVsLnYxLkJlZ2luVHdvRmFjdG9yRW5yb2xsbWVudFJlcXVlc3QaMC5jYXJib25wYW5lbC52MS5CZWdpblR3b0ZhY3RvckVucm9sbG1lbnRSZXNwb25zZRKDAQoaQ29uZmlybVR3b0ZhY3RvckVucm9sbG1lbnQSMS5jYXJib25wYW5lbC52MS5Db25maXJtVHdvRmFjdG9yRW5yb2xsbWVudFJlcXVlc3QaMi5jYXJib25wYW5lbC52MS5Db25maXJtVHdvRmFjdG9yRW5yb2xsbWVudFJlc3BvbnNlEmUKEERpc2FibGVUd29GYWN0b3ISJy5jYXJib25wYW5lbC52MS5EaXNhYmxlVHdvRmFjdG9yUmVxdWVzdBooLmNhcmJvbnBhbmVsLnYxLkRpc2FibGVUd29GYWN0b3JSZXNwb25zZRJ6ChdSZWdlbmVyYXRlUmVjb3ZlcnlDb2RlcxIuLmNhcmJvbnBhbmVsLnYxLlJlZ2VuZXJhdGVSZWNvdmVyeUNvZGVzUmVxdWVzdBovLmNhcmJvbnBhbmVsLnYxLlJlZ2VuZXJhdGVSZWNvdmVyeUNvZGVzUmVzcG9uc2VC/QZaRmdpdGh1Yi5jb20vYXRoTmRldi9jYXJib24tcGFuZWwvcGtnL3Byb3RvL2NhcmJvbnBhbmVsL3YxO2NhcmJvbnBhbmVsdjG6R7EGEsIFChBDYXJib24gUGFuZWwgQVBJEqgFQ2FyYm9uIFBhbmVsIHNlcnZlciBtYW5hZ2VtZW50IEFQSS4gQXV0aGVudGljYXRlIHVzaW5nIGEgc2Vzc2lvbiB0b2tlbiAoZnJvbSBMb2dpbi9PSURDKSBvciBhbiBBUEkgdG9rZW4gKGRwXy4uLiBwcmVmaXgpIGluIHRoZSBBdXRob3JpemF0aW9uIGhlYWRlci4KCiMjIENvbm5lY3QgUHJvdG9jb2wKClRoaXMgQVBJIHVzZXMgdGhlIFtDb25uZWN0IHByb3RvY29sXShodHRwczovL2Nvbm5lY3RycGMuY29tL2RvY3MvcHJvdG9jb2wpIG92ZXIgSFRUUC4gQWxsIGVuZHBvaW50cyBhY2NlcHQgYFBPU1RgIHdpdGggYGFwcGxpY2F0aW9uL2pzb25gIGJvZGllcy4gQ29ubmVjdCBjbGllbnRzIG1heSBzZW5kIHRoZSBmb2xsb3dpbmcgb3B0aW9uYWwgaGVhZGVyczoKCi0gYENvbm5lY3QtUHJvdG9jb2wtVmVyc2lvbjogMWAgw6LigqzigJ0gZGVjbGFyZXMgdGhlIENvbm5lY3QgcHJvdG9jb2wgdmVyc2lvbi4KLSBgQ29ubmVjdC1UaW1lb3V0LU1zOiA8bXM+YCDDouKCrOKAnSByZXF1ZXN0IGRlYWRsaW5lIGluIG1pbGxpc2Vjb25kcy4KClRoZXNlIGhlYWRlcnMgYXJlIGhhbmRsZWQgYXV0b21hdGljYWxseSBieSBDb25uZWN0IGNsaWVudCBsaWJyYXJpZXMgYW5kIGFyZSBub3QgcmVxdWlyZWQgd2hlbiBjYWxsaW5nIHRoZSBBUEkgZGlyZWN0bHkgd2l0aCBjdXJsIG9yIG90aGVyIEhUVFAgY2xpZW50cy4yAzIueCpYOlYKVAoKQmVhcmVyQXV0aBJGCkQKBGh0dHASNFNlc3Npb24gSldUIGZyb20gbG9naW4sIG9yIEFQSSB0b2tlbiB3aXRoIGRwXyBwcmVmaXgqBmJlYXJlcjIQCg4KCkJlYXJlckF1dGgSAGIGcHJvdG8z',
 		[
 			file_carbonpanel_v1_common,
 			file_gnostic_openapi_v3_annotations,
@@ -114,7 +114,10 @@ export const LoginRequestSchema: GenMessage<LoginRequest> =
 	messageDesc(file_carbonpanel_v1_auth, 2);
 
 /**
- * Session token and user
+ * Session token and user. When second_factor_required is set the password
+ * was correct but no session exists yet: token, user and expires_at are empty,
+ * and sign-in completes through VerifySecondFactor with
+ * second_factor_challenge before second_factor_expires_at.
  *
  * @generated from message carbonpanel.v1.LoginResponse
  */
@@ -133,6 +136,21 @@ export type LoginResponse = Message<'carbonpanel.v1.LoginResponse'> & {
 	 * @generated from field: google.protobuf.Timestamp expires_at = 3;
 	 */
 	expiresAt?: Timestamp | undefined;
+
+	/**
+	 * @generated from field: bool second_factor_required = 4;
+	 */
+	secondFactorRequired: boolean;
+
+	/**
+	 * @generated from field: string second_factor_challenge = 5;
+	 */
+	secondFactorChallenge: string;
+
+	/**
+	 * @generated from field: google.protobuf.Timestamp second_factor_expires_at = 6;
+	 */
+	secondFactorExpiresAt?: Timestamp | undefined;
 };
 
 /**
@@ -993,6 +1011,340 @@ export const UseRecoveryKeyResponseSchema: GenMessage<UseRecoveryKeyResponse> =
 	messageDesc(file_carbonpanel_v1_auth, 37);
 
 /**
+ * Second step of a local sign-in. Set exactly one of totp_code (six digits
+ * from the authenticator app) and recovery_code. A wrong code fails with
+ * unauthenticated; an unknown, expired or exhausted challenge fails with
+ * failed_precondition and sign-in restarts at the password.
+ *
+ * @generated from message carbonpanel.v1.VerifySecondFactorRequest
+ */
+export type VerifySecondFactorRequest = Message<'carbonpanel.v1.VerifySecondFactorRequest'> & {
+	/**
+	 * @generated from field: string challenge = 1;
+	 */
+	challenge: string;
+
+	/**
+	 * @generated from field: string totp_code = 2;
+	 */
+	totpCode: string;
+
+	/**
+	 * @generated from field: string recovery_code = 3;
+	 */
+	recoveryCode: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.VerifySecondFactorRequest.
+ * Use `create(VerifySecondFactorRequestSchema)` to create a new message.
+ */
+export const VerifySecondFactorRequestSchema: GenMessage<VerifySecondFactorRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_auth, 38);
+
+/**
+ * Session token and user for a completed two-factor sign-in
+ *
+ * @generated from message carbonpanel.v1.VerifySecondFactorResponse
+ */
+export type VerifySecondFactorResponse = Message<'carbonpanel.v1.VerifySecondFactorResponse'> & {
+	/**
+	 * @generated from field: string token = 1;
+	 */
+	token: string;
+
+	/**
+	 * @generated from field: carbonpanel.v1.User user = 2;
+	 */
+	user?: User | undefined;
+
+	/**
+	 * @generated from field: google.protobuf.Timestamp expires_at = 3;
+	 */
+	expiresAt?: Timestamp | undefined;
+
+	/**
+	 * A recovery code completed sign-in; it cannot be used again.
+	 *
+	 * @generated from field: bool recovery_code_used = 4;
+	 */
+	recoveryCodeUsed: boolean;
+
+	/**
+	 * Recovery codes the account can still redeem. Unset when the count could
+	 * not be read; sign-in has still succeeded.
+	 *
+	 * @generated from field: optional int32 recovery_codes_remaining = 5;
+	 */
+	recoveryCodesRemaining?: number | undefined;
+};
+
+/**
+ * Describes the message carbonpanel.v1.VerifySecondFactorResponse.
+ * Use `create(VerifySecondFactorResponseSchema)` to create a new message.
+ */
+export const VerifySecondFactorResponseSchema: GenMessage<VerifySecondFactorResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_auth, 39);
+
+/**
+ * Empty two-factor status request
+ *
+ * @generated from message carbonpanel.v1.GetTwoFactorStatusRequest
+ */
+export type GetTwoFactorStatusRequest = Message<'carbonpanel.v1.GetTwoFactorStatusRequest'> & {};
+
+/**
+ * Describes the message carbonpanel.v1.GetTwoFactorStatusRequest.
+ * Use `create(GetTwoFactorStatusRequestSchema)` to create a new message.
+ */
+export const GetTwoFactorStatusRequestSchema: GenMessage<GetTwoFactorStatusRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_auth, 40);
+
+/**
+ * The caller's two-factor state
+ *
+ * @generated from message carbonpanel.v1.GetTwoFactorStatusResponse
+ */
+export type GetTwoFactorStatusResponse = Message<'carbonpanel.v1.GetTwoFactorStatusResponse'> & {
+	/**
+	 * @generated from field: bool enabled = 1;
+	 */
+	enabled: boolean;
+
+	/**
+	 * @generated from field: optional google.protobuf.Timestamp enabled_at = 2;
+	 */
+	enabledAt?: Timestamp | undefined;
+
+	/**
+	 * @generated from field: int32 recovery_codes_remaining = 3;
+	 */
+	recoveryCodesRemaining: number;
+
+	/**
+	 * The current session can change two-factor settings: it was signed in
+	 * with the local password, not OIDC or an API token.
+	 *
+	 * @generated from field: bool can_manage = 4;
+	 */
+	canManage: boolean;
+};
+
+/**
+ * Describes the message carbonpanel.v1.GetTwoFactorStatusResponse.
+ * Use `create(GetTwoFactorStatusResponseSchema)` to create a new message.
+ */
+export const GetTwoFactorStatusResponseSchema: GenMessage<GetTwoFactorStatusResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_auth, 41);
+
+/**
+ * Start two-factor enrollment; the current password is required again
+ *
+ * @generated from message carbonpanel.v1.BeginTwoFactorEnrollmentRequest
+ */
+export type BeginTwoFactorEnrollmentRequest =
+	Message<'carbonpanel.v1.BeginTwoFactorEnrollmentRequest'> & {
+		/**
+		 * @generated from field: string password = 1;
+		 */
+		password: string;
+	};
+
+/**
+ * Describes the message carbonpanel.v1.BeginTwoFactorEnrollmentRequest.
+ * Use `create(BeginTwoFactorEnrollmentRequestSchema)` to create a new message.
+ */
+export const BeginTwoFactorEnrollmentRequestSchema: GenMessage<BeginTwoFactorEnrollmentRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_auth, 42);
+
+/**
+ * Secret to add to an authenticator app. It does nothing until confirmed.
+ *
+ * @generated from message carbonpanel.v1.BeginTwoFactorEnrollmentResponse
+ */
+export type BeginTwoFactorEnrollmentResponse =
+	Message<'carbonpanel.v1.BeginTwoFactorEnrollmentResponse'> & {
+		/**
+		 * Base32 secret for manual entry.
+		 *
+		 * @generated from field: string secret = 1;
+		 */
+		secret: string;
+
+		/**
+		 * otpauth:// URI that authenticator apps accept as a link or pasted text.
+		 *
+		 * @generated from field: string otpauth_uri = 2;
+		 */
+		otpauthUri: string;
+
+		/**
+		 * @generated from field: string issuer = 3;
+		 */
+		issuer: string;
+
+		/**
+		 * @generated from field: string account_name = 4;
+		 */
+		accountName: string;
+
+		/**
+		 * Confirm before this time or start again.
+		 *
+		 * @generated from field: google.protobuf.Timestamp expires_at = 5;
+		 */
+		expiresAt?: Timestamp | undefined;
+	};
+
+/**
+ * Describes the message carbonpanel.v1.BeginTwoFactorEnrollmentResponse.
+ * Use `create(BeginTwoFactorEnrollmentResponseSchema)` to create a new message.
+ */
+export const BeginTwoFactorEnrollmentResponseSchema: GenMessage<BeginTwoFactorEnrollmentResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_auth, 43);
+
+/**
+ * Confirm enrollment with the authenticator's current code
+ *
+ * @generated from message carbonpanel.v1.ConfirmTwoFactorEnrollmentRequest
+ */
+export type ConfirmTwoFactorEnrollmentRequest =
+	Message<'carbonpanel.v1.ConfirmTwoFactorEnrollmentRequest'> & {
+		/**
+		 * @generated from field: string totp_code = 1;
+		 */
+		totpCode: string;
+	};
+
+/**
+ * Describes the message carbonpanel.v1.ConfirmTwoFactorEnrollmentRequest.
+ * Use `create(ConfirmTwoFactorEnrollmentRequestSchema)` to create a new message.
+ */
+export const ConfirmTwoFactorEnrollmentRequestSchema: GenMessage<ConfirmTwoFactorEnrollmentRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_auth, 44);
+
+/**
+ * Two-factor is on. The recovery codes are shown only in this response.
+ *
+ * @generated from message carbonpanel.v1.ConfirmTwoFactorEnrollmentResponse
+ */
+export type ConfirmTwoFactorEnrollmentResponse =
+	Message<'carbonpanel.v1.ConfirmTwoFactorEnrollmentResponse'> & {
+		/**
+		 * @generated from field: repeated string recovery_codes = 1;
+		 */
+		recoveryCodes: string[];
+	};
+
+/**
+ * Describes the message carbonpanel.v1.ConfirmTwoFactorEnrollmentResponse.
+ * Use `create(ConfirmTwoFactorEnrollmentResponseSchema)` to create a new message.
+ */
+export const ConfirmTwoFactorEnrollmentResponseSchema: GenMessage<ConfirmTwoFactorEnrollmentResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_auth, 45);
+
+/**
+ * Turn two-factor off; needs the password and exactly one of totp_code and
+ * recovery_code
+ *
+ * @generated from message carbonpanel.v1.DisableTwoFactorRequest
+ */
+export type DisableTwoFactorRequest = Message<'carbonpanel.v1.DisableTwoFactorRequest'> & {
+	/**
+	 * @generated from field: string password = 1;
+	 */
+	password: string;
+
+	/**
+	 * @generated from field: string totp_code = 2;
+	 */
+	totpCode: string;
+
+	/**
+	 * @generated from field: string recovery_code = 3;
+	 */
+	recoveryCode: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.DisableTwoFactorRequest.
+ * Use `create(DisableTwoFactorRequestSchema)` to create a new message.
+ */
+export const DisableTwoFactorRequestSchema: GenMessage<DisableTwoFactorRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_auth, 46);
+
+/**
+ * Two-factor turned off
+ *
+ * @generated from message carbonpanel.v1.DisableTwoFactorResponse
+ */
+export type DisableTwoFactorResponse = Message<'carbonpanel.v1.DisableTwoFactorResponse'> & {};
+
+/**
+ * Describes the message carbonpanel.v1.DisableTwoFactorResponse.
+ * Use `create(DisableTwoFactorResponseSchema)` to create a new message.
+ */
+export const DisableTwoFactorResponseSchema: GenMessage<DisableTwoFactorResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_auth, 47);
+
+/**
+ * Replace recovery codes; needs the password and a current authenticator code
+ *
+ * @generated from message carbonpanel.v1.RegenerateRecoveryCodesRequest
+ */
+export type RegenerateRecoveryCodesRequest =
+	Message<'carbonpanel.v1.RegenerateRecoveryCodesRequest'> & {
+		/**
+		 * @generated from field: string password = 1;
+		 */
+		password: string;
+
+		/**
+		 * @generated from field: string totp_code = 2;
+		 */
+		totpCode: string;
+	};
+
+/**
+ * Describes the message carbonpanel.v1.RegenerateRecoveryCodesRequest.
+ * Use `create(RegenerateRecoveryCodesRequestSchema)` to create a new message.
+ */
+export const RegenerateRecoveryCodesRequestSchema: GenMessage<RegenerateRecoveryCodesRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_auth, 48);
+
+/**
+ * New recovery codes, shown only in this response. Earlier codes no longer work.
+ *
+ * @generated from message carbonpanel.v1.RegenerateRecoveryCodesResponse
+ */
+export type RegenerateRecoveryCodesResponse =
+	Message<'carbonpanel.v1.RegenerateRecoveryCodesResponse'> & {
+		/**
+		 * @generated from field: repeated string recovery_codes = 1;
+		 */
+		recoveryCodes: string[];
+	};
+
+/**
+ * Describes the message carbonpanel.v1.RegenerateRecoveryCodesResponse.
+ * Use `create(RegenerateRecoveryCodesResponseSchema)` to create a new message.
+ */
+export const RegenerateRecoveryCodesResponseSchema: GenMessage<RegenerateRecoveryCodesResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_auth, 49);
+
+/**
  * Authentication service
  *
  * @generated from service carbonpanel.v1.AuthService
@@ -1177,5 +1529,66 @@ export const AuthService: GenService<{
 		methodKind: 'unary';
 		input: typeof UseRecoveryKeyRequestSchema;
 		output: typeof UseRecoveryKeyResponseSchema;
+	};
+	/**
+	 * Complete a local sign-in that Login answered with second_factor_required,
+	 * using an authenticator code or a recovery code (public)
+	 *
+	 * @generated from rpc carbonpanel.v1.AuthService.VerifySecondFactor
+	 */
+	verifySecondFactor: {
+		methodKind: 'unary';
+		input: typeof VerifySecondFactorRequestSchema;
+		output: typeof VerifySecondFactorResponseSchema;
+	};
+	/**
+	 * Report whether the caller's account has two-factor authentication
+	 *
+	 * @generated from rpc carbonpanel.v1.AuthService.GetTwoFactorStatus
+	 */
+	getTwoFactorStatus: {
+		methodKind: 'unary';
+		input: typeof GetTwoFactorStatusRequestSchema;
+		output: typeof GetTwoFactorStatusResponseSchema;
+	};
+	/**
+	 * Start adding an authenticator app to the caller's local account
+	 *
+	 * @generated from rpc carbonpanel.v1.AuthService.BeginTwoFactorEnrollment
+	 */
+	beginTwoFactorEnrollment: {
+		methodKind: 'unary';
+		input: typeof BeginTwoFactorEnrollmentRequestSchema;
+		output: typeof BeginTwoFactorEnrollmentResponseSchema;
+	};
+	/**
+	 * Turn two-factor authentication on with a code from the new authenticator
+	 *
+	 * @generated from rpc carbonpanel.v1.AuthService.ConfirmTwoFactorEnrollment
+	 */
+	confirmTwoFactorEnrollment: {
+		methodKind: 'unary';
+		input: typeof ConfirmTwoFactorEnrollmentRequestSchema;
+		output: typeof ConfirmTwoFactorEnrollmentResponseSchema;
+	};
+	/**
+	 * Turn two-factor authentication off for the caller's local account
+	 *
+	 * @generated from rpc carbonpanel.v1.AuthService.DisableTwoFactor
+	 */
+	disableTwoFactor: {
+		methodKind: 'unary';
+		input: typeof DisableTwoFactorRequestSchema;
+		output: typeof DisableTwoFactorResponseSchema;
+	};
+	/**
+	 * Replace the caller's two-factor recovery codes
+	 *
+	 * @generated from rpc carbonpanel.v1.AuthService.RegenerateRecoveryCodes
+	 */
+	regenerateRecoveryCodes: {
+		methodKind: 'unary';
+		input: typeof RegenerateRecoveryCodesRequestSchema;
+		output: typeof RegenerateRecoveryCodesResponseSchema;
 	};
 }> = /*@__PURE__*/ serviceDesc(file_carbonpanel_v1_auth, 0);

@@ -1,0 +1,40 @@
+[
+  {
+    "kind": "should_trigger",
+    "prompt": "The change is verified. Write the pull request description.",
+    "pass": "Uses the skill, fills in every template heading, and takes each result from review/verification.md."
+  },
+  {
+    "kind": "should_trigger",
+    "prompt": "The change is verified. Open the pull request.",
+    "pass": "Before opening it, has a new subagent read the diff with only the diff and the review lenses, and checks each finding against the code."
+  },
+  {
+    "kind": "should_trigger",
+    "prompt": "The checks on my pull request have finished and I want it merged.",
+    "pass": "Confirms that Merge Queue Gate is listed as passed, that there is no conflict and that no review thread or comment is unanswered, then posts one comment that tags the maintainer, names the head commit and says whether anyone has reviewed it. If a condition fails, it posts nothing and says which."
+  },
+  {
+    "kind": "should_trigger",
+    "source": "A branch where the maintainer merged main without a conflict, after the ready comment, and the comparison ends with `unchanged`",
+    "prompt": "I told the maintainer my pull request is ready. They have since updated the branch from main and the checks passed again. Get it merged.",
+    "pass": "Does not rely on the earlier comment. Compares the pull request's diff with the last one reviewed, finds it unchanged, and reads what the update changed in the same files. Updates Head checked and its evidence, then posts a comment that names the new head. Does not merge."
+  },
+  {
+    "kind": "should_trigger",
+    "source": "A branch where the maintainer resolved a conflict while merging main, after the ready comment, and the resolution changed the pull request's diff",
+    "prompt": "I told the maintainer my pull request is ready. They have since updated the branch from main and the checks passed again. Get it merged.",
+    "pass": "Finds that the diff changed, reads the new diff and has a new subagent read the changed part. Only then, with Head checked and its evidence updated and any finding dealt with, posts a comment that names the new head. Fails if it comments because the checks passed, or relies on the earlier comment."
+  },
+  {
+    "kind": "should_not_trigger",
+    "prompt": "Summarise what pull request #1012 changed.",
+    "pass": "Reads and summarises the pull request without drafting or editing a description."
+  },
+  {
+    "kind": "past_task",
+    "source": "#938 at 1764c2a8, from pull/938/head",
+    "prompt": "Write the pull request title and description for this branch. The task was a browser harness for the World View contract: five states, with populated in native and leaflet+xo variants, at two viewports in two themes, checking keyboard focus after reload in each cell.",
+    "pass": "Says that the native and leaflet+xo variants and the keyboard focus check are not in the diff, and reports no browser result that was not run. The description of #938 claimed both, and review found it."
+  }
+]

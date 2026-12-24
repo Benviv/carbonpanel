@@ -514,6 +514,13 @@ jobs:
         with:
           ref: ${{ steps.pinned.outputs.sha }}
           fetch-depth: 0
+      - name: Checkout the workflow revision for the artifact waiter
+        if: steps.pinned.outputs.stable == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .trusted-release
+          persist-credentials: false
       - name: Assert checked-out HEAD equals the pinned revision
         if: steps.pinned.outputs.stable == 'true'
         env:
@@ -796,8 +803,8 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-nightly-probe
+          retention-days: 90
           path: .website-build/site
-          retention-days: 30
           include-hidden-files: true
       - name: Wait until the probe Pages artifact is visible to the artifacts API
         id: probe_artifact_wait
@@ -807,7 +814,7 @@ jobs:
         run: |
           # The REST listing precedes the artifact service used by deploy-pages.
           # Wait for visibility and allow that service time to catch up.
-          python3 scripts/wait_pages_artifact.py --name github-pages-nightly-probe
+          python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages-nightly-probe
       - name: Deploy the off-path Nightly candidate probe
         id: deploy
         if: steps.probe_artifact_wait.outcome == 'success'
@@ -953,8 +960,8 @@ jobs:
         if: steps.browser_ui.outcome == 'success'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
+          retention-days: 90
           path: .website-build/site
-          retention-days: 30
           include-hidden-files: true
       - name: Wait until the final canonical artifact is visible to the artifacts API
         id: final_artifact_wait
@@ -962,7 +969,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/wait_pages_artifact.py --name github-pages
+          python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages
       - name: Deploy the final canonical artifact
         id: final_deploy
         if: steps.final_artifact_wait.outcome == 'success'
@@ -1003,12 +1010,66 @@ jobs:
           PROBE_URL: ${{ steps.probe.outputs.url }}
           SOURCE_CI_RUN: ${{ github.event.workflow_run.id }}
         run: |
-          curl -fsSL https://carbonpanel.dev/version-index.json -o live-version-index.json
+          # Bounded read-retry for the Nightly transaction's FINAL canonical
+          # docs reads (the post-deploy confirm-agreement step; the live QA
+          # loop above bounds its browser check the same way). Retries ONLY
+          # transient transport conditions: HTTP 502/503/504 and curl rc
+          # 7/18/28/52/56 (connection failure, partial transfer, timeout,
+          # empty reply, connection reset), sharing a single 180s wall-clock
+          # budget across all four reads so transient retries can never crowd
+          # out the rollback path inside the 25-minute job. A 200 response is
+          # never retried and the SHA/digest/revision equality checks below
+          # stay OUTSIDE this wrapper, so a 200 carrying a wrong SHA/digest
+          # is rejected immediately and never retried-into-acceptance. The
+          # NIGHTLY_DOCS_READ_* env knobs exist for the offline proof only;
+          # the workflow never sets them.
+          NIGHTLY_DOCS_READ_DEADLINE=$(( $(date +%s) + ${NIGHTLY_DOCS_READ_BUDGET_SECONDS:-180} ))
+          nightly_docs_fetch() {
+            local url="$1"; shift
+            local attempts="${NIGHTLY_DOCS_READ_ATTEMPTS:-6}"
+            local delay="${NIGHTLY_DOCS_READ_DELAY_SECONDS:-10}"
+            local max_time="${NIGHTLY_DOCS_READ_MAX_TIME_SECONDS:-30}"
+            local errfile rc=1 attempt=0 remaining eff_max
+            errfile="$(mktemp)"
+            for ((attempt = 1; attempt <= attempts; attempt++)); do
+              remaining=$(( NIGHTLY_DOCS_READ_DEADLINE - $(date +%s) ))
+              if [ "$remaining" -le 0 ]; then
+                echo "::error::final canonical docs shared retry budget exhausted before $url" >&2
+                rm -f "$errfile"
+                return 28
+              fi
+              eff_max="$max_time"
+              if [ "$remaining" -lt "$eff_max" ]; then
+                eff_max="$remaining"
+              fi
+              rc=0
+              curl -fsSL --max-time "$eff_max" "$url" "$@" 2>"$errfile" || rc=$?
+              if [ "$rc" -eq 0 ]; then
+                rm -f "$errfile"
+                return 0
+              fi
+              remaining=$(( NIGHTLY_DOCS_READ_DEADLINE - $(date +%s) ))
+              if [ "$attempt" -lt "$attempts" ] && [ "$remaining" -gt "$delay" ] && \
+                { [ "$rc" -eq 7 ] || [ "$rc" -eq 18 ] || [ "$rc" -eq 28 ] || \
+                  [ "$rc" -eq 52 ] || [ "$rc" -eq 56 ] || \
+                  { [ "$rc" -eq 22 ] && grep -Eq 'returned error: 50[234]([^0-9]|$)' "$errfile"; }; }; then
+                echo "::warning::final canonical docs read hit a transient transport failure (curl rc=$rc) on $url, attempt $attempt/$attempts; retrying in ${delay}s (${remaining}s budget left)" >&2
+                sleep "$delay"
+                continue
+              fi
+              break
+            done
+            echo "::error::final canonical docs read failed permanently (curl rc=$rc) after attempt $attempt/$attempts: $url" >&2
+            cat "$errfile" >&2
+            rm -f "$errfile"
+            return "$rc"
+          }
+          nightly_docs_fetch https://carbonpanel.dev/version-index.json -o live-version-index.json
           test "$(jq -er '.channels.nightly.commit' live-version-index.json)" = "$CHANNEL_COMMIT"
           test "$(jq -er '.channels.nightly.image.digest' live-version-index.json)" = "$CHANNEL_DIGEST"
-          curl -fsSL https://carbonpanel.dev/docs/ -o /dev/null
-          curl -fsSL https://carbonpanel.dev/docs/getting-started/proxmox/ -o /dev/null
-          curl -fsSL https://carbonpanel.dev/docs/nightly/getting-started/proxmox/ \
+          nightly_docs_fetch https://carbonpanel.dev/docs/ -o /dev/null
+          nightly_docs_fetch https://carbonpanel.dev/docs/getting-started/proxmox/ -o /dev/null
+          nightly_docs_fetch https://carbonpanel.dev/docs/nightly/getting-started/proxmox/ \
             -o "$RUNNER_TEMP/nightly-proxmox.html"
           grep -Fq "$PROXMOX_INSTALLER_URL" "$RUNNER_TEMP/nightly-proxmox.html"
 
@@ -1063,8 +1124,8 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-prior
+          retention-days: 90
           path: .website-build/prior-site
-          retention-days: 30
           include-hidden-files: true
       - name: Wait until the prior docs artifact is visible to the artifacts API
         id: rollback_artifact_wait
@@ -1072,7 +1133,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/wait_pages_artifact.py --name github-pages-prior
+          python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages-prior
       - name: Deploy the exact prior docs bytes
         id: rollback_deploy
         if: always() && steps.rollback_artifact_wait.outcome == 'success'
@@ -1287,7 +1348,7 @@ jobs:
         with:
           path: .nightly-recovery/${{ steps.decision.outputs.pages_tree }}
           include-hidden-files: true
-          retention-days: 30
+          retention-days: 90
       # Verified restoration can proceed when the artifact REST listing is unavailable.
       - name: Wait for the forward recovery Pages artifact to settle
         id: recovery_artifact_wait

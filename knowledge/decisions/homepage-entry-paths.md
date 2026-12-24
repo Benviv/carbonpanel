@@ -16,7 +16,8 @@ live demo. The embedded server, Studio and update-batch fixtures stay visible as
 interactive samples; their "Try the controls" jump lives in the hero footnote so
 it does not compete with the two ways in. The jump still hydrates and focuses
 the server fixture rather than only scrolling.
-The navigation and footer link to the community at `discord.carbonpanel.dev`.
+The navigation and footer link to the community at `discord.carbonpanel.dev` and
+the public development roadmap.
 
 On narrow screens the extra hero tint follows the copy and fades before the
 interactive preview so the surrounding world stays visible. The carousel
