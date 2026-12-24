@@ -88,6 +88,44 @@ Set individual settings under `environment`. To use a config file, create `confi
 
 Local sign-in is enabled by default. To enable self-registration, set `CARBONPANEL_AUTH_LOCAL_ALLOW_REGISTRATION=true` in the service's environment. See [Configuration](/configuration/) for the file format and [OIDC administrator linking](/guides/oidc/admin-linking/) before adding single sign-on to an existing installation.
 
+## Container health check
+
+The image has no shell or `wget`. To let Docker report the panel's health, add this to the `carbon-panel` service. The command reads the same configuration as the panel, so it follows a changed port.
+
+```yaml
+healthcheck:
+  test: ["CMD", "/app/carbon-panel", "-healthcheck"]
+  interval: 30s
+  timeout: 5s
+  start_period: 30s
+```
+
+This checks that the process is serving. It does not check Docker or your Minecraft servers.
+
+The check is a separate process and does not see the flags the panel was started with. If your service passes `-config`, pass the same value to the check. Otherwise the check looks for `config.yaml` in the default locations, and can report a healthy panel on another port as unhealthy.
+
+```yaml
+command: ["./carbon-panel", "-config", "/etc/panel/custom.yaml"]
+healthcheck:
+  test: ["CMD", "/app/carbon-panel", "-config", "/etc/panel/custom.yaml", "-healthcheck"]
+  interval: 30s
+  timeout: 5s
+  start_period: 30s
+```
+
+### Replace a check that uses `wget` or a shell
+
+Images up to 2.2.1 were built on Alpine. A health check that calls `wget`, or any `CMD-SHELL` check, fails as soon as you upgrade to a later image, and Docker marks a working panel as unhealthy. Change the check in the same edit as the image version:
+
+```yaml
+# Before
+test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+# After
+test: ["CMD", "/app/carbon-panel", "-healthcheck"]
+```
+
+`-healthcheck` does not exist in 2.2.1 and earlier. If you roll back, restore the old check too.
+
 ## Stopping, upgrades and rollback
 
 Use `docker compose stop carbon-panel` to stop the panel, or `docker compose down` to remove its container. Both leave the host bind mounts in place. Avoid the volume-removal option for ordinary shutdown, since it removes named volumes you may add to the project.

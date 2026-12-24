@@ -41,7 +41,10 @@ file permissions. Reusing the scoped session keeps both checks at one entry poin
 Configured and discoverable adapters retain their current precedence. Native
 terrain covers supported controller-local saves. It uses bounded workers and
 private no-store responses. Tiles show saved observations rather than live
-game state. World changes invalidate the key and require a new session.
+game state. World changes invalidate the key and require a new session. The
+in-memory session registry is bounded to 4,096 live keys; at the ceiling new
+issuance is refused instead of evicting another user's live session, and
+expired keys are reclaimed on every issue and resolve.
 The viewport queues only visible tiles, nearest first, with two concurrent reads.
 Map span covers 32–1,024 blocks along the longer viewport edge. Automatic span
 widens from 256 to 512 blocks when the initial tiles have full coverage.

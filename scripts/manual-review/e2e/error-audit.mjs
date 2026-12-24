@@ -206,7 +206,7 @@ async function main() {
   writeFileSync(
     join(OUT, "report.md"),
     ["# Error-handling audit", "", "| Check | Severity | Finding | Detail |", "| --- | --- | --- | --- |",
-      ...findings.map((f) => `| ${f.id} | ${f.severity} | ${f.what} | ${String(f.detail).replace(/\|/g, "\\|")} |`)].join("\n")
+      ...findings.map((f) => `| ${f.id} | ${f.severity} | ${f.what} | ${String(f.detail).replace(/\\/g, "\\\\").replace(/\|/g, "\\|")} |`)].join("\n")
   );
   console.log(`\n${bad.length} finding(s) need attention; report: ${OUT}`);
   if (bad.some((f) => f.severity === "HIGH")) process.exitCode = 1;

@@ -36,7 +36,8 @@ sources:
   The wizard shows the effective Minecraft version and only pins releases
   with known compatibility metadata.
 - Older platform-loader rows converge on read: listing or opening the server
-  resolves the loader from its stored pack config once and persists it.
+  resolves the loader from its stored pack config once and persists only that
+  column, because the row was read outside the lifecycle transition.
   Resolution failures keep showing the platform, exactly as before.
 
 # Rationale
@@ -48,6 +49,6 @@ without changing what boots.
 # Verification
 
 `modpack_loader_test.go` covers pinned creation with and without indexed
-files, provider unavailability, platform skipping and the empty-to-UNSPECIFIED
-mapping. `mod-loader.test.ts` covers the effective
+files, provider unavailability, platform skipping, the empty-to-UNSPECIFIED
+mapping and a late convergence write. `mod-loader.test.ts` covers the effective
 loader used by the console.

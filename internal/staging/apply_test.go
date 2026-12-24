@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/athNdev/carbon-panel/internal/activity"
+	"github.com/athNdev/carbon-panel/internal/auth"
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/stretchr/testify/require"
@@ -174,6 +176,9 @@ func TestApplyStopsBeforeRestartWhenConfigMoved(t *testing.T) {
 	})
 	require.ErrorIs(t, err, storage.ErrStagedConfigMoved)
 	require.False(t, published)
+	var activityCount int64
+	require.NoError(t, store.DB().Model(&storage.ActivityLog{}).Where("server_id = ?", server.ID).Count(&activityCount).Error)
+	require.Zero(t, activityCount, "a conflict before the first write has no config mutation to audit")
 	got, readErr := os.ReadFile(filepath.Join(data, "keep.txt"))
 	require.NoError(t, readErr)
 	require.Equal(t, "old", string(got))
@@ -231,6 +236,53 @@ func TestApplyBatchKeepsConfigRetryableAfterPublishFailure(t *testing.T) {
 	open, err = store.OpenUpdateBatch(ctx, server.ID)
 	require.NoError(t, err)
 	require.Nil(t, open)
+}
+
+func TestStagedConfigApplyWritesAuditRow(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{ID: "config-audit", Name: "config-audit", DataPath: data, Status: storage.StatusRunning, ContainerID: "c1"}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.DB().Create(&storage.ServerConfig{ID: server.ID, ServerID: server.ID}).Error)
+	when := time.Now().Add(-time.Minute).UTC()
+	staged, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"motd": "new value"}, storage.UpdateWindowAtTime, &when, 0)
+	require.NoError(t, err)
+
+	// The background sweep commits the configuration, then compensates a
+	// definite publication failure. Neither transition has a human actor.
+	publishErr := errors.New("container publish failed")
+	err = Sweep(ctx, store, nil, time.Now(), nil, func(context.Context, *storage.Server, Plan) error { return publishErr })
+	require.ErrorIs(t, err, publishErr)
+	var rows []storage.ActivityLog
+	readActivity := func() {
+		t.Helper()
+		require.NoError(t, store.DB().Where("server_id = ?", server.ID).Order("rowid").Find(&rows).Error)
+	}
+	readActivity()
+	require.Len(t, rows, 2)
+	require.Equal(t, activity.EventStagedConfigApply, rows[0].Event)
+	require.Equal(t, activity.EventStagedConfigRevert, rows[1].Event)
+	for _, row := range rows {
+		require.Empty(t, row.ActorID)
+		require.Empty(t, row.ActorName)
+	}
+
+	// A successful retry preserves its own execution identity. A later sweep
+	// over the closed batch must not emit any additional rows.
+	ctx = auth.WithUser(ctx, &auth.AuthenticatedUser{ID: "operator-id", Username: "operator"})
+	publish := func(context.Context, *storage.Server, Plan) error { return nil }
+	require.NoError(t, Sweep(ctx, store, nil, time.Now(), nil, publish))
+	require.NoError(t, Sweep(ctx, store, nil, time.Now(), nil, publish))
+	readActivity()
+	require.Len(t, rows, 3)
+	require.Equal(t, activity.EventStagedConfigApply, rows[2].Event)
+	require.Equal(t, "operator-id", rows[2].ActorID)
+	require.Equal(t, "operator", rows[2].ActorName)
+	for _, row := range rows {
+		require.Equal(t, "staged_config", row.SubjectTyp)
+		require.Equal(t, staged.ID, row.SubjectID)
+		require.JSONEq(t, `{"batch_id":"`+staged.BatchID+`"}`, row.Properties)
+	}
 }
 
 func TestSweepRetryAfterPartialSuccessDoesNotRepublish(t *testing.T) {
