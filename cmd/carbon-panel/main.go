@@ -812,6 +812,7 @@ func main() {
 	<-quit
 
 	log.Info("Shutting down server...")
+	taskScheduler.BeginShutdown()
 	stopReview()
 	close(stopSessionCleanup)
 

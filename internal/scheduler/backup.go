@@ -202,12 +202,17 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 		}
 		if restart {
 			defer func() {
-				if startErr := s.startServerAfterBackup(ctx, server); startErr != nil {
+				restartCtx, done := s.restartContext(ctx)
+				defer done()
+				if startErr := s.startServerAfterBackup(restartCtx, server); startErr != nil {
 					if runErr != nil {
 						runErr = fmt.Errorf("%w; restart after backup failed: %v", runErr, startErr)
 						return
 					}
 					runErr = fmt.Errorf("backup written but restart failed: %w", startErr)
+				} else if runErr == nil && ctx.Err() != nil {
+					// The run is recorded as cancelled or timed out, not as completed.
+					runErr = fmt.Errorf("backup written and server started, but the run had ended: %w", ctx.Err())
 				}
 			}()
 		}
@@ -766,9 +771,49 @@ func (s *Scheduler) stopServerForBackup(ctx context.Context, server *storage.Ser
 		return false, nil
 	}
 	if _, err := dockerCli.StopContainer(ctx, server.ContainerID); err != nil {
-		return false, fmt.Errorf("stop_for_backup: %w", err)
+		// The server can have stopped all the same: Docker refuses to kill one
+		// that exits just as the caller leaves.
+		checkCtx, checked := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer checked()
+		status, statusErr := dockerCli.GetContainerStatus(checkCtx, server.ContainerID)
+		if statusErr != nil || status != storage.StatusStopped {
+			return false, fmt.Errorf("stop_for_backup: %w", err)
+		}
 	}
 	return true, nil
+}
+
+// restartLimit is how long the restart after a backup goes on without its caller.
+// It is a variable for the tests.
+var restartLimit = 90 * time.Second
+
+// restartContext lets a server that was stopped for a backup start again after
+// the backup's caller has left or its time has run out. The limit counts from
+// then, or from the start of the restart if that is later: a caller who stays can
+// still wait for other starts on the node. A panel that is shutting down does not
+// start the server without its caller.
+func (s *Scheduler) restartContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	select {
+	case <-s.shutDown:
+		return ctx, func() {}
+	default:
+	}
+	limit := restartLimit
+	restartCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	go func() {
+		defer cancel()
+		select {
+		case <-ctx.Done():
+		case <-restartCtx.Done():
+			return
+		}
+		select {
+		case <-time.After(limit):
+		case <-s.shutDown:
+		case <-restartCtx.Done():
+		}
+	}()
+	return restartCtx, cancel
 }
 
 func (s *Scheduler) startServerAfterBackup(ctx context.Context, server *storage.Server) error {
