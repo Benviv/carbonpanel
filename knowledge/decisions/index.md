@@ -78,6 +78,7 @@
 - [Provider HTTP credentials](provider-http-policy.md) — Provider credentials stay with the configured origin and never accompany keyless fallback or cross-origin redirects.
 - [Public demo build profile](public-demo-build-profile.md) — The shared Panel app selects synthetic demo adapters only in a separate compile-time build.
 - [Public demo runtime boundary](public-demo-runtime-boundary.md) — Demo runtime isolates sign-in, browser state, and preview interactions.
+- [Public Docker log demultiplexer](public-log-demux.md) — Downstream consumers can decode Docker log frames independently of the Panel RPC package.
 - [Public roadmap aggregate boundary](public-roadmap.md) — Serve a reviewed static roadmap and refresh candidate totals and epic progress independently of site publication.
 - [Public runtime profile contract](public-runtime-profile.md) — Effective Docker runtime and storage checks are a public package so callers share one implementation.
 - [Publication gates run from the trusted dispatch revision](publication-gate-provenance.md) — Privileged release gates use trusted code with explicit candidate paths, and registry platform evidence has one strict validator.

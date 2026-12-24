@@ -102,6 +102,7 @@ def wait_ready(fixture: str, timeout_s: int) -> bool:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image-tag", default="", help="Local tag for the built MCP image")
+    parser.add_argument("--version", help="MCP artifact version to build and verify")
     parser.add_argument("--mock-tag", default="", help="Local tag for the built mock fixture image")
     parser.add_argument("--network", default="", help="Isolated Docker network name")
     parser.add_argument("--fixture-name", default="", help="Fixture container name")
@@ -120,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     fixture_name = args.fixture_name or f"mcp-fixture-{run_id}"
     commit = git_value(["rev-parse", "HEAD"], "unknown")
     build_date = git_value(["show", "-s", "--format=%cI", "HEAD"], "unknown")
-    version = git_value(["describe", "--tags", "--always", "--dirty"], "build-smoke")
+    version = args.version or git_value(["describe", "--tags", "--always", "--dirty"], "build-smoke")
 
     report: dict[str, Any] = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -154,6 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     ]
     smoke_cmd = [
         sys.executable, "scripts/mcp_stdio_smoke.py",
+        "--expect-version", version,
         "--expect-tool", "list_servers",
         "--call-tool", "list_servers",
         "--url", "http://panel-fixture:8080",
