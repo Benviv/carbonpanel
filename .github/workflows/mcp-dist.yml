@@ -67,18 +67,19 @@ jobs:
           set -euo pipefail
           test "$PINNED_REF" = 'refs/heads/main' || { echo "::error::dispatch must be on refs/heads/main" >&2; exit 1; }
           case "$PINNED_SHA" in
-            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
+            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
             *) echo "::error::invalid pinned commit $PINNED_SHA" >&2; exit 1 ;;
           esac
           echo "sha=$PINNED_SHA" >> "$GITHUB_OUTPUT"
       - name: Checkout the pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.pinned.outputs.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Assert checked-out HEAD equals the pinned commit
         env:
-          EXPECTED_SHA: ${{ steps.pinned.outputs.sha }}
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           actual=$(git rev-parse HEAD)
@@ -90,7 +91,7 @@ jobs:
         id: ci
         env:
           GH_TOKEN: ${{ github.token }}
-          CI_COMMIT: ${{ steps.pinned.outputs.sha }}
+          CI_COMMIT: ${{ github.sha }}
         run: python3 scripts/release.py verify-main-ci --commit "$CI_COMMIT"
       - name: Refuse a write when exact main CI is not proven
         env:
@@ -164,11 +165,12 @@ jobs:
       - name: Checkout the pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.pinned.outputs.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Assert checked-out HEAD equals the pinned commit
         env:
-          EXPECTED_SHA: ${{ steps.pinned.outputs.sha }}
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           actual=$(git rev-parse HEAD)
@@ -282,6 +284,7 @@ jobs:
         id: stdio
         env:
           IMAGE_DIGEST: ${{ steps.resolved.outputs.digest }}
+          MCP_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           anon="$RUNNER_TEMP/mcp-anon-docker"
@@ -302,6 +305,7 @@ jobs:
           done
           test "$ready" = '1' || { echo "::error::fixture never became ready" >&2; exit 1; }
           python3 scripts/mcp_stdio_smoke.py --expect-tool list_servers \
+            --expect-version "$MCP_VERSION" \
             --call-tool list_servers --url http://panel-fixture:8080 \
             --evidence mcp-stdio-smoke.json -- \
             docker --config "$anon" run -i --rm --network "$network" \
@@ -351,6 +355,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Assert checked-out HEAD equals the verified commit
         env:
           EXPECTED_SHA: ${{ github.sha }}

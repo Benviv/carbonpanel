@@ -296,6 +296,10 @@ func (s *Scheduler) armPublicationRecoveryRetry(summary staging.PublicationRecov
 		s.publicationRecoveryRetries = 0
 		return
 	}
+	s.schedulePublicationRecoveryRetry()
+}
+
+func (s *Scheduler) schedulePublicationRecoveryRetry() {
 	s.publicationRecoveryRetries = publicationRecoveryMaxRetries
 	s.publicationRecoveryNext = time.Now().Add(publicationRecoveryRetryDelay)
 }
@@ -468,9 +472,8 @@ func (s *Scheduler) checkAndRunDueTasks() {
 
 	ctx := context.Background()
 
-	// A staged publication retained by the startup pass because its daemon was
-	// unreachable gets a bounded retry before this tick's sweep. Recovery only
-	// observes identity, so a still-unknown lock stays held.
+	// Bounded recovery retries run before the sweep. A retained lock stays
+	// held until recovery observes the identity and reconciles the batch.
 	s.retryStagedPublications(ctx, time.Now())
 
 	// Audit-trail retention (MINE-141): prune daily, keep 90 days / min 1000 rows.
@@ -499,7 +502,7 @@ func (s *Scheduler) checkAndRunDueTasks() {
 		}
 	}
 
-	// Staged config waits for its apply window. This tick must not merge it.
+	// Apply only staged batches whose window has arrived.
 	s.applyDueStagedConfigs(ctx)
 
 	// Get all due tasks
@@ -1000,6 +1003,20 @@ func (s *Scheduler) executeCommandTask(ctx context.Context, server *storage.Serv
 
 	if server.ContainerID == "" {
 		return "", fmt.Errorf("server has no container")
+	}
+
+	// A scheduled console command is unattended. If it is the command that
+	// turns world saves back on, it must take the same guard the two console
+	// entry points take, or a schedule can resume world writes in the middle of
+	// a backup whose own resume path is deliberately unguarded (OSS-358).
+	var guard *command.SaveCommandGuard
+	if s.store != nil {
+		held, err := command.HoldSaveCommandGuard(ctx, s.store, server, config.Command)
+		if err != nil {
+			return "", err
+		}
+		guard = held
+		defer guard.Release()
 	}
 
 	output, err := s.sender.SendCommand(ctx, server.ID, config.Command)

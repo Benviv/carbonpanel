@@ -432,6 +432,9 @@ jobs:
       contents: read
       pages: write
       id-token: write
+      # The artifact wait queries the run's Actions artifacts; a job-level
+      # permissions block replaces the workflow map, so this must be explicit.
+      actions: read
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -443,6 +446,24 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
+      # The tested revision may predate the artifact-wait helper; keep a second
+      # checkout of the workflow revision so the wait never depends on it.
+      - name: Check out the trusted workflow revision for the artifact wait
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          path: .trusted-release
+          persist-credentials: false
+      # Wait on the artifact first; the recheck below must remain the final
+      # step before the write so a main move cannot be masked by the settle.
+      - name: Wait for the Pages artifact to be listed before deploy-pages
+        id: pages_artifact_wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # The deploy checkout is the tested revision, which may predate this
+        # workflow's helper script; run the wait from the trusted revision.
+        run: python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages
       # Recheck the exact trusted pin immediately before the Pages write; a
       # main move between artifact upload and deploy must not publish stale.
       - name: Recheck the exact trusted main revision before the Pages write
@@ -459,13 +480,15 @@ jobs:
             --built .public-index.json --live .predeploy-live-index.json
           python3 scripts/docs_publication_gate.py resolve-live-docs-state \
             --path .public-index.json --verify-stable
-      # This marker is the only signal rollback may use: a checkout or recheck
-      # failure before it must never restore bytes that were never overwritten.
+      # This marker is the only signal rollback may use: a checkout, recheck or
+      # artifact-wait failure before it must never restore bytes that were never
+      # overwritten.
       - name: Mark the Pages write as attempted
         id: marker
         run: echo "started=true" >> "$GITHUB_OUTPUT"
       - name: Deploy the full preserved site once
         id: deployment
+        if: steps.pages_artifact_wait.outcome == 'success'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
       - name: Verify public canonical pages and source metadata
         env:
@@ -524,11 +547,25 @@ jobs:
       contents: read
       pages: write
       id-token: write
+      # The artifact wait queries the run's Actions artifacts; a job-level
+      # permissions block replaces the workflow map, so this must be explicit.
+      actions: read
     environment:
       name: github-pages
     steps:
+      - name: Checkout the trusted workflow revision for the artifact wait
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Wait for the prior Pages artifact to be listed before deploy-pages
+        id: pages_artifact_wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/wait_pages_artifact.py --name github-pages-prior
       - name: Deploy the exact prior docs bytes
         id: rollback_deploy
+        if: steps.pages_artifact_wait.outcome == 'success'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: github-pages-prior

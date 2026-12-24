@@ -34,10 +34,9 @@ const (
 	EventServerExport              = "server.export"
 	EventServerPrivilegedOverrides = "server.privileged_overrides"
 	EventServerOperationResolve    = "server.operation.resolve"
-	// EventBackupRestoreInterrupted records startup reconciliation of a backup
-	// left in "restoring" by a crash. Properties explain the transition and
-	// request operator review; the row is terminal ("failed") afterwards.
-	EventBackupRestoreInterrupted = "backup.restore.interrupted"
+	// EventBackupRestoreInterrupted records how an interrupted backup restore
+	// was marked failed during startup recovery or operator resolution.
+	EventBackupRestoreInterrupted = storage.EventBackupRestoreInterrupted
 	// EventBackupRestore records a restore that replaced the server's data.
 	// EventBackupRestoreRefused records a restore refused before any stop or
 	// data mutation; properties carry the backup id and a stable reason.
@@ -56,6 +55,11 @@ const (
 	EventTaskToggle  = "task.toggle"
 	EventTaskTrigger = "task.trigger"
 	EventTaskCancel  = "task.cancel"
+
+	// These events describe committed changes to the live config row during a
+	// due batch. A revert restores the prior values and makes the item retryable.
+	EventStagedConfigApply  = "staged_config.apply"
+	EventStagedConfigRevert = "staged_config.revert"
 
 	// EventServerCommand records one attempted console command, including a
 	// failed send. Properties carry only the command verb (bounded to 64
@@ -146,8 +150,8 @@ type Entry struct {
 	RequestID  string
 }
 
-// Log appends one audit record. Failures are returned; callers log and
-// continue — auditing must never break the operation being audited.
+// Log appends one audit record and returns any write error. Best-effort callers
+// can log and continue. Transactional callers return the error to abort the commit.
 func Log(db *gorm.DB, e Entry) error {
 	return db.Create(&storage.ActivityLog{
 		ID:         uuid.New().String(),

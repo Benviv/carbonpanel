@@ -48,11 +48,11 @@ A replay runs the command again if an earlier start's command already ran, the
 panel exited after it began, or its result was not recorded. A command has to
 tolerate that: every full start, such as auto-start, already runs it again.
 
-Only `UpdateModuleStartState`, called under the gate, sets the ID; `UpdateModule`
-leaves it alone because its callers may hold an older row. Reconciliation
-corrects the status but does not finish the start. A route that cannot be added
-is logged, not retried. A hook that arrives before the container is up runs a
-full start, which repeats the setup if another start finished meanwhile.
+Only `UpdateModuleStartState`, called under the gate, sets the ID, and it writes
+no setting; `UpdateModule` leaves the ID alone, as its callers may hold an older
+row. Reconciliation corrects the status but does not finish the start. A route
+that cannot be added is logged, not retried. A hook that finds the container down
+runs a full start, repeating the setup if another start finished meanwhile.
 
 # Read next
 

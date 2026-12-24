@@ -379,6 +379,7 @@ func TestPackwizDeployToAServerThatAlreadyMatches(t *testing.T) {
 }
 
 func TestPackwizBakeRollsBackAfterTheClientLeaves(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	f := newDeployFixture(t, false)
 	ctx, leave := context.WithCancel(context.Background())
 	defer leave()
@@ -399,6 +400,7 @@ func TestPackwizBakeRollsBackAfterTheClientLeaves(t *testing.T) {
 // Two bakes of different packs overlap and both fail. Whatever the second one is
 // told, the server and its config must end as they were before both.
 func TestPackwizOverlappingBakesThatFailKeepTheOriginalRuntime(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	f := newDeployFixture(t, false)
 	f.failBakes(t)
 	want, wantCfg := f.read(t)
@@ -450,6 +452,7 @@ func TestPackwizOverlappingBakesThatFailKeepTheOriginalRuntime(t *testing.T) {
 }
 
 func TestPackwizDeployRefusesASecondOnTheSameServer(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	ctx := context.Background()
 	f := newDeployFixture(t, false)
 	pack, started, release := f.blockingPack(t, "1.21.1", "neoforge")

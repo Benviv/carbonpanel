@@ -61,7 +61,8 @@
 		onActiveDimensionChange,
 		mapLink,
 		markers = [],
-		markersUnavailable = false
+		markersUnavailable = false,
+		serverRunning = true
 	}: {
 		proxyPath: string;
 		title: string;
@@ -75,6 +76,8 @@
 		mapLink?: (point: MapPoint, dimension: NativeDimension) => string;
 		markers?: readonly NativeMapMarker[];
 		markersUnavailable?: boolean;
+		/** Whether the backing server is running. Defaults Live on when running. */
+		serverRunning?: boolean;
 	} = $props();
 	const id = $props.id();
 	const markerIcons = { marker: MapPin, waypoint: Flag, poi: Landmark };
@@ -141,7 +144,7 @@
 	// Live keeps complete tiles revalidating against the region file mtime;
 	// off is the classic behavior (manual refresh only). Live is the default:
 	// the map reads the server's live world directory.
-	let live = $state(true);
+	let live = $state(serverRunning);
 	let now = $state(Date.now());
 	let positionedPath: string | undefined;
 	let drag: { pointer: number; x: number; y: number; center: MapPoint } | undefined;

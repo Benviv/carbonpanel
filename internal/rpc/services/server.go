@@ -4401,6 +4401,18 @@ func (s *ServerService) SendCommand(ctx context.Context, req *connect.Request[v1
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("command is required"))
 	}
 
+	// A backup owns the server for its whole run and keeps world saves off
+	// until it has flushed and archived. An operator save-on in the middle
+	// would race the archive. The shared guard claims the same lifecycle
+	// transition the backup holds before reading the journal, so a backup
+	// cannot start between the check and delivery, and holds it across
+	// dispatch. The WebSocket console uses the same guard.
+	guard, guardErr := command.HoldSaveCommandGuard(ctx, s.store, server, req.Msg.Command)
+	if guardErr != nil {
+		return nil, saveGuardConnectError(guardErr)
+	}
+	defer guard.Release()
+
 	// Add command to log stream if available
 	commandTime := time.Now()
 	if !silent && s.logStreamer != nil {
@@ -4429,6 +4441,16 @@ func (s *ServerService) SendCommand(ctx context.Context, req *connect.Request[v1
 		Success: true,
 		Output:  output,
 	}), nil
+}
+
+// saveGuardConnectError maps the shared save-command guard's refusals to
+// connect codes. A journal read failure is internal; every other guard error
+// is a precondition the operator can act on.
+func saveGuardConnectError(err error) *connect.Error {
+	if errors.Is(err, command.ErrSaveGuardCheckFailed) {
+		return connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewError(connect.CodeFailedPrecondition, err)
 }
 
 // commandBlockedReason renders the refusal for a console command a server
