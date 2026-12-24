@@ -2692,6 +2692,35 @@ class ChannelPromotionTests(unittest.TestCase):
         self.assertIn("steps.preserve_prior.outputs.hash",
                       str(doc["jobs"]["channel-transaction"]["steps"]))
 
+    def test_cd_rebuilds_the_prior_docs_only_when_their_artifact_is_not_retained(self):
+        import yaml
+        doc = yaml.safe_load((release.ROOT / ".github/workflows/cd.yml").read_text(
+            encoding="utf-8"))
+        steps = {step.get("id"): step
+                 for step in doc["jobs"]["channel-transaction"]["steps"] if step.get("id")}
+        run = "\n".join(line.strip() for line in steps["preserve_prior"]["run"].splitlines())
+        expired = run.index("jq -r '.artifact_id // empty')\" ]; then")
+        exact = run.index('jq -r .artifact_verified)" = "true"')
+        self.assertLess(expired, exact)
+        rebuild = run[expired:exact]
+        # The rebuild returns before the exact-artifact path and never fetches.
+        self.assertTrue(rebuild.rstrip().endswith("exit 0\nfi\ntest \"$(printf '%s' \"$BASE\" |"))
+        self.assertNotIn("fetch-prior-pages", rebuild)
+        # A probe or rollback deployment is refused before anything is rebuilt.
+        refuse = rebuild.index('jq -r .artifact_name)" != "github-pages" ]; then')
+        sha = rebuild.index("DEPLOY_SHA=")
+        self.assertLess(refuse, sha)
+        self.assertIn("exit 1\nfi\n", rebuild[refuse:sha])
+        self.assertLess(sha, rebuild.index("recover-prior-pages"))
+        for needle in ("git fetch origin main --no-tags",
+                       'git worktree add --detach .recover "$DEPLOY_SHA"',
+                       '--root .recover --deployment-sha "$DEPLOY_SHA"',
+                       '--stable-source "$GITHUB_WORKSPACE/.website-build/live-version-index.json"',
+                       '--trusted-declaration "$GITHUB_WORKSPACE/docs/maintained-guides.json"',
+                       'echo "hash=sha256:$(sha256sum .website-build/prior-site/version-index.json',
+                       "baseline_mode=reconstructed"):
+            self.assertIn(needle, rebuild)
+
     def test_cd_skips_alias_move_and_rollback_when_nightly_already_bound(self):
         import yaml
         doc = yaml.safe_load((release.ROOT / ".github/workflows/cd.yml").read_text(

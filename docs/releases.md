@@ -346,7 +346,7 @@ explicit outcome checks, restoring both aliases and docs to the prior verified
 receipt; retry resumes that exact digest. Offline fixtures inject a second-
 registry write failure and a final-probe failure to prove the invariant.
 
-Rollback uses the separately verified prior receipt captured before any write, never the candidate receipt, and redeploys the exact prior docs bytes from a distinct Pages artifact (byte hash checked). The stable gate consumes observed dual-registry digests and compensates a failed alias write; older release targets without the trusted gate script are refused explicitly.
+Rollback uses the separately verified prior receipt captured before any write, never the candidate receipt, and redeploys the exact prior docs bytes from a distinct Pages artifact (byte hash checked). When the Pages artifact of the last successful deployment is no longer retained, the Nightly transaction rebuilds the prior docs from that deployment's exact commit and compares them with the live site, as the docs-only lane does; the result is a reconstruction, and a probe or rollback deployment is never rebuilt this way. The stable gate consumes observed dual-registry digests and compensates a failed alias write; older release targets without the trusted gate script are refused explicitly.
 
 The verified current Docker Hub nightly baseline (`sha256:ecc89ba9…`, commit
 `d8597d4e…`) is a fact about today's registry, not a mandatory first revision.
