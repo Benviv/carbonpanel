@@ -104,7 +104,7 @@ func TestRestoreProcessExitDuringRemoteDownload(t *testing.T) {
 		http.ServeContent(w, r, "world.zip", time.Time{}, bytes.NewReader(body))
 	}))
 	defer server.Close()
-	endpoint := server.URL + "/restore-fixture"
+	endpoint := server.URL
 
 	childTemp := t.TempDir()
 	childCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
