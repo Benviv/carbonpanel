@@ -321,9 +321,11 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 			Encrypted: encrypted, EncryptionKeyID: keyID,
 		}
 		created = rec
-		if recErr := s.store.CreateBackupRecord(ctx, rec); recErr != nil {
+		recordCtx, recorded := recordContext(ctx)
+		if recErr := s.store.CreateBackupRecord(recordCtx, rec); recErr != nil {
 			s.log.Error("Backup: failed to record backup %s: %v", destPath, recErr)
 		}
+		recorded()
 
 		// Offsite upload (MINE-138 slice 2). Upload failures are reported in
 		// the output but never fail the local backup.
