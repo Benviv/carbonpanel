@@ -19,6 +19,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/activity"
 	"github.com/athNdev/carbon-panel/internal/auth"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/operation"
 	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/internal/scheduler"
 	"github.com/athNdev/carbon-panel/pkg/logger"
@@ -551,4 +552,24 @@ func TestTaskMutationWritesAuditRow(t *testing.T) {
 	assert.Len(t, adminAuditRows(t, svc.store, activity.EventTaskUpdate), 1)
 	assert.Len(t, adminAuditRows(t, svc.store, activity.EventTaskToggle), 1)
 	assert.Len(t, adminAuditRows(t, svc.store, activity.EventTaskDelete), 1)
+}
+
+// TestTriggerTaskWhileDataIsReplacedIsRetryable pins the code a caller gets for
+// a run that a backup restore refuses.
+func TestTriggerTaskWhileDataIsReplacedIsRetryable(t *testing.T) {
+	svc, server, _ := setupTaskTestServiceAuthorized(t)
+	ctx := taskAdminContext()
+	task := &storage.ScheduledTask{
+		ID: "refused", ServerID: server.ID, Name: "refused",
+		TaskType: storage.TaskTypeScript, Config: `{"script_path":"/x"}`,
+		Status: storage.TaskStatusEnabled, Schedule: storage.ScheduleTypeOnce,
+	}
+	require.NoError(t, svc.store.CreateScheduledTask(ctx, task))
+	end, err := operation.BeginDataReplacement(server.ID)
+	require.NoError(t, err)
+	defer end()
+
+	_, err = svc.TriggerTask(ctx, connect.NewRequest(&v1.TriggerTaskRequest{Id: task.ID}))
+	assert.Equal(t, connect.CodeAborted, connect.CodeOf(err))
+	assert.ErrorIs(t, err, operation.ErrDataBeingReplaced)
 }

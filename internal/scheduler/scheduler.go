@@ -783,7 +783,7 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 		}
 		execution.RetryNum = attempt + 1
 	}
-	if execErr != nil && task.TaskType == storage.TaskTypeCommand && task.RetryCount > 0 {
+	if execErr != nil && task.TaskType == storage.TaskTypeCommand && task.RetryCount > 0 && !errors.Is(execErr, operation.ErrDataBeingReplaced) {
 		if output != "" {
 			output += "\n"
 		}
@@ -797,7 +797,7 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 	execution.Output = output
 
 	if execErr != nil {
-		if execCtx.Err() == context.DeadlineExceeded {
+		if execCtx.Err() == context.DeadlineExceeded && !errors.Is(execErr, operation.ErrDataBeingReplaced) {
 			execution.Status = storage.ExecutionStatusTimeout
 			execution.Error = "execution timed out"
 		} else if execCtx.Err() == context.Canceled {
@@ -886,6 +886,17 @@ func (s *Scheduler) recordChainStop(ctx context.Context, execution *storage.Task
 
 // runTaskType dispatches a single execution attempt to the type-specific executor
 func (s *Scheduler) runTaskType(ctx context.Context, server *storage.Server, task *storage.ScheduledTask, eventType v1.TriggeredEventType, eventData map[string]any) (string, error) {
+	switch task.TaskType {
+	case storage.TaskTypeWebhook, storage.TaskTypeStart, storage.TaskTypeStop, storage.TaskTypeRestart, storage.TaskTypeBackup:
+		// A webhook does not touch the server, and the others need its lifecycle
+		// transition, which a restore holds.
+	default:
+		end, err := operation.BeginDataWork(server.ID)
+		if err != nil {
+			return "", err
+		}
+		defer end()
+	}
 	switch task.TaskType {
 	case storage.TaskTypeCommand:
 		return s.executeCommandTask(ctx, server, task)
