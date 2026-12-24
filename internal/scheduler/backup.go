@@ -41,8 +41,8 @@ type BackupTaskConfig struct {
 	MinBackups    int      `json:"min_backups"`
 	// Exclude is extra globs on top of defaultBackupExcludes.
 	Exclude []string `json:"exclude"`
-	// StopForBackup stops a running or unhealthy server for the archive and
-	// starts it again afterwards, including when the archive fails. A failed
+	// StopForBackup stops a running, starting or unhealthy server for the archive
+	// and starts it again afterwards, including when the archive fails. A failed
 	// restart is returned with the backup error so the server is not left
 	// stopped silently.
 	StopForBackup bool `json:"stop_for_backup"`
@@ -749,9 +749,10 @@ func (s *Scheduler) uploadBackupToS3(ctx context.Context, server *storage.Server
 	return key, nil
 }
 
-// stopServerForBackup stops a running or unhealthy container. A stopped
-// server is left alone. The caller starts it again after the archive,
-// including on failure.
+// stopServerForBackup stops a running, starting or unhealthy container. A stopped
+// or paused server is left alone, and so is one that the panel has marked as
+// failed while Docker still tries to start it. The caller starts the ones stopped here
+// again after the archive, including on failure.
 func (s *Scheduler) stopServerForBackup(ctx context.Context, server *storage.Server) (bool, error) {
 	if server.ContainerID == "" {
 		return false, nil
@@ -767,7 +768,16 @@ func (s *Scheduler) stopServerForBackup(ctx context.Context, server *storage.Ser
 	if err != nil {
 		return false, fmt.Errorf("stop_for_backup: %w", err)
 	}
-	if status != storage.StatusRunning && status != storage.StatusUnhealthy {
+	switch status {
+	case storage.StatusRunning, storage.StatusUnhealthy:
+	case storage.StatusStarting:
+		if server.Status == storage.StatusError {
+			// The panel has marked it as failed, usually because it keeps
+			// crashing. A new start would give it new attempts, and each time
+			// it gives up can trigger the next backup.
+			return false, nil
+		}
+	default:
 		return false, nil
 	}
 	if _, err := dockerCli.StopContainer(ctx, server.ContainerID); err != nil {

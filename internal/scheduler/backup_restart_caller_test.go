@@ -26,9 +26,18 @@ import (
 // TestServerStoppedForABackupStartsAgain ends a backup that stops its server in
 // different ways, and says for each whether the server runs afterwards.
 func TestServerStoppedForABackupStartsAgain(t *testing.T) {
+	const (
+		up         = `{"Status":"running","Running":true}`
+		starting   = `{"Status":"running","Running":true,"Health":{"Status":"starting"}}`
+		unhealthy  = `{"Status":"running","Running":true,"Health":{"Status":"unhealthy"}}`
+		restarting = `{"Status":"restarting","Running":true,"Restarting":true}`
+		paused     = `{"Status":"paused","Running":true,"Paused":true}`
+		down       = `{"Status":"exited"}`
+	)
 	for _, tc := range []struct {
 		name         string
 		before       string // the container's state before the backup, if not running
+		failed       bool   // the panel has marked the server as failed
 		leaveAt      string // the Docker call during which the caller leaves
 		leaveAtSave  bool   // the caller leaves when the archive is recorded
 		cancelAt     string // the Docker call during which the run is cancelled
@@ -40,7 +49,7 @@ func TestServerStoppedForABackupStartsAgain(t *testing.T) {
 		archiveFails bool
 		limit        time.Duration // how long the restart goes on without its caller, if not a minute
 		startHangs   bool
-		running      bool
+		running      bool // the server is up afterwards
 	}{
 		{name: "caller stays", running: true},
 		{name: "caller stays, archive fails", archiveFails: true, running: true},
@@ -58,7 +67,13 @@ func TestServerStoppedForABackupStartsAgain(t *testing.T) {
 		{name: "panel shuts down during the restart", leaveAt: "start", shutDownAt: "start", startHangs: true},
 		{name: "scheduler stops during the stop", stopAt: "stop"},
 		{name: "scheduler stops during the restart", stopAt: "start", startHangs: true},
-		{name: "server was not running", before: `{"Status":"exited"}`, leaveAtSave: true},
+		{name: "server was not running", before: down, leaveAtSave: true},
+		{name: "server is paused", before: paused, running: true},
+		{name: "server is unhealthy", before: unhealthy, running: true},
+		{name: "server is still starting", before: starting, running: true},
+		{name: "server is between two attempts to start", before: restarting, running: true},
+		{name: "server keeps crashing", before: restarting, failed: true, running: true},
+		{name: "server is still starting, stop fails", before: starting, leaveAt: "stop", stopFails: true, running: true},
 		{name: "stop fails", leaveAt: "stop", stopFails: true, running: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,7 +88,6 @@ func TestServerStoppedForABackupStartsAgain(t *testing.T) {
 			store, config := fixture.store, fixture.appConfig
 			var s *Scheduler
 
-			const up, down = `{"Status":"running","Running":true}`, `{"Status":"exited"}`
 			var state atomic.Value // of the container
 			state.Store(up)
 			if tc.before != "" {
@@ -150,14 +164,25 @@ func TestServerStoppedForABackupStartsAgain(t *testing.T) {
 			}
 			// Unhealthy: the backup stops the server, and sends it no commands first.
 			server.Name, server.Status = "server", storage.StatusUnhealthy
+			if tc.failed {
+				server.Status = storage.StatusError
+			}
 			requireNoErr(t, store.CreateServer(ctx, server))
 			requireNoErr(t, store.CreateScheduledTask(ctx, &storage.ScheduledTask{
 				ID: "task", Name: "task", ServerID: server.ID, TaskType: storage.TaskTypeBackup, Config: `{"stop_for_backup":true}`,
 				Status: storage.TaskStatusEnabled, Schedule: storage.ScheduleTypeOnce, Timeout: tc.timeout,
 			}))
-			if tc.leaveAtSave {
-				leaveOn(t, store, "backup_records", leave)
-			}
+			leftAlone := tc.before == down || tc.before == paused || tc.failed
+			archived := false
+			leaveOn(t, store, "backup_records", func() {
+				if now := state.Load(); !archived && !leftAlone && now != down {
+					t.Errorf("the server was archived while it was up: %v", now)
+				}
+				archived = true
+				if tc.leaveAtSave {
+					leave()
+				}
+			})
 
 			ended := tc.cancelAt != "" || tc.timeout > 0
 			if ended {
@@ -172,18 +197,24 @@ func TestServerStoppedForABackupStartsAgain(t *testing.T) {
 			if run == nil {
 				t.Fatal(runErr)
 			}
-			if running := state.Load() == up; running != tc.running {
+			if running := state.Load() != down; running != tc.running {
 				t.Errorf("server runs = %v, want %v; the run: %v", running, tc.running, runErr)
 			}
 			if tc.archiveFails && (runErr == nil || !strings.HasPrefix(runErr.Error(), "installation identity")) {
 				t.Errorf("the run: %v; want the archive's own error", runErr)
 			}
+			if want := !tc.archiveFails && !tc.stopFails; archived != want {
+				t.Errorf("an archive was recorded = %v, want %v; the run: %v", archived, want, runErr)
+			}
 			wantStarts := int32(1)
-			if tc.before == down || tc.stopFails || tc.shutDownAt == "stop" || tc.stopAt == "stop" {
+			if leftAlone || tc.stopFails || tc.shutDownAt == "stop" || tc.stopAt == "stop" {
 				wantStarts = 0
 			}
 			if starts.Load() != wantStarts {
 				t.Fatalf("server was started %d times, want %d", starts.Load(), wantStarts)
+			}
+			if tc.before != "" && wantStarts == 0 && state.Load() != tc.before {
+				t.Fatalf("state = %v, was %s; want the server left alone", state.Load(), tc.before)
 			}
 			if ended {
 				runs, err := store.ListServerTaskExecutions(context.Background(), server.ID, 10)
