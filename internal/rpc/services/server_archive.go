@@ -369,7 +369,7 @@ func archiveMountKey(source, target string, readOnly bool) string {
 type archiveDeadlineContextKey struct{}
 
 // WithArchiveResponseDeadline lets the mounted Connect handler hand its write
-// deadline to a server archive operation or a backup restore, which can outlast
+// deadline to a server archive operation, a backup or a restore, which can outlast
 // the HTTP server's write timeout.
 func WithArchiveResponseDeadline(ctx context.Context, extend func(time.Time) error) context.Context {
 	return context.WithValue(ctx, archiveDeadlineContextKey{}, extend)

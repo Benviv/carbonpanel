@@ -31,10 +31,11 @@ func (d *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
 	return nil
 }
 
-// TestMountedRestoreSetsItsWriteDeadline calls a restore through the handlers
-// that the panel mounts. The archive is missing, so it ends early. A caller
-// without permission must not get a request without a limit.
-func TestMountedRestoreSetsItsWriteDeadline(t *testing.T) {
+// TestMountedBackupAndRestoreSetTheirWriteDeadline calls a backup and a restore
+// through the handlers that the panel mounts. This panel has no backup runner and
+// the archive is missing, so both end early. A caller without permission must not
+// get a request without a limit.
+func TestMountedBackupAndRestoreSetTheirWriteDeadline(t *testing.T) {
 	ctx := context.Background()
 	store := newTestStore(t)
 	enforcer, err := rbac.NewEnforcer(store.DB())
@@ -53,8 +54,8 @@ func TestMountedRestoreSetsItsWriteDeadline(t *testing.T) {
 	s := &Server{store: store, enforcer: enforcer, config: &config.Config{}, log: logger.New()}
 	mux := http.NewServeMux()
 	s.registerServices(mux, nil)
-	restoreAs := func(role string) *deadlineRecorder {
-		r := httptest.NewRequest(http.MethodPost, carbonpanelv1connect.BackupServiceRestoreBackupProcedure, strings.NewReader(`{"id":"b-deadline"}`))
+	callAs := func(role, procedure, body string) *deadlineRecorder {
+		r := httptest.NewRequest(http.MethodPost, procedure, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r = r.WithContext(auth.WithUser(ctx, &auth.AuthenticatedUser{ID: "u", Username: "u", Roles: []string{role}}))
 		w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
@@ -62,16 +63,20 @@ func TestMountedRestoreSetsItsWriteDeadline(t *testing.T) {
 		return w
 	}
 
-	w := restoreAs("admin")
-	if !strings.Contains(w.Body.String(), "backup archive not found") {
-		t.Fatalf("response = %d %s; want the missing archive", w.Code, w.Body)
-	}
-	if len(w.deadlines) != 2 || !w.deadlines[0].IsZero() || w.deadlines[1].Before(time.Now()) {
-		t.Fatalf("write deadlines = %v; want none for the work, and then one for the answer", w.deadlines)
-	}
-
-	w = restoreAs("nobody")
-	if w.Code != http.StatusForbidden || len(w.deadlines) != 0 {
-		t.Fatalf("without permission: %d, write deadlines %v; want 403 and none set", w.Code, w.deadlines)
+	for _, tc := range []struct{ procedure, body, ends string }{
+		{carbonpanelv1connect.BackupServiceCreateBackupProcedure, `{"serverId":"srv-deadline"}`, "backup runner is not configured"},
+		{carbonpanelv1connect.BackupServiceRestoreBackupProcedure, `{"id":"b-deadline"}`, "backup archive not found"},
+	} {
+		w := callAs("admin", tc.procedure, tc.body)
+		if !strings.Contains(w.Body.String(), tc.ends) {
+			t.Fatalf("%s = %d %s; want %q", tc.procedure, w.Code, w.Body, tc.ends)
+		}
+		if len(w.deadlines) != 2 || !w.deadlines[0].IsZero() || w.deadlines[1].Before(time.Now()) {
+			t.Fatalf("%s: write deadlines = %v; want none for the work, and then one for the answer", tc.procedure, w.deadlines)
+		}
+		w = callAs("nobody", tc.procedure, tc.body)
+		if w.Code != http.StatusForbidden || len(w.deadlines) != 0 {
+			t.Fatalf("%s without permission: %d, write deadlines %v; want 403 and none set", tc.procedure, w.Code, w.deadlines)
+		}
 	}
 }
