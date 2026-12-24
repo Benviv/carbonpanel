@@ -463,9 +463,7 @@ class SavedIdentityTests(unittest.TestCase):
         bundle["fork_allowed"] = False
         rewrite_bundle(out, bundle)
         secret_path = out / "enrollment-secret.bin"
-        secret_path.write_bytes(secret)
-        if os.name == "posix":
-            secret_path.chmod(0o600)
+        enroll._write_private_bytes(secret_path, secret)
         return out
 
     def test_pre_pr_legacy_identity_is_refused_read_only(self):

@@ -53,7 +53,7 @@ ENROLL_STDOUT_RE = re.compile(
     r'\s*"contract_ref"\s*:\s*"[^"]+"\s*,'
     r'\s*"node_id"\s*:\s*"node-[0-9a-f]{32}"\s*\}'
 )
-SECRET_MARKERS = (
+PEM_AND_FIELD_MARKERS = (
     "BEGIN PRIVATE KEY",
     "BEGIN CERTIFICATE",
     "enrollment_secret:",
@@ -593,7 +593,7 @@ def scan_serial_log(path):
     result["boot_label_failure"] = bool(BOOT_LABEL_FAILURE_RE.search(text))
     result["emergency_mode"] = bool(EMERGENCY_MODE_RE.search(text))
     # Only flag high-signal literal secret material markers; absence is not proven.
-    for marker in SECRET_MARKERS:
+    for marker in PEM_AND_FIELD_MARKERS:
         if marker in text and marker != "enrollment-secret.bin":
             result["simple_secret_markers_found"].append(marker)
     return result
@@ -915,10 +915,12 @@ def run_boot_attempt(image_path, seed_nocloud_dir, work_dir, timeout_seconds=180
             "reason": "no enroll stdout JSON or cloud-init-finished marker in captured serial log",
         }
 
-    if serial_scan.get("simple_secret_markers_found"):
+    markers = serial_scan.get("simple_secret_markers_found") or []
+    safe_markers = [label for label in PEM_AND_FIELD_MARKERS if label in markers]
+    if safe_markers:
         report["gates"]["serial_secret_scan"] = {
             "status": "FAIL",
-            "markers": serial_scan["simple_secret_markers_found"],
+            "markers": safe_markers,
         }
     else:
         report["gates"]["serial_secret_scan"] = {
