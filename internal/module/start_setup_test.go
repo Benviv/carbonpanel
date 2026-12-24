@@ -1034,9 +1034,25 @@ func TestStartReadsTheServerOnlyForARoute(t *testing.T) {
 // began earlier must not undo it.
 func TestLifecycleWritesKeepSettingsSavedMeanwhile(t *testing.T) {
 	ctx := context.Background()
+	remove := func(f *startSetupFixture) {
+		f.daemon.mu.Lock()
+		defer f.daemon.mu.Unlock()
+		f.daemon.containers = nil
+		delete(f.daemon.inspect, startSetupContainer)
+		f.daemon.nextCreateID = "setup-sidecar-new"
+	}
 	refuse := func(f *startSetupFixture, what string) error {
 		if err := f.manager.StartModule(ctx, f.module.ID); err == nil {
 			return errors.New("a start reported success " + what)
+		}
+		return nil
+	}
+	refuseAndRecord := func(f *startSetupFixture, what string) error {
+		if err := refuse(f, what); err != nil {
+			return err
+		}
+		if row, err := f.store.GetModule(ctx, f.module.ID); err != nil || row.Status != storage.ModuleStatusError {
+			return errors.New("the failed start was not recorded")
 		}
 		return nil
 	}
@@ -1044,13 +1060,22 @@ func TestLifecycleWritesKeepSettingsSavedMeanwhile(t *testing.T) {
 		"start": func(f *startSetupFixture) error { return f.manager.StartModule(ctx, f.module.ID) },
 		"start that fails": func(f *startSetupFixture) error {
 			f.failStartReply.Store(true)
-			if err := refuse(f, "although Docker refused it"); err != nil {
+			return refuseAndRecord(f, "although Docker refused it")
+		},
+		"start that replaces a missing container": func(f *startSetupFixture) error {
+			remove(f)
+			return f.manager.StartModule(ctx, f.module.ID)
+		},
+		"start that cannot create its container": func(f *startSetupFixture) error {
+			remove(f)
+			f.daemon.imagePresent = false
+			return refuseAndRecord(f, "without an image")
+		},
+		"start on a node that is gone": func(f *startSetupFixture) error {
+			if err := f.store.MoveServerModulesToNode(ctx, f.module.ServerID, "gone"); err != nil {
 				return err
 			}
-			if row, err := f.store.GetModule(ctx, f.module.ID); err != nil || row.Status != storage.ModuleStatusError {
-				return errors.New("the failed start was not recorded")
-			}
-			return nil
+			return refuseAndRecord(f, "on a node that is gone")
 		},
 		"replay": func(f *startSetupFixture) error {
 			f.failRunningWrite.Store(true)
@@ -1061,6 +1086,12 @@ func TestLifecycleWritesKeepSettingsSavedMeanwhile(t *testing.T) {
 			return f.manager.resumeModuleStart(ctx, f.cli, f.module.ID)
 		},
 		"stop": func(f *startSetupFixture) error { return f.manager.StopModule(ctx, f.module.ID) },
+		"recreate": func(f *startSetupFixture) error {
+			if err := f.manager.StartModule(ctx, f.module.ID); err != nil {
+				return err
+			}
+			return f.manager.RecreateModule(ctx, f.module.ID)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newStartSetupFixture(t)
@@ -1250,6 +1281,226 @@ func TestReconcileKeepsWhatWasSavedMeanwhile(t *testing.T) {
 	}
 }
 
+// A container that another action creates while reconciliation looks for the old
+// one is kept. If the module's new ID is of a missing container too, which a stale
+// save can do, the same pass still settles the module. If the server moved, the
+// module runs on the new node.
+func TestReconcileLooksAgainIfTheContainerWasReplaced(t *testing.T) {
+	ctx := context.Background()
+	const newer = "setup-sidecar-new"
+	for name, tc := range map[string]struct {
+		recorded storage.ModuleStatus
+		alive    bool
+		outcome  ReconcileOutcome
+		id       string
+		creates  int
+	}{
+		"running, new one runs":  {storage.ModuleStatusRunning, true, ReconcileInSync, newer, 0},
+		"stopped, new one runs":  {storage.ModuleStatusStopped, true, ReconcileInSync, newer, 0},
+		"running, new one gone":  {storage.ModuleStatusRunning, false, ReconcileRecreated, "another-sidecar", 1},
+		"stopping, new one gone": {storage.ModuleStatusStopping, false, ReconcileStopped, "", 0},
+		"running, server moved":  {storage.ModuleStatusRunning, false, ReconcileRecreated, "another-sidecar", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newStartSetupFixture(t)
+			f.set(t, "init_command", "")
+			f.set(t, "status", tc.recorded)
+			f.daemon.containers = nil
+			delete(f.daemon.inspect, startSetupContainer)
+			f.daemon.nextCreateID = "another-sidecar"
+			// Just before the pass writes what it decided.
+			replaced := false
+			if err := f.store.DB().Callback().Update().Before("gorm:begin_transaction").Register("fixture:replace", func(tx *gorm.DB) {
+				if tx.Statement.Table == "modules" && !replaced {
+					replaced = true
+					if strings.HasSuffix(name, "server moved") {
+						if err := f.store.MoveServerModulesToNode(ctx, f.module.ServerID, "default"); err != nil {
+							t.Error(err)
+						}
+						return
+					}
+					f.set(t, "container_id", newer)
+					if tc.alive {
+						f.set(t, "status", storage.ModuleStatusRunning)
+						f.daemon.setRunning(newer, "/carbon-panel-module-setup", 19132)
+					}
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			outcome, err := f.manager.ReconcileModule(ctx, f.module.ID)
+			if err != nil || outcome != tc.outcome || !replaced {
+				t.Fatalf("ReconcileModule = %s, %v, replaced %v; want %s", outcome, err, replaced, tc.outcome)
+			}
+			want := storage.ModuleStatusRunning
+			if tc.id == "" {
+				want = storage.ModuleStatusStopped
+			}
+			creates, _, _ := f.daemon.snapshot()
+			if row := f.row(t); row.ContainerID != tc.id || row.Status != want || creates != tc.creates {
+				t.Fatalf("module = container %q, status %s after %d creates; want %q, %s after %d", row.ContainerID, row.Status, creates, tc.id, want, tc.creates)
+			}
+		})
+	}
+}
+
+// If the container ID is cleared during a pass, nothing else settles a module that
+// is starting or stopping. The other statuses say more than "stopped", or are
+// settled elsewhere.
+func TestReconcileSettlesAModuleThatLostItsContainer(t *testing.T) {
+	for _, tc := range []struct {
+		status, want storage.ModuleStatus
+		null         bool
+		outcome      ReconcileOutcome
+	}{
+		{storage.ModuleStatusStarting, storage.ModuleStatusStopped, false, ReconcileStopped},
+		{storage.ModuleStatusStopping, storage.ModuleStatusStopped, false, ReconcileStopped},
+		{storage.ModuleStatusStopping, storage.ModuleStatusStopped, true, ReconcileStopped},
+		{storage.ModuleStatusRunning, storage.ModuleStatusRunning, false, ReconcileSkipped},
+		{storage.ModuleStatusCreating, storage.ModuleStatusCreating, false, ReconcileSkipped},
+		{storage.ModuleStatusError, storage.ModuleStatusError, false, ReconcileSkipped},
+	} {
+		name, id := string(tc.status), any("")
+		if tc.null {
+			name, id = name+", ID is NULL", nil
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newStartSetupFixture(t)
+			f.daemon.containers = nil
+			delete(f.daemon.inspect, startSetupContainer)
+			f.set(t, "status", storage.ModuleStatusStopped)
+			// Just before the pass writes what it decided.
+			cleared := false
+			if err := f.store.DB().Callback().Update().Before("gorm:begin_transaction").Register("fixture:clear", func(tx *gorm.DB) {
+				if tx.Statement.Table == "modules" && !cleared {
+					cleared = true
+					f.set(t, "container_id", id)
+					f.set(t, "status", tc.status)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			outcome, err := f.manager.ReconcileModule(context.Background(), f.module.ID)
+			creates, _, _ := f.daemon.snapshot()
+			if row := f.row(t); err != nil || !cleared || outcome != tc.outcome || row.Status != tc.want || row.ContainerID != "" || creates != 0 {
+				t.Fatalf("ReconcileModule = %s, %v, module %s with container %q after %d creates; want %s, %s", outcome, err, row.Status, row.ContainerID, creates, tc.outcome, tc.want)
+			}
+		})
+	}
+}
+
+// A row whose container ID is NULL has no container either.
+func TestReconcileStopsAModuleWithANullContainerID(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.daemon.containers = nil
+	delete(f.daemon.inspect, startSetupContainer)
+	f.set(t, "container_id", nil)
+	f.set(t, "status", storage.ModuleStatusRunning)
+	if err := f.store.DB().Model(&storage.Server{}).Where("id = ?", f.module.ServerID).Update("status", storage.StatusStopped).Error; err != nil {
+		t.Fatal(err)
+	}
+	outcome, err := f.manager.ReconcileModule(context.Background(), f.module.ID)
+	if row := f.row(t); err != nil || outcome != ReconcileStopped || row.Status != storage.ModuleStatusStopped {
+		t.Fatalf("ReconcileModule = %s, %v, status %s; want it stopped", outcome, err, row.Status)
+	}
+	f.set(t, "container_id", nil)
+	f.set(t, "status", storage.ModuleStatusCreating)
+	err = f.store.RecordStalledModuleCreation(context.Background(), f.module.ID)
+	if row := f.row(t); err != nil || row.Status != storage.ModuleStatusError {
+		t.Fatalf("RecordStalledModuleCreation = %v, status %s; want it failed", err, row.Status)
+	}
+}
+
+// A recreation has no container for a moment. A reconciliation that read the module
+// before its ID was cleared must not wait for the recreation to end and then start
+// the module again.
+func TestReconcileLeavesARecreationAlone(t *testing.T) {
+	f := newStartSetupFixture(t)
+	f.set(t, "init_command", "")
+	if err := f.manager.StartModule(context.Background(), f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.daemon.nextCreateID = "setup-sidecar-new"
+	var removed atomic.Bool
+	f.onRequest = func(path string) {
+		if strings.HasSuffix(path, "/containers/"+startSetupContainer) {
+			f.daemon.mu.Lock() // the fake daemon does not drop a container it removes
+			f.daemon.containers = nil
+			delete(f.daemon.inspect, startSetupContainer)
+			f.daemon.mu.Unlock()
+			removed.Store(true)
+		}
+	}
+
+	type actor struct{}
+	var passes []chan struct{}
+	reconcile := func(name string) chan struct{} {
+		done := make(chan struct{})
+		passes = append(passes, done)
+		go func() {
+			defer close(done)
+			if _, err := f.manager.ReconcileModule(context.WithValue(context.Background(), actor{}, name), f.module.ID); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		}()
+		return done
+	}
+	// A pass that is wrong waits for the recreation, which waits here.
+	settle := func(pass chan struct{}) {
+		select {
+		case <-pass:
+		case <-time.After(5 * time.Second):
+			t.Error("a reconciliation waits for the recreation to end")
+		}
+	}
+	decided, write := make(chan struct{}), make(chan struct{})
+	var early chan struct{}
+	released := false
+	if err := f.store.DB().Callback().Update().Before("gorm:begin_transaction").Register("fixture:reconcile", func(tx *gorm.DB) {
+		switch tx.Statement.Context.Value(actor{}) {
+		case "early": // its first write
+			select {
+			case <-decided:
+			default:
+				close(decided)
+				<-write
+			}
+		case "recreation":
+			if !removed.Load() || released {
+				return
+			}
+			if early == nil {
+				// This one decides now, but writes after the ID is cleared.
+				early = reconcile("early")
+				select {
+				case <-decided:
+				case <-early:
+					t.Error("the early reconciliation recorded nothing")
+				}
+			}
+			if f.row(t).ContainerID == "" {
+				released = true
+				close(write)
+				settle(early)
+			} else if columns, _ := tx.Statement.Dest.(map[string]any); columns["container_id"] == "" {
+				settle(reconcile("before the ID is cleared"))
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.manager.RecreateModule(context.WithValue(context.Background(), actor{}, "recreation"), f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, pass := range passes {
+		<-pass
+	}
+	creates, _, _ := f.daemon.snapshot()
+	if starts := f.daemon.startCount() - 1; creates != 1 || starts != 1 || f.row(t).Status != storage.ModuleStatusRunning {
+		t.Fatalf("%d creates, %d starts, status %s; want one container, started once", creates, starts, f.row(t).Status)
+	}
+}
+
 // Only a daemon that says the container does not exist allows a new one.
 func TestStartReplacesOnlyAMissingContainer(t *testing.T) {
 	ctx := context.Background()
@@ -1370,6 +1621,49 @@ func TestStopWaitsForItsRecordWhileTheCallerDoes(t *testing.T) {
 		if err := f.manager.StopModule(context.Background(), f.module.ID); (err != nil) != fails || writes != 2 {
 			t.Fatalf("StopModule = %v after %d writes, want 2", err, writes)
 		}
+	}
+}
+
+// A recreation that fails after the old container is gone must leave a module
+// that ran marked as running, or reconciliation does not bring it back.
+func TestInterruptedRecreationIsReconciled(t *testing.T) {
+	ctx := context.Background()
+	f := newStartSetupFixture(t)
+	f.set(t, "init_command", "")
+	if err := f.manager.StartModule(ctx, f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	var failServerRead atomic.Bool
+	if err := f.store.DB().Callback().Query().Before("gorm:query").Register("fixture:fail_server_read", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*storage.Server); ok && failServerRead.Load() {
+			_ = tx.AddError(errors.New("database is unavailable"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.onRequest = func(path string) {
+		if strings.HasSuffix(path, "/containers/"+startSetupContainer) { // the removal
+			failServerRead.Store(true)
+		}
+	}
+	f.daemon.nextCreateID = "setup-sidecar-new"
+	if err := f.manager.RecreateModule(ctx, f.module.ID); err == nil {
+		t.Fatal("RecreateModule succeeded without its server row")
+	}
+	if row := f.row(t); row.Status != storage.ModuleStatusRunning || row.ContainerID != "" {
+		t.Fatalf("module = status %s, container %q; want running without a container", row.Status, row.ContainerID)
+	}
+	f.daemon.mu.Lock() // the fake daemon goes on listing a container it removed
+	f.daemon.containers = nil
+	delete(f.daemon.inspect, startSetupContainer)
+	f.daemon.mu.Unlock()
+	f.onRequest = nil
+	failServerRead.Store(false)
+	if _, err := f.manager.ReconcileModule(ctx, f.module.ID); err != nil {
+		t.Fatal(err)
+	}
+	if row := f.row(t); row.Status != storage.ModuleStatusRunning || row.ContainerID != "setup-sidecar-new" {
+		t.Fatalf("after reconciliation: status %s, container %q", row.Status, row.ContainerID)
 	}
 }
 
