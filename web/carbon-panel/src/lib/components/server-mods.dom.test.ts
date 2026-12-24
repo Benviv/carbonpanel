@@ -142,7 +142,8 @@ const installedMod = create(ModSchema, {
 	description: '',
 	version: '1.0.0',
 	enabled: true,
-	fileSize: 1024n
+	fileSize: 1024n,
+	uploadedAt: { seconds: 1700000000n, nanos: 0 }
 });
 
 type ModClient = {
@@ -260,6 +261,219 @@ for (const variant of [
 		}
 	});
 }
+
+for (const variant of [
+	{ label: 'mod', loader: ModLoader.FABRIC, noun: 'mod', directory: 'mods' },
+	{ label: 'plugin', loader: ModLoader.PAPER, noun: 'plugin', directory: 'plugins' }
+] as const) {
+	test(`the loaded ${variant.label} tab searches with the loader noun`, async () => {
+		stubModClient();
+		const ui = mountUiFor(
+			create(ServerSchema, {
+				id: 'srv-1',
+				name: 'survival',
+				containerId: 'container-1',
+				status: ServerStatus.RUNNING,
+				modLoader: variant.loader
+			})
+		);
+		try {
+			await flush();
+			const search = ui.target.querySelector<HTMLInputElement>('input[type="search"]');
+			assert.ok(search, 'the loaded list exposes a search field');
+			assert.equal(search.getAttribute('placeholder'), `Search installed ${variant.noun}s...`);
+		} finally {
+			ui.unmount();
+		}
+	});
+
+	test(`the empty ${variant.label} tab names the loader noun`, async () => {
+		stubModClient({ listMods: async () => ({ mods: [] }) });
+		const ui = mountUiFor(
+			create(ServerSchema, {
+				id: 'srv-1',
+				name: 'survival',
+				containerId: 'container-1',
+				status: ServerStatus.RUNNING,
+				modLoader: variant.loader
+			})
+		);
+		try {
+			await flush();
+			assert.match(ui.target.textContent ?? '', new RegExp(`No ${variant.noun}s installed`));
+			assert.ok(
+				ui.target.querySelector<HTMLInputElement>('input[type="search"]'),
+				'a successfully loaded empty list still offers the search field'
+			);
+			const chip = ui.target.querySelector('.server-tab-title-row span');
+			assert.ok(chip, 'the directory chip renders for content-capable loaders');
+			assert.equal(chip.textContent?.trim(), `${variant.directory}/`);
+		} finally {
+			ui.unmount();
+		}
+	});
+}
+
+test('a vanilla server suppresses the chip and offers a Configuration link', async () => {
+	stubModClient({ listMods: async () => ({ mods: [] }) });
+	const ui = mountUiFor(
+		create(ServerSchema, {
+			id: 'srv-1',
+			name: 'survival',
+			containerId: 'container-1',
+			status: ServerStatus.RUNNING,
+			modLoader: ModLoader.VANILLA
+		})
+	);
+	try {
+		await flush();
+		assert.equal(
+			ui.target.querySelector('.server-tab-title-row span'),
+			null,
+			'a vanilla server has no content directory to advertise'
+		);
+		const configuration = Array.from(ui.target.querySelectorAll('a')).find((link) =>
+			link.textContent?.includes('Open Configuration')
+		);
+		assert.ok(configuration, 'the vanilla empty state points at Configuration');
+		assert.match(configuration.getAttribute('href') ?? '', /\?tab=configuration$/);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a load error shows the retry state without filter counts or search', async () => {
+	stubModClient({
+		listMods: async () => {
+			throw new Error('plain failure');
+		}
+	});
+	const ui = mountUiFor(
+		create(ServerSchema, {
+			id: 'srv-1',
+			name: 'survival',
+			containerId: 'container-1',
+			status: ServerStatus.RUNNING,
+			modLoader: ModLoader.FABRIC
+		})
+	);
+	try {
+		await flush();
+		const text = ui.target.textContent ?? '';
+		assert.match(text, /Couldn't load installed mods/);
+		assert.doesNotMatch(text, /All \(/);
+		assert.doesNotMatch(text, /Enabled \(/);
+		assert.doesNotMatch(text, /Disabled \(/);
+		assert.equal(
+			ui.target.querySelector('input[type="search"]'),
+			null,
+			'there is nothing to search while the list failed to load'
+		);
+		assert.ok(
+			Array.from(ui.target.querySelectorAll('button')).some((button) =>
+				button.textContent?.includes('Retry')
+			),
+			'the error state keeps its retry action'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('the compact detail line keeps file, size and update date reachable', async () => {
+	stubModClient();
+	const ui = mountUi();
+	try {
+		await flush();
+		const compact = ui.target.querySelector('.compact-detail');
+		assert.ok(compact, 'the row carries the narrow-layout detail line');
+		assert.match(compact.textContent ?? '', /example\.jar/);
+		assert.match(compact.textContent ?? '', /1 KB/);
+		assert.match(compact.textContent ?? '', /2023/);
+	} finally {
+		ui.unmount();
+	}
+});
+
+for (const width of [1440, 390]) {
+	test(`the installed row names Download and Delete at ${width}px`, async () => {
+		stubModClient();
+		const ui = mountUi();
+		ui.target.style.width = `${width}px`;
+		try {
+			await flush();
+			const download = ui.target.querySelector<HTMLButtonElement>(
+				'button[aria-label="Download example.jar"]'
+			);
+			assert.ok(download, 'the download icon button carries its accessible name');
+			assert.equal(download.getAttribute('title'), 'Download mod file');
+			const remove = ui.target.querySelector<HTMLButtonElement>(
+				'button[aria-label="Delete Example"]'
+			);
+			assert.ok(remove, 'the delete icon button carries its accessible name');
+			assert.equal(remove.getAttribute('title'), 'Delete Example');
+		} finally {
+			ui.unmount();
+		}
+	});
+}
+
+test('the delete icon button still opens the confirmation instead of deleting', async () => {
+	let deletes = 0;
+	stubModClient({
+		deleteMod: async () => {
+			deletes += 1;
+			return {};
+		}
+	});
+	const ui = mountUi();
+	try {
+		await flush();
+		const remove = ui.target.querySelector<HTMLButtonElement>(
+			'button[aria-label="Delete Example"]'
+		);
+		assert.ok(remove, 'the delete icon button carries its accessible name');
+		remove.click();
+		await flush();
+		assert.equal(deletes, 0, 'the row action must not delete before confirmation');
+		const dialog = document.querySelector('[role="dialog"]');
+		assert.ok(dialog, 'the delete confirmation opens');
+		assert.match(dialog.textContent ?? '', /Delete mod\?/);
+		assert.ok(
+			Array.from(dialog.querySelectorAll('button')).some((button) =>
+				button.textContent?.includes('Delete Mod')
+			),
+			'the confirmation keeps its explicit delete action'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('the compact detail and table keep a contiguous heading outline with no new focus stops', async () => {
+	stubModClient();
+	const ui = mountUi();
+	try {
+		await flush();
+		const levels = Array.from(
+			ui.target.querySelectorAll<HTMLHeadingElement>('h1, h2, h3, h4, h5, h6')
+		).map((heading) => Number(heading.tagName.slice(1)));
+		assert.deepEqual(
+			levels,
+			[2, 3, 4],
+			'the panel, table title and row names run 2 -> 3 -> 4 without a skipped level'
+		);
+		const compact = ui.target.querySelector('.compact-detail');
+		assert.ok(compact, 'the row carries the narrow-layout detail line');
+		assert.equal(
+			compact.querySelector('a, button, input, select, textarea, [tabindex]'),
+			null,
+			'the compact detail adds no focus stop inside the row'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
 
 test('a tagged mod-listing failure adds no component toast', async () => {
 	stubModClient({
@@ -409,6 +623,11 @@ test('a failed update check keeps the installed rows and reports on the strip (i
 		);
 		const status = ui.target.querySelector('[role="status"]');
 		assert.ok(status, 'the status strip renders');
+		assert.equal(
+			status.querySelector('h1, h2, h3, h4, h5, h6'),
+			null,
+			'the status strip adds no heading level'
+		);
 		assert.match(
 			status.textContent ?? '',
 			/Update check failed/,

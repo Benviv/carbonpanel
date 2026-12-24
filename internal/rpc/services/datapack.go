@@ -229,6 +229,12 @@ func (s *DatapackService) InstallDatapack(ctx context.Context, req *connect.Requ
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
 	}
 
+	if !msg.GetStage() {
+		if err := refuseContentIO(ctx, s.store, server, "datapack install"); err != nil {
+			return nil, storageError(err)
+		}
+	}
+
 	// Resolve the file from the provider that produced the id; when the caller
 	// does not name one (older clients), try every provider so results from any
 	// search remain installable.
@@ -375,6 +381,12 @@ func (s *DatapackService) UploadDatapack(ctx context.Context, req *connect.Reque
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
 	}
 
+	if !msg.GetStage() {
+		if err := refuseContentIO(ctx, s.store, server, "datapack upload"); err != nil {
+			return nil, storageError(err)
+		}
+	}
+
 	ownerID := uploadOwnerID(ctx)
 	tempPath, originalFilename, err := s.uploadManager.GetTempPathFor(msg.UploadSessionId, ownerID)
 	if err != nil {
@@ -487,6 +499,10 @@ func (s *DatapackService) ListDatapacks(ctx context.Context, req *connect.Reques
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
 	}
 
+	if err := refuseContentIO(ctx, s.store, server, "datapack listing"); err != nil {
+		return nil, storageError(err)
+	}
+
 	root, err := dataRootFor(ctx, s.store, server, false, s.storageResolver)
 	if err != nil {
 		return nil, storageError(err)
@@ -525,6 +541,10 @@ func (s *DatapackService) DeleteDatapack(ctx context.Context, req *connect.Reque
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+	}
+
+	if err := refuseContentIO(ctx, s.store, server, "datapack delete"); err != nil {
+		return nil, storageError(err)
 	}
 
 	if err := minecraft.ValidateDatapackFilename(msg.FileName); err != nil {

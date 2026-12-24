@@ -140,13 +140,16 @@ class VersionContractTests(unittest.TestCase):
     def test_candidate_marker_fails_closed_without_exact_input(self):
         index = vc.version_index(self.contract, self.catalog, ROOT)
         expect = {"revision": NIGHTLY_SHA, "digest": "sha256:" + "c" * 64,
-                  "state": "candidate", "receipt": "OSS-413-candidate"}
+                  "state": "candidate", "receipt": "OSS-413-candidate",
+                  "ghcr": f"{vc.ORGANIZATION_GHCR}:nightly"}
         promoted = vc.apply_promotion(self.contract, expect)
         candidate = vc.candidate_index(
             vc.version_index(promoted, self.catalog, ROOT), NIGHTLY_SHA, expect["receipt"])
         errors = []
         check_channels(candidate, errors, expect)
         self.assertEqual(errors, [])
+        check_channels(candidate, errors, dict(expect, ghcr=vc.REGISTRY_REFS["nightly"]["ghcr"]))
+        self.assertIn("published nightly channel marker disagrees with the source contract", errors)
         errors = []
         check_channels(candidate, errors)
         self.assertTrue(any("route must be" in item and "/docs/nightly/" in item

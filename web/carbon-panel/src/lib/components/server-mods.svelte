@@ -10,11 +10,17 @@ one at https://mozilla.org/MPL/2.0/.
 
 <script lang="ts">
 	import { Upload, Download, Trash2, FileText, X, Boxes, Search, Check, Ban } from '@lucide/svelte';
+	import { resolve } from '$app/paths';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { toast } from 'svelte-sonner';
-	import { ModLoader, type Server } from '$lib/proto/carbonpanel/v1/common_pb';
+	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import type { Mod } from '$lib/proto/carbonpanel/v1/mod_pb';
 	import { formatBytes } from '$lib/utils';
+	import {
+		canManageContent,
+		contentDirectoryFor,
+		contentNounFor
+	} from '$lib/features/mods/loader-directories';
 	import { summarizeModUpdateCheck } from '$lib/utils/mod-update-summary';
 	import { uploadFile, cancelUpload, type UploadProgress } from '$lib/utils/chunked-upload';
 	import ModBrowserDialog from '$lib/components/mod-browser-dialog.svelte';
@@ -39,7 +45,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 	let mods = $state<Mod[]>([]);
 	let loading = $state(true);
-	// E1: a failed load must never render as the "No mods installed" success
+	// E1: a failed load must never render as the "No content installed" success
 	// state; the error carries its own retry affordance.
 	let loadError = $state('');
 	let uploading = $state(false);
@@ -51,6 +57,16 @@ one at https://mozilla.org/MPL/2.0/.
 
 	let searchQuery = $state('');
 	let modFilter = $state<'all' | 'enabled' | 'disabled'>('all');
+
+	// One noun and one directory come from the resolved loader so every state
+	// (search, empty, error, chip) speaks the same language as the installed
+	// directory.
+	let contentDirectory = $derived(contentDirectoryFor(server.modLoader));
+	let contentNoun = $derived(contentNounFor(server.modLoader));
+	let contentPlural = $derived(`${contentNoun}s`);
+	let configurationHref = $derived(
+		`${resolve('/servers/[id]', { id: server.id })}?tab=configuration`
+	);
 
 	let hasLoaded = false;
 	let requestNumber = 0;
@@ -147,7 +163,7 @@ one at https://mozilla.org/MPL/2.0/.
 				} else {
 					// E1: record the failure so the error state renders instead of
 					// the empty state, with a retry affordance.
-					loadError = 'Failed to read the installed mods from the server.';
+					loadError = `Failed to read the installed ${contentPlural} from the server.`;
 				}
 				// E2: the interceptor already toasted the formatted RPC error.
 				if (!wasRpcErrorToasted(error))
@@ -298,7 +314,7 @@ one at https://mozilla.org/MPL/2.0/.
 		try {
 			const response = await rpcClient.file.getFile({
 				serverId: server.id,
-				path: `${getModsDirectory()}/${mod.fileName}`
+				path: `${contentDirectory}/${mod.fileName}`
 			});
 			const blob = new Blob([new Uint8Array(response.content)]);
 			const url = URL.createObjectURL(blob);
@@ -312,46 +328,21 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
-	function getModsDirectory(): string {
-		const modLoaderInfo: Record<ModLoader, string> = {
-			[ModLoader.UNSPECIFIED]: 'mods',
-			[ModLoader.VANILLA]: 'mods',
-			[ModLoader.FORGE]: 'mods',
-			[ModLoader.NEOFORGE]: 'mods',
-			[ModLoader.FABRIC]: 'mods',
-			[ModLoader.QUILT]: 'mods',
-			[ModLoader.BUKKIT]: 'plugins',
-			[ModLoader.SPIGOT]: 'plugins',
-			[ModLoader.PAPER]: 'plugins',
-			[ModLoader.PURPUR]: 'plugins',
-			[ModLoader.SPONGE_VANILLA]: 'mods',
-			[ModLoader.SPONGE_FORGE]: 'mods',
-			[ModLoader.MOHIST]: 'mods',
-			[ModLoader.CATSERVER]: 'mods',
-			[ModLoader.ARCLIGHT]: 'mods',
-			[ModLoader.AUTO_CURSEFORGE]: 'mods',
-			[ModLoader.MODRINTH]: 'mods',
-			[ModLoader.PUFFERFISH]: 'plugins',
-			[ModLoader.FOLIA]: 'plugins'
-		};
-
-		return modLoaderInfo[server.modLoader] || 'mods';
-	}
-
 	function canHaveMods(): boolean {
-		const noModLoaders = [ModLoader.VANILLA, ModLoader.UNSPECIFIED];
-		return !noModLoaders.includes(server.modLoader);
+		return canManageContent(server.modLoader);
 	}
 </script>
 
 <ServerTabPanel
 	title="Mod & Plugin Management"
 	description={canHaveMods()
-		? `Manage extensions in the container ${getModsDirectory()} directory`
+		? `Manage extensions in the container ${contentDirectory} directory`
 		: 'Vanilla Minecraft does not support external mod injection'}
 >
 	{#snippet chip()}
-		<CarbonTag type="teal" size="sm">{getModsDirectory()}/</CarbonTag>
+		{#if canHaveMods()}
+			<CarbonTag type="teal" size="sm">{contentDirectory}/</CarbonTag>
+		{/if}
 	{/snippet}
 	{#snippet actions()}
 		{#if canHaveMods()}
@@ -391,7 +382,7 @@ one at https://mozilla.org/MPL/2.0/.
 		{/if}
 	{/snippet}
 	{#snippet toolbar()}
-		{#if canHaveMods()}
+		{#if canHaveMods() && !loading && !loadError}
 			<div
 				class="flex flex-col items-stretch justify-between gap-3 p-3 sm:flex-row sm:items-center"
 			>
@@ -401,7 +392,7 @@ one at https://mozilla.org/MPL/2.0/.
 					/>
 					<input
 						type="search"
-						placeholder="Search installed mods..."
+						placeholder="Search installed {contentPlural}..."
 						bind:value={searchQuery}
 						onkeydown={(e) => e.key === 'Escape' && (searchQuery = '')}
 						class="h-8 w-full rounded-none border-b border-border bg-card pr-3 pl-8 text-xs text-foreground placeholder-muted-foreground focus:border-b-2 focus:border-primary focus:outline-none"
@@ -447,45 +438,50 @@ one at https://mozilla.org/MPL/2.0/.
 	{/snippet}
 
 	<!-- Status strip: one place the eye checks after any operation. Upload
-		progress lives inline here instead of in its own floating bar. -->
-	<div class="border-y border-border bg-card px-3 py-2" role="status">
-		<div class="flex items-center gap-2 text-sm text-muted-foreground">
-			{#if updateStatus.startsWith('Checking')}
-				<CarbonSpinner size="sm" label="Checking installed mods for updates" />
-			{/if}
-			<span class="min-w-0 flex-1">{updateStatus}</span>
-		</div>
-		{#if uploading && uploadProgress}
-			<div class="mt-2 text-xs">
-				<div class="mb-1 flex items-center justify-between">
-					<span class="truncate font-mono text-foreground">Uploading: {currentUploadFilename}</span>
-					<div class="flex items-center gap-2">
-						<span class="font-mono text-accent-text">
-							{uploadProgress.percentComplete.toFixed(0)}%
-						</span>
-						<button
-							type="button"
-							onclick={cancelCurrentUpload}
-							class="p-0.5 text-destructive-text hover:text-foreground"
-							title="Cancel upload"
-							aria-label="Cancel upload"
-						>
-							<X class="h-3.5 w-3.5" />
-						</button>
-					</div>
-				</div>
-				<div class="h-1.5 w-full rounded-none border border-border bg-background">
-					<div
-						class="h-full rounded-none bg-primary transition-all"
-						style="width: {uploadProgress.percentComplete}%"
-					></div>
-				</div>
-				<p class="mt-1 font-mono text-xs text-muted-foreground">
-					{formatBytes(uploadProgress.bytesUploaded)} / {formatBytes(uploadProgress.totalBytes)}
-				</p>
+		progress lives inline here instead of in its own floating bar. It only
+		mounts while it has something to say, so idle never shows a dead band. -->
+	{#if updateStatus || uploading}
+		<div class="border-y border-border bg-card px-3 py-2" role="status">
+			<div class="flex items-center gap-2 text-sm text-muted-foreground">
+				{#if updateStatus.startsWith('Checking')}
+					<CarbonSpinner size="sm" label="Checking installed {contentPlural} for updates" />
+				{/if}
+				<span class="min-w-0 flex-1">{updateStatus}</span>
 			</div>
-		{/if}
-	</div>
+			{#if uploading && uploadProgress}
+				<div class="mt-2 text-xs">
+					<div class="mb-1 flex items-center justify-between">
+						<span class="truncate font-mono text-foreground">
+							Uploading: {currentUploadFilename}
+						</span>
+						<div class="flex items-center gap-2">
+							<span class="font-mono text-accent-text">
+								{uploadProgress.percentComplete.toFixed(0)}%
+							</span>
+							<button
+								type="button"
+								onclick={cancelCurrentUpload}
+								class="p-0.5 text-destructive-text hover:text-foreground"
+								title="Cancel upload"
+								aria-label="Cancel upload"
+							>
+								<X class="h-3.5 w-3.5" />
+							</button>
+						</div>
+					</div>
+					<div class="h-1.5 w-full rounded-none border border-border bg-background">
+						<div
+							class="h-full rounded-none bg-primary transition-all"
+							style="width: {uploadProgress.percentComplete}%"
+						></div>
+					</div>
+					<p class="mt-1 font-mono text-xs text-muted-foreground">
+						{formatBytes(uploadProgress.bytesUploaded)} / {formatBytes(uploadProgress.totalBytes)}
+					</p>
+				</div>
+			{/if}
+		</div>
+	{/if}
 
 	<div class="min-h-0 flex-1 overflow-auto bg-background">
 		{#if !canHaveMods()}
@@ -493,17 +489,19 @@ one at https://mozilla.org/MPL/2.0/.
 				<CarbonEmptyState
 					title="This server type doesn't load mods or plugins"
 					description="To install mods or plugins, configure this server to use Fabric, Forge, NeoForge, Paper, or Purpur."
+					actionLabel="Open Configuration"
+					actionHref={configurationHref}
 				/>
 			</div>
 		{:else if loading}
 			<div class="flex items-center justify-center p-12">
-				<CarbonInlineLoading description="Reading {getModsDirectory()}/ directory..." />
+				<CarbonInlineLoading description="Reading {contentDirectory}/ directory..." />
 			</div>
 		{:else if loadError}
 			<!-- E1: a failed load is never rendered as the empty state. -->
 			<div class="p-6">
 				<CarbonErrorState
-					title="Couldn't load installed mods"
+					title="Couldn't load installed {contentPlural}"
 					message={loadError}
 					retryLabel="Retry"
 					onretry={() => loadMods()}
@@ -512,7 +510,7 @@ one at https://mozilla.org/MPL/2.0/.
 		{:else if mods.length === 0}
 			<div class="p-6">
 				<CarbonEmptyState
-					title="No mods installed"
+					title="No {contentPlural} installed"
 					description="Browse the repository or upload .jar files directly."
 					actionLabel="Browse & install"
 					onaction={() => (browserDialogOpen = true)}
@@ -520,13 +518,13 @@ one at https://mozilla.org/MPL/2.0/.
 			</div>
 		{:else if filteredMods.length === 0}
 			<div class="p-8 text-center text-xs text-muted-foreground">
-				No mods match the search query or filter.
+				No {contentPlural} match the search query or filter.
 			</div>
 		{:else}
 			<div class="installed-mods-table">
 				<CarbonDataTable
 					title="Installed content"
-					description="{filteredMods.length} of {mods.length} in {getModsDirectory()}/"
+					description="{filteredMods.length} of {mods.length} in {contentDirectory}/"
 				>
 					{#snippet header()}
 						<tr class="installed-mods-header">
@@ -590,6 +588,27 @@ one at https://mozilla.org/MPL/2.0/.
 											{mod.description}
 										</p>
 									{/if}
+									<!-- Below 800px the table hides the File/Size/Updated
+										columns; this line keeps every identifying field
+										reachable in table and card layouts. -->
+									<div
+										class="compact-detail items-center gap-x-1.5 gap-y-0.5 font-mono text-xs text-muted-foreground"
+									>
+										<span class="flex min-w-0 items-center gap-1">
+											<FileText class="h-3 w-3 shrink-0" />
+											<span class="break-all">{mod.fileName}</span>
+										</span>
+										<span aria-hidden="true">·</span>
+										<span>{formatBytes(Number(mod.fileSize))}</span>
+										<span aria-hidden="true">·</span>
+										<span>
+											{#if mod.uploadedAt}
+												{new Date(Number(mod.uploadedAt.seconds) * 1000).toLocaleDateString()}
+											{:else}
+												—
+											{/if}
+										</span>
+									</div>
 								</div>
 							</td>
 							<td class="mods-status-cell px-3 py-3 align-top">
@@ -652,7 +671,7 @@ one at https://mozilla.org/MPL/2.0/.
 										type="button"
 										onclick={() => downloadMod(mod)}
 										class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-none border-r border-border text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-										title="Download {getModsDirectory() === 'plugins' ? 'plugin' : 'mod'} file"
+										title="Download {contentNoun} file"
 										aria-label="Download {mod.fileName}"
 									>
 										<Download class="h-3.5 w-3.5" />
@@ -696,14 +715,23 @@ one at https://mozilla.org/MPL/2.0/.
 <style>
 	/* Container-query collapse for the installed table: File/Size/Updated hide
 		under 800px, and narrow containers fall back to a card grid (<420px).
-		The wrapper div lives in this component, so the anchor selector matches
-		and the :global descendants survive pruning. */
+		The compact line under the name restates the hidden fields so no
+		identifying detail is lost at 390px or 320px. The wrapper div lives in
+		this component, so the anchor selector matches and the :global
+		descendants survive pruning. */
 	.installed-mods-table {
 		container-type: inline-size;
+	}
+	.compact-detail {
+		display: none;
 	}
 	@container (max-width: 800px) {
 		.installed-mods-table :global(.detail) {
 			display: none;
+		}
+		.installed-mods-table :global(.compact-detail) {
+			display: flex;
+			flex-wrap: wrap;
 		}
 	}
 	@container (max-width: 420px) {

@@ -118,12 +118,12 @@ direct or environment-proxy traffic: the Fabric optimization-stack Modrinth
 lookup in `internal/rpc/services/mod.go`, packwiz/provider downloads, loader
 version metadata in `internal/rpc/handlers/loader_versions.go`, and datapack
 downloads in `internal/minecraft/datapack.go`. Routing those through this policy
-is a follow-up. In proxy mode a Hangar version that only exposes an arbitrary
-external download URL is refused by the fixed allowlist, so those plugins may
-not install through the proxy. The shared provider/download host list still
-contains `mediafile.forgecdn.net`; the public CurseForge spelling
-`mediafilez.forgecdn.net` could not be confirmed from in-repo evidence, so it is
-left unchanged pending verification.
+is a follow-up. Both proxy mode and default `ModOnlineManager.Install`
+downloads enforce the fixed provider host allowlist, so a Hangar version that
+only exposes an arbitrary external download URL is refused consistently rather
+than bypassing the host policy. The shared provider/download host list includes
+both `mediafile.forgecdn.net` and the official CurseForge CDN host
+`mediafilez.forgecdn.net`.
 
 ## Alternatives
 

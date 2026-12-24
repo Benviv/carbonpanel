@@ -11,6 +11,7 @@ on:
     paths:
       - '.github/workflows/cd.yml'
       - 'scripts/nightly_recovery.py'
+      - 'scripts/wait_pages_artifact.py'
       - 'scripts/test_nightly_recovery.py'
       - 'scripts/docs_publication_gate.py'
       - 'scripts/release.py'
@@ -377,7 +378,7 @@ jobs:
             org.opencontainers.image.url=https://carbonpanel.dev/
             org.opencontainers.image.documentation=https://carbonpanel.dev/docs/
             org.opencontainers.image.licenses=MPL-2.0
-            org.opencontainers.image.source=https://github.com/athNdev/carbonpanel
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ steps.pinned.outputs.sha }}
           flavor: |
             latest=false
@@ -394,7 +395,7 @@ jobs:
           platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
           # Do not create temporary SHA or branch tags in either public registry.
           push: false
-          outputs: ${{ (steps.channel.outputs.publish == 'true' || steps.nightly.outputs.publish == 'true') && github.ref == 'refs/heads/main' && steps.scheduled_prepush.outputs.stable != 'false' && steps.scheduled_prepush.outputs.verified != 'false' && 'type=image,name=ghcr.io/athndev/carbonpanel,push-by-digest=true,name-canonical=true,push=true' || 'type=cacheonly' }}
+          outputs: ${{ (steps.channel.outputs.publish == 'true' || steps.nightly.outputs.publish == 'true') && github.ref == 'refs/heads/main' && steps.scheduled_prepush.outputs.stable != 'false' && steps.scheduled_prepush.outputs.verified != 'false' && format('type=image,name=ghcr.io/{0},push-by-digest=true,name-canonical=true,push=true,annotation-index.org.opencontainers.image.description=Self-hosted Minecraft server and modpack management with Docker.', github.repository) || 'type=cacheonly' }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -470,6 +471,7 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     env:
       DOCKER_HUB_IMAGE: atharvnaphade/carbonpanel
+      PROXMOX_INSTALLER_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/proxmox/install-carbon-panel.sh
     outputs:
       stage_action: ${{ steps.stage_decision.outputs.action }}
       action: ${{ steps.commit_decision.outputs.action }}
@@ -512,6 +514,13 @@ jobs:
         with:
           ref: ${{ steps.pinned.outputs.sha }}
           fetch-depth: 0
+      - name: Checkout the workflow revision for the artifact waiter
+        if: steps.pinned.outputs.stable == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .trusted-release
+          persist-credentials: false
       - name: Assert checked-out HEAD equals the pinned revision
         if: steps.pinned.outputs.stable == 'true'
         env:
@@ -625,17 +634,20 @@ jobs:
           CHANNEL_COMMIT: ${{ steps.pinned.outputs.sha }}
           CHANNEL_DIGEST: ${{ steps.stage.outputs.digest }}
         run: |
+          NIGHTLY_GHCR="ghcr.io/${GITHUB_REPOSITORY,,}:nightly"
           python3 scripts/build_website.py --nightly-revision "$CHANNEL_COMMIT" \
-            --nightly-digest "$CHANNEL_DIGEST" --promotion-state candidate \
+            --nightly-digest "$CHANNEL_DIGEST" --nightly-ghcr "$NIGHTLY_GHCR" \
+            --promotion-state candidate \
             --promotion-receipt "staged-$CHANNEL_COMMIT"
           python3 scripts/check_website.py --expect-nightly-revision "$CHANNEL_COMMIT" \
-            --expect-nightly-digest "$CHANNEL_DIGEST" --expect-promotion-state candidate \
+            --expect-nightly-digest "$CHANNEL_DIGEST" --expect-nightly-ghcr "$NIGHTLY_GHCR" \
+            --expect-promotion-state candidate \
             --expect-promotion-receipt "staged-$CHANNEL_COMMIT"
           mkdir -p .website-build/candidate-probe
           cp -a ".website-build/site/docs/candidate/$CHANNEL_COMMIT/." .website-build/candidate-probe/
           PAGE=".website-build/candidate-probe/getting-started/proxmox/index.html"
           test -s "$PAGE"
-          grep -q "raw.githubusercontent.com/athNdev/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh" "$PAGE"
+          grep -Fq "$PROXMOX_INSTALLER_URL" "$PAGE"
 
       - name: Sign in to Docker Hub
         if: steps.pinned.outputs.stable == 'true'
@@ -656,7 +668,7 @@ jobs:
         run: |
           INDEX=$(curl -fsSL https://carbonpanel.dev/version-index.json)
           if ! jq -e '.channels.stable.image | .tag == "stable" and (.docker_hub | endswith(":stable")) and (.ghcr | endswith(":stable"))' <<< "$INDEX" >/dev/null; then
-            echo "::error::the public Stable install links must use :stable before Nightly takes over :latest"
+            echo "::error::the public Stable install links must use :stable before Nightly promotion"
             exit 1
           fi
           LIVE=$(jq -c '.channels.nightly' <<< "$INDEX")
@@ -786,15 +798,26 @@ jobs:
             --stable-commit "$(jq -er .channels.stable.commit .website-build/prior-site/version-index.json)" \
             --stable-digest "$(jq -er .channels.stable.image.digest .website-build/prior-site/version-index.json)"
       - name: Upload the full canonical stage artifact with the candidate probe
+        id: probe_upload
         if: steps.markers.outcome == 'success'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-nightly-probe
+          retention-days: 90
           path: .website-build/site
           include-hidden-files: true
+      - name: Wait until the probe Pages artifact is visible to the artifacts API
+        id: probe_artifact_wait
+        if: steps.probe_upload.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The REST listing precedes the artifact service used by deploy-pages.
+          # Wait for visibility and allow that service time to catch up.
+          python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages-nightly-probe
       - name: Deploy the off-path Nightly candidate probe
         id: deploy
-        if: steps.markers.outcome == 'success'
+        if: steps.probe_artifact_wait.outcome == 'success'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: github-pages-nightly-probe
@@ -898,16 +921,18 @@ jobs:
             export CARBONPANEL_STABLE_TAG="$stable_tag"
             export CARBONPANEL_STABLE_REVISION="$(jq -er .channels.stable.commit "$prior_index")"
             export CARBONPANEL_STABLE_DIGEST="$(jq -er .channels.stable.image.digest "$prior_index")"
+            export CARBONPANEL_STABLE_GHCR="$(jq -er .channels.stable.image.ghcr "$prior_index")"
           fi
           python3 scripts/build_website.py --nightly-revision "$CHANNEL_COMMIT" \
-            --nightly-digest "$CHANNEL_DIGEST" --promotion-state final \
+            --nightly-digest "$CHANNEL_DIGEST" --nightly-ghcr "ghcr.io/${GITHUB_REPOSITORY,,}:nightly" \
+            --promotion-state final \
             --promotion-receipt "final-$CHANNEL_COMMIT"
           # Exact HTML checks: updated canonical guide and preserved Stable routes.
           python3 scripts/release.py verify-channel-docs \
             --site .website-build/site --channel nightly \
             --commit "$CHANNEL_COMMIT" --digest "$CHANNEL_DIGEST" \
             --page getting-started/proxmox \
-            --contains "raw.githubusercontent.com/athNdev/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh" \
+            --contains "$PROXMOX_INSTALLER_URL" \
             --stable-source .website-build/prior-site/version-index.json
           test -s .website-build/site/docs/index.html
           test -s .website-build/site/docs/getting-started/proxmox/index.html
@@ -935,11 +960,19 @@ jobs:
         if: steps.browser_ui.outcome == 'success'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
+          retention-days: 90
           path: .website-build/site
           include-hidden-files: true
+      - name: Wait until the final canonical artifact is visible to the artifacts API
+        id: final_artifact_wait
+        if: steps.final_upload.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages
       - name: Deploy the final canonical artifact
         id: final_deploy
-        if: steps.final_upload.outcome == 'success'
+        if: steps.final_artifact_wait.outcome == 'success'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
       - name: Live browser QA on deployed HTTPS (switcher, pins, both channels)
@@ -977,13 +1010,68 @@ jobs:
           PROBE_URL: ${{ steps.probe.outputs.url }}
           SOURCE_CI_RUN: ${{ github.event.workflow_run.id }}
         run: |
-          curl -fsSL https://carbonpanel.dev/version-index.json -o live-version-index.json
+          # Bounded read-retry for the Nightly transaction's FINAL canonical
+          # docs reads (the post-deploy confirm-agreement step; the live QA
+          # loop above bounds its browser check the same way). Retries ONLY
+          # transient transport conditions: HTTP 502/503/504 and curl rc
+          # 7/18/28/52/56 (connection failure, partial transfer, timeout,
+          # empty reply, connection reset), sharing a single 180s wall-clock
+          # budget across all four reads so transient retries can never crowd
+          # out the rollback path inside the 25-minute job. A 200 response is
+          # never retried and the SHA/digest/revision equality checks below
+          # stay OUTSIDE this wrapper, so a 200 carrying a wrong SHA/digest
+          # is rejected immediately and never retried-into-acceptance. The
+          # NIGHTLY_DOCS_READ_* env knobs exist for the offline proof only;
+          # the workflow never sets them.
+          NIGHTLY_DOCS_READ_DEADLINE=$(( $(date +%s) + ${NIGHTLY_DOCS_READ_BUDGET_SECONDS:-180} ))
+          nightly_docs_fetch() {
+            local url="$1"; shift
+            local attempts="${NIGHTLY_DOCS_READ_ATTEMPTS:-6}"
+            local delay="${NIGHTLY_DOCS_READ_DELAY_SECONDS:-10}"
+            local max_time="${NIGHTLY_DOCS_READ_MAX_TIME_SECONDS:-30}"
+            local errfile rc=1 attempt=0 remaining eff_max
+            errfile="$(mktemp)"
+            for ((attempt = 1; attempt <= attempts; attempt++)); do
+              remaining=$(( NIGHTLY_DOCS_READ_DEADLINE - $(date +%s) ))
+              if [ "$remaining" -le 0 ]; then
+                echo "::error::final canonical docs shared retry budget exhausted before $url" >&2
+                rm -f "$errfile"
+                return 28
+              fi
+              eff_max="$max_time"
+              if [ "$remaining" -lt "$eff_max" ]; then
+                eff_max="$remaining"
+              fi
+              rc=0
+              curl -fsSL --max-time "$eff_max" "$url" "$@" 2>"$errfile" || rc=$?
+              if [ "$rc" -eq 0 ]; then
+                rm -f "$errfile"
+                return 0
+              fi
+              remaining=$(( NIGHTLY_DOCS_READ_DEADLINE - $(date +%s) ))
+              if [ "$attempt" -lt "$attempts" ] && [ "$remaining" -gt "$delay" ] && \
+                { [ "$rc" -eq 7 ] || [ "$rc" -eq 18 ] || [ "$rc" -eq 28 ] || \
+                  [ "$rc" -eq 52 ] || [ "$rc" -eq 56 ] || \
+                  { [ "$rc" -eq 22 ] && grep -Eq 'returned error: 50[234]([^0-9]|$)' "$errfile"; }; }; then
+                echo "::warning::final canonical docs read hit a transient transport failure (curl rc=$rc) on $url, attempt $attempt/$attempts; retrying in ${delay}s (${remaining}s budget left)" >&2
+                sleep "$delay"
+                continue
+              fi
+              break
+            done
+            echo "::error::final canonical docs read failed permanently (curl rc=$rc) after attempt $attempt/$attempts: $url" >&2
+            cat "$errfile" >&2
+            rm -f "$errfile"
+            return "$rc"
+          }
+          nightly_docs_fetch https://carbonpanel.dev/version-index.json -o live-version-index.json
           test "$(jq -er '.channels.nightly.commit' live-version-index.json)" = "$CHANNEL_COMMIT"
           test "$(jq -er '.channels.nightly.image.digest' live-version-index.json)" = "$CHANNEL_DIGEST"
-          curl -fsSL https://carbonpanel.dev/docs/ -o /dev/null
-          curl -fsSL https://carbonpanel.dev/docs/getting-started/proxmox/ -o /dev/null
-          curl -fsSL https://carbonpanel.dev/docs/nightly/getting-started/proxmox/ \
-            | grep -q "raw.githubusercontent.com/athNdev/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh"
+          nightly_docs_fetch https://carbonpanel.dev/docs/ -o /dev/null
+          nightly_docs_fetch https://carbonpanel.dev/docs/getting-started/proxmox/ -o /dev/null
+          nightly_docs_fetch https://carbonpanel.dev/docs/nightly/getting-started/proxmox/ \
+            -o "$RUNNER_TEMP/nightly-proxmox.html"
+          grep -Fq "$PROXMOX_INSTALLER_URL" "$RUNNER_TEMP/nightly-proxmox.html"
 
           # The stage only observes GHCR. Record both registries from the final
           # alias checks, with the hash of the marker that was actually served.
@@ -1017,7 +1105,7 @@ jobs:
            steps.commit_decision.outcome == 'failure' ||
            steps.commit_decision.outputs.action == 'rollback' ||
            steps.late_recheck.outcome == 'failure' || steps.alias_move.outcome == 'failure' || steps.final_artifact.outcome == 'failure' ||
-           steps.final_deploy.outcome == 'failure' || steps.chromium.outcome == 'failure' ||
+           steps.final_artifact_wait.outcome == 'failure' || steps.final_deploy.outcome == 'failure' || steps.chromium.outcome == 'failure' ||
            steps.browser_ui.outcome == 'failure' || steps.final_upload.outcome == 'failure' ||
            steps.live_browser.outcome == 'failure' || steps.final_verify.outcome == 'failure')
         env:
@@ -1036,6 +1124,7 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-prior
+          retention-days: 90
           path: .website-build/prior-site
           include-hidden-files: true
       - name: Wait until the prior docs artifact is visible to the artifacts API
@@ -1044,23 +1133,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # deploy-pages resolves artifact_name against the run's artifact list.
-          # Immediately after finalize that list can still be stale and the
-          # action fails with "No artifacts named ... were found" (OSS-538:
-          # 0.47s after finalize). Poll the API until the artifact is listed.
-          for attempt in 1 2 3 4 5 6; do
-            COUNT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=github-pages-prior" --jq .total_count)
-            if [ "$COUNT" -eq 1 ]; then
-              echo "github-pages-prior is visible to the artifacts API (attempt $attempt)"
-              exit 0
-            fi
-            if [ "$attempt" -eq 6 ]; then
-              echo "::error::artifact github-pages-prior was not visible to the artifacts API after 6 attempts (~60s); refusing to call deploy-pages against a stale artifact list"
-              exit 1
-            fi
-            echo "::warning::github-pages-prior not yet listed (total_count=${COUNT}); retrying in 10s"
-            sleep 10
-          done
+          python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages-prior
       - name: Deploy the exact prior docs bytes
         id: rollback_deploy
         if: always() && steps.rollback_artifact_wait.outcome == 'success'
@@ -1269,20 +1342,31 @@ jobs:
           python3 -m scripts.nightly_recovery decide --phase "$RECOVERY_PHASE" \
             --plan-run "$PLAN_RUN" --plan-digest "$PLAN_DIGEST"
       - name: Upload the Pages tree bound to the requested post-state
+        id: recovery_upload
         if: contains(fromJSON('["stage","docs","restore-docs"]'), inputs.recovery)
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: .nightly-recovery/${{ steps.decision.outputs.pages_tree }}
           include-hidden-files: true
-          retention-days: 30
-      - name: Check live state again before Pages deployment
-        if: contains(fromJSON('["stage","final","prior"]'), steps.decision.outputs.action)
+          retention-days: 90
+      # Verified restoration can proceed when the artifact REST listing is unavailable.
+      - name: Wait for the forward recovery Pages artifact to settle
+        id: recovery_artifact_wait
+        if: steps.recovery_upload.outcome == 'success' && contains(fromJSON('["stage","final"]'), steps.decision.outputs.action)
+        run: python3 scripts/wait_pages_artifact.py --name github-pages
+      - name: Recheck live state before recovery Pages deployment
         id: pages_recheck
+        if: >-
+          steps.recovery_upload.outcome == 'success' &&
+          (steps.decision.outputs.action == 'prior' || steps.recovery_artifact_wait.outcome == 'success')
         run: |
           python3 -m scripts.nightly_recovery decide --phase "$RECOVERY_PHASE" \
             --plan-run "$PLAN_RUN" --plan-digest "$PLAN_DIGEST"
       - name: Deploy the selected Pages artifact
-        if: steps.pages_recheck.outputs.action != '' && steps.pages_recheck.outputs.action == steps.decision.outputs.action
+        if: >-
+          steps.pages_recheck.outcome == 'success' &&
+          steps.pages_recheck.outputs.action != '' &&
+          steps.pages_recheck.outputs.action == steps.decision.outputs.action
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

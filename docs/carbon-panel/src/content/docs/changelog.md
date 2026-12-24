@@ -5,7 +5,7 @@ description: Release history for Carbon Panel.
 
 # Changelog
 
-See the project [CHANGELOG.md](https://github.com/athNdev/carbonpanel/blob/main/CHANGELOG.md) for the full release history.
+See the project [CHANGELOG.md](https://github.com/carbon-mine/carbonpanel/blob/main/CHANGELOG.md) for the full release history.
 
 :::note[Versioned documentation]
 Published `/docs/` and `/docs/versions/<version>/` pages are built from the exact

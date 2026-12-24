@@ -20,14 +20,14 @@ const studioPage = fs.readFileSync(
 	'utf-8'
 );
 const resultCard = fs.readFileSync(
-	path.resolve(import.meta.dirname, '../../../mods/ModsCatalogResultCard.svelte'),
+	path.resolve(import.meta.dirname, '../../mods/ModsCatalogResultCard.svelte'),
 	'utf-8'
 );
 
 test('the pack Add Mods modal renders the shared catalog result card', () => {
 	assert.match(
 		studioPage,
-		/import ModsCatalogResultCard from '\$lib\/mods\/ModsCatalogResultCard\.svelte'/,
+		/import ModsCatalogResultCard from '\$lib\/features\/mods\/ModsCatalogResultCard\.svelte'/,
 		'the studio modal must use the shared card, not a local row copy'
 	);
 	assert.match(

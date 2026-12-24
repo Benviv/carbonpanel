@@ -1002,6 +1002,28 @@
 		border: 0;
 		pointer-events: none;
 	}
+	/* The anchored span is fixed, so it survives the bar's unmount. Mirror the
+	   bar's desktop inset (centred, 1.5rem above the viewport edge) instead of
+	   staying against the viewport's left edge, where the chip would cover the
+	   sidebar footer's "Docker nodes" label. */
+	@media (min-width: 48rem) {
+		:global(.schedule-focus-anchor) {
+			left: 50%;
+			transform: translateX(-50%);
+			bottom: calc(var(--carbon-floating-bar-clearance, 0px) + 1.5rem);
+		}
+	}
+	/* On a phone the bar can unmount while the toast it triggered stays. A
+	   single Sonner toast is 48px tall, sits 12px above the viewport edge and
+	   needs an 8px gap, so reserve 48 + 8 + 12 = 68px below the chip. The
+	   clearance token still lifts it when the bar remains mounted. This keeps
+	   the focused chip above the toast (geometry, not z-index) instead of
+	   painting over the confirmation text. */
+	@media (max-width: 600px) {
+		:global(.schedule-focus-anchor) {
+			bottom: calc(var(--carbon-floating-bar-clearance, 0px) + 68px);
+		}
+	}
 	:global(.schedule-focus-anchor:focus),
 	:global(.schedule-focus-anchor:focus-visible) {
 		width: auto;

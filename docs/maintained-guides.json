@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "repository": "https://github.com/athNdev/carbonpanel",
+  "repository": "https://github.com/carbon-mine/carbonpanel",
   "compatibility": {
     "require_slug_in_every_pinned_channel": true,
     "preserve_product_pin_and_schema": true

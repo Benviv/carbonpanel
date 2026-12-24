@@ -27,12 +27,27 @@ on:
       - 'docker/Dockerfile.geyser'
       - 'docker/Dockerfile.status'
       - 'docker/Dockerfile.carbon-panel'
+      - 'docker/Dockerfile.release'
+      - 'scripts/panel-image-smoke.sh'
+      - 'cmd/carbon-panel/healthcheck.go'
+      # Not in the push list: cd.yml builds the main tip once CI passes.
+      - 'scripts/web-build.sh'
       - 'cmd/geyser/**'
       - 'cmd/status/**'
       - 'pkg/proto/**'
       - 'go.mod'
       - 'go.sum'
       - '.dockerignore'
+      - '.gitattributes'
+      - '**/.gitattributes'
+      - 'docker/Dockerfile.geyser.dockerignore'
+      - 'docker/Dockerfile.status.dockerignore'
+      - 'scripts/ci_scope.py'
+      - 'scripts/module_build_scope.py'
+      - 'scripts/test_module_build_scope.py'
+      - 'toolchain-versions.json'
+      - 'go.work'
+      - 'go.work.sum'
       - '.github/workflows/build-inputs.yml'
   push:
     branches: [main]
@@ -67,12 +82,45 @@ on:
       - 'go.mod'
       - 'go.sum'
       - '.dockerignore'
+      - '.gitattributes'
+      - '**/.gitattributes'
+      - 'docker/Dockerfile.geyser.dockerignore'
+      - 'docker/Dockerfile.status.dockerignore'
+      - 'scripts/ci_scope.py'
+      - 'scripts/module_build_scope.py'
+      - 'scripts/test_module_build_scope.py'
+      - 'toolchain-versions.json'
+      - 'go.work'
+      - 'go.work.sum'
       - '.github/workflows/build-inputs.yml'
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  module-scope:
+    name: Inspect module build inputs
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      modules: ${{ steps.scope.outputs.modules }}
+      skip_launcher: ${{ steps.scope.outputs.skip_launcher }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - run: python3 -m unittest scripts.test_module_build_scope
+      - id: scope
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -m scripts.module_build_scope
+
   generated-proto:
     name: Generated proto output (${{ matrix.os }})
     strategy:
@@ -99,6 +147,8 @@ jobs:
       - name: Verify ignored files and real clean/cluttered contexts
         run: python3 scripts/test-ignore-policies.py --docker
   launcher:
+    needs: module-scope
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.module-scope.result != 'success' || needs.module-scope.outputs.skip_launcher != 'true') }}
     name: Development launcher (${{ matrix.os }})
     strategy:
       matrix:
@@ -122,11 +172,13 @@ jobs:
           ./scripts/test-windows-clean-profile-ci.ps1
           go test ./scripts/testdata/windows-firewall-control
   module-images:
+    needs: module-scope
+    if: ${{ !cancelled() && (needs.module-scope.result != 'success' || needs.module-scope.outputs.modules != '[]') }}
     name: Build module image (${{ matrix.module }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        module: [geyser, status]
+        module: ${{ fromJSON((needs.module-scope.result == 'success' && needs.module-scope.outputs.modules) || '["geyser","status"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -140,4 +192,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build without publishing
-        run: docker buildx build --platform linux/amd64 --file docker/Dockerfile.carbon-panel .
+        run: docker buildx build --load --tag carbon-panel:smoke --platform linux/amd64 --file docker/Dockerfile.carbon-panel .
+      - name: Start the panel and release images with the native probe
+        run: bash scripts/panel-image-smoke.sh carbon-panel:smoke

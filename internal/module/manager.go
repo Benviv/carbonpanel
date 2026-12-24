@@ -10,9 +10,12 @@ package module
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/athNdev/carbon-panel/internal/command"
@@ -21,6 +24,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/proxy"
 	"github.com/athNdev/carbon-panel/pkg/logger"
+	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/containerd/errdefs"
 )
 
@@ -44,6 +48,20 @@ type Manager struct {
 	// Docker calls. Actions above the cap wait rather than being dropped, so
 	// no configured hook is silently skipped.
 	hookSem chan struct{}
+
+	// initRuns maps a module ID to the *initRun of the last start that scheduled
+	// an init command in this process. Whatever clears the pending ID drops it.
+	initRuns sync.Map
+}
+
+// initRun is the init command one start owes. module is the row that start
+// saved, and is not changed after the run is scheduled.
+type initRun struct {
+	module *storage.Module
+	// overtaken is set once a later start has marked the module pending. The
+	// marker is then that start's, so this run must not clear it, and a START
+	// hook must not wait for this run.
+	overtaken atomic.Bool
 }
 
 // maxConcurrentHookActions caps concurrent module lifecycle actions.
@@ -195,14 +213,7 @@ func (m *Manager) restoreProxyRoutes() {
 		}
 
 		// Check if module has proxy-enabled ports
-		hasProxyPort := false
-		for _, port := range module.Ports {
-			if port != nil && port.ProxyEnabled && port.HostPort > 0 {
-				hasProxyPort = true
-				break
-			}
-		}
-		if !hasProxyPort {
+		if !hasProxyPort(module) {
 			continue
 		}
 
@@ -441,12 +452,13 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 	// Check if container still exists in Docker
 	_, err = dockerCli.GetContainerStatus(ctx, module.ContainerID)
 	if err != nil {
-		if ctx.Err() != nil {
+		// Any other error says nothing about whether the container exists.
+		if ctx.Err() != nil || !errdefs.IsNotFound(err) {
 			return fmt.Errorf("failed to inspect module container: %w", err)
 		}
 		// Container doesn't exist, recreate it
 		m.logger.Info("Container for module %s no longer exists, recreating", module.Name)
-		module.ContainerID = ""
+		forgetContainer(module)
 		if err := m.store.UpdateModule(ctx, module); err != nil {
 			return fmt.Errorf("failed to clear module container ID: %w", err)
 		}
@@ -458,16 +470,29 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 		return fmt.Errorf("failed to start dependencies: %w", err)
 	}
 
-	// Update status
+	// Read what the setup needs before the container can run.
+	server, err := m.routeServer(ctx, module)
+	if err != nil {
+		return err
+	}
+
+	// Record the outstanding setup before the container can run, so a failure
+	// after the start leaves something for the next attempt to finish.
 	module.Status = storage.ModuleStatusStarting
-	if err := m.store.UpdateModule(ctx, module); err != nil {
+	module.PendingStartContainerID = module.ContainerID
+	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
 		return fmt.Errorf("failed to update module status: %w", err)
+	}
+	if run, ok := m.initRuns.Load(module.ID); ok {
+		run.(*initRun).overtaken.Store(true)
 	}
 
 	// Start the container
 	if err := dockerCli.StartContainer(ctx, module.ContainerID); err != nil {
 		module.Status = storage.ModuleStatusError
-		m.store.UpdateModule(ctx, module)
+		if updateErr := m.store.UpdateModuleStartState(ctx, module); updateErr != nil {
+			m.logger.Error("Failed to mark module %s as errored: %v", module.Name, updateErr)
+		}
 		return fmt.Errorf("failed to start module container: %w", err)
 	}
 
@@ -478,21 +503,46 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 		}
 	}
 
+	return m.finishModuleStart(ctx, module, server)
+}
+
+// routeServer returns the server whose hostname the module's proxy route uses,
+// or nil when the module needs no route.
+func (m *Manager) routeServer(ctx context.Context, module *storage.Module) (*storage.Server, error) {
+	if m.proxyManager == nil || !m.config.Proxy.Enabled || !hasProxyPort(module) {
+		return nil, nil
+	}
+	server, err := m.store.GetServer(ctx, module.ServerID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get server: %w", err)
+	}
+	return server, nil
+}
+
+// hasProxyPort reports whether the module has a port the proxy can route.
+func hasProxyPort(module *storage.Module) bool {
+	return slices.ContainsFunc(module.Ports, func(port *v1.ModulePort) bool {
+		return port != nil && port.ProxyEnabled && port.HostPort > 0
+	})
+}
+
+// finishModuleStart does what a start owes once the container is up. The start
+// stays pending until the route and the init command have each been tried, so a
+// panel that exits before then leaves the rest to the next START hook. The
+// caller holds the server's module lifecycle gate.
+func (m *Manager) finishModuleStart(ctx context.Context, module *storage.Module, server *storage.Server) error {
 	// Update status and timestamps
 	now := time.Now()
 	module.Status = storage.ModuleStatusRunning
 	module.LastStarted = &now
-	if err := m.store.UpdateModule(ctx, module); err != nil {
+	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
 		return fmt.Errorf("failed to update module status: %w", err)
 	}
 
 	// Update proxy route if enabled (handles primary and additional ports)
-	if m.proxyManager != nil {
-		server, err := m.store.GetServer(ctx, module.ServerID)
-		if err == nil && server.ProxyHostname != "" {
-			if err := m.proxyManager.AddModuleRoute(module, server); err != nil {
-				m.logger.Error("Failed to add proxy route for module %s: %v", module.Name, err)
-			}
+	if server != nil && server.ProxyHostname != "" {
+		if err := m.proxyManager.AddModuleRoute(module, server); err != nil {
+			m.logger.Error("Failed to add proxy route for module %s: %v", module.Name, err)
 		}
 	}
 
@@ -500,21 +550,86 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 
 	// Run init command in background if configured
 	if module.InitCommand != "" {
-		go m.runInitCommand(module.ID)
+		run := &initRun{module: module}
+		m.initRuns.Store(module.ID, run)
+		go m.runInitCommand(run)
+	} else {
+		m.initRuns.Delete(module.ID)
+		m.settleModuleStart(ctx, module)
 	}
 
 	return nil
 }
 
-// runInitCommand executes the module's init command after an optional delay
-func (m *Manager) runInitCommand(moduleID string) {
-	ctx := context.Background()
+// settleModuleStart records that a start owes nothing more, even if the caller
+// has gone away. If the write fails the start stays pending, and the next START
+// hook repeats its setup.
+func (m *Manager) settleModuleStart(ctx context.Context, module *storage.Module) {
+	if err := m.store.ClearModulePendingStart(context.WithoutCancel(ctx), module.ID, module.ContainerID); err != nil {
+		m.logger.Error("Failed to record the finished start of module %s: %v", module.Name, err)
+	}
+}
 
+// resumeModuleStart finishes a start that left the live container without the
+// rest of its setup. It does nothing when no setup is outstanding, or when this
+// process is still due to run the init command itself.
+func (m *Manager) resumeModuleStart(ctx context.Context, cli *docker.Client, moduleID string) error {
 	module, err := m.store.GetModule(ctx, moduleID)
 	if err != nil {
-		m.logger.Error("Init command: failed to get module %s: %v", moduleID, err)
-		return
+		return fmt.Errorf("failed to get module: %w", err)
 	}
+	if !m.moduleStartInterrupted(module) {
+		return nil
+	}
+	transition, err := beginServerModuleMutation(ctx, module.ServerID)
+	if err != nil {
+		return err
+	}
+	defer transition.Release()
+
+	// A start or stop that held the gate may have settled this meanwhile.
+	module, err = m.store.GetModule(ctx, moduleID)
+	if err != nil {
+		return fmt.Errorf("failed to get module: %w", err)
+	}
+	if !m.moduleStartInterrupted(module) {
+		return nil
+	}
+	status, err := cli.GetContainerStatus(ctx, module.ContainerID)
+	if err != nil {
+		return fmt.Errorf("failed to inspect module container: %w", err)
+	}
+	if !moduleContainerStatusAlive(status) {
+		return m.startModule(ctx, moduleID)
+	}
+	server, err := m.routeServer(ctx, module)
+	if err != nil {
+		return err
+	}
+	return m.finishModuleStart(ctx, module, server)
+}
+
+// moduleStartPending reports whether the module's current container is still
+// owed setup.
+func moduleStartPending(module *storage.Module) bool {
+	return module.ContainerID != "" && module.PendingStartContainerID == module.ContainerID
+}
+
+// moduleStartInterrupted reports whether a start is pending with nothing in
+// this process due to finish it.
+func (m *Manager) moduleStartInterrupted(module *storage.Module) bool {
+	run, scheduled := m.initRuns.Load(module.ID)
+	return moduleStartPending(module) && (!scheduled || run.(*initRun).overtaken.Load())
+}
+
+// runInitCommand executes the init command of one start after an optional
+// delay. Unless a later start overtook it, it clears the pending ID once the
+// command, and the restart that may follow it, have been tried. If the ID is not
+// cleared, the next START hook runs the command, for a second time if it had
+// already begun.
+func (m *Manager) runInitCommand(run *initRun) {
+	ctx := context.Background()
+	module := run.module
 
 	if module.InitCommandDelay > 0 {
 		m.logger.Info("Init command: waiting %ds before executing for module %s", module.InitCommandDelay, module.Name)
@@ -527,15 +642,29 @@ func (m *Manager) runInitCommand(moduleID string) {
 	// restart so the fence covers the whole writer action.
 	transition, err := beginServerModuleMutation(ctx, module.ServerID)
 	if err != nil {
+		m.initRuns.CompareAndDelete(module.ID, run)
 		m.logger.Warn("Init command: module %s lifecycle gate unavailable: %v", module.Name, err)
 		return
 	}
 	defer transition.Release()
+	defer m.initRuns.CompareAndDelete(module.ID, run)
+
+	// During the wait a stop may have cancelled this run, a later start may have
+	// taken it over, or the container may have been replaced.
+	current, err := m.store.GetModule(ctx, module.ID)
+	if err != nil {
+		m.logger.Error("Init command: failed to get module %s: %v", module.ID, err)
+		return
+	}
+	if last, _ := m.initRuns.Load(module.ID); last != run || current.ContainerID != module.ContainerID {
+		m.logger.Info("Init command: the start of module %s was stopped or superseded, skipping", module.Name)
+		return
+	}
 
 	// Verify container is still running
-	status, err := m.GetModuleStatus(ctx, moduleID)
+	status, err := m.GetModuleStatus(ctx, module.ID)
 	if err != nil || status != storage.ModuleStatusRunning {
-		m.logger.Warn("Init command: module %s is no longer running, skipping", module.Name)
+		m.logger.Warn("Init command: module %s is not running, leaving it to the next start hook", module.Name)
 		return
 	}
 
@@ -544,6 +673,9 @@ func (m *Manager) runInitCommand(moduleID string) {
 	if err != nil {
 		m.logger.Error("Init command: %v", err)
 		return
+	}
+	if !run.overtaken.Load() {
+		defer m.settleModuleStart(ctx, module)
 	}
 	output, err := dockerCli.Exec(ctx, module.ContainerID, []string{"sh", "-c", module.InitCommand})
 	if err != nil {
@@ -752,6 +884,26 @@ func (m *Manager) StopModule(ctx context.Context, moduleID string) error {
 	return m.stopModule(ctx, moduleID)
 }
 
+// errStopUnconfirmed marks a stop after which the container runs, or may run.
+var errStopUnconfirmed = errors.New("the container was not confirmed as stopped")
+
+// observeStop reports what Docker says about a container after a stop that
+// failed. A container that is gone counts as stopped.
+func observeStop(ctx context.Context, cli *docker.Client, containerID string) (stopped, alive bool) {
+	status, err := cli.GetContainerStatus(ctx, containerID)
+	stopped = errdefs.IsNotFound(err) || err == nil && status == storage.StatusStopped
+	return stopped, err == nil && moduleContainerStatusAlive(status)
+}
+
+// forgetContainer clears the ID of a container that is gone. Without an ID,
+// nothing would settle the status "stopping" any more.
+func forgetContainer(module *storage.Module) {
+	module.ContainerID = ""
+	if module.Status == storage.ModuleStatusStopping {
+		module.Status = storage.ModuleStatusStopped
+	}
+}
+
 func (m *Manager) stopModule(ctx context.Context, moduleID string) error {
 	module, err := m.store.GetModule(ctx, moduleID)
 	if err != nil {
@@ -769,7 +921,7 @@ func (m *Manager) stopModule(ctx context.Context, moduleID string) error {
 
 	// Update status
 	module.Status = storage.ModuleStatusStopping
-	if err := m.store.UpdateModule(ctx, module); err != nil {
+	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
 		return fmt.Errorf("failed to update module status: %w", err)
 	}
 
@@ -790,14 +942,41 @@ func (m *Manager) stopModule(ctx context.Context, moduleID string) error {
 	}
 
 	// Stop the container
-	if _, err := dockerCli.StopContainer(ctx, module.ContainerID); err != nil {
-		m.logger.Error("Failed to stop module container: %v", err)
+	_, stopErr := dockerCli.StopContainer(ctx, module.ContainerID)
+	stopped := stopErr == nil
+	if stopErr != nil {
+		m.logger.Error("Failed to stop module container: %v", stopErr)
+		// The caller may have left before Docker answered, so look at the
+		// container. The client bounds this call. A daemon that let the final
+		// kill time out cannot tell either, so do not wait for it again.
+		if !errors.Is(stopErr, context.DeadlineExceeded) {
+			var alive bool
+			stopped, alive = observeStop(context.WithoutCancel(ctx), dockerCli, module.ContainerID)
+			if alive {
+				module.Status = storage.ModuleStatusRunning
+			}
+		}
+	}
+	if stopped {
+		module.Status = storage.ModuleStatusStopped
+		module.PendingStartContainerID = ""
+		m.initRuns.Delete(module.ID)
 	}
 
-	// Update status
-	module.Status = storage.ModuleStatusStopped
-	if err := m.store.UpdateModule(ctx, module); err != nil {
+	// Update status. If the container's state is unknown, it stays "stopping"
+	// until a status poll or reconciliation sees the container.
+	err = m.store.UpdateModuleStartState(ctx, module)
+	if err != nil && stopped && ctx.Err() != nil {
+		// Record a stop that happened even if the caller left meanwhile.
+		stateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		err = m.store.RecordModuleStopped(stateCtx, module.ID, module.ContainerID)
+	}
+	if err != nil {
 		return fmt.Errorf("failed to update module status: %w", err)
+	}
+	if !stopped {
+		return fmt.Errorf("%w: %w", errStopUnconfirmed, stopErr)
 	}
 
 	m.logger.Info("Stopped module: %s", module.Name)
@@ -815,13 +994,30 @@ func (m *Manager) RestartModule(ctx context.Context, moduleID string) error {
 		return err
 	}
 	defer transition.Release()
-	if err := m.stopModule(ctx, moduleID); err != nil {
-		return fmt.Errorf("failed to stop module: %w", err)
+	stopErr := m.stopModule(ctx, moduleID)
+	if stopErr != nil {
+		stopErr = fmt.Errorf("failed to stop module: %w", stopErr)
+		if !errors.Is(stopErr, errStopUnconfirmed) {
+			return stopErr
+		}
 	}
 
 	time.Sleep(1 * time.Second)
 
-	return m.startModule(ctx, moduleID)
+	if stopErr != nil {
+		// The container may have exited since, which makes this a restart. Read
+		// the module again: the first read did not hold the gate.
+		if module, err := m.store.GetModule(ctx, moduleID); err == nil {
+			if cli, err := m.resolveDocker(module.NodeID); err == nil {
+				if stopped, _ := observeStop(ctx, cli, module.ContainerID); stopped {
+					stopErr = nil
+				}
+			}
+		}
+	}
+
+	// Start also if it runs on: the stop removed the proxy route.
+	return errors.Join(stopErr, m.startModule(ctx, moduleID))
 }
 
 // RecreateModule recreates a module container under the server gate.
@@ -899,7 +1095,7 @@ func (m *Manager) recreateModule(ctx context.Context, moduleID string) error {
 		if err := dockerCli.RemoveContainer(ctx, module.ContainerID); err != nil {
 			m.logger.Error("Failed to remove old module container: %v", err)
 		}
-		module.ContainerID = ""
+		forgetContainer(module)
 		m.store.UpdateModule(ctx, module)
 	}
 
@@ -942,6 +1138,13 @@ func (m *Manager) deleteModule(ctx context.Context, moduleID string) error {
 	if module.Status == storage.ModuleStatusRunning && module.ContainerID != "" {
 		if err := m.stopModule(ctx, moduleID); err != nil {
 			m.logger.Error("Failed to stop module for deletion: %v", err)
+			// If the removal below works but reports an error, reconciliation
+			// must not take the module for one that runs and create it again.
+			if errors.Is(err, errStopUnconfirmed) {
+				if err := m.store.UpdateModuleStatus(ctx, module.ID, storage.ModuleStatusStopping); err != nil {
+					m.logger.Error("Failed to record the deletion of module %s: %v", module.Name, err)
+				}
+			}
 		}
 	}
 

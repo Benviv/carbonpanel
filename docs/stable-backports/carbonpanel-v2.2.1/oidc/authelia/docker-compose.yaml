@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: MIT AND MPL-2.0
+# This file includes DiscoPanel material under the MIT License,
+# Copyright (c) 2025 Nicholas W. Heyer. The MIT license text is in LICENSE
+# and still applies to that inherited material.
+# Maintainer changes are licensed under the Mozilla Public License, v. 2.0.
+# If a copy of the MPL was not distributed with this file, You can obtain
+# one at https://mozilla.org/MPL/2.0/.
+
+# Authelia. Generate development TLS files with ./gen-dev-tls.sh first.
+# Use an isolated test host. The panel uses host networking and mounts the Docker socket.
+
+services:
+  carbon-panel:
+    # Build from the repository checkout.
+    build:
+      context: ../../
+      dockerfile: docker/Dockerfile.carbon-panel
+    container_name: carbon-panel
+    restart: unless-stopped
+    network_mode: host
+
+    # Docker access and disposable panel data.
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp/carbon-panel:/app/data
+      # Trust the generated development certificate inside the panel.
+      - ./config/tls.crt:/etc/ssl/certs/carbon-panel-authelia.crt:ro
+    environment:
+      - TZ=UTC
+
+      # Sign-in methods
+      - CARBONPANEL_AUTH_LOCAL_ENABLED=true
+      - CARBONPANEL_AUTH_OIDC_ENABLED=true
+
+      # Match the client and callback in config/configuration.yml.
+      - CARBONPANEL_AUTH_OIDC_ISSUER_URI=https://authelia.traefik.me:9091
+      - CARBONPANEL_AUTH_OIDC_CLIENT_ID=CARBONPANEL
+      - CARBONPANEL_AUTH_OIDC_CLIENT_SECRET=CARBONPANEL-dev-secret
+      - CARBONPANEL_AUTH_OIDC_REDIRECT_URL=http://localhost:8080/api/v1/auth/oidc/callback
+
+      # Claims and role mapping
+      - CARBONPANEL_AUTH_OIDC_ROLE_CLAIM=groups
+      - 'CARBONPANEL_AUTH_OIDC_ROLE_MAPPING={"admin":"admin"}'
+    depends_on:
+      authelia:
+        condition: service_healthy
+
+  authelia:
+    image: authelia/authelia:latest
+    container_name: authelia
+    volumes:
+      - ./config/configuration.yml:/config/configuration.yml:ro
+      - ./config/users_database.yml:/config/users_database.yml:ro
+      - ./config/tls.crt:/config/tls.crt:ro # self-signed; run ./gen-dev-tls.sh first (the key is not committed)
+      - ./config/tls.key:/config/tls.key:ro
+    ports:
+      - "9091:9091"
+    healthcheck:
+      test: ["CMD", "wget", "--no-check-certificate", "--spider", "https://localhost:9091/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    environment:
+      - TZ=UTC

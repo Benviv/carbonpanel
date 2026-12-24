@@ -19,6 +19,8 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from scripts import docs_backports
+
 ROOT = _ROOT
 SOURCE_PATH = "docs/changelog-source.json"
 NOTES_PREFIX = "docs/release-notes/"
@@ -106,7 +108,7 @@ def load_notes(root=ROOT, declaration=None):
 
 
 def presentation_fingerprint(root=ROOT):
-    """Fingerprint ONLY the changelog presentation inputs.
+    """Fingerprint website presentation inputs apart from maintained guides.
 
     Maintained operational guides keep their own declaration and receipt; this
     is a separate channel-presentation identity so a changelog-only source edit
@@ -124,6 +126,17 @@ def presentation_fingerprint(root=ROOT):
         "generator_sha256": _sha256(Path(__file__).read_bytes()),
         "banner_sha256": _sha256(banner.read_bytes()),
     }
+    for channel in ("stable", "nightly"):
+        backports = docs_backports.fingerprint(root, channel=channel)
+        if backports:
+            payload[f"{channel}_docs_backports"] = backports
+    if "stable_docs_backports" in payload or "nightly_docs_backports" in payload:
+        payload["docs_backport_engine_sha256"] = _sha256(
+            _stable_bytes(Path(docs_backports.__file__).read_bytes())
+        )
+    yaml_example = root / "docs/carbon-panel/src/components/YamlExample.astro"
+    if yaml_example.is_file():
+        payload["yaml_example_sha256"] = _sha256(_stable_bytes(yaml_example.read_bytes()))
     return {"fingerprint": _sha256(json.dumps(payload, sort_keys=True).encode("utf-8")),
             "schema_version": 1, "inputs": payload}
 

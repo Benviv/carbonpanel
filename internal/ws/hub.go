@@ -761,6 +761,16 @@ func (c *Client) handleCommand(msg *v1.CommandMessage) {
 		return
 	}
 
+	// A backup owns the server and keeps world saves off until it archives.
+	// Use the same guard as the gRPC handler so the web console cannot turn
+	// saves back on mid-backup and race the archive.
+	guard, guardErr := command.HoldSaveCommandGuard(ctx, c.hub.store, server, msg.Command)
+	if guardErr != nil {
+		c.sendCommandResult(msg.ServerId, false, "", guardErr.Error())
+		return
+	}
+	defer guard.Release()
+
 	// Add command to log stream if not silent
 	commandTime := time.Now()
 	if !silent {

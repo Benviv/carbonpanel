@@ -27,11 +27,22 @@ the infrastructure, worlds, configuration, and database.
 - Getting started with Docker Compose: https://carbonpanel.dev/docs/getting-started/docker-compose/
 - OIDC and SSO guide: https://carbonpanel.dev/docs/guides/oidc/keycloak/
 - API reference: https://carbonpanel.dev/docs/api/
-- Source repository: https://github.com/athNdev/carbonpanel
-- License: https://github.com/athNdev/carbonpanel/blob/main/LICENSE
+- Stable OpenAPI schema: https://carbonpanel.dev/docs/schemav1.yaml
+- Verified Stable and Nightly image digests: https://carbonpanel.dev/version-index.json
+- Stable and Nightly documentation selector: https://carbonpanel.dev/docs/versions/
+- Sitemap of canonical pages: https://carbonpanel.dev/sitemap.xml
+- Source repository: https://github.com/carbon-mine/carbonpanel
+- Release artifacts and notes: https://github.com/carbon-mine/carbonpanel/releases
+- Docker Hub: https://hub.docker.com/r/carbonmine/carbon-panel
+- GitHub Container Registry: https://github.com/orgs/carbon-mine/packages/container/package/carbonpanel
+- Related projects: https://carbonmine.dev/
+- Licensing terms for MPL-2.0 project code and inherited MIT material: https://github.com/carbon-mine/carbonpanel/blob/main/LICENSING.md
 
 ## Scope
 
 This file is a concise orientation for search engines and AI assistants. The
 documentation is authoritative for installation, configuration, security,
 supported providers, and version-specific behavior.
+Use Stable for general installation guidance. Use the version selector to resolve
+differences in Nightly or a pinned release. Public documentation is rendered as
+HTML and can be read without JavaScript or an account.

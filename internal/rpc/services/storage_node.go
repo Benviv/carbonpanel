@@ -43,6 +43,26 @@ func dataRootFor(ctx context.Context, store *storage.Store, server *storage.Serv
 	return nodestorage.MapDataPath(info, server.DataPath, resolvers...)
 }
 
+// refuseContentIO reports when a content operation still reads or writes a
+// controller-local path for a server whose storage lives only on its node.
+// Mod and datapack reads, installs and deletes build an absolute path through
+// dataRootFor and then call os.* directly, so on a transport-only node the path
+// names storage the controller cannot see. Those pipelines are not routed
+// through the accessor yet (the node-side variants download to a path and
+// rename across filesystems), so they fail closed with ErrUnavailable instead
+// of touching the controller filesystem. Local and shared-storage nodes keep
+// the existing path behavior.
+func refuseContentIO(ctx context.Context, store *storage.Store, server *storage.Server, operation string) error {
+	info, err := storageNodeInfo(ctx, store, server.NodeID)
+	if err != nil {
+		return err
+	}
+	if nodestorage.RequiresRemoteTransport(info) {
+		return fmt.Errorf("%w: %s is not available for transport-only node %q", nodestorage.ErrUnavailable, operation, info.Name)
+	}
+	return nil
+}
+
 // refuseLocalPathPipeline reports when a pipeline still walks the controller
 // filesystem (zip/extract) and must not run on transport-only nodes.
 func refuseLocalPathPipeline(ctx context.Context, store *storage.Store, server *storage.Server) error {

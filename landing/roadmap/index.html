@@ -1,0 +1,115 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'" />
+    <meta name="description" content="Follow Carbon Panel development epics by status and see what has been completed each month." />
+    <title>Roadmap | Carbon Panel</title>
+    <link rel="canonical" href="https://carbonpanel.dev/roadmap/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Carbon Panel" />
+    <meta property="og:title" content="Roadmap | Carbon Panel" />
+    <meta property="og:description" content="Follow Carbon Panel development epics by status and see what has been completed each month." />
+    <meta property="og:url" content="https://carbonpanel.dev/roadmap/" />
+    <meta property="og:image" content="https://carbonpanel.dev/assets/og.png?v=20261220" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Carbon Panel, self-hosted Minecraft server management." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Roadmap | Carbon Panel" />
+    <meta name="twitter:description" content="Follow Carbon Panel development epics by status and see what has been completed each month." />
+    <meta name="twitter:image" content="https://carbonpanel.dev/assets/og.png?v=20261220" />
+    <meta name="twitter:image:alt" content="Carbon Panel, self-hosted Minecraft server management." />
+    <link rel="icon" type="image/png" href="../assets/favicon.png" />
+    <link rel="stylesheet" href="../assets/fonts/ibm-plex-sans.css" />
+    <link rel="stylesheet" href="../assets/fonts/ibm-plex-mono.css" />
+    <link rel="stylesheet" href="../assets/styles.css" />
+    <link rel="stylesheet" href="./status-pie.css" />
+    <link rel="stylesheet" href="./roadmap.css" />
+    <script src="./roadmap.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="roadmap-header">
+      <nav class="roadmap-frame" aria-label="Site">
+        <a class="brand" href="../"><img src="../assets/brand-horizontal-light.svg" alt="Carbon Panel" width="148" height="28" /></a>
+        <a href="../docs/">Documentation</a>
+      </nav>
+    </header>
+    <main id="main" class="roadmap-frame" tabindex="-1">
+      <h1>Roadmap</h1>
+      <nav class="roadmap-jump" aria-label="On this page">
+        <a href="#activity">Development activity</a>
+        <a href="#epics">Development epics</a>
+      </nav>
+      <section id="activity" aria-labelledby="activity-heading">
+        <div class="roadmap-section-heading">
+          <h2 id="activity-heading">Development activity</h2>
+        </div>
+        <div class="roadmap-chart-grid">
+          <section class="roadmap-chart" aria-labelledby="by-status-heading">
+            <h3 id="by-status-heading">Epics by status</h3>
+            <p>Counts for the epics shown on this roadmap.</p>
+            <div class="carbon-status-pie">
+              <div id="epic-status-chart" class="carbon-status-pie__plot" aria-hidden="true" hidden></div>
+              <dl id="epic-status-legend" class="carbon-status-pie__legend" hidden>
+                <div data-state="notStarted"><dt>Not started</dt><dd></dd></div>
+                <div data-state="inProgress"><dt>In progress</dt><dd></dd></div>
+                <div data-state="done"><dt>Done <small>Last 30 days</small></dt><dd></dd></div>
+              </dl>
+            </div>
+          </section>
+          <section class="roadmap-chart" aria-labelledby="by-month-heading">
+            <h3 id="by-month-heading">Epics completed by month</h3>
+            <p>All development epics marked done, including the current month so far.</p>
+            <ul id="epic-completion-chart" class="roadmap-bars"></ul>
+          </section>
+        </div>
+        <p class="roadmap-sync">
+          <span>Epics and charts last synced</span> <time id="dashboard-sync">&mdash;</time>
+        </p>
+        <p id="dashboard-status" class="roadmap-status" role="status" hidden></p>
+        <noscript><p class="roadmap-status">Live epics and charts require JavaScript.</p></noscript>
+      </section>
+      <section id="epics" class="roadmap-section" aria-labelledby="epics-heading">
+        <div class="roadmap-section-heading">
+          <h2 id="epics-heading">Development epics</h2>
+          <p>Planned and active work, plus epics completed in the past 30 days.</p>
+        </div>
+        <div class="roadmap-board">
+          <section class="roadmap-lane" data-lane="notStarted" aria-labelledby="planned-heading">
+            <header><h3 id="planned-heading">Not started</h3><span data-epic-count="notStarted">&mdash;</span></header>
+            <ul class="roadmap-epics"></ul>
+            <details class="roadmap-more" hidden>
+              <summary></summary>
+              <ul class="roadmap-epics"></ul>
+            </details>
+            <p class="roadmap-empty" hidden>No planned epics.</p>
+          </section>
+          <section class="roadmap-lane" data-lane="inProgress" aria-labelledby="active-heading">
+            <header><h3 id="active-heading">In progress</h3><span data-epic-count="inProgress">&mdash;</span></header>
+            <ul class="roadmap-epics"></ul>
+            <details class="roadmap-more" hidden>
+              <summary></summary>
+              <ul class="roadmap-epics"></ul>
+            </details>
+            <p class="roadmap-empty" hidden>No active epics.</p>
+          </section>
+          <section class="roadmap-lane" data-lane="done" aria-labelledby="done-heading">
+            <header><h3 id="done-heading">Done <small>Last 30 days</small></h3><span data-epic-count="done">&mdash;</span></header>
+            <ul class="roadmap-epics"></ul>
+            <details class="roadmap-more" hidden>
+              <summary></summary>
+              <ul class="roadmap-epics"></ul>
+            </details>
+            <p class="roadmap-empty" hidden>No recently completed epics.</p>
+          </section>
+        </div>
+      </section>
+      <p class="roadmap-releases"><a href="https://github.com/carbon-mine/carbonpanel/releases">Published releases <span aria-hidden="true">&#8599;</span></a></p>
+    </main>
+  </body>
+</html>

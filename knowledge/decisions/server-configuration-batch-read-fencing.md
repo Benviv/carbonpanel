@@ -34,8 +34,8 @@ Window edits and removals carry the reviewed revision, including zero for a
 legacy batch. Adds carry that revision and join only the reviewed window; a
 stale revision or differently windowed add is refused and refreshed instead of
 retargeting a concurrent stage. Multi-section runs continue on the identity
-their own mutations acknowledged; see
-[Multi-section schedule stage identity](multi-section-schedule-stage-identity.md).
+their own mutations acknowledged; see [Multi-section schedule stage identity](multi-section-schedule-stage-identity.md)
+and [Scheduled batch read coalescing](scheduled-batch-read-coalescing.md).
 
 The dashboard card's Review dialog returns focus to its trigger; if that trigger
 is disconnected or unfocusable (the last removal hides the card, or a read error

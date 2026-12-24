@@ -454,6 +454,22 @@ seed_showcase_terrain() {
 	echo "review persisted region coverage: ${prev_coverage}/1024 chunks, ${bytes} bytes (stable checks: ${stable})" >&2
 }
 
+# Copy a BlueMap config tree into a server directory of the panel container.
+install_bluemap_config() {
+	local data_path="$1" level="$2" stage base
+	stage="$(mktemp -d "${DATA}/config/bluemap.XXXXXX")" || return 1
+	base="${stage}/modules/bluemap"
+	mkdir -p "${base}/config/maps" "${base}/data" "${base}/web" &&
+		printf '%s\n' '# Isolated review fixture' 'accept-download: true' 'render-thread-count: 1' 'region-file-check-interval: 5' >"${base}/config/core.conf" &&
+		printf '%s\n' '# Seeded vanilla level, mounted read-only' "id: \"${level}\"" "name: \"${level}\"" 'world: "/app/world"' 'dimension: "minecraft:overworld"' 'storage: "file"' 'hires: { enabled: true }' 'lowres: { enabled: true }' >"${base}/config/maps/${level}.conf" &&
+		chmod -R u=rwX,go=rX "${stage}/modules" &&
+		tar -C "${stage}" --owner=0 --group=0 --numeric-owner -cf - modules |
+		docker cp - "${NAME}:${data_path}" >/dev/null
+	local status=$?
+	rm -rf -- "${stage}"
+	return "${status}"
+}
+
 # A real BlueMap renderer for the gated World View capture. Managed install is
 # unavailable on this stack because CreateNode mints a UUID node id, so the
 # explicit world_view endpoint path is used instead: the renderer container
@@ -477,19 +493,13 @@ seed_showcase_bluemap() {
 		return 0
 	fi
 	mapdir="${host_path}/modules/bluemap"
-	# The panel container owns the server data directory; write the fixture
-	# config as root inside that container, then bind the same paths into the
-	# renderer container.
-	cat >"${DATA}/config/setup-bluemap.sh" <<EOF
-#!/bin/sh
-set -eu
-base="${data_path}/modules/bluemap"
-mkdir -p "\${base}/config/maps" "\${base}/data" "\${base}/web"
-printf '%s\n' '# Isolated review fixture' 'accept-download: true' 'render-thread-count: 1' 'region-file-check-interval: 5' > "\${base}/config/core.conf"
-printf '%s\n' '# Seeded vanilla level, mounted read-only' 'id: "${level}"' 'name: "${level}"' 'world: "/app/world"' 'dimension: "minecraft:overworld"' 'storage: "file"' 'hires: { enabled: true }' 'lowres: { enabled: true }' > "\${base}/config/maps/${level}.conf"
-EOF
-	docker cp "${DATA}/config/setup-bluemap.sh" "${NAME}:/tmp/setup-bluemap.sh" >/dev/null 2>&1 || return 0
-	docker exec -u root "${NAME}" sh /tmp/setup-bluemap.sh >/dev/null 2>&1 || return 0
+	# Root owns the server data directory and the panel image has no shell, so
+	# build the fixture config here and copy it in with root ownership. The same
+	# paths are then bound into the renderer container.
+	if ! install_bluemap_config "${data_path}" "${level}"; then
+		echo "could not write the BlueMap fixture config; skipping renderer" >&2
+		return 0
+	fi
 	if ! start_bluemap "${host_path}" "${mapdir}" "${level}"; then
 		echo "could not start the isolated BlueMap renderer; skipping map capture" >&2
 		return 0

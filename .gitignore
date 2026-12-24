@@ -10,6 +10,8 @@ worlds/
 Worlds/
 # The top-level world-viewing route is source, not persistent world data.
 !web/carbon-panel/src/routes/worlds/
+# Homepage CC BY-SA 4.0 scenery stills live under landing/assets/worlds/.
+!landing/assets/worlds/
 /servers/
 sandbox/
 *.db
@@ -55,6 +57,9 @@ config.yaml
 !.vscode/launch.json
 !.vscode/extensions.json
 !.vscode/*.code-snippets
+
+# Local review receipts and runtime captures.
+/review/
 
 # Build output, dependencies, and local caches.
 .carbonpanel-local/

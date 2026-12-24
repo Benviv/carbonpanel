@@ -12,14 +12,11 @@ If a copy of the MPL was not distributed with this file, You can obtain
 one at https://mozilla.org/MPL/2.0/.
 */}
 
-import { Code, Aside, Steps } from '@astrojs/starlight/components';
+import { Aside, Steps } from '@astrojs/starlight/components';
+import YamlExample from '../../../../components/YamlExample.astro';
 import composeFile from '../../../../../../../oidc/authentik/docker-compose.yaml?raw';
 
 This guide shows a tenant-independent Carbon Panel configuration profile for [authentik](https://goauthentik.io/docs/providers/oauth2/) using standard OpenID Connect Authorization Code with a confidential client.
-
-<Aside>
-This page is a configuration/profile guide. It does not claim successful interoperability with every authentik provider/application configuration. Validate sign-in, callback, issuer/audience, claims, signing behavior and role mapping in your own authentik environment before relying on it in production.
-</Aside>
 
 ## Prerequisites
 
@@ -41,7 +38,21 @@ This page is a configuration/profile guide. It does not claim successful interop
 
 ## Docker Compose example
 
-<Code code={composeFile} lang="yaml" title="oidc/authentik/docker-compose.yaml" />
+Configure the provider first. Replace the placeholders locally and keep the client secret out of version control.
+
+The sample builds Carbon Panel from source and uses host networking, port `8080`, the container name `carbon-panel` and `/tmp/carbon-panel` for sample data. Use an isolated Linux Docker host without an existing installation.
+
+From the root of a full Carbon Panel checkout, run:
+
+```bash
+cd oidc/authentik
+docker compose config --quiet
+docker compose up -d --build
+```
+
+<YamlExample code={composeFile} title="oidc/authentik/docker-compose.yaml" />
+
+Open `http://localhost:8080` and create the first local administrator if needed. [Link your local administrator to SSO](/guides/oidc/admin-linking/) before using that account with the provider. When changing hosts, update the callback URL in Compose and at the provider.
 
 ## Key environment variables
 

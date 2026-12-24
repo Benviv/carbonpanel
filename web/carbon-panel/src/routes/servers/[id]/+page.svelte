@@ -72,6 +72,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import type { GetServerRoutingResponse } from '$lib/proto/carbonpanel/v1/proxy_pb';
 
 	import { enumToString } from '$lib/utils';
+	import { formatBinaryBytes } from '$lib/utils/format-binary-bytes';
 	import { effectiveLoader, isModpackPlatform } from '$lib/utils/mod-loader';
 	import { copyToClipboard as copyText } from '$lib/utils/clipboard';
 	import {
@@ -85,7 +86,7 @@ one at https://mozilla.org/MPL/2.0/.
 		CarbonSpinner
 	} from '$lib/components/carbon';
 	import CarbonInactiveTabPanels from '$lib/components/carbon/CarbonInactiveTabPanels.svelte';
-	import { joinIsPlayable } from '$lib/server-join';
+	import { joinIsPlayable } from '$lib/features/servers/server-join';
 	import { memoryUsagePercent } from '$lib/utils/safe-percent';
 	import { memoryLimitCopy, worldDiskCopy } from '$lib/utils/resource-enforcement';
 	import ServerConsole from '$lib/components/server-console.svelte';
@@ -94,7 +95,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import ScheduledChanges from '$lib/components/server-ui/ScheduledChanges.svelte';
 	import ServerMods from '$lib/components/server-mods.svelte';
 	import ServerDatapacks from '$lib/components/server-datapacks.svelte';
-	import ServerFiles from '$lib/components/files/server-files.svelte';
+	import ServerFiles from '$lib/features/files/server-files.svelte';
 	import ServerRouting from '$lib/components/server-routing.svelte';
 	import ServerTasks from '$lib/components/server-tasks.svelte';
 	import ServerBackups from '$lib/components/server-backups.svelte';
@@ -109,6 +110,13 @@ one at https://mozilla.org/MPL/2.0/.
 
 	let serverId = $derived(page.params.id ?? '');
 	let server = $derived($serversStore.find((entry) => entry.id === serverId) ?? null);
+	let memoryLimit = $derived(
+		memoryLimitCopy(
+			server?.resourceEnforcement,
+			server?.memory,
+			server?.dockerOverrides?.memoryLimit
+		)
+	);
 	let loading = $state(true);
 	let loadError = $state<string | null>(null);
 	let actionLoading = $state(false);
@@ -709,6 +717,8 @@ one at https://mozilla.org/MPL/2.0/.
 				{serverId}
 				presentation="preview"
 				enabled={$metricsExpanded && requestedMap === null}
+				serverRunning={server.status === ServerStatus.RUNNING ||
+					server.status === ServerStatus.STARTING}
 				onexpand={() => openMap()}
 			/>
 
@@ -780,23 +790,18 @@ one at https://mozilla.org/MPL/2.0/.
 						<div class="flex flex-wrap items-baseline gap-x-2 font-mono text-xs">
 							<span class="text-muted-foreground">RAM</span>
 							<span class="text-foreground">
-								{#if server.status === ServerStatus.CREATING}
-									{memoryLimitCopy(server.resourceEnforcement).label}: {(
-										server.memory / 1024
-									).toFixed(1)} GB
-								{:else}
-									{server.memoryUsage ? (Number(server.memoryUsage) / 1024).toFixed(1) : '—'} / {(
-										server.memory / 1024
-									).toFixed(1)} GB
+								{#if server.status !== ServerStatus.CREATING}
+									{formatBinaryBytes(Number(server.memoryUsage) * 1024 ** 2)} /
 								{/if}
+								{formatBinaryBytes(memoryLimit.bytes)}
 							</span>
 						</div>
 						<div class="telemetry-track mt-1.5" aria-hidden="true">
 							<div
 								class="h-full bg-accent-text transition-[width]"
 								style="width: {server.status === ServerStatus.CREATING
-									? '100'
-									: memoryUsagePercent(server.memoryUsage, server.memory)}%"
+									? 0
+									: memoryUsagePercent(server.memoryUsage, memoryLimit.bytes / 1024 ** 2)}%"
 							></div>
 						</div>
 					</div>
@@ -819,7 +824,7 @@ one at https://mozilla.org/MPL/2.0/.
 				</div>
 
 				<p class="mt-2 font-sans text-[11px] text-muted-foreground">
-					{memoryLimitCopy(server.resourceEnforcement).label}
+					{memoryLimit.label}
 					· {worldDiskCopy(server.resourceEnforcement).label}
 				</p>
 				<dl
@@ -1201,7 +1206,13 @@ one at https://mozilla.org/MPL/2.0/.
 	>
 		{#if requestedMap !== null}
 			{#key JSON.stringify([serverId, requestedMap])}
-				<WorldViewWorkspace {serverId} worldKey={requestedMap || undefined} presentation="dialog" />
+				<WorldViewWorkspace
+					{serverId}
+					worldKey={requestedMap || undefined}
+					presentation="dialog"
+					serverRunning={server.status === ServerStatus.RUNNING ||
+						server.status === ServerStatus.STARTING}
+				/>
 			{/key}
 		{/if}
 	</CarbonModal>

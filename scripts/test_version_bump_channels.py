@@ -52,6 +52,15 @@ class VersionBumpChannelContractTests(unittest.TestCase):
             errors = bump.verify_readme_channels(fixture_root(folder, readme))
             self.assertTrue(any(":nightly" in error for error in errors))
 
+    def test_nightly_bullet_cannot_supply_latest_for_stable(self):
+        readme = README.read_text(encoding="utf-8")
+        changed = readme.replace("`:stable` and `:latest`", "`:stable`", 1)
+        self.assertNotEqual(changed, readme)
+        changed = changed.replace("`:nightly` follows", "`:nightly` and `:latest` follow", 1)
+        with tempfile.TemporaryDirectory() as folder:
+            errors = bump.verify_readme_channels(fixture_root(folder, changed))
+            self.assertIn("README Stable item must use the exact inline alias `:latest`", errors)
+
     def test_missing_channel_section_is_refused(self):
         readme = README.read_text(encoding="utf-8").split("## Release channels")[0] + \
             "## Quick start\n\nSee the release channels.\n"

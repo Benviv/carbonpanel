@@ -800,6 +800,83 @@ test('focusing the skip anchor never reflows and a following click still lands',
 	}
 });
 
+test('the focused anchor clears the mobile toast band instead of painting over it', async () => {
+	makeSection('overview', 'Server Settings');
+	// Happy DOM resolves media queries against its viewport, which defaults to
+	// desktop width. Exercise the phone breakpoint the fix targets.
+	const happyDom = (
+		window as unknown as {
+			happyDOM?: { setViewport?: (size: { width: number; height: number }) => void };
+		}
+	).happyDOM;
+	happyDom?.setViewport?.({ width: 390, height: 844 });
+	const ui = mountUi(CarbonFloatingActionBar, { onSelectSection: () => {} });
+	try {
+		await flush(0);
+		const anchor = document.querySelector<HTMLElement>('[data-schedule-focus-anchor="bar"]');
+		assert.ok(anchor, 'the persistent focus anchor is mounted');
+
+		// The bar is gone in this state (it closed after Add to scheduled batch),
+		// so the chip must reserve the toast band on its own.
+		document.documentElement.style.setProperty('--carbon-floating-bar-clearance', '0px');
+
+		anchor.focus();
+		await flush(20);
+		// Force the post-focus recalc Happy DOM caches away, as in the test above.
+		anchor.classList.toggle('focus-style-refresh');
+		anchor.classList.toggle('focus-style-refresh');
+		const focused = getComputedStyle(anchor);
+
+		// Raising the chip above the toast hid the toast text in OSS-551. The fix
+		// is geometric: keep the 2px ring at its 2px offset, but place the whole
+		// chip above Sonner's mobile band. Happy DOM has no layout engine, so the
+		// box is reconstructed from the resolved fixed offset, the chip's minimum
+		// height and the outline's outer extent. A single mobile toast is 48px
+		// tall with a 12px viewport inset (Sonner's own geometry).
+		assert.equal(focused.outlineStyle, 'solid', 'the focus ring is painted');
+		assert.equal(focused.outlineWidth, '2px', 'the focus ring keeps its 2px weight');
+		assert.equal(focused.outlineOffset, '2px', 'the focus ring keeps its 2px offset');
+		assert.equal(focused.overflow, 'visible', 'the ring is not clipped by the anchor box');
+
+		const viewport = { width: 390, height: 844 };
+		const toast = {
+			left: 12,
+			top: viewport.height - 12 - 48,
+			right: 378,
+			bottom: viewport.height - 12
+		};
+		assert.deepEqual(toast, { left: 12, top: 784, right: 378, bottom: 832 });
+
+		const px = (value: string) =>
+			[...value.matchAll(/(-?\d+(?:\.\d+)?)px/g)].reduce((sum, term) => sum + Number(term[1]), 0);
+		const bottomOffset = px(focused.bottom);
+		const chipHeight = parseFloat(focused.minHeight);
+		const ringExtent = parseFloat(focused.outlineWidth) + parseFloat(focused.outlineOffset);
+		const ring = {
+			top: viewport.height - bottomOffset - chipHeight - ringExtent,
+			bottom: viewport.height - bottomOffset + ringExtent
+		};
+
+		assert.ok(
+			ring.top >= 0 && ring.bottom <= viewport.height,
+			`the outer ring stays inside the viewport (${ring.top}..${ring.bottom})`
+		);
+		assert.ok(
+			ring.bottom <= toast.top,
+			`the chip sits entirely above the toast band (${ring.bottom} <= ${toast.top})`
+		);
+		const verticalOverlap = Math.max(
+			0,
+			Math.min(ring.bottom, toast.bottom) - Math.max(ring.top, toast.top)
+		);
+		assert.equal(verticalOverlap, 0, 'the focused chip does not intersect the toast box');
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+		happyDom?.setViewport?.({ width: 1024, height: 768 });
+	}
+});
+
 test('save all does not count a section whose schedulable draft intentionally remains', async () => {
 	setBatch(closedBatch());
 	const settings = makeSection('overview', 'Server Settings');

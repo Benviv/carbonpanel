@@ -10,6 +10,8 @@
 		icon?: Snippet;
 		actionLabel?: string;
 		onaction?: () => void;
+		/** Render the action as a link instead of a button. */
+		actionHref?: string;
 		class?: string;
 	}
 
@@ -19,6 +21,7 @@
 		icon,
 		actionLabel,
 		onaction,
+		actionHref,
 		class: className = ''
 	}: Props = $props();
 </script>
@@ -41,7 +44,9 @@
 			<p class="max-w-md text-xs text-muted-foreground">{description}</p>
 		{/if}
 	</div>
-	{#if actionLabel && onaction}
+	{#if actionLabel && actionHref}
+		<CarbonButton kind="primary" size="sm" href={actionHref}>{actionLabel}</CarbonButton>
+	{:else if actionLabel && onaction}
 		<CarbonButton kind="primary" size="sm" onclick={onaction}>{actionLabel}</CarbonButton>
 	{/if}
 </div>

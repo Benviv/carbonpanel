@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/activity"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"gorm.io/gorm"
 )
 
 // TestRestoreRefusedWhileOpenBatchExists pins the staged-batch gate: a restore
@@ -44,6 +46,102 @@ func TestRestoreRefusedWhileOpenBatchExists(t *testing.T) {
 	rec, getErr := store.GetBackupRecord(ctx, "b-open-batch")
 	if getErr != nil || rec.Status != "complete" {
 		t.Fatalf("backup record changed on refusal: %+v, %v", rec, getErr)
+	}
+}
+
+// beforeFirstQuery runs fn once, right before the store's first read of table.
+// It places a concurrent write at a fixed point of a restore without timing.
+func beforeFirstQuery(t *testing.T, store *storage.Store, table string, fn func()) {
+	t.Helper()
+	var done atomic.Bool
+	if err := store.DB().Callback().Query().Before("gorm:query").Register("test:first-query-"+table, func(tx *gorm.DB) {
+		// fn may read the same table, so mark it done before it runs.
+		if tx.Statement.Table == table && done.CompareAndSwap(false, true) {
+			fn()
+		}
+	}); err != nil {
+		t.Fatalf("register query hook: %v", err)
+	}
+}
+
+// TestRestoreRefusesBatchStagedBeforeOwnership stages config at the last moment
+// before the restore owns the server: just before the first read of the
+// transaction that records its operation. Only a batch check made after that
+// transaction can see the change.
+func TestRestoreRefusesBatchStagedBeforeOwnership(t *testing.T) {
+	svc, store, serverID, serverDataDir := restoreFixture(t)
+	ctx := restoreContext(t)
+	restoreBackupRecord(t, store, ctx, "b-late-batch", serverID, "motd=Restored\n")
+
+	var staged *storage.StagedConfigChange
+	stageErr := errors.New("the restore never recorded its operation")
+	beforeFirstQuery(t, store, "server_operations", func() {
+		if err := store.AssertNoServerOperation(ctx, serverID); err != nil {
+			stageErr = err
+			return
+		}
+		staged, stageErr = store.StageConfigChange(ctx, serverID, map[string]any{"motd": "staged"}, storage.StagedApplyOnRestart, "")
+	})
+
+	_, err := svc.RestoreBackup(ctx, connect.NewRequest(&v1.RestoreBackupRequest{Id: "b-late-batch"}))
+	if stageErr != nil {
+		t.Fatalf("stage config before ownership: %v", stageErr)
+	}
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition || !errors.Is(err, ErrRestoreBlockedByOpenBatch) {
+		t.Fatalf("restore error = %v; want ErrRestoreBlockedByOpenBatch as CodeFailedPrecondition", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(serverDataDir, "server.properties")); !os.IsNotExist(statErr) {
+		t.Fatalf("restore mutated data despite refusal: %v", statErr)
+	}
+	rec, getErr := store.GetBackupRecord(ctx, "b-late-batch")
+	if getErr != nil || rec.Status != "complete" {
+		t.Fatalf("backup record changed on refusal: %+v, %v", rec, getErr)
+	}
+	kept, getErr := store.GetStagedConfigChange(ctx, staged.ID)
+	if getErr != nil || kept.Status != storage.StagedStatusStaged {
+		t.Fatalf("staged change after refusal = %+v, %v; want it still staged", kept, getErr)
+	}
+	if err := store.AssertNoServerOperation(ctx, serverID); err != nil {
+		t.Fatalf("refused restore kept the server: %v", err)
+	}
+	refused := restoreAuditRows(t, store, serverID, activity.EventBackupRestoreRefused)
+	if len(refused) != 1 || decodeRestoreAuditProps(t, refused[0])["reason"] != "open_staged_batch" {
+		t.Fatalf("refused rows = %+v; want one open_staged_batch row", refused)
+	}
+}
+
+// TestStagingRefusedWhileRestoreOwnsServer stages config from inside the
+// restore, after it owns the server and has checked the batch. The world
+// binding check runs there.
+func TestStagingRefusedWhileRestoreOwnsServer(t *testing.T) {
+	svc, store, serverID, serverDataDir := restoreFixture(t)
+	ctx := restoreContext(t)
+	restoreBackupRecord(t, store, ctx, "b-owned", serverID, "motd=Restored\n")
+
+	var ownedErr, stageErr error
+	beforeFirstQuery(t, store, "world_bindings", func() {
+		ownedErr = store.AssertNoServerOperation(ctx, serverID)
+		_, stageErr = store.StageConfigChange(ctx, serverID, map[string]any{"motd": "staged"}, storage.StagedApplyOnRestart, "")
+	})
+
+	resp, err := svc.RestoreBackup(ctx, connect.NewRequest(&v1.RestoreBackupRequest{Id: "b-owned"}))
+	if err != nil || !resp.Msg.Success {
+		t.Fatalf("restore failed: %v %+v", err, resp)
+	}
+	if !errors.Is(ownedErr, storage.ErrServerOperationActive) {
+		t.Fatalf("operation while staging = %v; want the restore to own the server", ownedErr)
+	}
+	if !errors.Is(stageErr, storage.ErrUpdateBatchConflict) {
+		t.Fatalf("staging during the restore = %v; want ErrUpdateBatchConflict", stageErr)
+	}
+	if got, readErr := os.ReadFile(filepath.Join(serverDataDir, "server.properties")); readErr != nil || string(got) != "motd=Restored\n" {
+		t.Fatalf("restored content = %q, err = %v", got, readErr)
+	}
+	if batch, err := store.OpenUpdateBatch(ctx, serverID); err != nil || batch != nil {
+		t.Fatalf("refused staging left an open batch: %+v, %v", batch, err)
+	}
+	if _, err := store.StageConfigChange(ctx, serverID, map[string]any{"motd": "staged"}, storage.StagedApplyOnRestart, ""); err != nil {
+		t.Fatalf("staging after the restore finished: %v", err)
 	}
 }
 

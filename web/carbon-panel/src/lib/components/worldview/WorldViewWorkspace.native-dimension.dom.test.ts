@@ -243,6 +243,12 @@ function coordinates(targetElement: HTMLElement): string {
 	return code.textContent?.trim() ?? '';
 }
 
+function liveToggle(targetElement: HTMLElement): HTMLInputElement {
+	const input = targetElement.querySelector('[data-testid="native-map-live"]');
+	assert.ok(input instanceof HTMLInputElement, 'the Live updates toggle renders');
+	return input;
+}
+
 test('selecting Nether refetches scoped overlays and hands its markers to the viewport', async () => {
 	const host = document.createElement('div');
 	document.body.appendChild(host);
@@ -255,6 +261,7 @@ test('selecting Nether refetches scoped overlays and hands its markers to the vi
 			() => labelledButtons(host).includes('Waypoint: Village gate'),
 			'the Overworld pin renders after the manifest settles'
 		);
+		assert.equal(liveToggle(host).checked, true, 'Live defaults on without a server-state prop');
 		assert.equal(coordinates(host), 'X: -128 · Z: 92');
 		assert.ok(markerReads.includes('overworld'));
 		assert.ok(!markerReads.includes('nether'));
@@ -300,6 +307,26 @@ test('selecting Nether refetches scoped overlays and hands its markers to the vi
 			!buttons.some((label) => label.includes('Village gate')),
 			'no marker remains from the previously active dimension'
 		);
+	} finally {
+		unmount(instance);
+		host.remove();
+	}
+});
+
+test('a stopped server hands serverRunning=false to the native viewport', async () => {
+	pageState.url = new URL('http://localhost/worlds/native-server/' + worldKey + '?x=-128&z=92');
+	const host = document.createElement('div');
+	document.body.appendChild(host);
+	const instance = mount(Workspace as never, {
+		target: host,
+		props: { serverId: 'native-server', worldKey, serverRunning: false }
+	});
+	try {
+		await waitFor(
+			() => labelledButtons(host).includes('Waypoint: Village gate'),
+			'the Overworld pin renders after the manifest settles'
+		);
+		assert.equal(liveToggle(host).checked, false, 'a stopped server starts with Live updates off');
 	} finally {
 		unmount(instance);
 		host.remove();

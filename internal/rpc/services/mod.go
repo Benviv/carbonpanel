@@ -104,6 +104,10 @@ func (s *ModService) ListMods(ctx context.Context, req *connect.Request[v1.ListM
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
 	}
 
+	if err := refuseContentIO(ctx, s.store, server, "mod listing"); err != nil {
+		return nil, storageError(err)
+	}
+
 	root, err := dataRootFor(ctx, s.store, server, false, s.storageResolver)
 	if err != nil {
 		return nil, storageError(err)
@@ -215,6 +219,10 @@ func (s *ModService) GetMod(ctx context.Context, req *connect.Request[v1.GetModR
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+	}
+
+	if err := refuseContentIO(ctx, s.store, server, "mod lookup"); err != nil {
+		return nil, storageError(err)
 	}
 
 	root, err := dataRootFor(ctx, s.store, server, false, s.storageResolver)
@@ -426,6 +434,10 @@ func (s *ModService) UpdateMod(ctx context.Context, req *connect.Request[v1.Upda
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
 	}
 
+	if err := refuseContentIO(ctx, s.store, server, "mod update"); err != nil {
+		return nil, storageError(err)
+	}
+
 	root, err := dataRootFor(ctx, s.store, server, true, s.storageResolver)
 	if err != nil {
 		return nil, storageError(err)
@@ -549,6 +561,10 @@ func (s *ModService) DeleteMod(ctx context.Context, req *connect.Request[v1.Dele
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+	}
+
+	if err := refuseContentIO(ctx, s.store, server, "mod delete"); err != nil {
+		return nil, storageError(err)
 	}
 
 	root, err := dataRootFor(ctx, s.store, server, true, s.storageResolver)
@@ -682,6 +698,10 @@ func (s *ModService) GetFabricOptimizationStack(ctx context.Context, req *connec
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
 	}
 
+	if err := refuseContentIO(ctx, s.store, server, "mod optimization stack"); err != nil {
+		return nil, storageError(err)
+	}
+
 	isFabric := server.ModLoader == storage.ModLoaderFabric || server.ModLoader == storage.ModLoaderQuilt
 	root, err := dataRootFor(ctx, s.store, server, false, s.storageResolver)
 	if err != nil {
@@ -749,6 +769,10 @@ func (s *ModService) InstallFabricOptimizationStack(ctx context.Context, req *co
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+	}
+
+	if err := refuseContentIO(ctx, s.store, server, "mod optimization stack install"); err != nil {
+		return nil, storageError(err)
 	}
 
 	if server.ModLoader != storage.ModLoaderFabric && server.ModLoader != storage.ModLoaderQuilt {
