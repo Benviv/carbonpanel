@@ -7,6 +7,16 @@ package db
 
 import (
 	"context"
+	"encoding/json"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+const (
+	BackupStatusRestoring         = "restoring"
+	backupStatusFailed            = "failed"
+	EventBackupRestoreInterrupted = "backup.restore.interrupted"
 )
 
 // CreateBackupRecord inserts a backup row.
@@ -57,16 +67,63 @@ func (s *Store) SetBackupStatus(ctx context.Context, id, status string) error {
 		Where("id = ?", id).Update("status", status).Error
 }
 
-// SetBackupStatusIfCurrent performs a conditional status transition and
-// reports whether this caller performed it. Reconciliation uses the boolean to
-// stay idempotent and to emit exactly one audit row per interrupted restore.
-func (s *Store) SetBackupStatusIfCurrent(ctx context.Context, id, from, to string) (bool, error) {
-	result := s.db.WithContext(ctx).Model(&BackupRecord{}).
-		Where("id = ? AND status = ?", id, from).Update("status", to)
-	if result.Error != nil {
+// ReconcileInterruptedBackupRestore settles an orphaned restoring record and
+// writes its audit only if an active restore still has no claim on the server.
+func (s *Store) ReconcileInterruptedBackupRestore(ctx context.Context, backupID, serverID string) (bool, error) {
+	var changed bool
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		changed, err = settleInterruptedRestore(tx, backupID, serverID, "")
+		return err
+	})
+	return changed && err == nil, err
+}
+
+func settleResolvedRestores(tx *gorm.DB, serverID, operationID string) error {
+	// The journal permits one active restore per server. Any still-restoring
+	// records on this server are now interrupted or historical orphan rows.
+	var ids []string
+	if err := tx.Model(&BackupRecord{}).Where("server_id = ? AND status = ?", serverID, BackupStatusRestoring).
+		Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err := settleInterruptedRestore(tx, id, serverID, operationID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func settleInterruptedRestore(tx *gorm.DB, backupID, serverID, operationID string) (bool, error) {
+	active := tx.Model(&ServerOperation{}).Select("1").Where("active_server = ? AND kind = ?", serverID, "restore")
+	result := tx.Model(&BackupRecord{}).
+		Where("id = ? AND server_id = ? AND status = ?", backupID, serverID, BackupStatusRestoring).
+		Where("NOT EXISTS (?)", active).Update("status", backupStatusFailed)
+	if result.Error != nil || result.RowsAffected == 0 {
 		return false, result.Error
 	}
-	return result.RowsAffected == 1, nil
+	properties := map[string]any{
+		"previous_status":          BackupStatusRestoring,
+		"status":                   backupStatusFailed,
+		"reason":                   "panel restarted while a restore was in progress and no active restore operation owns the server",
+		"requires_operator_review": operationID == "",
+	}
+	if operationID != "" {
+		properties["operation_id"] = operationID
+		properties["reason"] = "operator released the interrupted restore lock"
+	}
+	encoded, err := json.Marshal(properties)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Create(&ActivityLog{
+		ID: uuid.NewString(), Event: EventBackupRestoreInterrupted, SubjectTyp: "backup",
+		SubjectID: backupID, ServerID: serverID, Properties: string(encoded),
+	}).Error; err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // SetBackupRemoteKey records the S3 object key.

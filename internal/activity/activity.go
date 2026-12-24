@@ -34,10 +34,9 @@ const (
 	EventServerExport              = "server.export"
 	EventServerPrivilegedOverrides = "server.privileged_overrides"
 	EventServerOperationResolve    = "server.operation.resolve"
-	// EventBackupRestoreInterrupted records startup reconciliation of a backup
-	// left in "restoring" by a crash. Properties explain the transition and
-	// request operator review; the row is terminal ("failed") afterwards.
-	EventBackupRestoreInterrupted = "backup.restore.interrupted"
+	// EventBackupRestoreInterrupted records how an interrupted backup restore
+	// was marked failed during startup recovery or operator resolution.
+	EventBackupRestoreInterrupted = storage.EventBackupRestoreInterrupted
 	// EventBackupRestore records a restore that replaced the server's data.
 	// EventBackupRestoreRefused records a restore refused before any stop or
 	// data mutation; properties carry the backup id and a stable reason.

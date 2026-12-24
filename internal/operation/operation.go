@@ -248,7 +248,7 @@ func nextAction(kind string) string {
 	case "backup":
 		return "backup was interrupted before the archive was finalized; run the backup again."
 	case "restore":
-		return "restore was interrupted; confirm the world before starting the server."
+		return db.RestoreInterruptedNote
 	case "delete":
 		return "delete was interrupted; confirm the container and the world before trying again."
 	case "migrate":

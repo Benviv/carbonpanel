@@ -27,6 +27,13 @@ const ServerOperationRetention = 30 * 24 * time.Hour
 // that still owns its lock. Callers must not mutate that world.
 var ErrActiveOperation = errors.New("server already has an active operation")
 
+// RestoreInterruptedNote is the recovery note prefix that distinguishes an
+// interrupted restore from one that can still be running.
+const RestoreInterruptedNote = "restore was interrupted; confirm the world before starting the server."
+
+// ErrRestoreNotInterrupted prevents releasing a restore that may still be running.
+var ErrRestoreNotInterrupted = errors.New("restore has not been marked interrupted by startup recovery")
+
 // ServerOperation retains uncertain external effects across controller restarts.
 // ActiveServer is released only by an explicit successful finalization or recovery.
 type ServerOperation struct {
@@ -47,6 +54,11 @@ type ServerOperation struct {
 	ActiveServer *string `gorm:"uniqueIndex"`
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+}
+
+// IsInterruptedRestore reports an active restore that startup has held for operator review.
+func (op *ServerOperation) IsInterruptedRestore() bool {
+	return op.ActiveServer != nil && op.Kind == "restore" && strings.HasPrefix(op.LastError, RestoreInterruptedNote)
 }
 
 func (s *Store) BeginServerOperation(ctx context.Context, serverID, nodeID, containerID, key, kind, digest string) (*ServerOperation, bool, error) {
@@ -123,11 +135,15 @@ func (s *Store) NoteActiveServerOperation(ctx context.Context, id, detail string
 }
 
 func (s *Store) AdvanceServerOperation(ctx context.Context, id, from, to, detail string) error {
+	return advanceServerOperation(s.db.WithContext(ctx), id, from, to, detail)
+}
+
+func advanceServerOperation(db *gorm.DB, id, from, to, detail string) error {
 	updates := map[string]any{"phase": to, "last_error": detail, "updated_at": time.Now().UTC()}
 	if to == ServerOperationComplete || to == ServerOperationRecovered || to == ServerOperationFailed {
 		updates["active_server"] = nil
 	}
-	r := s.db.WithContext(ctx).Model(&ServerOperation{}).Where("id = ? AND phase = ? AND active_server IS NOT NULL", id, from).Updates(updates)
+	r := db.Model(&ServerOperation{}).Where("id = ? AND phase = ? AND active_server IS NOT NULL", id, from).Updates(updates)
 	if r.Error != nil {
 		return r.Error
 	}
@@ -217,8 +233,12 @@ func (s *Store) WorldViewOperationState(ctx context.Context, serverID string) (r
 
 // GetServerOperation returns one journal row by id.
 func (s *Store) GetServerOperation(ctx context.Context, id string) (*ServerOperation, error) {
+	return getServerOperation(s.db.WithContext(ctx), id)
+}
+
+func getServerOperation(db *gorm.DB, id string) (*ServerOperation, error) {
 	var op ServerOperation
-	err := s.db.WithContext(ctx).Where("id = ?", id).First(&op).Error
+	err := db.Where("id = ?", id).First(&op).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, fmt.Errorf("operation %s not found", id)
 	}
@@ -254,7 +274,8 @@ func (s *Store) ListRecentServerOperations(ctx context.Context, serverID string,
 }
 
 // ResolveServerOperation releases an active lifecycle lock without touching Docker.
-// An already-released operation is left unchanged.
+// For an interrupted restore, settling its server's restoring backups is
+// part of the same transaction. An already-released operation is left unchanged.
 func (s *Store) ResolveServerOperation(ctx context.Context, id, note string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -267,14 +288,22 @@ func (s *Store) ResolveServerOperation(ctx context.Context, id, note string) err
 	if len(note) > 500 {
 		note = note[:500]
 	}
-	op, err := s.GetServerOperation(ctx, id)
-	if err != nil {
-		return err
-	}
-	if op.ActiveServer == nil {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		op, err := getServerOperation(tx, id)
+		if err != nil || op.ActiveServer == nil {
+			return err
+		}
+		if op.Kind == "restore" && !op.IsInterruptedRestore() {
+			return ErrRestoreNotInterrupted
+		}
+		if err := advanceServerOperation(tx, op.ID, op.Phase, ServerOperationRecovered, note); err != nil {
+			return err
+		}
+		if op.Kind == "restore" {
+			return settleResolvedRestores(tx, op.ServerID, op.ID)
+		}
 		return nil
-	}
-	return s.AdvanceServerOperation(ctx, op.ID, op.Phase, ServerOperationRecovered, note)
+	})
 }
 
 // PruneServerOperations deletes finished journal rows last updated before olderThan.

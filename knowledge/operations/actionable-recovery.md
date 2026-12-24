@@ -42,7 +42,7 @@ hostnames or secrets.
 | Port in use | create/start fails because the host port or an additional port is taken | Change the published port or release a lease left by detach (`-operations ports` / `release-port`). Do not delete the world. |
 | Image pull | pull stream error, rate limit, missing digest, architecture mismatch | Keep the last runnable image and world. Retry pull as a new request after the registry/auth/disk issue is fixed. An inspect permission failure is not "image missing". |
 | Stale node | node heartbeat older than the freshness window; `GetClient` cannot resolve the node | Treat the game layer as stale/unknown. Restore the node or its heartbeat. Do not fall back to the controller Docker socket. |
-| Partial restore or migration | journal row `unknown` or `resolve_operation`; restore/migrate lock held | Confirm which node holds the world, then `-operations resolve` after a hand check. Container state does not release those locks. Do not start a second restore onto a live world. |
+| Partial restore or migration | journal row `unknown` or `resolve_operation`; restore/migrate lock held | Confirm which node holds the world before `-operations resolve`. An unmarked stale restore calls for operator inspection. Startup must mark it interrupted before resolution is offered. Lock release marks that server's restoring backups failed and writes the interruption audit in the same transaction. Container state alone leaves the lock held. |
 | Disk exhaustion | ENOSPC, quota, snapshot retention filling the host | Free backup/staging/image cache space, then retry with a new request id. Do not prune worlds or the panel database as a cleanup step. |
 
 A GetServer reading of `unobserved` or `stale` is last-good evidence, not a
