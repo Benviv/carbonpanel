@@ -1100,10 +1100,7 @@ func (m *Manager) recreateModule(ctx context.Context, moduleID string) error {
 		forgetContainer(module)
 		// The status from before the stop lets reconciliation bring a running
 		// module back if the creation below does not get far.
-		if err := errors.Join(
-			m.store.UpdateModuleStatus(ctx, module.ID, module.Status),
-			m.store.UpdateModuleContainerID(ctx, module.ID, ""),
-		); err != nil {
+		if err := m.store.RecordModuleContainerRemoved(ctx, module.ID, module.Status); err != nil {
 			m.logger.Error("Failed to record the removed container of module %s: %v", module.Name, err)
 		}
 	}

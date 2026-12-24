@@ -2138,11 +2138,19 @@ func (s *Store) RecordModuleContainerGone(ctx context.Context, id, containerID s
 	return result.RowsAffected > 0, result.Error
 }
 
+// RecordModuleContainerRemoved clears the container ID and saves the status in one
+// write, so that nothing reads one without the other. The caller must hold the
+// server's module lifecycle gate.
+func (s *Store) RecordModuleContainerRemoved(ctx context.Context, id string, status ModuleStatus) error {
+	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).
+		Updates(map[string]any{"container_id": "", "status": status}).Error
+}
+
 // RecordStalledModuleCreation marks a creation that produced no container as
 // failed, unless it has ended by now.
 func (s *Store) RecordStalledModuleCreation(ctx context.Context, id string) error {
 	return s.db.WithContext(ctx).Model(&Module{}).
-		Where("id = ? AND container_id = ? AND status = ?", id, "", ModuleStatusCreating).
+		Where("id = ? AND COALESCE(container_id, '') = '' AND status = ?", id, ModuleStatusCreating).
 		Update("status", ModuleStatusError).Error
 }
 

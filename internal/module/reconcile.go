@@ -43,7 +43,8 @@ const (
 	// no longer exists.
 	ReconcileStopped ReconcileOutcome = "stopped"
 	// ReconcileSkipped means there was nothing safe to do: the module is gone,
-	// its node cannot be reached, or its parent is not running.
+	// its node cannot be reached, its parent is not running, or another action is
+	// replacing its container.
 	ReconcileSkipped ReconcileOutcome = "skipped"
 	// ReconcileWaiting means convergence is blocked on a declared dependency,
 	// a host port reservation, a parent server that is not yet running, or
@@ -208,6 +209,20 @@ func (m *Manager) ReconcileModule(ctx context.Context, moduleID string) (Reconci
 // errContainerReplaced ends a pass whose module got another container meanwhile.
 var errContainerReplaced = errors.New("the module's container was replaced during reconciliation")
 
+// containerReplaced returns errContainerReplaced if the module has a container. If
+// it has none, a recreation may be about to create it, and another pass would wait
+// for that and then start the module again.
+func (m *Manager) containerReplaced(ctx context.Context, moduleID string) error {
+	current, err := m.store.GetModule(ctx, moduleID)
+	if err != nil && !isModuleNotFoundError(err) {
+		return fmt.Errorf("get module: %w", err)
+	}
+	if err == nil && current.ContainerID != "" {
+		return errContainerReplaced
+	}
+	return nil
+}
+
 func (m *Manager) reconcileModule(ctx context.Context, moduleID string) (ReconcileOutcome, error) {
 	if strings.TrimSpace(moduleID) == "" {
 		return ReconcileSkipped, nil
@@ -274,7 +289,7 @@ func (m *Manager) reconcileModule(ctx context.Context, moduleID string) (Reconci
 			return ReconcileSkipped, fmt.Errorf("record module %s as stopped: %w", mod.Name, err)
 		}
 		if !recorded {
-			return ReconcileSkipped, fmt.Errorf("module %s: %w", mod.Name, errContainerReplaced)
+			return ReconcileSkipped, m.containerReplaced(ctx, mod.ID)
 		}
 		m.logger.Info("Module %s has no container; recorded as stopped", mod.Name)
 		return ReconcileStopped, nil
@@ -459,12 +474,8 @@ func (m *Manager) restoreMissingModuleContainer(ctx context.Context, moduleID st
 			return fmt.Errorf("clear vanished container id: %w", err)
 		}
 		if !cleared {
-			current, err := m.store.GetModule(ctx, mod.ID)
-			if err != nil {
-				return fmt.Errorf("get module: %w", err)
-			}
-			if current.ContainerID != "" {
-				return errContainerReplaced
+			if err := m.containerReplaced(ctx, mod.ID); err != nil {
+				return err
 			}
 		}
 	}

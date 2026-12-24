@@ -50,9 +50,9 @@ tolerate that: every full start, such as auto-start, already runs it again.
 
 Only `UpdateModuleStartState`, called under the gate, sets the ID; it writes no
 setting. `UpdateModule` leaves the ID alone, as its callers may hold an older row.
-`RecordModuleStopped` saves a stop whose caller has left. Reconciliation does not
-finish a start. A route that cannot be added is logged, not retried. A hook that
-finds the container down runs a full start, even if another finished meanwhile.
+`RecordModuleStopped` saves a stop whose caller has left. Reconciliation corrects
+the status but does not finish the start. A failed route is logged, not retried. A
+hook that finds the container down runs a full start, even if another just did.
 
 # Read next
 
