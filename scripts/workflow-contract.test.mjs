@@ -5,9 +5,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, existsSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseA11yOptions } from './manual-review/e2e/a11y-options.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const workflowsDir = join(root, '.github', 'workflows');
@@ -388,6 +390,54 @@ test('server archive UI path filters cover the frontend surfaces the job builds'
   }
 });
 
+test('PR cross-engine smoke can omit the unused component fixture', () => {
+  const source = read('ci.yml');
+  const crossEngine = jobSection(source, 'test-frontend-a11y-cross-engine');
+  const chromium = jobSection(source, 'test-frontend-a11y');
+  const prOnlyOption = "${{ github.event_name == 'pull_request' && '--packaged-routes-only' || '' }}";
+
+  for (const engine of ['firefox', 'webkit']) {
+    assert.ok(crossEngine.includes(`run: node a11y-check.mjs --engine=${engine} ${prOnlyOption}\n`));
+    assert.equal(parseA11yOptions([`--engine=${engine}`]).needsComponentFixture, true);
+    assert.deepEqual(parseA11yOptions([`--engine=${engine}`, '--packaged-routes-only']), {
+      engine, dashboardOnly: false, shellOnly: false, needsComponentFixture: false
+    });
+  }
+
+  assert.match(chromium, /^        run: node a11y-check\.mjs$/m);
+  assert.doesNotMatch(chromium, /--packaged-routes-only/);
+  assert.deepEqual(parseA11yOptions([]), {
+    engine: 'chromium', dashboardOnly: false, shellOnly: false, needsComponentFixture: true
+  });
+  for (const option of ['--dashboard-telemetry-only', '--shell-only']) {
+    assert.equal(parseA11yOptions([option]).needsComponentFixture, false);
+    assert.throws(
+      () => parseA11yOptions(['--engine=firefox', '--packaged-routes-only', option]),
+      /requires Firefox or WebKit route smoke/
+    );
+  }
+  assert.throws(() => parseA11yOptions(['--packaged-routes-only']), /requires Firefox or WebKit route smoke/);
+});
+
+test('developer launcher skips only on affirmative verified PR scope', () => {
+  const source = read('build-inputs.yml');
+  const inspector = jobSection(source, 'module-scope');
+  assert.match(inspector, /^    if: github\.event_name == 'pull_request'$/m);
+  assert.match(inspector, /^      skip_launcher: \$\{\{ steps\.scope\.outputs\.skip_launcher \}\}$/m);
+
+  const launcher = jobSection(source, 'launcher');
+  assert.match(launcher, /^    needs: module-scope$/m);
+  assert.equal(
+    launcher.match(/^    if: \$\{\{ (.+) \}\}$/m)?.[1],
+    "!cancelled() && (github.event_name != 'pull_request' || " +
+      "needs.module-scope.result != 'success' || needs.module-scope.outputs.skip_launcher != 'true')"
+  );
+  assert.match(launcher, /^        os: \[ubuntu-latest, windows-latest\]$/m);
+  for (const job of ['generated-proto', 'ignore-policy', 'panel-image']) {
+    assert.doesNotMatch(jobSection(source, job), /^    (if|needs):/m);
+  }
+});
+
 test('merge groups run the unfiltered CI gate on the exact combined commit', () => {
   const source = read('ci.yml');
   const jobs = source.slice(source.indexOf('\njobs:\n'));
@@ -407,13 +457,22 @@ test('merge groups run the unfiltered CI gate on the exact combined commit', () 
     if (id === 'merge-queue-gate') continue;
     const jobCondition = block.match(/^    if: (.+)$/m)?.[1];
     if (!jobCondition) continue;
-    assert.equal(jobCondition, "github.event_name != 'merge_group'");
+    const expected = "github.event_name != 'merge_group'" +
+      (['test-windows-compile', 'test-windows-files', 'test-race'].includes(id)
+        ? " && needs.scope.outputs.presentation_only != 'true'" : "");
+    assert.equal(jobCondition, expected);
     prAndMainOnly.push(id);
   }
   const allowlistedSkips = [...gate.matchAll(/^ +"([a-z][a-z0-9-]*)",$/gm)].map(([, id]) => id);
   assert.deepEqual(allowlistedSkips.sort(), prAndMainOnly.sort());
   assert.ok(!prAndMainOnly.includes('test-backend'));
   assert.ok(!prAndMainOnly.includes('test-frontend'));
+  assert.ok(!prAndMainOnly.includes('mcp-coverage'));
+  const scope = byId.get('scope');
+  assert.match(scope, /ref: \$\{\{ github\.sha \}\}/);
+  assert.match(scope, /fetch-depth: 2/);
+  assert.match(scope, /persist-credentials: false/);
+  assert.match(scope, /python3 scripts\/ci_scope\.py/);
 
   assert.match(byId.get('proto-breaking'), /BASE_SHA: \$\{\{ github\.event\.merge_group\.base_sha \}\}\n        run: buf breaking --against "\.git#ref=\$BASE_SHA"/);
 });
@@ -424,20 +483,20 @@ test('the CI gate refuses failed, cancelled, or unexpectedly skipped checks', ()
   assert.ok(source, 'gate evaluator is missing');
   const script = source.replace(/^ {10}/gm, '');
   const python = process.platform === 'win32' ? 'python' : 'python3';
-  const evaluate = (event, outcomes) => {
+  const evaluate = (event, outcomes, presentation = 'false') => {
     const results = Object.fromEntries(
       Object.entries(outcomes).map(([job, result]) => [job, { result }])
     );
     const result = spawnSync(python, ['-'], {
       input: script,
       encoding: 'utf8',
-      env: { ...process.env, CI_EVENT: event, CI_RESULTS: JSON.stringify(results) }
+      env: { ...process.env, CI_EVENT: event, CI_RESULTS: JSON.stringify(results), PRESENTATION_ONLY: presentation }
     });
     assert.ifError(result.error);
     return result;
   };
 
-  const passing = { 'test-backend': 'success', 'test-race': 'success' };
+  const passing = { scope: 'success', 'test-backend': 'success', 'test-race': 'success' };
   const scheduledSkips = { ...passing, 'test-race': 'skipped' };
   assert.equal(evaluate('pull_request', passing).status, 0);
   assert.equal(evaluate('merge_group', scheduledSkips).status, 0);
@@ -449,6 +508,11 @@ test('the CI gate refuses failed, cancelled, or unexpectedly skipped checks', ()
   }
   assert.equal(evaluate('merge_group', { ...passing, 'test-race': 'cancelled' }).status, 1);
   assert.equal(evaluate('merge_group', {}).status, 1);
+  assert.equal(evaluate('pull_request', scheduledSkips, 'true').status, 0);
+  assert.equal(evaluate('pull_request', { ...scheduledSkips, scope: 'failure' }, 'true').status, 1);
+  assert.equal(evaluate('pull_request', { ...scheduledSkips, 'test-backend': 'skipped' }, 'true').status, 1);
+  assert.equal(evaluate('pull_request', { ...scheduledSkips, 'test-race': 'cancelled' }, 'true').status, 1);
+  assert.equal(evaluate('pull_request', { ...scheduledSkips, 'test-race': 'failure' }, 'true').status, 1);
 });
 
 test('merge-group CI cannot qualify as a main publication trigger', () => {
@@ -461,4 +525,126 @@ test('merge-group CI cannot qualify as a main publication trigger', () => {
     );
     assert.doesNotMatch(source, /^  merge_group:/m);
   }
+});
+
+test('registry mirror deploy serialization matches its mutating job eligibility', () => {
+  const source = read('registry-mirror.yml');
+  assert.match(source, /^permissions: \{\}$/m);
+  assert.doesNotMatch(source, /^concurrency:/m);
+  const gate = jobSection(source, 'gate');
+  const docker = jobSection(source, 'docker');
+  const ghcr = jobSection(source, 'ghcr');
+  assert.match(gate, /permissions:\n      actions: read/);
+  assert.match(
+    gate,
+    /if: >-\n      github\.repository == 'carbon-mine\/carbonpanel' &&\n      \(\(github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'\) \|\|\n      \(github\.event_name == 'workflow_run' && github\.event\.workflow_run\.conclusion == 'success' &&\n      github\.event\.workflow_run\.head_repository\.full_name == github\.repository\)\)/
+  );
+  assert.doesNotMatch(gate, /\n    concurrency:/);
+  assert.doesNotMatch(gate, /pages-deploy/);
+  assert.doesNotMatch(gate, /\|\s*WORKFLOW_NAME=.*python3\s+-\s+<<'PY'/);
+  assert.match(docker, /needs: gate/);
+  assert.match(docker, /if: needs\.gate\.outputs\.publish == 'true'/);
+  assert.match(docker, /concurrency:\n      group: pages-deploy\n      cancel-in-progress: false\n      queue: max/);
+  assert.match(ghcr, /concurrency:\n      group: pages-deploy\n      cancel-in-progress: false\n      queue: max/);
+
+  assert.match(gate, /attempts\/\$\{RUN_ATTEMPT\}\/jobs\?per_page=100/);
+  const scriptSource = gate.match(/python3 - "\$jobs_file" <<'PY'\n([\s\S]*?)^ {10}PY$/m)?.[1];
+  assert.ok(scriptSource, 'mirror gate evaluator is missing');
+  const script = scriptSource.replace(/^ {10}/gm, '');
+  const cd = read('cd.yml');
+  const release = read('release.yml');
+  assert.match(cd, /^name: Docker Hub CD$/m);
+  assert.match(cd, /name: Qualified channel transaction \(both registries and docs\)/);
+  assert.match(cd, /name: Confirm final alias and canonical docs agreement/);
+  assert.match(release, /^name: Carbon Panel Release$/m);
+  assert.match(release, /name: Publish immutable version tag after fail-closed preflight/);
+  assert.match(release, /name: Verify the version tag digest and both architectures/);
+  assert.match(release, /name: Qualified stable channel transaction \(docs marker bound\)/);
+  assert.match(release, /name: Verify the deployed public stable marker matches the exact revision/);
+  assert.match(release, /name: Promote moving aliases from the verified digest/);
+  assert.match(release, /name: Verify promoted aliases by live observation before publication/);
+
+  const python = process.platform === 'win32' ? 'python' : 'python3';
+  const dir = mkdtempSync(join(tmpdir(), 'mirror-gate-test-'));
+  try {
+    const scriptFile = join(dir, 'gate.py');
+    writeFileSync(scriptFile, script, 'utf8');
+    let seq = 0;
+    const runScript = (workflow, pages) => {
+      const payloadFile = join(dir, `jobs-${seq++}.json`);
+      writeFileSync(payloadFile, JSON.stringify(pages), 'utf8');
+      const result = spawnSync(python, [scriptFile, payloadFile], {
+        encoding: 'utf8',
+        env: { ...process.env, WORKFLOW_NAME: workflow },
+      });
+      assert.ifError(result.error);
+      return result;
+    };
+
+    const nightlyJob = 'Qualified channel transaction (both registries and docs)';
+    const nightlyProof = 'Confirm final alias and canonical docs agreement';
+    const releaseProofs = {
+      'Publish immutable version tag after fail-closed preflight': 'Verify the version tag digest and both architectures',
+      'Qualified stable channel transaction (docs marker bound)': 'Verify the deployed public stable marker matches the exact revision',
+      'Promote moving aliases from the verified digest': 'Verify promoted aliases by live observation before publication',
+    };
+    const jobWithStep = (name, stepName, stepConclusion = 'success', jobConclusion = 'success', jobStatus = 'completed', stepStatus = 'completed') => ({
+      name,
+      status: jobStatus,
+      conclusion: jobConclusion,
+      steps: stepName ? [{ name: stepName, status: stepStatus, conclusion: stepConclusion }] : [],
+    });
+
+    // Real Nightly publication succeeds; no-op (stale main) with skipped proof step returns false.
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof)] }]).stdout.trim(), 'true');
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof, 'skipped')] }]).stdout.trim(), 'false');
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, 'Resolve the exact current main revision', 'success')] }]).stdout.trim(), 'false');
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof, 'success', 'success', 'completed', 'in_progress')] }]).stdout.trim(), 'false');
+    for (const bad of ['skipped', 'cancelled', 'neutral', 'failure', null]) {
+      assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof, 'success', bad)] }]).stdout.trim(), 'false');
+      assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof, bad, 'success')] }]).stdout.trim(), 'false');
+    }
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof, 'success', 'success', 'in_progress')] }]).stdout.trim(), 'false');
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep('Build the Nightly image and stage its digest', nightlyProof)] }]).stdout.trim(), 'false');
+    for (const [jobName, proofStep] of Object.entries(releaseProofs)) {
+      assert.equal(runScript('Carbon Panel Release', [
+        { total_count: 2, jobs: [jobWithStep('Validate release version and source', null)] },
+        { total_count: 2, jobs: [jobWithStep(jobName, proofStep)] },
+      ]).stdout.trim(), 'true');
+      assert.equal(runScript('Carbon Panel Release', [
+        { total_count: 2, jobs: [jobWithStep('Validate release version and source', null)] },
+        { total_count: 2, jobs: [jobWithStep(jobName, proofStep, 'skipped')] },
+      ]).stdout.trim(), 'false');
+    }
+    // Cross-workflow job name does not match.
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep('Promote moving aliases from the verified digest', 'Verify promoted aliases by live observation before publication')] }]).stdout.trim(), 'false');
+    // Fail closed on incomplete, changing, omitted, bool, oversized, malformed, duplicate, or unsupported payloads.
+    assert.equal(runScript('Carbon Panel Release', [{ total_count: 2, jobs: [jobWithStep('Validate release version and source', null)] }]).status, 1);
+    assert.equal(runScript('Carbon Panel Release', [
+      { total_count: 2, jobs: [jobWithStep('Validate release version and source', null)] },
+      { total_count: 3, jobs: [jobWithStep('Promote moving aliases from the verified digest', releaseProofs['Promote moving aliases from the verified digest'])] },
+    ]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ jobs: [jobWithStep(nightlyJob, nightlyProof)] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: true, jobs: [jobWithStep(nightlyJob, nightlyProof)] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep('Validate release version and source', null), jobWithStep(nightlyJob, nightlyProof)] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: null }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [{ name: nightlyJob, status: 'completed', conclusion: 'success', steps: null }] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [{ name: nightlyJob, status: 'completed', conclusion: 'success', steps: [{ name: nightlyProof, status: 'completed', conclusion: 'success' }, { name: nightlyProof, status: 'completed', conclusion: 'skipped' }] }] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 2, jobs: [jobWithStep(nightlyJob, nightlyProof), jobWithStep(nightlyJob, nightlyProof, 'skipped', 'failure')] }]).status, 1);
+    assert.equal(runScript('Other Workflow', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof)] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', []).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 0, jobs: [] }]).status, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('PR race lanes share one aggregate dependency and main keeps the full lane', () => {
+  const source = read('ci.yml');
+  const race = jobSection(source, 'test-race');
+  const gate = jobSection(source, 'merge-queue-gate');
+  assert.match(race, /fail-fast: false/);
+  assert.match(race, /fromJSON\(github\.event_name == 'pull_request' && '\["packages","services-1","services-2"\]' \|\| '\["full"\]'\)/);
+  assert.match(race, /run: python3 scripts\/race_ci\.py "\$RACE_LANE"/);
+  assert.match(gate, /^      - test-race$/m);
 });

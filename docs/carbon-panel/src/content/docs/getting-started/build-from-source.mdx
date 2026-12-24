@@ -86,12 +86,16 @@ process trees owned by that session; a child failure stops its peer.
 ## Running
 
 ```bash
-# Using default config (./config.yaml if it exists, otherwise defaults)
+# Using default config (config.yaml in the working directory, ./config or
+# /etc/carbon-panel if it exists, otherwise defaults)
 ./carbon-panel
 
-# Or point to a directory containing config.yaml
+# Or name a config file, or a directory containing config.yaml
+./carbon-panel -config /path/to/config.yaml
 ./carbon-panel -config /path/to/config-directory
 ```
+
+When `-config` is given, the panel reads only that location and stops with an error if the file, or the directory's `config.yaml`, is missing. It does not fall back to defaults.
 
 All config options can also be set via environment variables with the `CARBONPANEL_` prefix. For example, `server.port` becomes `CARBONPANEL_SERVER_PORT`. Environment variables take precedence over the config file.
 

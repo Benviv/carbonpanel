@@ -163,6 +163,7 @@ func TestPackwiz_ImportCurseForge(t *testing.T) {
 }
 
 func TestPackwiz_DirectURLModAndRefresh(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	tempDir, err := os.MkdirTemp("", "url_test_*")
 	require.NoError(t, err)
 	defer os.RemoveAll(tempDir)

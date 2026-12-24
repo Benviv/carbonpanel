@@ -1,0 +1,247 @@
+# SPDX-License-Identifier: MPL-2.0
+# Proof-only A/B comparison for OSS-570. Does not modify ci.yml or gating.
+name: Playwright container A/B proof
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  baseline-ubuntu:
+    name: Baseline (ubuntu-latest --with-deps)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Configure private browser cache
+        run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/carbonpanel-a11y-browsers" >> "$GITHUB_ENV"
+
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.2'
+
+      - name: Install frontend dependencies
+        working-directory: web/carbon-panel
+        run: bun install --frozen-lockfile
+
+      - name: Production frontend build for packaged routes
+        working-directory: web/carbon-panel
+        run: bun run build
+
+      - name: Install browser harness
+        working-directory: scripts/manual-review/e2e
+        run: bun install --frozen-lockfile
+
+      - name: Install Firefox and WebKit into the owned cache
+        working-directory: scripts/manual-review/e2e
+        run: bunx playwright install --with-deps firefox webkit
+
+      - name: PR mode smoke (Firefox)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=firefox --packaged-routes-only
+
+      - name: PR mode smoke (WebKit)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=webkit --packaged-routes-only
+
+      - name: Main full-mode smoke (Firefox)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=firefox
+
+      - name: Main full-mode smoke (WebKit)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=webkit
+
+  candidate-container:
+    name: Candidate (digest-pinned Playwright container, UID 1001)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: mcr.microsoft.com/playwright:v1.61.0-resolute@sha256:4c25040900271bf52199dc776160ecbbfeac7db4df94ba935a92cbad1c538a11
+      options: --user 1001 --ipc=host --init
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+    steps:
+      - name: Verify non-root UID, toolchain utilities, and writable paths
+        run: |
+          set -euo pipefail
+          id
+          uid="$(id -u)"
+          if [ "$uid" -ne 1001 ]; then
+            echo "::error::Expected UID 1001, got $uid"
+            exit 1
+          fi
+          missing=0
+          for cmd in curl tar; do
+            if command -v "$cmd" >/dev/null 2>&1; then
+              echo "cmd OK: $cmd -> $(command -v "$cmd")"
+            else
+              echo "::error::Missing utility: $cmd"
+              missing=1
+            fi
+          done
+          if command -v unzip >/dev/null 2>&1; then
+            echo "cmd OK: unzip -> $(command -v unzip)"
+          elif command -v python3 >/dev/null 2>&1; then
+            echo "unzip absent; installing unprivileged python3 shim for setup-bun"
+            mkdir -p "$RUNNER_TEMP/bin"
+            cat > "$RUNNER_TEMP/bin/unzip" <<'PYEOF'
+          #!/usr/bin/env python3
+          import os, stat, sys, zipfile
+          args = sys.argv[1:]
+          dest = "."
+          archive = None
+          i = 0
+          while i < len(args):
+              a = args[i]
+              if a in ("-q", "-qq", "-o", "-n"):
+                  i += 1
+              elif a == "-d" and i + 1 < len(args):
+                  dest = args[i + 1]
+                  i += 2
+              elif a.startswith("-"):
+                  i += 1
+              else:
+                  archive = a
+                  i += 1
+          if not archive:
+              sys.stderr.write("unzip shim: missing archive path\n")
+              sys.exit(2)
+          dest_abs = os.path.abspath(dest)
+          os.makedirs(dest_abs, exist_ok=True)
+          with zipfile.ZipFile(archive) as zf:
+              for info in zf.infolist():
+                  target = os.path.abspath(os.path.join(dest_abs, info.filename))
+                  if os.path.commonpath([dest_abs, target]) != dest_abs:
+                      raise ValueError(f"unsafe zip member: {info.filename}")
+                  mode = (info.external_attr >> 16) & 0o7777
+                  raw_mode = info.external_attr >> 16
+                  if stat.S_ISLNK(raw_mode):
+                      continue
+                  if info.is_dir():
+                      os.makedirs(target, exist_ok=True)
+                  else:
+                      os.makedirs(os.path.dirname(target), exist_ok=True)
+                      with zf.open(info) as src, open(target, "wb") as dst:
+                          dst.write(src.read())
+                      if mode:
+                          os.chmod(target, mode)
+                      elif stat.S_ISREG(raw_mode):
+                          os.chmod(target, 0o644)
+          PYEOF
+            chmod 0755 "$RUNNER_TEMP/bin/unzip"
+            echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          else
+            echo "::error::Missing utility: unzip (and python3 unavailable for shim)"
+            missing=1
+          fi
+          for dir in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
+            ls -ld "$dir" || true
+            if [ -w "$dir" ]; then
+              echo "writable OK: $dir"
+            else
+              echo "::error::Not writable by uid=$uid: $dir"
+              missing=1
+            fi
+          done
+          if [ -n "${RUNNER_TOOL_CACHE:-}" ]; then
+            ls -ld "$RUNNER_TOOL_CACHE" || true
+            if mkdir -p "$RUNNER_TOOL_CACHE" 2>/dev/null && [ -w "$RUNNER_TOOL_CACHE" ]; then
+              echo "writable OK: RUNNER_TOOL_CACHE=$RUNNER_TOOL_CACHE"
+            else
+              echo "::error::Not writable by uid=$uid: RUNNER_TOOL_CACHE=$RUNNER_TOOL_CACHE"
+              missing=1
+            fi
+          fi
+          ls -ld "$HOME" || true
+          if mkdir -p "$HOME/.bun" 2>/dev/null && [ -w "$HOME/.bun" ]; then
+            echo "writable OK: $HOME/.bun"
+          else
+            echo "::error::Not writable by uid=$uid: $HOME/.bun"
+            missing=1
+          fi
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.2'
+
+      - name: Install frontend dependencies
+        working-directory: web/carbon-panel
+        run: bun install --frozen-lockfile
+
+      - name: Production frontend build for packaged routes
+        working-directory: web/carbon-panel
+        run: bun run build
+
+      - name: Install browser harness
+        working-directory: scripts/manual-review/e2e
+        run: bun install --frozen-lockfile
+
+      - name: Fail closed on Playwright version or browser binary drift
+        working-directory: scripts/manual-review/e2e
+        run: |
+          node --input-type=module <<'EOF'
+          import fs from "node:fs";
+          import { createRequire } from "node:module";
+          const require = createRequire(import.meta.url);
+          const pkg = require("./package.json");
+          const pwPkg = require("playwright/package.json");
+          const expected = pkg.dependencies.playwright;
+          if (pwPkg.version !== expected) {
+            throw new Error(`Playwright version mismatch: installed ${pwPkg.version}, expected ${expected}`);
+          }
+          const { firefox, webkit } = await import("playwright");
+          for (const [name, browser] of [["firefox", firefox], ["webkit", webkit]]) {
+            const exe = browser.executablePath();
+            if (!exe.startsWith("/ms-playwright/")) {
+              throw new Error(`${name} executable outside /ms-playwright/: ${exe}`);
+            }
+            fs.accessSync(exe, fs.constants.X_OK);
+            console.log(`${name}: ${exe}`);
+          }
+          EOF
+
+      - name: PR mode smoke (Firefox)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=firefox --packaged-routes-only
+
+      - name: PR mode smoke (WebKit)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=webkit --packaged-routes-only
+
+      - name: Main full-mode smoke (Firefox)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=firefox
+
+      - name: Main full-mode smoke (WebKit)
+        working-directory: scripts/manual-review/e2e
+        run: node a11y-check.mjs --engine=webkit

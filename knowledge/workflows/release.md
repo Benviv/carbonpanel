@@ -43,3 +43,13 @@ and served docs using the repository that owns the publication workflow.
 - [Release — Rules (part 3)](release-rules-3.md) — the existing edge image is not a fresh nightly.
 - [Release — Rules (part 4)](release-rules-4.md) — or reclassified as a successful check.
 - [Release — Read next](release-read-next.md) — Detailed guidance on read next.
+
+The developer-input check selects module image rehearsals on pull requests
+by comparing the verified base parent with the merge tree used by the build.
+Ambiguous comparisons and shared controls rehearse both modules. Main push
+and publication still use full verification.
+
+Both launcher OS checks run on workflow-triggering main pushes. On pull requests,
+they only skip when the same verified comparison touches exclusively Geyser or
+Status source, Dockerfiles or Dockerfile-specific ignore files. Keep both launcher
+checks when comparison evidence is missing or when any other path is changed.

@@ -96,8 +96,33 @@ func (s *Service) ListWorldViewTargets(ctx context.Context, _ *connect.Request[v
 		}
 		target, _, _ := s.targetFor(ctx, server, nil, &budget)
 		targets = append(targets, target)
+		rt := target.GetRendererType()
+		if s.deps.Native == nil || (rt != v1.RendererType_RENDERER_TYPE_UNSPECIFIED && rt != v1.RendererType_RENDERER_TYPE_NATIVE) {
+			continue
+		}
+		// Discover overworld-shaped sibling save folders (level.dat + region/)
+		// only when native rendering handles the server so configured external
+		// renderers are never duplicated under sibling level names. Bukkit
+		// DIM-1/DIM1 sibling layouts and modded dimension folders stay out of
+		// scope.
+		for _, level := range s.deps.Native.siblingLevels(ctx, server, &budget) {
+			sibling, _, _ := s.targetFor(ctx, server, &v1.WorldRef{
+				Kind: v1.WorldRef_KIND_SERVER_LOCAL, ServerId: server.ID, LevelName: level,
+			}, &budget)
+			sibling.Name = siblingTargetName(server.Name, level)
+			targets = append(targets, sibling)
+		}
 	}
 	return connect.NewResponse(&v1.ListWorldViewTargetsResponse{Targets: targets}), nil
+}
+
+// siblingTargetName keeps sibling cards distinguishable from the primary
+// world when the console renders several targets for one server.
+func siblingTargetName(serverName, level string) string {
+	if strings.TrimSpace(serverName) == "" {
+		return level
+	}
+	return serverName + " (" + level + ")"
 }
 
 func (s *Service) GetWorldViewStatus(ctx context.Context, req *connect.Request[v1.GetWorldViewStatusRequest]) (*connect.Response[v1.GetWorldViewStatusResponse], error) {
@@ -161,8 +186,13 @@ func (s *Service) GetWorldViewSession(ctx context.Context, req *connect.Request[
 	}
 
 	discovered := target.GetFreshness().GetSource() == discoveredSource
-	key, expires := s.deps.Sessions.issue(serverID, worldKey(target.GetWorldRef()), user.ID, DefaultSessionTTL, native, discovered)
-	if key == "" {
+	key, expires, issueErr := s.deps.Sessions.issue(serverID, worldKey(target.GetWorldRef()), user.ID, DefaultSessionTTL, native, discovered)
+	if issueErr != nil {
+		if errors.Is(issueErr, ErrSessionCapacity) {
+			// The registry is bounded; refusing at the ceiling is a retryable
+			// resource condition, not an internal server fault.
+			return nil, connect.NewError(connect.CodeResourceExhausted, issueErr)
+		}
 		return nil, connect.NewError(connect.CodeInternal, errors.New("could not issue a map session key"))
 	}
 	reason := ""

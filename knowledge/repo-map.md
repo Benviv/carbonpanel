@@ -4,7 +4,7 @@ title: Repository map
 description: Top-level directories and the subsystem each one owns.
 status: stable
 owners: [oss-runtime]
-code_refs: [cmd, internal, pkg, proto, web, docs, docker, scripts, oidc, packaging]
+code_refs: [.agents, cmd, internal, pkg, proto, web, docs, docker, scripts, oidc, packaging]
 sources:
   - title: Design specification
     resource: ../DESIGN.md
@@ -16,13 +16,14 @@ sources:
 
 | Path | Owns |
 | --- | --- |
+| `.agents/skills` | Procedures for coding agents, one folder each, with test prompts in `evals.json`. Rules stay in the documents they link to. `AGENTS.md` lists the skills for agents that do not load this folder |
 | `cmd/carbon-panel` | Daemon entrypoint, lifecycle, embedded frontend |
 | `cmd/carbon-fault-harness` | Fault-injection harness for tests |
 | `cmd/carbon-storage` | Worldstore JSON worker and nodestorage accessor mode for remote transport |
 | `cmd/carbonpanel-mcp` | stdio MCP server binary for bounded operator workflows |
 | `cmd/geyser`, `cmd/status` | Auxiliary binaries |
 | `internal` | Controllers and subsystems (see the architecture concepts); `internal/mcp` owns the MCP tool catalog and typed Connect clients |
-| `pkg` | Public shared packages (`mcstatus`, `routing`) with independent release compatibility |
+| `pkg` | Public shared packages with independent release compatibility: `download`, `files`, `logger`, `mcstatus`, `routing`, `runtimeprofile`, `strmatch`, `upload`, `utils`, plus the generated protobuf clients under `pkg/proto` |
 | `proto/carbonpanel/v1` | Connect-RPC contracts |
 | `web/carbon-panel` | SvelteKit console, standalone demo profile and marketing homepage fragments |
 | `docs` | Website source, ADRs, audits, testing notes, plans, research and runbooks |

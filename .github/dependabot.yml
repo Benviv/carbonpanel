@@ -33,6 +33,15 @@ updates:
         applies-to: "security-updates"
         patterns: ["*"]
 
+  - package-ecosystem: "docker"
+    directory: "/docker"
+    schedule:
+      interval: "weekly"
+    patterns: ["*"]
+    multi-ecosystem-group: "routine-dependencies"
+    allow:
+      - dependency-name: "distroless/static-debian13"
+
   - package-ecosystem: "gomod"
     directory: "/"
     schedule:

@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -298,4 +300,113 @@ func TestAuthInterceptor_NoAuthProviderWithoutOptIn_FailsClosed(t *testing.T) {
 	if connErr.Code() != connect.CodeUnauthenticated {
 		t.Errorf("expected CodeUnauthenticated, got %v (%v)", connErr.Code(), connErr)
 	}
+}
+
+func TestSafeFrontendAssetPath(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+		ok   bool
+	}{
+		{raw: "", want: "/index.html", ok: true},
+		{raw: "/", want: "/index.html", ok: true},
+		{raw: "/_app/immutable/app.js", want: "/_app/immutable/app.js", ok: true},
+		{raw: "/assets/foo..bar.js", want: "/assets/foo..bar.js", ok: true},
+		{raw: "/../secret.txt", want: "", ok: false},
+		{raw: "/_app/../../secret.txt", want: "", ok: false},
+		{raw: "/..", want: "", ok: false},
+		{raw: "/..\\secret.txt", want: "", ok: false},
+		{raw: "/index.html\x00.txt", want: "", ok: false},
+	}
+
+	for _, tc := range cases {
+		got, ok := safeFrontendAssetPath(tc.raw)
+		if ok != tc.ok || got != tc.want {
+			t.Errorf("safeFrontendAssetPath(%q) = (%q, %v), want (%q, %v)", tc.raw, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestFrontendHandler_ConfinesPathAndFallsBackToIndex(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "web")
+	if err := os.MkdirAll(filepath.Join(root, "_app", "immutable"), 0o755); err != nil {
+		t.Fatalf("mkdir root: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "secret.txt"), []byte("top-secret"), 0o600); err != nil {
+		t.Fatalf("write secret: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte("<html>spa</html>"), 0o644); err != nil {
+		t.Fatalf("write index.html: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "_app", "immutable", "app.js"), []byte("console.log('ok')"), 0o644); err != nil {
+		t.Fatalf("write app.js: %v", err)
+	}
+
+	srv := &Server{}
+	handler := srv.createFrontendHandler(http.Dir(root))
+
+	t.Run("serves root index.html", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		handler(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "spa") {
+			t.Fatalf("GET / = %d %q", rec.Code, rec.Body.String())
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+			t.Fatalf("Cache-Control = %q, want no-cache", cc)
+		}
+	})
+
+	t.Run("serves immutable asset with cache headers", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/_app/immutable/app.js", nil)
+		handler(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "console.log('ok')") {
+			t.Fatalf("GET asset = %d %q", rec.Code, rec.Body.String())
+		}
+		if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {
+			t.Fatalf("Cache-Control = %q, want immutable", cc)
+		}
+	})
+
+	t.Run("rejects traversal paths", func(t *testing.T) {
+		for _, target := range []string{
+			"/../secret.txt",
+			"/_app/../../secret.txt",
+			"/..\\secret.txt",
+			"/index.html\x00.txt",
+		} {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "http://example.test/", nil)
+			req.URL.Path = target
+			handler(rec, req)
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("GET %q = %d %q, want 404", target, rec.Code, rec.Body.String())
+			}
+			if strings.Contains(rec.Body.String(), "top-secret") {
+				t.Fatalf("GET %q leaked secret outside frontend root", target)
+			}
+		}
+
+		// Percent-encoded traversal decoded by net/http into req.URL.Path.
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://example.test/%2e%2e/secret.txt", nil)
+		handler(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET encoded traversal = %d %q, want 404", rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "top-secret") {
+			t.Fatal("GET encoded traversal leaked secret outside frontend root")
+		}
+	})
+
+	t.Run("directory path falls back to index.html", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/_app", nil)
+		handler(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "spa") {
+			t.Fatalf("GET /_app = %d %q, want SPA fallback", rec.Code, rec.Body.String())
+		}
+	})
 }

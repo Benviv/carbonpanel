@@ -7,7 +7,7 @@
 # one at https://mozilla.org/MPL/2.0/.
 
 
-.PHONY: dev prod clean build build-frontend run deps test fmt lint check help kill-dev image dev-docker dev-auth modules proto proto-clean proto-lint proto-format proto-breaking gen dev-docs knowledge knowledge-lint knowledge-index knowledge-search knowledge-mcp knowledge-mcp-git knowledge-mcp-smoke knowledge-for-path snapshot-panel-db compose-upgrade compose-upgrade-rollback review-stack-clean
+.PHONY: dev prod clean build build-frontend run deps test fmt lint check help kill-dev image dev-docker dev-auth modules proto proto-clean proto-lint proto-format proto-breaking gen dev-docs knowledge knowledge-lint knowledge-index knowledge-search knowledge-mcp knowledge-mcp-git knowledge-mcp-smoke knowledge-for-path snapshot-panel-db compose-upgrade compose-upgrade-rollback review-stack-clean verify verify-fast
 
 DATA_DIR := ./data
 FRONTEND_DIR := web/carbon-panel
@@ -174,6 +174,13 @@ check:
 	@echo "Type checking frontend..."
 	cd $(FRONTEND_DIR) && bun run check
 
+# Run the merge gate checks that work locally; verify-fast leaves out the tests.
+verify:
+	@bash scripts/verify.sh full
+
+verify-fast:
+	@bash scripts/verify.sh fast
+
 # Validate the knowledge base
 knowledge: knowledge-lint
 
@@ -253,6 +260,8 @@ help:
 	@echo "  make fmt            - Format code"
 	@echo "  make lint           - Lint code"
 	@echo "  make check          - Type check frontend"
+	@echo "  make verify         - Run the merge gate checks that work locally"
+	@echo "  make verify-fast    - Same, without the tests"
 	@echo "  make knowledge-lint   - Validate the knowledge base"
 	@echo "  make knowledge-index  - Regenerate knowledge indexes"
 	@echo "  make knowledge-search - Search the knowledge base (q=...)"

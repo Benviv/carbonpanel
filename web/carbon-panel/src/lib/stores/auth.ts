@@ -22,7 +22,8 @@ import {
 	LoginRequestSchema,
 	RegisterRequestSchema,
 	ChangePasswordRequestSchema,
-	UseRecoveryKeyRequestSchema
+	UseRecoveryKeyRequestSchema,
+	VerifySecondFactorRequestSchema
 } from '$lib/proto/carbonpanel/v1/auth_pb';
 import * as _ from 'lodash-es';
 
@@ -129,6 +130,12 @@ function createAuthStore() {
 			}
 		},
 
+		/**
+		 * Sign in with a password. When the account has two-factor
+		 * authentication the response carries `secondFactorRequired` and a
+		 * challenge instead of a session: nothing is stored and the caller
+		 * completes sign-in with `verifySecondFactor`.
+		 */
 		async login(username: string, password: string) {
 			const generation = ++sessionRevision;
 			try {
@@ -136,29 +143,60 @@ function createAuthStore() {
 				const response = await rpcClient.auth.login(request);
 				if (generation !== sessionRevision) return response;
 
-				persistBrowserSession(response.token || null);
+				if (response.secondFactorRequired) {
+					update((state) => ({ ...state, isLoading: false }));
+					return response;
+				}
 
-				update((state) => ({
-					...state,
-					user: response.user || null,
-					token: response.token,
-					isAuthenticated: true,
-					canLinkOidc: false,
-					// A successful login (including the login after first-user
-					// registration) means setup is complete. Keep the stale flag
-					// from resetting inventory on the next in-app navigation.
-					firstUserSetup: false,
-					isLoading: false
-				}));
-
-				// Fetch permissions after login
-				await this.validateSession();
-
+				await this.adoptSession(response.token, response.user ?? null, generation);
 				return response;
 			} catch (error) {
 				if (generation === sessionRevision) update((state) => ({ ...state, isLoading: false }));
 				throw error;
 			}
+		},
+
+		/**
+		 * Complete a two-factor sign-in with an authenticator code or a
+		 * recovery code. Exactly one of `totpCode` and `recoveryCode` is sent.
+		 */
+		async verifySecondFactor(
+			challenge: string,
+			factor: { totpCode: string } | { recoveryCode: string }
+		) {
+			const generation = ++sessionRevision;
+			try {
+				const request = create(VerifySecondFactorRequestSchema, { challenge, ...factor });
+				const response = await rpcClient.auth.verifySecondFactor(request);
+				if (generation !== sessionRevision) return response;
+				await this.adoptSession(response.token, response.user ?? null, generation);
+				return response;
+			} catch (error) {
+				if (generation === sessionRevision) update((state) => ({ ...state, isLoading: false }));
+				throw error;
+			}
+		},
+
+		/** Store a newly issued session and load its permissions. */
+		async adoptSession(token: string, user: User | null, generation: number) {
+			if (generation !== sessionRevision) return;
+			persistBrowserSession(token || null);
+
+			update((state) => ({
+				...state,
+				user,
+				token,
+				isAuthenticated: true,
+				canLinkOidc: false,
+				// A successful login (including the login after first-user
+				// registration) means setup is complete. Keep the stale flag
+				// from resetting inventory on the next in-app navigation.
+				firstUserSetup: false,
+				isLoading: false
+			}));
+
+			// Fetch permissions after login
+			await this.validateSession();
 		},
 
 		async logout() {

@@ -61,3 +61,68 @@ func TestStagedContentDedupeIsFencedOnly(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 3, "the refused fenced stage added no row")
 }
+
+// A restore checks the batch once it owns the server, so nothing may join or
+// retarget that batch until its operation is released. Every staging entry
+// point has its own call to the shared admission check.
+func TestStagingRefusedDuringRestoreOperation(t *testing.T) {
+	entryPoints := map[string]func(context.Context, *Store, string, *ServerUpdateBatch) error{
+		"config": func(ctx context.Context, store *Store, serverID string, _ *ServerUpdateBatch) error {
+			_, err := store.StageConfigChange(ctx, serverID, map[string]any{"motd": "staged"}, StagedApplyOnRestart, "")
+			return err
+		},
+		"content": func(ctx context.Context, store *Store, serverID string, _ *ServerUpdateBatch) error {
+			_, err := store.AddStagedContent(ctx, stagedDatapackRow(serverID, "second.zip"))
+			return err
+		},
+		"runtime": func(ctx context.Context, store *Store, serverID string, batch *ServerUpdateBatch) error {
+			_, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, serverID, map[string]any{"memory": 3072},
+				UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+			return err
+		},
+		"routing": func(ctx context.Context, store *Store, serverID string, batch *ServerUpdateBatch) error {
+			_, err := store.StageServerRoutingUpdateExpectingRevision(ctx, serverID, map[string]any{routingFieldHostname: "new.example.com"},
+				UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+			return err
+		},
+		"window": func(ctx context.Context, store *Store, serverID string, batch *ServerUpdateBatch) error {
+			_, err := store.UpdateOpenBatchWindow(ctx, serverID, batch.ID, UpdateWindowIdle, nil, 5, batch.Revision)
+			return err
+		},
+	}
+	for name, stage := range entryPoints {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			store := newTestStore(t)
+			t.Cleanup(func() { _ = store.Close() })
+			createRoutingTestListener(t, store, "primary", 25565)
+			server := createRoutingTestServer(t, store, "restore-admission", "play.example.com", "primary")
+
+			// Staged content alone does not stop a restore, so a batch can be
+			// open while one runs.
+			_, err := store.AddStagedContent(ctx, stagedDatapackRow(server.ID, "first.zip"))
+			require.NoError(t, err)
+			batch, err := store.OpenUpdateBatch(ctx, server.ID)
+			require.NoError(t, err)
+			require.NotNil(t, batch)
+
+			op, _, err := store.BeginServerOperation(ctx, server.ID, server.NodeID, "", "request-restore", "restore", "digest")
+			require.NoError(t, err)
+			require.ErrorIs(t, stage(ctx, store, server.ID, batch), ErrUpdateBatchConflict)
+
+			require.NoError(t, store.AdvanceServerOperation(ctx, op.ID, op.Phase, ServerOperationComplete, ""))
+			require.NoError(t, stage(ctx, store, server.ID, batch), "staging resumes once the restore is done")
+		})
+	}
+}
+
+func stagedDatapackRow(serverID, fileName string) *StagedContentChange {
+	return &StagedContentChange{
+		ServerID:   serverID,
+		Kind:       StagedKindDatapack,
+		Action:     StagedActionInstall,
+		TargetPath: "world/datapacks/" + fileName,
+		StagePath:  ".carbon-panel/staged/" + fileName + "/" + fileName,
+		FileName:   fileName,
+	}
+}

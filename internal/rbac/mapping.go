@@ -23,6 +23,8 @@ var PublicProcedures = map[string]bool{
 	"/carbonpanel.v1.AuthService/GetOIDCLoginURL": true,
 	"/carbonpanel.v1.AuthService/ValidateInvite":  true,
 	"/carbonpanel.v1.AuthService/UseRecoveryKey":  true,
+	// The second sign-in step authenticates with its single-use challenge.
+	"/carbonpanel.v1.AuthService/VerifySecondFactor": true,
 }
 
 // AuthenticatedOnlyProcedures lists RPC procedures that require authentication
@@ -35,6 +37,13 @@ var AuthenticatedOnlyProcedures = map[string]bool{
 	"/carbonpanel.v1.AuthService/CreateAPIToken": true,
 	"/carbonpanel.v1.AuthService/ListAPITokens":  true,
 	"/carbonpanel.v1.AuthService/DeleteAPIToken": true,
+	// Own two-factor settings. Changes additionally require a session signed
+	// in with the local password (internal/auth/two_factor.go).
+	"/carbonpanel.v1.AuthService/GetTwoFactorStatus":         true,
+	"/carbonpanel.v1.AuthService/BeginTwoFactorEnrollment":   true,
+	"/carbonpanel.v1.AuthService/ConfirmTwoFactorEnrollment": true,
+	"/carbonpanel.v1.AuthService/DisableTwoFactor":           true,
+	"/carbonpanel.v1.AuthService/RegenerateRecoveryCodes":    true,
 
 	// MinecraftService - reference data, no resource ownership
 	"/carbonpanel.v1.MinecraftService/GetMinecraftVersions": true,
@@ -296,6 +305,9 @@ var ProcedurePermissions = map[string]ProcedurePermission{
 	"/carbonpanel.v1.UserService/UpdateUser":    {Resource: ResourceUsers, Action: ActionUpdate},
 	"/carbonpanel.v1.UserService/BeginOIDCLink": {Resource: ResourceUsers, Action: ActionUpdate},
 	"/carbonpanel.v1.UserService/DeleteUser":    {Resource: ResourceUsers, Action: ActionDelete},
+	// Removing another user's second factor is an account-security change on
+	// par with deactivating or editing them.
+	"/carbonpanel.v1.UserService/ResetUserTwoFactor": {Resource: ResourceUsers, Action: ActionUpdate},
 
 	// â”€â”€ RoleService â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 	"/carbonpanel.v1.RoleService/ListRoles":           {Resource: ResourceRoles, Action: ActionRead},

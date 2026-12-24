@@ -2543,6 +2543,12 @@ h2 {
   }
 }
 
+@media (1040px < width <= 1120px) {
+  .nav-links {
+    gap: 12px;
+  }
+}
+
 /* Compact Header Drawer (<= 1040px) — prevents nav link wrapping */
 @media (max-width: 1040px) {
   .nav {
@@ -2986,6 +2992,7 @@ h2 {
 }
 
 .operations-band .eyebrow {
+  margin-block: 0 14px;
   color: #494740;
 }
 

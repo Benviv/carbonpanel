@@ -21,7 +21,21 @@ test in the `Go Race Detector` job still runs.
 - Timeout on the race step itself is unchanged (the `go test` flag governs each
   binary); the job-level limit is the outer backstop.
 
-## Sharding trigger
+## Pull request sharding
+
+PR #1011's race run took about 18 minutes, with 967 seconds in
+internal/rpc/services. PR CI now splits its compiled race test inventory
+into two service shards and runs all of the other race packages on a third
+runner. The two service shards cover every top-level test, fuzz seed and
+runnable example by name. Each shard retains the 35-minute per-binary
+timeout. Main retains the original single job and all package test binaries
+run uncached.
+
+Compare the slowest shard with the baseline wall time and track total runner
+minutes separately. Each service runner compiles or restores its own test
+binary.
+
+## Original sharding trigger
 
 If `internal/rpc/services` reaches **30m** under `-race` (83% of the new 35m
 per-binary budget, and 50% of the job limit), split that package's tests across

@@ -18,22 +18,133 @@ on:
 
 permissions: {}
 
-# Serialize against the same source-alias and website writers used by CD.
-concurrency:
-  group: pages-deploy
-  cancel-in-progress: false
-  queue: max
-
+# Gate runs read-only without holding the publication queue. Only eligible
+# mirror writers acquire the shared non-cancelling pages-deploy lock.
 jobs:
-  docker:
-    name: Mirror Docker Hub
+  gate:
+    name: Check upstream publication jobs
     if: >-
       github.repository == 'carbon-mine/carbonpanel' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - name: Require a successful mutating upstream job
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$EVENT_NAME" != "workflow_run" ]]; then
+            echo "Unexpected event: $EVENT_NAME" >&2
+            exit 1
+          fi
+          if [[ ! "$RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid workflow run id" >&2
+            exit 1
+          fi
+          if [[ ! "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid workflow run attempt" >&2
+            exit 1
+          fi
+          jobs_file="$(mktemp)"
+          trap 'rm -f "$jobs_file"' EXIT
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs?per_page=100" > "$jobs_file"
+          publish="$(
+            WORKFLOW_NAME="$WORKFLOW_NAME" python3 - "$jobs_file" <<'PY'
+          import json, os, sys
+          allowed = {
+              "Docker Hub CD": {
+                  "Qualified channel transaction (both registries and docs)":
+                      "Confirm final alias and canonical docs agreement",
+              },
+              "Carbon Panel Release": {
+                  "Publish immutable version tag after fail-closed preflight":
+                      "Verify the version tag digest and both architectures",
+                  "Qualified stable channel transaction (docs marker bound)":
+                      "Verify the deployed public stable marker matches the exact revision",
+                  "Promote moving aliases from the verified digest":
+                      "Verify promoted aliases by live observation before publication",
+              },
+          }
+          workflow = os.environ["WORKFLOW_NAME"]
+          expected = allowed.get(workflow)
+          if not expected:
+              raise SystemExit(f"Unsupported upstream workflow: {workflow!r}")
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              pages = json.load(fh)
+          if not isinstance(pages, list) or not pages:
+              raise SystemExit("Empty jobs payload")
+          total = None
+          jobs = []
+          for page in pages:
+              if not isinstance(page, dict):
+                  raise SystemExit("Malformed jobs page")
+              page_total = page.get("total_count")
+              if isinstance(page_total, bool) or not isinstance(page_total, int) or page_total <= 0:
+                  raise SystemExit(f"Invalid total_count: {page_total!r}")
+              if total is None:
+                  total = page_total
+              elif page_total != total:
+                  raise SystemExit(f"total_count changed mid-pagination: {total} vs {page_total}")
+              page_jobs = page.get("jobs")
+              if not isinstance(page_jobs, list):
+                  raise SystemExit("Malformed jobs list")
+              for job in page_jobs:
+                  if not isinstance(job, dict):
+                      raise SystemExit("Malformed job entry")
+                  jobs.append(job)
+          if len(jobs) != total:
+              raise SystemExit(f"Incomplete jobs payload: got {len(jobs)} of {total}")
+          seen_expected = set()
+          matched = False
+          for job in jobs:
+              name = job.get("name")
+              if name not in expected:
+                  continue
+              if name in seen_expected:
+                  raise SystemExit(f"Duplicate allowlisted job entry: {name!r}")
+              seen_expected.add(name)
+              if job.get("status") != "completed" or job.get("conclusion") != "success":
+                  continue
+              steps = job.get("steps")
+              if not isinstance(steps, list):
+                  raise SystemExit(f"Missing steps list for job {name!r}")
+              proof_step = expected[name]
+              step_hits = [s for s in steps if isinstance(s, dict) and s.get("name") == proof_step]
+              if len(step_hits) > 1:
+                  raise SystemExit(f"Duplicate proof step {proof_step!r} in job {name!r}")
+              if step_hits and step_hits[0].get("status") == "completed" and step_hits[0].get("conclusion") == "success":
+                  matched = True
+          print("true" if matched else "false")
+          PY
+          )"
+          echo "publish=${publish}" >> "$GITHUB_OUTPUT"
+
+  docker:
+    name: Mirror Docker Hub
+    needs: gate
+    if: needs.gate.outputs.publish == 'true'
+    runs-on: ubuntu-latest
     timeout-minutes: 20
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
     steps:
@@ -62,6 +173,10 @@ jobs:
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.backfill
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       packages: write

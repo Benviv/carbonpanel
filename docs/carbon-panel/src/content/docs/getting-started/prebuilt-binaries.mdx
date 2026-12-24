@@ -43,7 +43,7 @@ Run the executable from the extracted directory. Use the same working directory 
 
 On Windows, run `.\carbon-panel.exe` from PowerShell. Open `http://localhost:8080` on the host and create the first administrator.
 
-The panel reads `./config.yaml` when present. You can point the panel at a directory containing `config.yaml` with `-config /path/to/config-directory`. See [Configuration](/configuration/) for environment overrides.
+The panel reads `./config.yaml` when present. You can name another file with `-config /path/to/config.yaml`, or a directory containing `config.yaml` with `-config /path/to/config-directory`. If nothing is found at the `-config` path, the panel stops with an error instead of starting on defaults. See [Configuration](/configuration/) for environment overrides.
 
 ## Keep your data during upgrades
 

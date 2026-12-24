@@ -49,7 +49,7 @@ locked Playwright package and owned cache the review harness already provides.
 
 # Consequence
 
-Chromium is the primary gate. Firefox and WebKit run smoke checks. Seeded SPA checks cover Modpacks filters, refusal/Retry, catalogue details and focus restoration across widths in both themes.
+The primary Chromium gate mounts the component fixture. On PRs, Firefox and WebKit smoke checks start only the packaged route server. Seeded SPA checks cover Modpacks filters, refusal/Retry, catalogue details and focus restoration across widths in both themes.
 Player roster shortcuts yield to dialogs and native controls. An empty cross-server filter keeps the server selector and Clear filters available.
 Dialogs preserve focus already moved inside by the user. The server route journey
 exercises keyboard access to the map and Copy Address. Screen readers, 400% zoom
