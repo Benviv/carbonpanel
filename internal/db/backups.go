@@ -44,6 +44,16 @@ func (s *Store) ListBackupRecords(ctx context.Context, serverID string, limit in
 		Order("created_at DESC").Limit(limit).Find(&out).Error
 }
 
+// ListLockedBackupRecords returns every backup of a server that retention must
+// keep: those that are locked, and those whose name says so.
+func (s *Store) ListLockedBackupRecords(ctx context.Context, serverID string) ([]*BackupRecord, error) {
+	var out []*BackupRecord
+	err := s.db.WithContext(ctx).
+		Where("server_id = ? AND (locked = ? OR name LIKE ?)", serverID, true, "%.locked.zip").
+		Find(&out).Error
+	return out, err
+}
+
 // SetBackupLocked toggles the sticky flag.
 func (s *Store) SetBackupLocked(ctx context.Context, id string, locked bool) error {
 	return s.db.WithContext(ctx).Model(&BackupRecord{}).
