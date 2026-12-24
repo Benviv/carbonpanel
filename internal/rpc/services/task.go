@@ -18,6 +18,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/activity"
 	"github.com/athNdev/carbon-panel/internal/auth"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/operation"
 	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/internal/scheduler"
 	"github.com/athNdev/carbon-panel/internal/webhook"
@@ -693,6 +694,9 @@ func (s *TaskService) TriggerTask(ctx context.Context, req *connect.Request[v1.T
 		}
 		if errors.Is(err, storage.ErrScheduledTaskNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("scheduled task not found"))
+		}
+		if errors.Is(err, operation.ErrDataBeingReplaced) {
+			return nil, connect.NewError(connect.CodeAborted, err)
 		}
 		s.log.Error("Failed to trigger task: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to trigger task: %v", err))
