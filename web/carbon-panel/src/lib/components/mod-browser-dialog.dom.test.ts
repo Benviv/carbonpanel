@@ -35,13 +35,21 @@ mock.module('$app/env', () => ({ browser: true }));
 mock.module('$app/state', () => ({
 	page: { url: new URL('http://localhost/servers/srv-1'), params: { id: 'srv-1' }, data: {} }
 }));
-const toastCalls = { success: [] as string[], error: [] as string[] };
+const toastCalls = {
+	success: [] as string[],
+	error: [] as Array<{ message: string; options?: Record<string, unknown> }>,
+	dismissed: [] as Array<string | number>
+};
 
 mock.module('svelte-sonner', () => ({
 	toast: {
-		error: (message: string) => toastCalls.error.push(message),
+		error: (message: string, options?: Record<string, unknown>) => {
+			toastCalls.error.push({ message, options });
+			return 'failure-toast';
+		},
 		success: (message: string) => toastCalls.success.push(message),
-		info: () => {}
+		info: () => {},
+		dismiss: (id: string | number) => toastCalls.dismissed.push(id)
 	}
 }));
 
@@ -296,6 +304,7 @@ afterEach(() => {
 	document.body.innerHTML = '';
 	toastCalls.success.length = 0;
 	toastCalls.error.length = 0;
+	toastCalls.dismissed.length = 0;
 });
 
 test('reopening the dialog searches with the active loader chip (idx 30)', async () => {
@@ -639,22 +648,63 @@ test('a partial install names each failed item with its reason', async () => {
 	try {
 		await installFromDetail();
 		assert.equal(toastCalls.error.length, 1, 'a partial install still raises one error toast');
-		const message = toastCalls.error[0];
-		assert.ok(
-			message.includes('Failed to install selected mods'),
-			'the existing server message is kept'
+		assert.equal(
+			document.body.style.pointerEvents,
+			'',
+			'the modal must not disable pointer events on the toast/header layer'
+		);
+		const { message, options } = toastCalls.error[0];
+		assert.equal(
+			message,
+			'Failed to install selected mods (1 item failed)',
+			'the lead keeps the server message plus the failed count'
 		);
 		assert.ok(
-			message.includes('failed to download dep-one: HTTP 404'),
-			'the existing joined error text is kept'
+			!message.includes('failed to download dep-one: HTTP 404'),
+			'the raw server error is not repeated in the lead'
 		);
-		assert.ok(message.includes('Failed: dep-one ('), 'the failed item is named with its reason');
-		assert.ok(message.includes('HTTP 404'), 'the reason reaches the toast');
+		assert.equal(
+			options?.description,
+			'dep-one (failed to download dep-one: HTTP 404)',
+			'the failed item and reason are carried by the compact row summary'
+		);
+		assert.equal(options?.position, 'top-center', 'the failure toast sits clear of the footer');
 
 		const text = bodyText();
 		assert.ok(text.includes('Last install result'), 'the per-item outcome rows stay visible');
 		assert.ok(text.includes('dep-one'), 'the failed row names the dependency');
 		assert.ok(text.includes('HTTP 404'), 'the failed row keeps its detail');
+	} finally {
+		dialog.destroy();
+	}
+});
+
+test('Escape dismisses the failure toast without closing the dialog', async () => {
+	stubInstallable([{ projectId: 'dep-one', dependencyType: 'required' }], async () => ({
+		success: false,
+		installed: ['alpha.jar'],
+		errors: ['failed to download dep-one: HTTP 404'],
+		message: 'Failed to install selected mods'
+	}));
+
+	const dialog = await openInstallDetail();
+	try {
+		await installFromDetail();
+		const content = document.querySelector('[data-slot="dialog-content"]');
+		assert.ok(content, 'the install dialog is open');
+		const escape = new KeyboardEvent('keydown', {
+			key: 'Escape',
+			bubbles: true,
+			cancelable: true
+		});
+		content.dispatchEvent(escape);
+		assert.equal(escape.defaultPrevented, true, 'the toast consumes the Escape before the dialog');
+		assert.deepEqual(toastCalls.dismissed, ['failure-toast'], 'Escape dismisses the failure toast');
+		assert.equal(
+			document.querySelector('[data-slot="dialog-content"]'),
+			content,
+			'the dialog stays open for a retry'
+		);
 	} finally {
 		dialog.destroy();
 	}
@@ -676,8 +726,10 @@ test('more failures than the cap collapse into a remaining count', async () => {
 	try {
 		await installFromDetail();
 		assert.equal(toastCalls.error.length, 1);
-		const message = toastCalls.error[0];
-		const structured = message.slice(message.indexOf('Failed: '));
+		const { message, options } = toastCalls.error[0];
+		const structured = String(options?.description ?? '');
+		assert.equal(message, 'Failed to install selected mods (4 items failed)');
+		assert.ok(!message.includes('disk full'), 'the lead does not repeat the raw error text');
 		assert.ok(structured.includes('dep-one'), 'the first failure is named');
 		assert.ok(structured.includes('dep-two'), 'the second failure is named');
 		assert.ok(structured.includes('dep-three'), 'the third failure is named');
