@@ -88,6 +88,9 @@ type Scheduler struct {
 	runningTasks   map[string]bool // taskID -> bool
 	runningTasksMu sync.Mutex
 
+	// Held while the commit of a legacy modpack clone is kept.
+	legacyModpackLocks sync.Map // clone directory -> *sync.Mutex
+
 	// Cron parser
 	cronParser cron.Parser
 
@@ -1863,6 +1866,19 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		cmdHead := exec.CommandContext(ctx, "git", "-C", cacheDir, "rev-parse", "HEAD")
 		headOut, _ := cmdHead.Output()
 		currentHash = strings.TrimSpace(string(headOut))
+		legacyCommit, err := s.keepLegacyModpackCommit(ctx, cacheDir, currentHash)
+		if err != nil {
+			return "", err
+		}
+		if legacyCommit != "" {
+			if err := s.countLegacyModpackCommit(ctx, cacheDir, server.ID, legacyCommit); err != nil {
+				if cfg.StageIntoBatch {
+					return "", err
+				}
+				// A sync does not read the records, and the next run tries again.
+				s.log.Warn("ModpackTask %s: %v", task.Name, err)
+			}
+		}
 
 		cmdRemote := exec.CommandContext(ctx, "git", "-C", cacheDir, "rev-parse", "FETCH_HEAD")
 		remoteOut, _ := cmdRemote.Output()
