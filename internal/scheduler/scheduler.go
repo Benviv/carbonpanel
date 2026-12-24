@@ -80,6 +80,10 @@ type Scheduler struct {
 	stopChan chan struct{}
 	wg       sync.WaitGroup
 
+	// Closed when the panel begins to shut down, which is before Stop.
+	shutDown     chan struct{}
+	shutDownOnce sync.Once
+
 	// Execution tracking
 	runningExecutions map[string]context.CancelFunc // executionID -> cancel func
 	executionMu       sync.RWMutex
@@ -188,6 +192,7 @@ func NewScheduler(store *storage.Store, docker *docker.Client, sender *command.S
 		log:                 log,
 		checkInterval:       cfg.CheckInterval,
 		stopChan:            make(chan struct{}),
+		shutDown:            make(chan struct{}),
 		runningExecutions:   make(map[string]context.CancelFunc),
 		runningTasks:        make(map[string]bool),
 		cronParser:          cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
@@ -384,6 +389,7 @@ func (s *Scheduler) Stop() error {
 		return nil
 	}
 	s.running = false
+	s.BeginShutdown()
 	close(s.stopChan)
 	s.mu.Unlock()
 
@@ -400,6 +406,12 @@ func (s *Scheduler) Stop() error {
 
 	s.log.Info("Task scheduler stopped")
 	return nil
+}
+
+// BeginShutdown tells the scheduler that the panel is about to stop its servers.
+// A backup whose caller has left does not start its server after that.
+func (s *Scheduler) BeginShutdown() {
+	s.shutDownOnce.Do(func() { close(s.shutDown) })
 }
 
 // IsRunning returns whether the scheduler is running
