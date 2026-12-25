@@ -41,7 +41,7 @@ class BuildOnlyPackagedSmokeScriptTests(unittest.TestCase):
     def test_dry_run_emits_packaged_smoke_plan(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             evidence = Path(tmp) / "dry.json"
-            proc = run_script("--dry-run", "--evidence", str(evidence))
+            proc = run_script("--dry-run", "--version", "v0.9.7-check", "--evidence", str(evidence))
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             report = json.loads(proc.stdout)
             self.assertEqual(report["status"], "dry-run")
@@ -53,6 +53,8 @@ class BuildOnlyPackagedSmokeScriptTests(unittest.TestCase):
             self.assertIn("--network-alias", planned["run_fixture"])
             self.assertIn("panel-fixture", planned["run_fixture"])
             smoke = planned["stdio_smoke"]
+            self.assertIn("MCP_ARTIFACT_VERSION=v0.9.7-check", planned["build_mcp"])
+            self.assertEqual(smoke[smoke.index("--expect-version") + 1], "v0.9.7-check")
             self.assertIn("scripts/mcp_stdio_smoke.py", smoke)
             self.assertIn("--call-tool", smoke)
             self.assertIn("list_servers", smoke)

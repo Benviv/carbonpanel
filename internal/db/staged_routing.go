@@ -496,10 +496,16 @@ func batchRoutingRows(tx *gorm.DB, batchID string) ([]StagedRoutingChange, error
 
 // ListBatchRouting returns the batch's staged routing items.
 func (s *Store) ListBatchRouting(ctx context.Context, batchID string) ([]StagedRoutingChange, error) {
+	return s.ListBatchRoutingStatus(ctx, batchID, StagedStatusStaged)
+}
+
+// ListBatchRoutingStatus returns routing rows in one batch with a status.
+func (s *Store) ListBatchRoutingStatus(ctx context.Context, batchID string, status StagedStatus) ([]StagedRoutingChange, error) {
 	var rows []StagedRoutingChange
 	err := s.db.WithContext(ctx).
-		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).
-		Order("created_at asc").Find(&rows).Error
+		Where("batch_id = ? AND status = ?", batchID, status).
+		Order("created_at asc").Order("rowid asc").
+		Find(&rows).Error
 	return rows, err
 }
 

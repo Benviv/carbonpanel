@@ -6,8 +6,6 @@
 // If a copy of the MPL was not distributed with this file, You can obtain
 // one at https://mozilla.org/MPL/2.0/.
 
-import { browser } from '$app/env';
-import { get } from 'svelte/store';
 import { create, toBinary, fromBinary } from '@bufbuild/protobuf';
 import type { LogEntry } from '$lib/proto/carbonpanel/v1/server_pb';
 import {
@@ -24,6 +22,7 @@ import {
 	type CommandResultMessage
 } from '$lib/proto/carbonpanel/v1/websocket_pb';
 import { authStore } from '$lib/stores/auth';
+import { defaultWebSocketDependencies } from '$lib/stores/websocket-dependencies';
 
 // `signed-out` is terminal for this client: the server rejected the
 // credentials. It must not be rendered as a reconnect spinner or followed by
@@ -52,26 +51,8 @@ export interface WebSocketDependencies {
 	clearInterval: typeof clearInterval;
 }
 
-const defaultDependencies: WebSocketDependencies = {
-	enabled: () => browser,
-	url: () =>
-		`${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`,
-	token: () => get(authStore).token || '',
-	createSocket: (url) => {
-		// Pre-upgrade authentication uses the cookie (MINE-164).
-		authStore.refreshBrowserSessionCookie();
-		return new WebSocket(url);
-	},
-	setTimeout: ((...args: Parameters<typeof setTimeout>) =>
-		globalThis.setTimeout(...args)) as typeof setTimeout,
-	clearTimeout: (timer) => globalThis.clearTimeout(timer),
-	setInterval: ((...args: Parameters<typeof setInterval>) =>
-		globalThis.setInterval(...args)) as typeof setInterval,
-	clearInterval: (timer) => globalThis.clearInterval(timer)
-};
-
 class WebSocketClient {
-	constructor(private readonly deps: WebSocketDependencies = defaultDependencies) {}
+	constructor(private readonly deps: WebSocketDependencies = defaultWebSocketDependencies) {}
 	private socket: WebSocket | null = null;
 	private generation = 0;
 	private reconnectAttempts = 0;
@@ -514,7 +495,7 @@ class WebSocketClient {
 }
 
 export function createWebSocketClient(
-	deps: WebSocketDependencies = defaultDependencies
+	deps: WebSocketDependencies = defaultWebSocketDependencies
 ): WebSocketClient {
 	return new WebSocketClient(deps);
 }

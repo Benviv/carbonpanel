@@ -42,7 +42,9 @@ that names Helm, Terraform or a deployment mode.
 - Helm, Terraform and Kubernetes manifests are **not shipped**. Do not add an
   upgrade procedure for them until the artifact exists in the tree.
 - Use the hosted Compose qualification workflow for host and bridge game
-  joins, isolated snapshot faults, upgrade and copy-back. Identify candidate
+  joins, isolated snapshot faults, upgrade and copy-back. Compare Docker's
+  effective panel and game privileges and mounts with the baseline after
+  each image replacement. Identify candidate
   runs by exact staged product SHA, Actions archive hashes and tested image
   digest. Rerun against the final product SHA for release qualification.
 

@@ -67,6 +67,7 @@
 - [Named egress classes — Consequence](egress-class-policy-consequence.md) — New outbound families must construct a named policy rather than pass a bare
 - [Native map assets use scoped World View sessions](native-worldview-transport.md) — Native terrain uses the existing authenticated World View session with a server-validated world binding.
 - [Native terrain reads saved Java surfaces](native-terrain-core.md) — A module-free reader renders bounded Java Overworld, Nether and End tiles from saved heightmaps and block palettes.
+- [Nightly prior docs baseline after artifact expiry](nightly-prior-docs-baseline.md) — When the artifact of the last successful Pages deployment is no longer retained, the Nightly transaction rebuilds its prior docs from that deployment's commit and compares them with the live site.
 - [Node enrollment state](node-enrollment-state.md) — Preserve enrollment and revocation across controller restart with a signer-bound SQLite compare-and-swap.
 - [Node host numeric spellings](node-host-numeric-spellings.md) — validateNodeHost refuses non-canonical numeric hosts (hex, integer, shorthand, octal) before DNS, so the Docker node host policy gives the same answer on every platform resolver.
 - [Overview server-edit field intent](server-edit-field-intent.md) — Overview classifies changed fields as immediately safe, schedulable runtime or stopped-only; footer and bar share one plan.
@@ -76,6 +77,9 @@
 - [Policy and schedule adapter boundaries](policy-schedule-adapter-boundaries.md) — Task definitions, backup policies and player access actions stay on their own surfaces until a typed planner has a durable destination, domain grant, concurrency key and inverse.
 - [Product integration gate re-baseline (OSS-365)](product-integration-gate.md) — The three product epics are accepted against current main, with merged-vs-qualified evidence kept distinct and unmeasurable renderer claims recorded as blockers rather than promotions.
 - [Provider HTTP credentials](provider-http-policy.md) — Provider credentials stay with the configured origin and never accompany keyless fallback or cross-origin redirects.
+- [Public demo build profile](public-demo-build-profile.md) — The shared Panel app selects synthetic demo adapters only in a separate compile-time build.
+- [Public demo runtime boundary](public-demo-runtime-boundary.md) — Demo runtime isolates sign-in, browser state, and preview interactions.
+- [Public Docker log demultiplexer](public-log-demux.md) — Downstream consumers can decode Docker log frames independently of the Panel RPC package.
 - [Public roadmap aggregate boundary](public-roadmap.md) — Serve a reviewed static roadmap and refresh candidate totals and epic progress independently of site publication.
 - [Public runtime profile contract](public-runtime-profile.md) — Effective Docker runtime and storage checks are a public package so callers share one implementation.
 - [Publication gates run from the trusted dispatch revision](publication-gate-provenance.md) — Privileged release gates use trusted code with explicit candidate paths, and registry platform evidence has one strict validator.

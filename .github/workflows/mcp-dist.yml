@@ -284,6 +284,7 @@ jobs:
         id: stdio
         env:
           IMAGE_DIGEST: ${{ steps.resolved.outputs.digest }}
+          MCP_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           anon="$RUNNER_TEMP/mcp-anon-docker"
@@ -304,6 +305,7 @@ jobs:
           done
           test "$ready" = '1' || { echo "::error::fixture never became ready" >&2; exit 1; }
           python3 scripts/mcp_stdio_smoke.py --expect-tool list_servers \
+            --expect-version "$MCP_VERSION" \
             --call-tool list_servers --url http://panel-fixture:8080 \
             --evidence mcp-stdio-smoke.json -- \
             docker --config "$anon" run -i --rm --network "$network" \

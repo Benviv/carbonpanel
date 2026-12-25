@@ -37,8 +37,8 @@ wiring nil cannot remove it. It is an in-process gate for one controller
 process, not a distributed lease: a crash releases it and a persistent lease
 with TTL, renewal and uncertain outcomes was rejected (ADR 0014). Persisted
 running and starting counts remain the source of truth.
-Cancelled waiters never reach Docker; the gate owns no journal kinds, events,
-staged rollback or LastStarted.
+Cancelled waiters never reach Docker, but the post-backup restart waits up to 90
+seconds after its caller left; the gate owns no journals, events, staged rollback or LastStarted.
 Server/config/routing RPC and scheduled staged recreation share canonical identity persistence
 through `serverruntime.Recreate`. The Docker result can identify the retained
 original, a verified replacement or a partial replacement. Errors record that

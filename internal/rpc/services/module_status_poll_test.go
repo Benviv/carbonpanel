@@ -64,6 +64,8 @@ func TestStatusPollsKeepWhatWasSavedMeanwhile(t *testing.T) {
 		{"list, settings saved", "sidecar", storage.ModuleStatusStopped, list, settings, storage.ModuleStatusRunning},
 		{"list, container replaced", "sidecar", storage.ModuleStatusStopped, list, replaced, storage.ModuleStatusStarting},
 		{"stalled creation, settings saved", "", storage.ModuleStatusCreating, list, settings, storage.ModuleStatusError},
+		{"stalled creation, creation ended without a container", "", storage.ModuleStatusCreating, list, map[string]any{"memory": 1234, "status": storage.ModuleStatusRunning}, storage.ModuleStatusRunning},
+		{"stalled creation, container saved first", "", storage.ModuleStatusCreating, list, map[string]any{"memory": 1234, "container_id": "newer"}, storage.ModuleStatusCreating},
 		{"stalled creation, container created", "", storage.ModuleStatusCreating, list, replaced, storage.ModuleStatusStarting},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -243,5 +243,13 @@ compose up -d --pull always
 node "$game_script" restart "$state/game.json"
 inspect_panel "$BASELINE_COMMIT" > "$out/panel-rollback.json"
 test "$(jq -r '.image' "$out/panel-rollback.json")" = "$(jq -r '.image' "$out/panel-before.json")"
+rollback_id=$(jq -er '.id' "$out/panel-rollback.json")
+test "$rollback_id" != "$after_id"
+privileges "$rollback_id" > "$out/panel-privileges-rollback.json"
+cmp "$out/panel-privileges-before.json" "$out/panel-privileges-rollback.json"
+test "$(cat "$state/game.json.container")" = "$game_id"
+privileges "$game_id" > "$out/game-privileges-rollback.json"
+cmp "$out/game-privileges-before.json" "$out/game-privileges-rollback.json"
+echo "Panel and game effective Docker privileges and mounts match the baseline after rollback"
 node "$game_script" stop "$state/game.json"
 echo "PASS: $mode clean install, ENOSPC refusal, interrupted pull, staged upgrade, privilege comparison, rollback, restart and join"

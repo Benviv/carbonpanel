@@ -12,6 +12,11 @@ import { resolve } from '$app/paths';
 import { browser } from '$app/env';
 import { create } from '@bufbuild/protobuf';
 import { rpcClient } from '$lib/api/rpc-client';
+import {
+	persistBrowserSession,
+	readBrowserSessionToken,
+	syncSessionCookie
+} from '$lib/api/auth-persistence';
 import type { User, Permission } from '$lib/proto/carbonpanel/v1/common_pb';
 import {
 	LoginRequestSchema,
@@ -51,21 +56,6 @@ function checkPermission(
 	);
 }
 
-function syncSessionCookie(token: string | null) {
-	// Same-origin browser resources, including maps and WebSockets, cannot set
-	// Bearer headers. Synchronize before exposing the authenticated session.
-	const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-	const expiry = token ? '' : '; Max-Age=0';
-	document.cookie = `cp_session=${encodeURIComponent(token ?? '')}; Path=/; SameSite=Strict${secure}${expiry}`;
-}
-
-function persistBrowserSession(token: string | null) {
-	if (!browser) return;
-	if (token) localStorage.setItem('auth_token', token);
-	else localStorage.removeItem('auth_token');
-	syncSessionCookie(token);
-}
-
 function createAuthStore() {
 	let sessionRevision = 0;
 	const { subscribe, set, update } = writable<AuthState>({
@@ -82,13 +72,10 @@ function createAuthStore() {
 		anonymousAccessEnabled: false
 	});
 
-	// Load token from localStorage on init
-	if (browser) {
-		const token = localStorage.getItem('auth_token');
-		if (token) {
-			syncSessionCookie(token);
-			update((state) => ({ ...state, token }));
-		}
+	const initialToken = readBrowserSessionToken();
+	if (initialToken) {
+		syncSessionCookie(initialToken);
+		update((state) => ({ ...state, token: initialToken }));
 	}
 
 	return {
@@ -371,7 +358,7 @@ function createAuthStore() {
 
 		getHeaders() {
 			const state = get({ subscribe });
-			const token = state.token || (browser ? localStorage.getItem('auth_token') : null);
+			const token = state.token || readBrowserSessionToken();
 			const headers: Record<string, string> = {};
 			if (token) {
 				headers['Authorization'] = `Bearer ${token}`;
@@ -381,7 +368,7 @@ function createAuthStore() {
 
 		getToken(): string | null {
 			const state = get({ subscribe });
-			return state.token || (browser ? localStorage.getItem('auth_token') : null);
+			return state.token || readBrowserSessionToken();
 		},
 
 		refreshBrowserSessionCookie() {

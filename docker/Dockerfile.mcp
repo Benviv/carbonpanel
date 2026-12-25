@@ -12,7 +12,9 @@
 # -version flag prints them. The same values are also OCI labels below.
 
 ARG GO_IMAGE=golang:1.26.12-alpine
-ARG MCP_ARTIFACT_VERSION=v0.1.0
+# MCP_ARTIFACT_VERSION has no default on purpose: the image must be told which
+# artifact it packages. An empty or "unknown" value fails the builder check
+# below; the runtime never advertises a fabricated version.
 ARG MCP_ARTIFACT_COMMIT=unknown
 
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS builder
@@ -46,6 +48,15 @@ ARG TARGETARCH
 ARG MCP_ARTIFACT_VERSION
 ARG MCP_ARTIFACT_COMMIT
 ARG MCP_ARTIFACT_BUILDDATE=unknown
+# Fail the image build, not the runtime handshake, when the caller omits a
+# concrete version. This keeps the CLI and OCI label from claiming a blank or
+# "unknown" artifact identity.
+RUN set -eu; \
+    version=$(printf '%s' "${MCP_ARTIFACT_VERSION}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]'); \
+    if [ -z "$version" ] || [ "$version" = "unknown" ]; then \
+      echo "MCP_ARTIFACT_VERSION build argument is required and must not be 'unknown'" >&2; \
+      exit 1; \
+    fi
 ENV CGO_ENABLED=0
 RUN GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath \
       -ldflags="-s -w -X main.version=${MCP_ARTIFACT_VERSION} -X main.commit=${MCP_ARTIFACT_COMMIT} -X main.buildDate=${MCP_ARTIFACT_BUILDDATE}" \
@@ -58,6 +69,8 @@ FROM gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c
 ARG MCP_ARTIFACT_VERSION
 ARG MCP_ARTIFACT_COMMIT
 ARG MCP_ARTIFACT_BUILDDATE=unknown
+# runtime is shell-free distroless; COPY --from=builder below ensures the
+# builder stage's MCP_ARTIFACT_VERSION guard runs for every runtime image build.
 
 # Ownership label must equal the official registry server.json "name" on every
 # platform image. Do not change one without the other.

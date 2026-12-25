@@ -186,8 +186,13 @@ func (s *Service) GetWorldViewSession(ctx context.Context, req *connect.Request[
 	}
 
 	discovered := target.GetFreshness().GetSource() == discoveredSource
-	key, expires := s.deps.Sessions.issue(serverID, worldKey(target.GetWorldRef()), user.ID, DefaultSessionTTL, native, discovered)
-	if key == "" {
+	key, expires, issueErr := s.deps.Sessions.issue(serverID, worldKey(target.GetWorldRef()), user.ID, DefaultSessionTTL, native, discovered)
+	if issueErr != nil {
+		if errors.Is(issueErr, ErrSessionCapacity) {
+			// The registry is bounded; refusing at the ceiling is a retryable
+			// resource condition, not an internal server fault.
+			return nil, connect.NewError(connect.CodeResourceExhausted, issueErr)
+		}
 		return nil, connect.NewError(connect.CodeInternal, errors.New("could not issue a map session key"))
 	}
 	reason := ""
