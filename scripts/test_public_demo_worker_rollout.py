@@ -3,7 +3,7 @@
 
 from argparse import Namespace
 from contextlib import redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 import unittest
 import shutil
@@ -234,6 +234,39 @@ class WorkerRolloutTest(unittest.TestCase):
             rollout.request("GET", rollout.DEMO_ORIGIN + "/demo.json", None, {"Authorization": "fixture"})
         with self.assertRaisesRegex(promotion.PromotionError, "outside"):
             rollout.request("GET", "https://other.invalid/", None, {})
+
+    def test_live_index_sends_explicit_user_agent(self):
+        seen = {}
+        response = BytesIO(b"{}")
+        response.status = 200
+
+        class FakeOpener:
+            def open(self, req, timeout):
+                seen["ua"] = req.get_header("User-agent")
+                seen["cache"] = req.get_header("Cache-control")
+                seen["auth"] = req.get_header("Authorization")
+                seen["timeout"] = timeout
+                return self
+
+            def __enter__(self):
+                return response
+
+            def __exit__(self, *exc):
+                return False
+
+        def fake_build_opener(handler):
+            seen["no_redirect"] = isinstance(handler, preflight.NoRedirect)
+            return FakeOpener()
+
+        with patch.object(rollout, "build_opener", side_effect=fake_build_opener):
+            self.assertEqual(rollout.live_index(), {})
+        self.assertEqual(seen, {
+            "no_redirect": True,
+            "ua": "carbonpanel-public-demo-rollout/1.0",
+            "cache": "no-cache",
+            "auth": None,
+            "timeout": 30,
+        })
 
     def test_workflow_keeps_approvals_and_credentials_separate_from_browser_gate(self):
         workflow = (Path(__file__).resolve().parents[1] /

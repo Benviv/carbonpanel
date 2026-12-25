@@ -55,7 +55,10 @@ def upload_transport(token):
 
 
 def live_index():
-    response = request("GET", NIGHTLY_INDEX, None, {"Cache-Control": "no-cache"})
+    response = request("GET", NIGHTLY_INDEX, None, {
+        "Cache-Control": "no-cache",
+        "User-Agent": "carbonpanel-public-demo-rollout/1.0",
+    })
     promotion.require(response["status"] == 200, "could not re-read the live Nightly index")
     return json.loads(response["body"])
 

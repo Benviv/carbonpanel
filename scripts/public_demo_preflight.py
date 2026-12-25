@@ -74,7 +74,10 @@ def checkpoint(identifier, repository, repository_id):
 
 
 def read_public_bytes(url):
-    request = Request(url, headers={"Cache-Control": "no-cache"})
+    request = Request(url, headers={
+        "Cache-Control": "no-cache",
+        "User-Agent": "carbonpanel-public-demo-preflight/1.0",
+    })
     with build_opener(NoRedirect()).open(request, timeout=20) as response:
         artifact.require(response.status == 200, "public release identity could not be observed")
         return response.read()
