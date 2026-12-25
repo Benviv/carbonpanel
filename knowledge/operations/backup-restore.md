@@ -44,12 +44,13 @@ sources:
 - RestoreBackup writes an Activity row for some outcomes, not for every attempt.
   It writes `backup.restore` after a restore completes. It writes
   `backup.restore.refused` with a stable reason when its own authorization check
-  fails, staged work is pending, a task is running or working on the server, a
-  restore is already in progress, a World Library binding is active, or another
-  operation owns the server. Any other error writes no row, for example a backup
-  or server that is not found, a check or storage lookup that errors, a
-  lifecycle transition in flight, or a restore that fails. An audit write that
-  fails does not change the restore result.
+  fails, staged work is pending, a task is running or working on the server, the
+  backup record is still marked `restoring`, a World Library binding is active,
+  or another operation owns the server. Any other error writes no row, for
+  example a backup or server that is not found, a check or storage lookup that
+  errors, a lifecycle transition in flight (where a restore that overlaps
+  another restore of the server ends), or a restore that fails. An audit write
+  that fails does not change the restore result.
 - total limits, plus 500,000 entries and a 1 MiB manifest. Backup refuses a
 - manifest restore would reject. Existing restore stage/old trees and failed
 - [ADR 0007](../../docs/adr/0007-panel-sqlite-snapshots.md) and

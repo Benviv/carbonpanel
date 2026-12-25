@@ -19,7 +19,8 @@ get new audit rows in this slice.
   `internal/rpc/services/audit.go:writeAudit` and adds a focused test.
 - **Covered** means source already writes an activity row before this change.
   The row cites the existing helper; `—` in the test column means no
-  audit-specific test was found in this slice, not that the action is untested.
+  audit-specific test was found in this slice, or that `internal/docscheck`
+  cannot recognise the one that exists (A33), not that the action is untested.
 - **Deferred** is an explicit gap. The slice deliberately does not guess an
   event schema for these; they are follow-up work, not claimed coverage.
 - **Internal** marks a non-admin, bootstrap or high-frequency path that must
@@ -204,7 +205,8 @@ create/update/delete/TLS-clear (4).
   return not-found for a missing id instead of recording a misleading deleted
   row; tests cover those no-op deletes and the other representative refusals.
   The covered restore row A33 differs: `RestoreBackup` records some refusals as
-  `backup.restore.refused`. `TestRestoreWritesAuditRows` asserts one refused row
+  `backup.restore.refused`. `TestRestoreWritesAuditRows` in
+  `internal/rpc/services/backup_restore_gate_test.go` asserts one refused row
   and one `backup.restore` row; the A33 test cell stays `—` because
   `internal/docscheck` does not recognise that test's query helper.
 - No new event was invented for the deferred classes. Backup, task, module,
