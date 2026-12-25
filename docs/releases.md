@@ -310,6 +310,13 @@ public aliases after the final site deployment. Retry uses the
 exact staged digest, never a rebuild or blind alias move; partial failure
 reconciles or rolls back to the prior verified receipt.
 
+A Nightly rebuild can produce a different digest for a commit already in use.
+If both registry aliases and the live docs marker still match the verified
+receipt, the transaction reports `already-bound` after rechecking main and
+its CI result. It skips the Pages probe, alias changes and rollback. The
+existing receipt remains authoritative. The build can still stage an untagged
+digest in GHCR, and the separate mirror workflow can repair drift.
+
 `nightly` advances on each successful main on both registries at one digest and
 produces NO GitHub Release. No redundant `rolling` channel is added — the user-
 facing `nightly` alias and the existing supported release aliases are sufficient.

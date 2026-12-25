@@ -769,8 +769,8 @@ jobs:
               candidate_marker_verified:false,canonical_marker_verified:false,
               marker_urls:{nightly:"https://carbonpanel.dev/docs/nightly/"},
               run_ids:{ci:$run_id},timestamp:$now}')
-          LIVE=$(jq -nc --arg c "$LIVE_COMMIT" --arg d "$LIVE_DIGEST" \
-            '{registries:{},docs_commit:$c,docs_digest:$d}')
+          LIVE=$(jq -nc --arg c "$LIVE_COMMIT" --arg d "$LIVE_DIGEST" --argjson aliases "$ALIASES" \
+            '{registries:{},docs_commit:$c,docs_digest:$d,alias_observations:$aliases}')
           printf 'candidate=%s\n' "$CANDIDATE" >> "$GITHUB_OUTPUT"
           python3 scripts/release.py channel-transaction --phase stage \
             --candidate "$CANDIDATE" --previous "$PREV_JSON" --live "$LIVE" \
@@ -872,9 +872,12 @@ jobs:
             --candidate "$CANDIDATE" --previous "$PREV_JSON" --live "$LIVE" \
             --event "$CHANNEL_EVENT" --nightly-opt-in "$NIGHTLY_OPT_IN"
 
-      - name: Re-check the main pin before moving aliases
+      - name: Re-check the main pin before moving aliases or accepting existing Nightly
         id: late_recheck
-        if: steps.commit_decision.outputs.action == 'publish' || steps.commit_decision.outputs.action == 'reconcile'
+        if: >-
+          steps.stage_decision.outputs.action == 'already-bound' ||
+          steps.commit_decision.outputs.action == 'publish' ||
+          steps.commit_decision.outputs.action == 'reconcile'
         env:
           GH_TOKEN: ${{ github.token }}
           PINNED_COMMIT: ${{ steps.pinned.outputs.sha }}
@@ -887,7 +890,10 @@ jobs:
           python3 scripts/release.py verify-main-ci --commit "$PINNED_COMMIT"
       - name: Move the Nightly alias in both registries by verified digest
         id: alias_move
-        if: steps.late_recheck.outcome == 'success'
+        if: >-
+          steps.late_recheck.outcome == 'success' &&
+          (steps.commit_decision.outputs.action == 'publish' ||
+           steps.commit_decision.outputs.action == 'reconcile')
         env:
           CHANNEL_COMMIT: ${{ steps.pinned.outputs.sha }}
           CHANNEL_DIGEST: ${{ steps.stage.outputs.digest }}
@@ -905,12 +911,32 @@ jobs:
             --previous-commit "$PREVIOUS_COMMIT" --previous-digest "$PREVIOUS_DIGEST" \
             --previous-binding true --apply
 
+      # OSS-554: a scheduled run can rebuild a commit that Nightly already
+      # publishes. The verified alias is already correct, so there is nothing
+      # to move, nothing to publish, and nothing to roll back.
+      - name: Note that Nightly is already published for this commit
+        id: already_bound
+        if: >-
+          (steps.stage_decision.outputs.action == 'already-bound' && steps.late_recheck.outcome == 'success') ||
+          steps.alias_move.outputs.action == 'already-bound'
+        env:
+          BOUND_DIGEST: ${{ steps.alias_move.outputs.target_digest || steps.live_marker.outputs.digest }}
+        run: |
+          echo "Nightly already published for this commit ${{ steps.pinned.outputs.sha }} at $BOUND_DIGEST; skipping the alias move and claiming no publication."
+          {
+            echo "### Nightly already published for this commit"
+            echo ""
+            echo "Commit \`${{ steps.pinned.outputs.sha }}\` is already the verified Nightly revision at \`$BOUND_DIGEST\`."
+            echo "The scheduled rebuild digest \`${{ steps.stage.outputs.digest }}\` was not promoted; no alias was moved and no rollback was required."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       # Reconcile the public canonical site with the NEW aliases only after both
       # registry moves succeed. Before this point the canonical docs stay at the
       # active receipt, so no interval can disagree with the registries.
+      # An already-bound Nightly commit has no new aliases to reconcile.
       - name: Build and validate the final canonical artifact from the exact pair
         id: final_artifact
-        if: steps.alias_move.outcome == 'success'
+        if: steps.alias_move.outcome == 'success' && steps.alias_move.outputs.action != 'already-bound'
         env:
           CHANNEL_COMMIT: ${{ steps.pinned.outputs.sha }}
           CHANNEL_DIGEST: ${{ steps.stage.outputs.digest }}
@@ -1100,6 +1126,7 @@ jobs:
         id: rollback
         if: >-
           always() && steps.stage_decision.outputs.action == 'stage' &&
+          steps.alias_move.outputs.action != 'already-bound' &&
           (steps.markers.outcome == 'failure' || steps.deploy.outcome == 'failure' ||
            steps.probe.outcome == 'failure' || steps.canonical.outcome == 'failure' ||
            steps.commit_decision.outcome == 'failure' ||
@@ -1169,7 +1196,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Fail when an explicit Nightly transaction was requested but not completed
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.nightly && inputs.recovery == 'off' && steps.final_verify.outcome != 'success' && steps.stage_decision.outputs.action != 'noop' && steps.commit_decision.outputs.action != 'noop'
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.nightly && inputs.recovery == 'off' && steps.final_verify.outcome != 'success' && steps.stage_decision.outputs.action != 'noop' && steps.commit_decision.outputs.action != 'noop' && steps.already_bound.outcome != 'success'
         run: |
           echo "::error::explicit Nightly transaction was requested but did not complete"
           exit 1
