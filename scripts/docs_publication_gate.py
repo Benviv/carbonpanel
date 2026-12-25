@@ -1374,12 +1374,15 @@ def recover_prior_pages(destination, base_url, deployment_sha, root,
                  "--nightly-digest", resolved["digest"],
                  "--promotion-state", "final",
                  "--promotion-receipt", resolved["receipt"]]
+    # The build log goes to stderr, or nowhere when the process has none. The
+    # command's stdout is its JSON result, which the docs-only lane parses.
+    build_log = sys.__stderr__ or sys.stderr or subprocess.DEVNULL
     if stable_source is None:
-        subprocess.check_call(argv, cwd=root)
+        subprocess.check_call(argv, cwd=root, stdout=build_log)
     else:
         inputs = stable_render_inputs(stable_identity(stable_source), root)
         env = {**os.environ, **{f"CARBONPANEL_{key.upper()}": value for key, value in inputs.items()}}
-        subprocess.check_call(argv, cwd=root, env=env)
+        subprocess.check_call(argv, cwd=root, env=env, stdout=build_log)
     site = Path(root) / ".website-build/site"
     get_bytes = _http_get(base_url)
     receipt_bytes = live_bytes(get_bytes, ["/publication-receipt.json"])[

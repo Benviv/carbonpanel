@@ -713,8 +713,8 @@ jobs:
             export CARBONPANEL_STABLE_GHCR="$STABLE_GHCR"
             git fetch origin main --no-tags
             git worktree add --detach .recover "$DEPLOY_SHA"
-            # The build log shares stdout with the result, so the hash is taken
-            # from the verified tree instead of the command output.
+            # The hash is taken from the verified tree, not from the command
+            # output.
             python3 scripts/docs_publication_gate.py recover-prior-pages \
               --site .website-build/prior-site --base-url https://carbonpanel.dev \
               --root .recover --deployment-sha "$DEPLOY_SHA" \

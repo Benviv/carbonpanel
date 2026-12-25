@@ -2,11 +2,17 @@
 """Offline qualification of the docs-only maintained-guide publication lane."""
 import argparse
 from contextlib import redirect_stdout
+import functools
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 import urllib.error
@@ -1191,6 +1197,66 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("stamp_publication_receipt(site, candidate, live, deployment_sha)", src)
         self.assertIn("verify_rendered_guide_links(_local_get(site), live, root)", src)
 
+    def test_recovery_refuses_a_probe_or_rollback_before_any_rebuild(self):
+        recover = self.text[self.text.index("id: recover"):
+                            self.text.index("id: baseline_assert")]
+        refuse = recover.index(
+            'jq -r .artifact_name .website-build/pages-baseline.json)" != "github-pages" ]; then')
+        fetch = recover.index("git fetch origin main --no-tags")
+        self.assertLess(refuse, fetch)
+        self.assertIn("exit 1\n", recover[refuse:fetch])
+        self.assertLess(fetch, recover.index("recover-prior-pages"))
+
+    @unittest.skipIf(os.name == "nt" or not shutil.which("bash") or not shutil.which("jq"),
+                     "the step runs under Bash with jq, as on the runner")
+    def test_recovery_step_rebuilds_only_a_full_build_of_its_own_commit(self):
+        import yaml
+        step = next(step for step in yaml.safe_load(self.text)["jobs"]["publish"]["steps"]
+                    if step.get("id") == "recover")
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            baseline = work / ".website-build/pages-baseline.json"
+            baseline.parent.mkdir()
+            calls, output = work / "calls", work / "output"
+            # Stand-ins record that they ran; the gate's prints a result.
+            for name, body in (("git", ""),
+                               ("python3", "echo '{\"hash\": \"sha256:rebuilt\"}'\n")):
+                stub = work / "bin" / name
+                stub.parent.mkdir(exist_ok=True)
+                stub.write_text(f'#!/bin/sh\necho "{name} $*" >> "$CALLS"\n{body}',
+                                encoding="utf-8")
+                stub.chmod(0o755)
+            env = {**os.environ, "PATH": f"{work / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                   "CALLS": str(calls), "DEPLOY_SHA": "a" * 40,
+                   "GITHUB_WORKSPACE": str(work), "GITHUB_OUTPUT": str(output)}
+            cases = [*gate.PAGES_DEPLOY_STEPS.items(), ("no baseline record", None)]
+            for deploy_step, artifact in cases:
+                with self.subTest(deploy_step=deploy_step):
+                    baseline.unlink(missing_ok=True)
+                    if artifact:
+                        baseline.write_text(json.dumps(
+                            {"artifact_id": "", "artifact_name": artifact,
+                             "deploy_step": deploy_step}), encoding="utf-8")
+                    calls.write_text("", encoding="utf-8")
+                    output.write_text("", encoding="utf-8")
+                    done = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=work, env=env,
+                                          capture_output=True, text=True)
+                    ran = calls.read_text(encoding="utf-8")
+                    written = output.read_text(encoding="utf-8")
+                    if artifact == gate.PAGES_ARTIFACT_NAME:
+                        self.assertEqual(done.returncode, 0, done.stderr)
+                        self.assertIn("git worktree add --detach .recover " + "a" * 40, ran)
+                        self.assertIn("docs_publication_gate.py recover-prior-pages", ran)
+                        self.assertIn("verified_hash=sha256:rebuilt\n", written)
+                    else:
+                        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                        self.assertEqual(ran, "")
+                        self.assertEqual(written, "")
+                        self.assertIn("::error::the Pages artifact is no longer retained",
+                                      done.stdout)
+                        if artifact:
+                            self.assertIn(deploy_step, done.stdout)
+
     def test_live_read_creates_its_parent_directory(self):
         self.assertIn("mkdir -p .website-build", self.text)
         self.assertLess(self.text.index("mkdir -p .website-build"),
@@ -1392,6 +1458,107 @@ class LiveByteVerificationTests(unittest.TestCase):
                         gate.recover_prior_pages(
                             root / "prior", "https://carbonpanel.dev", sha, str(root),
                             str(declaration))
+
+    def test_recovery_command_prints_only_its_result_on_stdout(self):
+        """The docs-only lane parses stdout as JSON, and the site build logs there too."""
+        index_bytes = json.dumps(LiveStateTests().index()).encode()
+        pages = [f"{route.strip('/')}/{slug}/index.html"
+                 for route in gate.CHANNEL_ROUTES.values()
+                 for slug in gate.BASELINE_GUIDE_SLUGS]
+
+        class Quiet(SimpleHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+        with tempfile.TemporaryDirectory() as directory:
+            live = Path(directory) / "live"
+            for name, data in [("version-index.json", index_bytes),
+                               *((page, ("bytes for " + page).encode()) for page in pages)]:
+                (live / name).parent.mkdir(parents=True, exist_ok=True)
+                (live / name).write_bytes(data)
+            # A stand-in for the deployment worktree. Its build logs to stdout,
+            # as the real one does, and renders the site the live server has.
+            root = Path(directory) / "recover"
+            (root / "scripts").mkdir(parents=True)
+            (root / "scripts/build_website.py").write_text(
+                "import shutil\n"
+                "print('build log line on stdout', flush=True)\n"
+                f"shutil.copytree({str(live)!r}, '.website-build/site', dirs_exist_ok=True)\n",
+                encoding="utf-8")
+            (root / "docs").mkdir()
+            (root / "docs/website-source.json").write_bytes(index_bytes)
+
+            # Neither git nor the command may follow the caller's repository
+            # or step outputs.
+            env = {key: value for key, value in os.environ.items() if key not in (
+                "GITHUB_OUTPUT", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+            env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
+
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=root, check=True, env=env,
+                                      capture_output=True, text=True).stdout.strip()
+            git("init", "--quiet")
+            git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit",
+                "--quiet", "--allow-empty", "--no-verify", "--no-gpg-sign", "-m", "deployment")
+            sha = git("rev-parse", "HEAD")
+            git("update-ref", "refs/remotes/origin/main", sha)
+
+            server = ThreadingHTTPServer(
+                ("127.0.0.1", 0), functools.partial(Quiet, directory=str(live)))
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                for stable_source in ([], ["--stable-source", str(live / "version-index.json")]):
+                    with self.subTest(stable_source=bool(stable_source)):
+                        done = subprocess.run(
+                            [sys.executable, gate.__file__, "recover-prior-pages",
+                             "--site", str(Path(directory) / "prior"),
+                             "--base-url", f"http://127.0.0.1:{server.server_port}",
+                             "--root", str(root), "--deployment-sha", sha, *stable_source],
+                            capture_output=True, text=True, env=env)
+                        self.assertEqual(done.returncode, 0, done.stderr)
+                        self.assertNotIn("build log line", done.stdout)
+                        result = json.loads(done.stdout)
+                        self.assertEqual(result["verified"], "true")
+                        self.assertEqual(result["hash"],
+                                         "sha256:" + gate.sha256_bytes(index_bytes))
+                        self.assertIn("build log line on stdout", done.stderr)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_recovery_build_log_never_falls_back_to_stdout(self):
+        class Stop(Exception):
+            pass
+
+        def fake_run(args, **kwargs):
+            if args[:2] == ["git", "rev-parse"]:
+                return type("R", (), {"stdout": "a" * 40})()
+            return type("R", (), {"returncode": 0})()
+
+        index = LiveStateTests().index()
+        index_bytes = json.dumps(index).encode()
+        own, current = object(), object()
+        cases = [(stable_source, streams, expected)
+                 for stable_source in (None, index)
+                 for streams, expected in (((own, current), own), ((None, current), current),
+                                           ((None, None), gate.subprocess.DEVNULL))]
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(gate, "_http_get", return_value=lambda path: index_bytes), \
+             patch.object(gate.subprocess, "run", side_effect=fake_run), \
+             patch.object(gate.subprocess, "check_call", side_effect=Stop) as build:
+            (Path(directory) / "docs").mkdir()
+            (Path(directory) / "docs/website-source.json").write_bytes(index_bytes)
+            for stable_source, streams, expected in cases:
+                with self.subTest(stable_source=bool(stable_source), streams=streams), \
+                     patch.object(gate.sys, "__stderr__", streams[0]), \
+                     patch.object(gate.sys, "stderr", streams[1]):
+                    build.reset_mock()
+                    with self.assertRaises(Stop):
+                        gate.recover_prior_pages(
+                            Path(directory) / "prior", "https://carbonpanel.dev",
+                            "a" * 40, directory, stable_source=stable_source)
+                    self.assertIs(build.call_args.kwargs["stdout"], expected)
+                    self.assertEqual("env" in build.call_args.kwargs, bool(stable_source))
 
     def test_recovery_rejects_a_sha_not_on_origin_main(self):
         with tempfile.TemporaryDirectory() as directory:
