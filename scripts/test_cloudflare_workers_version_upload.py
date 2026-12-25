@@ -119,7 +119,7 @@ class VersionUploadTest(unittest.TestCase):
                     observed[key] = base64.b64decode(part.get_payload(decode=True), validate=True)
                 if observed == snapshots:
                     return envelope({"jwt": "completion"}, 201)
-                return envelope({})
+                return envelope({}, 202)
             if (method, url) == ("POST", script + "/versions"):
                 parts = decode_parts(body, headers)
                 self.assertEqual(set(parts), {"metadata", "index.js", "allowlist.mjs", "generated.js"})
@@ -153,6 +153,26 @@ class VersionUploadTest(unittest.TestCase):
         self.assertEqual((method, url.rsplit("/", 1)[-1]), ("POST", "versions"))
         metadata = json.loads(decode_parts(body, headers)["metadata"].get_payload(decode=True))
         self.assertEqual(metadata["assets"]["jwt"], "reuse")
+
+    def test_non_final_bucket_accepts_202_and_rejects_202_elsewhere(self):
+        files = {"index.html": b"index", "demo.json": b"{}"}
+        manifest, _ = upload.asset_manifest(files)
+        first = manifest["/demo.json"]["hash"]
+        second = manifest["/index.html"]["hash"]
+        for case, responses, message in [
+            ("session-202", [envelope({"buckets": [[first], [second]], "jwt": "session"}, 202)], "HTTP 202"),
+            ("premature-jwt-202", [envelope({"buckets": [[first], [second]], "jwt": "session"}),
+                                   envelope({"jwt": "early"}, 202)], "premature asset completion token"),
+            ("final-bucket-202", [envelope({"buckets": [[first], [second]], "jwt": "session"}),
+                                  envelope({}, 202), envelope({"jwt": "completion"}, 202)], "HTTP 202"),
+            ("version-202", [envelope({"buckets": [[first], [second]], "jwt": "session"}),
+                             envelope({}, 202), envelope({"jwt": "completion"}, 201),
+                             envelope({"id": VERSION}, 202)], "HTTP 202"),
+        ]:
+            with self.subTest(case=case):
+                provider = self.provider(Mock(side_effect=responses))
+                with self.assertRaisesRegex(promotion.PromotionError, message):
+                    provider.upload_static_version(files, self.annotations)
 
     def test_invalid_bucket_or_missing_completion_cannot_create_version(self):
         files = {"index.html": b"index"}
@@ -240,6 +260,7 @@ class VersionUploadTest(unittest.TestCase):
                   assert.equal(response.status, status, path);
                   assert.deepEqual(hits.slice(before), asset ? [asset] : []);
                   assert.equal(response.headers.has('set-cookie'), false);
+                  assert.equal(response.headers.get('cache-control'), 'no-store, no-transform');
                   if (method === 'HEAD') assert.equal(await response.text(), '');
                   const hash = createHash('sha256').update('boot()').digest('base64');
                   assert.ok(response.headers.get('content-security-policy').includes(hash));

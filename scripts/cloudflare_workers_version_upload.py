@@ -127,10 +127,10 @@ class VersionUploadProvider:
         self.repository = Path(repository)
         self.host_commit = host_commit
 
-    def _request(self, method, url, body=None, headers=None):
+    def _request(self, method, url, body=None, headers=None, allowed_statuses=(200, 201)):
         response = self.transport(method, url, body, headers or {})
         status = response.get("status")
-        promotion.require(status in (200, 201), f"Workers {method} request failed (HTTP {status})")
+        promotion.require(status in allowed_statuses, f"Workers {method} request failed (HTTP {status})")
         try:
             payload = json.loads(response.get("body"))
         except (TypeError, ValueError) as error:
@@ -165,8 +165,11 @@ class VersionUploadProvider:
         completion = session["jwt"] if not buckets else None
         for index, bucket in enumerate(buckets):
             mime, body = multipart(objects[key] for key in bucket)
+            # Cloudflare returns HTTP 202 for intermediate asset buckets and 201 with the completion JWT on the last bucket.
+            allowed = (201,) if index == len(buckets) - 1 else (200, 202)
             status, result = self._request("POST", self.root + "/assets/upload?base64=true", body,
-                                           {"Content-Type": mime, "Authorization": "Bearer " + session["jwt"]})
+                                           {"Content-Type": mime, "Authorization": "Bearer " + session["jwt"]},
+                                           allowed_statuses=allowed)
             jwt = result.get("jwt") if isinstance(result, dict) else None
             if index == len(buckets) - 1:
                 promotion.require(status == 201 and isinstance(jwt, str) and jwt.strip(),

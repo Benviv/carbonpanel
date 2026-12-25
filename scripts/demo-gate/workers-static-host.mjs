@@ -47,7 +47,10 @@ const CONTENT_SECURITY_POLICY = [
 ].join('; ');
 
 const HOST_HEADERS = Object.freeze({
-  'Cache-Control': 'no-store',
+  // `no-transform` keeps Cloudflare edge transforms (for example beacon and
+  // challenge script injection) from mutating HTML and breaking strict CSP or
+  // byte-for-byte public rollout verification.
+  'Cache-Control': 'no-store, no-transform',
   'Content-Security-Policy': CONTENT_SECURITY_POLICY,
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
