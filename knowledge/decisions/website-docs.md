@@ -49,3 +49,8 @@ The Pages artifact owns the homepage resource CSP and referrer metadata.
 Cloudflare owns HTTP response policy for the website host. Keep the demo
 origin and anonymous static artifact consumers outside website session policy.
 The website CI validates generated OpenAPI documents and local link targets.
+
+Fresh documentation builds require the deferred same-origin version switcher
+and reject inline change handlers. The Nightly staging transaction validates
+its freshly generated candidate separately from the byte-verified prior site
+that it preserves.

@@ -18,7 +18,7 @@ from unittest.mock import patch
 import urllib.error
 import zipfile
 
-from scripts import docs_publication_gate as gate, version_contract
+from scripts import changelog_page, docs_publication_gate as gate, version_contract
 
 
 class LiveStateTests(unittest.TestCase):
@@ -1821,22 +1821,34 @@ class ChannelPresentationReceiptTests(unittest.TestCase):
         decision = gate.guide_change_decision(candidate, evidence)
         self.assertFalse(decision["publish"], decision)
 
-    def test_guide_change_decision_notices_presentation_only_change(self):
-        candidate = self.base_candidate(presentation=self.HASH)
-        candidate["guides"] = []
-        live = {}
-        for channel in gate.CHANNELS:
-            live[channel] = {"channels": [], "declaration_sha256": "c" * 64,
-                             "presentation": {"fingerprint": "f" * 64}}
-        live["published_routes"] = {}
-        live["published_route_problems"] = []
-        decision = gate.guide_change_decision(candidate, live)
-        self.assertTrue(decision["publish"])
-        self.assertTrue(any("presentation" in p for p in decision["problems"]))
-        for channel in gate.CHANNELS:
-            live[channel]["presentation"] = {"fingerprint": self.HASH}
-        decision = gate.guide_change_decision(candidate, live)
-        self.assertFalse(decision["publish"], decision)
+    def test_guide_change_decision_notices_switcher_script_only_change(self):
+        script_path = "docs/carbon-panel/public/version-switch.js"
+        declaration = changelog_page.load_source()
+        inputs = (changelog_page.SOURCE_PATH, changelog_page.BANNER_SOURCE, script_path,
+                  *(record["path"] for record in declaration["release_notes"].values()))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for relative in inputs:
+                target = root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((gate.ROOT / relative).read_bytes())
+
+            current = changelog_page.presentation_fingerprint(root)
+            candidate = self.base_candidate(presentation=current["fingerprint"])
+            live = {channel: {"channels": [], "declaration_sha256": candidate["declaration_sha256"],
+                              "presentation": current}
+                    for channel in gate.CHANNELS}
+            decision = gate.guide_change_decision(candidate, live)
+            self.assertFalse(decision["publish"], decision)
+
+            switcher = root / script_path
+            switcher.write_bytes(switcher.read_bytes() + b"\n// test asset edit\n")
+            changed = changelog_page.presentation_fingerprint(root)
+            candidate = self.base_candidate(presentation=changed["fingerprint"])
+            decision = gate.guide_change_decision(candidate, live)
+            self.assertTrue(decision["publish"], decision)
+            self.assertEqual(decision["problems"],
+                             [f"{channel} live channel presentation is stale" for channel in gate.CHANNELS])
 
 
 if __name__ == "__main__":

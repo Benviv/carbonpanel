@@ -26,12 +26,15 @@ class VersionUI(HTMLParser):
         self.pinned = []
         self.labels = []
         self.banner_markers = []
+        self.switcher_scripts = []
         self._select = None
         self._option = None
         self._anchor = None
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == "script" and "data-version-switcher-script" in attrs:
+            self.switcher_scripts.append(attrs)
         if tag == "div" and "data-channel-revision" in attrs:
             self.banner_markers.append(attrs)
         if tag == "label" and attrs.get("for"):
@@ -442,7 +445,7 @@ def expected_switcher_hrefs(root, index, page, bases):
 
 
 def check_version_ui(root, page, index, bases, errors, marker=None):
-    """The banner must ship a real, labelled dropdown and an immutable pin."""
+    """Check the banner on pages rendered by the current website builder."""
     relative = page.relative_to(root).as_posix()
     if not any(relative.startswith(version["route"].lstrip("/"))
                for version in index.get("versions", [])):
@@ -456,9 +459,18 @@ def check_version_ui(root, page, index, bases, errors, marker=None):
     attrs = select["attrs"]
     if not attrs.get("aria-label") and attrs.get("id") not in ui.labels:
         errors.append(f"{relative}: version dropdown has no accessible name")
-    onchange = attrs.get("onchange", "")
-    if "location" not in onchange or "this.value" not in onchange:
-        errors.append(f"{relative}: version dropdown does not navigate on change")
+    if "onchange" in attrs:
+        errors.append(f"{relative}: version dropdown has an inline change handler")
+    if "disabled" not in attrs:
+        errors.append(f"{relative}: version dropdown must start disabled")
+    scripts = ui.switcher_scripts
+    script = scripts[0] if len(scripts) == 1 else {}
+    source = urlsplit(script.get("src") or "")
+    if (source.scheme or source.netloc or not source.path.startswith("/")
+            or source.path.startswith("//") or "\\" in source.path
+            or not source.path.endswith("/version-switch.js")
+            or "defer" not in script or "async" in script):
+        errors.append(f"{relative}: expected the external deferred version switcher script")
     texts = sorted(option["text"].strip() for option in select["options"])
     if texts != ["Nightly", "Stable"]:
         errors.append(f"{relative}: selector options must be Stable and Nightly, got {texts}")

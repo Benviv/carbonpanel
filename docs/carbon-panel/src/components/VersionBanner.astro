@@ -58,8 +58,7 @@ const dev = import.meta.env.DEV;
   <a class="version-pin" href={pinnedHref}>Pinned to {current.commit.slice(0, 7)} <span aria-hidden="true">↗</span></a>
   <div class="version-select-wrap">
     <label for="version-channel-select">Documentation version</label>
-    <select id="version-channel-select" data-version-switcher aria-label="Documentation version"
-            onchange="location.assign(this.value)">
+    <select id="version-channel-select" data-version-switcher aria-label="Documentation version" disabled>
       {options.map((option) => (
         <option value={option.href} selected={option.current}>{option.label}</option>
       ))}
@@ -67,6 +66,7 @@ const dev = import.meta.env.DEV;
   </div>
   {dev && <span class="version-note">Preview only. It never replaces the stable docs.</span>}
 </div>
+<script is:inline defer data-version-switcher-script src={base + "version-switch.js"}></script>
 <style>
   .version-banner { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:6px 16px; padding:9px 20px; background:var(--sl-color-gray-6); color:var(--sl-color-gray-2); font-size:12px; border-bottom:1px solid var(--sl-color-gray-5); }
   .version-label { color:var(--sl-color-white); font-weight:600; }
