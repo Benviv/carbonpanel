@@ -130,7 +130,8 @@ jobs:
           CARBONPANEL_BUILD_PROFILE: demo
           APP_VERSION: ci-contract
         run: |
-          export CARBONPANEL_DEMO_SOURCE="$(git rev-parse HEAD)"
+          CARBONPANEL_DEMO_SOURCE="$(git rev-parse HEAD)"
+          export CARBONPANEL_DEMO_SOURCE
           test ! -e web/carbon-panel/build/index.html
           bash scripts/web-demo-build.sh
           test ! -e web/carbon-panel/build/index.html
