@@ -34,10 +34,9 @@ const (
 	EventServerExport              = "server.export"
 	EventServerPrivilegedOverrides = "server.privileged_overrides"
 	EventServerOperationResolve    = "server.operation.resolve"
-	// EventBackupRestoreInterrupted records startup reconciliation of a backup
-	// left in "restoring" by a crash. Properties explain the transition and
-	// request operator review; the row is terminal ("failed") afterwards.
-	EventBackupRestoreInterrupted = "backup.restore.interrupted"
+	// EventBackupRestoreInterrupted records how an interrupted backup restore
+	// was marked failed during startup recovery or operator resolution.
+	EventBackupRestoreInterrupted = storage.EventBackupRestoreInterrupted
 	// EventBackupRestore records a restore that replaced the server's data.
 	// EventBackupRestoreRefused records a restore refused before any stop or
 	// data mutation; properties carry the backup id and a stable reason.
@@ -56,6 +55,11 @@ const (
 	EventTaskToggle  = "task.toggle"
 	EventTaskTrigger = "task.trigger"
 	EventTaskCancel  = "task.cancel"
+
+	// These events describe committed changes to the live config row during a
+	// due batch. A revert restores the prior values and makes the item retryable.
+	EventStagedConfigApply  = "staged_config.apply"
+	EventStagedConfigRevert = "staged_config.revert"
 
 	// EventServerCommand records one attempted console command, including a
 	// failed send. Properties carry only the command verb (bounded to 64
@@ -119,6 +123,18 @@ const (
 	// actor is intentionally empty because system paths never impersonate a
 	// user.
 	EventModuleHostExtensionProvisionDenied = "module.host_extension.provision_denied"
+
+	// Two-factor sign-in changes. Subject type is "user" and subject id the
+	// account whose second factor changed. Secrets, authenticator codes and
+	// recovery codes are never copied into properties. A two-factor sign-in
+	// itself is recorded as EventAuthLogin or EventAuthLoginFailed with a
+	// "factor" property.
+	EventTwoFactorEnable                  = "auth.two_factor.enable"
+	EventTwoFactorDisable                 = "auth.two_factor.disable"
+	EventTwoFactorRecoveryCodesRegenerate = "auth.two_factor.recovery_codes_regenerate"
+	// EventUserTwoFactorReset records an administrator removing another
+	// user's second factor.
+	EventUserTwoFactorReset = "user.two_factor_reset"
 )
 
 // Entry is a single audit record.
@@ -134,8 +150,8 @@ type Entry struct {
 	RequestID  string
 }
 
-// Log appends one audit record. Failures are returned; callers log and
-// continue — auditing must never break the operation being audited.
+// Log appends one audit record and returns any write error. Best-effort callers
+// can log and continue. Transactional callers return the error to abort the commit.
 func Log(db *gorm.DB, e Entry) error {
 	return db.Create(&storage.ActivityLog{
 		ID:         uuid.New().String(),
@@ -189,12 +205,14 @@ func Prune(db *gorm.DB, olderThan time.Time, minKeep int) (int64, error) {
 	return res.RowsAffected, res.Error
 }
 
-// List returns newest-first records filtered by server, actor and time.
+// List returns newest-first records filtered by server, actor and time. Two
+// records can share a timestamp, so rowid, which follows the order of the
+// inserts, decides between them. The id is random and says nothing about order.
 func List(db *gorm.DB, serverID, actor string, since time.Time, limit int) ([]storage.ActivityLog, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	q := db.Model(&storage.ActivityLog{}).Order("created_at DESC, id DESC").Limit(limit)
+	q := db.Model(&storage.ActivityLog{}).Order("created_at DESC, rowid DESC").Limit(limit)
 	if serverID != "" {
 		q = q.Where(`(server_id = ? OR
 			((server_id IS NULL OR server_id = '') AND subject_type = ? AND subject_id = ?))`,

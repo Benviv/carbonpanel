@@ -187,6 +187,41 @@ func TestManager_UpdateServerRoute_StatusErrorRemovesRoute(t *testing.T) {
 	}
 }
 
+// A server without a hostname has no route of its own. Applying its row must not
+// remove or change a route another server serves under the name the panel would generate
+// for this one.
+func TestManager_UpdateServerRoute_WithoutHostnameKeepsOtherServersRoute(t *testing.T) {
+	ctx := context.Background()
+	for _, status := range []storage.ServerStatus{
+		storage.StatusError, storage.StatusStopped, storage.StatusStopping,
+		storage.StatusStarting, storage.StatusRunning, storage.StatusPaused, storage.StatusDeepSleep,
+	} {
+		t.Run(string(status), func(t *testing.T) {
+			m, store := newManagerUnitTest(t, config.ProxyConfig{Enabled: true, BaseURL: "mc.example.com"})
+			listener := &storage.ProxyListener{ID: "plist-shared", Port: 25565, Enabled: true}
+			if err := store.CreateProxyListener(ctx, listener); err != nil {
+				t.Fatalf("failed to create listener: %v", err)
+			}
+			fake := &testRouteProxier{routes: make(map[string]*Route)}
+			m.proxies[listener.Port] = fake
+			fake.AddRoute("srv-owner", "survival.mc.example.com", "172.20.0.10", 25565)
+			fake.AddRoute("srv-direct", "left-behind.mc.example.com", "172.20.0.11", 25565)
+
+			server := &storage.Server{ID: "srv-direct", Name: "Survival", Port: 25570, ProxyListenerID: listener.ID, Status: status}
+			if err := m.UpdateServerRoute(server); err != nil {
+				t.Fatalf("UpdateServerRoute failed: %v", err)
+			}
+			if route := fake.GetRoutes()["survival.mc.example.com"]; route == nil ||
+				route.ServerID != "srv-owner" || route.BackendHost != "172.20.0.10" || route.BackendPort != 25565 {
+				t.Errorf("another server's route was removed or changed: %+v", route)
+			}
+			if _, ok := fake.GetRoutes()["left-behind.mc.example.com"]; ok {
+				t.Errorf("the server's own old route is still served: %+v", fake.GetRoutes())
+			}
+		})
+	}
+}
+
 func TestManager_UpdateServerRoute_ConvergesStagedRouting(t *testing.T) {
 	ctx := context.Background()
 	cfg := config.ProxyConfig{Enabled: true}

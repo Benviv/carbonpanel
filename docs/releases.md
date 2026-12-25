@@ -310,6 +310,13 @@ public aliases after the final site deployment. Retry uses the
 exact staged digest, never a rebuild or blind alias move; partial failure
 reconciles or rolls back to the prior verified receipt.
 
+A Nightly rebuild can produce a different digest for a commit already in use.
+If both registry aliases and the live docs marker still match the verified
+receipt, the transaction reports `already-bound` after rechecking main and
+its CI result. It skips the Pages probe, alias changes and rollback. The
+existing receipt remains authoritative. The build can still stage an untagged
+digest in GHCR, and the separate mirror workflow can repair drift.
+
 `nightly` advances on each successful main on both registries at one digest and
 produces NO GitHub Release. No redundant `rolling` channel is added — the user-
 facing `nightly` alias and the existing supported release aliases are sufficient.
@@ -339,7 +346,7 @@ explicit outcome checks, restoring both aliases and docs to the prior verified
 receipt; retry resumes that exact digest. Offline fixtures inject a second-
 registry write failure and a final-probe failure to prove the invariant.
 
-Rollback uses the separately verified prior receipt captured before any write, never the candidate receipt, and redeploys the exact prior docs bytes from a distinct Pages artifact (byte hash checked). The stable gate consumes observed dual-registry digests and compensates a failed alias write; older release targets without the trusted gate script are refused explicitly.
+Rollback uses the separately verified prior receipt captured before any write, never the candidate receipt, and redeploys the exact prior docs bytes from a distinct Pages artifact (byte hash checked). When the Pages artifact of the last successful deployment is no longer retained, the Nightly transaction rebuilds the prior docs from that deployment's exact commit and compares them with the live site, as the docs-only lane does; the result is a reconstruction, and a deployment that published a probe or rollback artifact is never rebuilt this way. The stable gate consumes observed dual-registry digests and compensates a failed alias write; older release targets without the trusted gate script are refused explicitly.
 
 The verified current Docker Hub nightly baseline (`sha256:ecc89ba9…`, commit
 `d8597d4e…`) is a fact about today's registry, not a mandatory first revision.

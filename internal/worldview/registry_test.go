@@ -6,6 +6,7 @@
 package worldview
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -46,6 +47,49 @@ func TestSessionRegistryIssueResolveFixture(t *testing.T) {
 	key3, _ := r.Issue("srv-c", "world-c", "user-c", time.Minute)
 	if key3 == "" || r.Len() != 2 {
 		t.Fatalf("issue after cleanup failed: key=%q len=%d", key3, r.Len())
+	}
+}
+
+// TestSessionRegistryCapacityFixture proves the registry is bounded: at the
+// ceiling a new issue is refused instead of evicting a live session, and the
+// slot becomes available again once an existing session expires.
+func TestSessionRegistryCapacityFixture(t *testing.T) {
+	if NewSessionRegistry().limit != maxSessions {
+		t.Fatal("new registry is not bounded")
+	}
+	start := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
+	r := NewSessionRegistry()
+	r.limit = 2
+	now := start
+	r.now = func() time.Time { return now }
+
+	short, _ := r.Issue("srv-a", "world-a", "user-a", time.Minute)
+	long, _ := r.Issue("srv-b", "world-b", "user-b", 10*time.Minute)
+	if short == "" || long == "" {
+		t.Fatal("registry refused below its ceiling")
+	}
+	if key, expires := r.Issue("srv-c", "world-c", "user-c", time.Minute); key != "" || !expires.IsZero() {
+		t.Fatalf("issue beyond ceiling = %q, %v; want empty refusal", key, expires)
+	}
+	// The internal path keeps the refusal typed so the RPC handler can map it
+	// to resource-exhausted instead of an indistinguishable empty key.
+	if key, expires, err := r.issue("srv-c", "world-c", "user-c", time.Minute, nativeScope{}, false); key != "" || !expires.IsZero() || !errors.Is(err, ErrSessionCapacity) {
+		t.Fatalf("internal issue beyond ceiling = %q, %v, %v; want ErrSessionCapacity", key, expires, err)
+	}
+	if r.Len() != 2 {
+		t.Fatalf("registry len = %d, want 2 after refusal", r.Len())
+	}
+	if _, ok := r.Resolve(long); !ok {
+		t.Fatal("capacity refusal evicted a live session")
+	}
+
+	now = start.Add(2 * time.Minute)
+	reclaimed, _ := r.Issue("srv-c", "world-c", "user-c", time.Minute)
+	if reclaimed == "" || r.Len() != 2 {
+		t.Fatalf("issue after expiry = %q, len = %d; want reclaimed slot", reclaimed, r.Len())
+	}
+	if _, ok := r.Resolve(short); ok {
+		t.Fatal("expired session survived slot reclamation")
 	}
 }
 

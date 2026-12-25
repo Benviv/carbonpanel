@@ -14,6 +14,17 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../web/carbon-panel"
 
+# The ordinary embed build must never compile the demo profile, even when an
+# inherited shell environment still has the selector set.
+if [ "${CARBONPANEL_BUILD_PROFILE:-}" = "demo" ]; then
+	echo "error: CARBONPANEL_BUILD_PROFILE=demo is not allowed for the ordinary build" >&2
+	exit 2
+fi
+unset CARBONPANEL_BUILD_PROFILE
+# The retired public-demo opt-in is ignored: the build profile is the only demo
+# selector, so an inherited value must not reach Vite or SvelteKit.
+unset CARBONPANEL_PUBLIC_DEMO
+
 MEM_KB="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || true)"
 if [ -n "$MEM_KB" ]; then
 	BUDGET_KB=$((MEM_KB * 75 / 100))
@@ -54,6 +65,23 @@ for attempt in $(seq 1 "$max_attempts"); do
 	rc=$?
 	set -e
 	if [ "$rc" -eq 0 ]; then
+		# The retired selector must not have compiled demo modules into the
+		# ordinary output. These strings exist only in the public-demo package.
+		test -s build/index.html || { echo "error: missing ordinary shell" >&2; exit 1; }
+		# BusyBox grep has no --exclude. Only exit 1 is a clean no-match.
+		scan=0
+		matches="$(LC_ALL=C grep -r -l -F -e '__CARBON_PUBLIC_DEMO__' -e 'data-demo-badge' build)" || scan=$?
+		if [ "$scan" -gt 1 ]; then
+			echo "error: ordinary build scan failed (grep status $scan)" >&2
+			exit "$scan"
+		fi
+		while IFS= read -r file; do
+			case "$file" in
+				''|*.map) continue ;;
+			esac
+			echo "error: ordinary build contains demo markers: $file" >&2
+			exit 1
+		done <<< "$matches"
 		# Authoritative runtime UI version for release parity checks. APP_VERSION
 		# is the same input that Vite defines as __APP_VERSION__; an incidental
 		# version string in any built asset is not a parity proof.

@@ -29,6 +29,8 @@ jobs:
   packaged-smoke:
     name: Cross-build and exercise packaged MCP
     runs-on: ubuntu-24.04
+    env:
+      MCP_VERSION: ${{ inputs.version || 'v0.0.0-ci' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,8 +38,6 @@ jobs:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build both platforms and verify executable architecture
-        env:
-          MCP_VERSION: ${{ inputs.version || 'v0.0.0-ci' }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -64,6 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/mcp_build_only_packaged_smoke.py --skip-build \
+            --version "$MCP_VERSION" \
             --image-tag carbonpanel-mcp:packaged-smoke \
             --mock-tag carbonpanel-mcp-mock:packaged-smoke \
             --evidence "$RUNNER_TEMP/mcp-packaged-smoke.json" \

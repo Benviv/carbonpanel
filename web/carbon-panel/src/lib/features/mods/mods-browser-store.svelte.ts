@@ -520,9 +520,20 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 				// The server names each failed item inside its error strings
 				// ("skipped <name>: …"); attribute per item when possible and
 				// keep the blanket errors[0] only for a single failed item.
+				// Match the server's fixed prefixes instead of a substring:
+				// "Foo" is a substring of "Foo API", and a substring match would
+				// copy the root item's reason onto an unrelated dependency.
+				const namesError = (message: string, name: string): boolean =>
+					message.startsWith(`skipped ${name}:`) ||
+					message.startsWith(`invalid download for ${name}:`) ||
+					message.startsWith(`failed to download ${name}:`) ||
+					message.startsWith(`download ${name} failed with HTTP `) ||
+					message.startsWith(`failed to save ${name}:`) ||
+					message.startsWith(`incomplete download for ${name}:`) ||
+					message.startsWith(`failed to publish ${name}:`);
 				const failedItems = options.items.filter((item) => !isInstalled(item.file_name));
 				const detailFor = (item: InstallItem): string =>
-					response.errors.find((message) => message.includes(item.name)) ??
+					response.errors.find((message) => namesError(message, item.name)) ??
 					(failedItems.length === 1 ? response.errors[0] : undefined) ??
 					'Not installed';
 				installOutcomes = options.items.map((item) =>

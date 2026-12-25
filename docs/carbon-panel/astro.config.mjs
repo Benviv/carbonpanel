@@ -71,6 +71,12 @@ export default defineConfig({
 							],
 						},
 						{
+							label: 'Accounts and sign-in',
+							items: [
+								{ label: 'Two-factor authentication', slug: 'guides/two-factor-authentication' },
+							],
+						},
+						{
 							label: 'OIDC',
 							items: [
 								{ label: 'Link a local admin', slug: 'guides/oidc/admin-linking' },

@@ -5,7 +5,7 @@
  * One run drives the map dialog on the server detail route through the five
  * product states the acceptance names:
  *
- *   populated  GetWorldViewStatus returns a READY renderer and the embed mounts
+ *   populated  both product entry points open a READY renderer and its embed
  *   loading    the status RPC is held open; only the busy indicator may render
  *   empty      the world exists but no renderer is configured ("Set up a map")
  *   denied     the account has no world_view/read grant; no map RPC may fire
@@ -15,7 +15,8 @@
  * Each state runs at 1440 and 390 CSS-pixel widths in light and dark themes
  * (20 cells). Every cell asserts the actionable copy, the rendered heading /
  * world name, the page-error count, and horizontal fit; it writes a screenshot
- * and a PASS/FAIL/OBSERVED row into matrix.json.
+ * and a PASS/FAIL/OBSERVED row into matrix.json. Populated cells also verify a
+ * fresh, authorized session from each entry point and fixture refusal cases.
  *
  * The fixture contract (statusMode, worldViewRead, GetWorldViewStatus, session
  * and map-asset routes) mirrors worldview-scoped-denial-check.mjs. It is a
@@ -91,6 +92,10 @@ const copy = {
 const emptyCopy = ["No world-view access", "Set up a map", "No worlds available", "Map status unavailable"];
 
 const fixtureSession = "fixture-worldview-session";
+const fixtureServerName = "Fixture Survival Server";
+const fixtureWorldName = target.name;
+const fixtureMapPrefix = "/api/v1/worldview/map/";
+const fixtureMapText = `Fixture renderer for ${fixtureWorldName}`;
 const packed = [2, "srv-1", "survival", "", ""];
 const key = "w1." + Buffer.from(JSON.stringify(packed)).toString("base64url");
 const routePath = `/servers/srv-1?map=${key}&dimension=overworld`;
@@ -113,7 +118,21 @@ function releaseGate() {
   releaseStatusGate = null;
 }
 
+function matchesWorld(ref, expected) {
+  return ref?.kind === expected.kind &&
+    ref.serverId === expected.serverId &&
+    ref.levelName === expected.levelName &&
+    !ref.bindingId &&
+    !ref.snapshotId;
+}
+
 async function installFixture(page) {
+  const sessions = [];
+  const mapResponses = new Map();
+  page.on("response", (response) => {
+    const pathname = new URL(response.url()).pathname;
+    if (pathname.startsWith(fixtureMapPrefix)) mapResponses.set(pathname, response.status());
+  });
   await page.route(/\/carbonpanel\.v1\.[^/]+\/[^/?]+/, async (route) => {
     const url = new URL(route.request().url());
     const method = url.pathname.split("/").at(-1);
@@ -121,7 +140,9 @@ async function installFixture(page) {
     const reply = (body, status = 200) =>
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
     const denied = () =>
-      reply({ code: "permission_denied", message: "insufficient scope for this write" }, 403);
+      reply({ code: "permission_denied", message: "insufficient fixture scope" }, 403);
+    const missingWorld = () =>
+      reply({ code: "not_found", message: "unknown fixture world" }, 404);
 
     if (method === "GetAuthStatus")
       return reply({ localAuthEnabled: true, oidcEnabled: false, anonymousAccessEnabled: false });
@@ -138,7 +159,7 @@ async function installFixture(page) {
     if (method === "ListServers")
       return reply({
         servers: [
-          { id: "srv-1", name: "Fixture Survival Server" },
+          { id: "srv-1", name: fixtureServerName },
           { id: "srv-2", name: "Fixture Creative Server" },
         ],
       });
@@ -146,7 +167,7 @@ async function installFixture(page) {
       return reply({
         server: {
           id: payload.id === "srv-2" ? "srv-2" : "srv-1",
-          name: payload.id === "srv-2" ? "Fixture Creative Server" : "Fixture Survival Server",
+          name: payload.id === "srv-2" ? "Fixture Creative Server" : fixtureServerName,
           status: "SERVER_STATUS_RUNNING",
         },
       });
@@ -162,8 +183,10 @@ async function installFixture(page) {
       // indicator and the absence of empty-state copy have been asserted.
       if (statusGate) await statusGate;
       if (!worldViewRead) return denied();
-      if (payload.serverId === "srv-2")
-        return reply({ target: { ...otherTarget, rendererState: target.rendererState, renderer: target.renderer } });
+      const requestedTarget = [target, otherTarget].find((item) => item.serverId === payload.serverId);
+      if (!requestedTarget || (payload.worldRef && !matchesWorld(payload.worldRef, requestedTarget.worldRef)))
+        return missingWorld();
+      if (requestedTarget === otherTarget) return reply({ target: otherTarget });
       if (statusMode === "unknown")
         return reply({ target: { ...target, rendererState: "RENDERER_STATE_UNSPECIFIED" } });
       if (statusMode === "renderer-error")
@@ -185,6 +208,7 @@ async function installFixture(page) {
     if (method === "ListModules") return reply({ modules: [] });
     if (method === "ListCapabilities") {
       calls.capabilities += 1;
+      if (payload.serverId !== target.serverId) return missingWorld();
       return reply({
         rendererType: "RENDERER_TYPE_BLUEMAP",
         capabilities: target.renderer.capabilities.map((name) => ({
@@ -196,6 +220,8 @@ async function installFixture(page) {
     }
     if (method === "ListMapOverlays") {
       calls.overlays += 1;
+      if (payload.serverId !== target.serverId || !matchesWorld(payload.worldRef, target.worldRef))
+        return missingWorld();
       return reply({ overlays: [] });
     }
     if (["SetMapOverlay", "SetPlayerVisibility", "SendCommand"].includes(method)) {
@@ -205,22 +231,87 @@ async function installFixture(page) {
     if (method === "GetWorldViewSession") {
       calls.session += 1;
       if (!worldViewRead) return denied();
-      return reply({
-        state: "RENDERER_STATE_READY",
-        proxyPath: "/api/v1/worldview/map/fixture-key/",
-      });
+      if (payload.serverId !== target.serverId || !matchesWorld(payload.worldRef, target.worldRef))
+        return missingWorld();
+      const proxyPath = `${fixtureMapPrefix}fixture-session-${sessions.length + 1}/`;
+      sessions.push(proxyPath);
+      return reply({ state: "RENDERER_STATE_READY", proxyPath });
     }
     return reply({});
   });
-  // Same-origin map assets: only the restored auth cookie authorizes the frame.
+  // The embed requires both a path issued for the fixture world and the restored cookie.
   await page.route("**/api/v1/worldview/map/**", async (route) => {
     const cookie = (await route.request().headerValue("cookie")) ?? "";
+    if (!cookie.split(/;\s*/).includes(`cp_session=${fixtureSession}`))
+      return route.fulfill({ status: 401, contentType: "text/plain", body: "Fixture map access denied" });
+    if (!sessions.includes(new URL(route.request().url()).pathname))
+      return route.fulfill({ status: 404, contentType: "text/plain", body: "Unknown fixture map session" });
     return route.fulfill({
-      status: cookie.split(/;\s*/).includes(`cp_session=${fixtureSession}`) ? 200 : 401,
+      status: 200,
       contentType: "text/html",
-      body: "<!doctype html><html><body>fixture map</body></html>",
+      body: `<!doctype html><html><body>${fixtureMapText}</body></html>`,
     });
   });
+  return { sessions, mapResponses };
+}
+
+async function assertFixtureRenderer(page, fixture, previousSessionCount) {
+  const frame = page.getByRole("region", { name: /World map/ }).locator("iframe");
+  await frame.contentFrame().getByText(fixtureMapText, { exact: true }).waitFor({ timeout: 20000 });
+  const url = new URL(await frame.getAttribute("src"), page.url());
+  assert.equal(url.origin, new URL(page.url()).origin, "fixture frame must be same-origin");
+  assert.ok(
+    fixture.sessions.slice(previousSessionCount).includes(url.pathname),
+    "frame must use a fresh session issued for the fixture world",
+  );
+  const status = fixture.mapResponses.get(url.pathname);
+  assert.equal(status, 200, "fixture frame must respond with HTTP 200");
+  return { path: url.pathname, status };
+}
+
+async function assertFixtureRefusals(page, issuedPath) {
+  const sessionRPC = "/carbonpanel.v1.WorldViewService/GetWorldViewSession";
+  const wrongIdentities = [
+    ["different server", { serverId: otherTarget.serverId, worldRef: target.worldRef }],
+    ["different reference server", {
+      serverId: target.serverId,
+      worldRef: { ...target.worldRef, serverId: otherTarget.serverId },
+    }],
+    ["different level", {
+      serverId: target.serverId,
+      worldRef: { ...target.worldRef, levelName: "other-level" },
+    }],
+    ["missing world reference", { serverId: target.serverId }],
+  ];
+  const statuses = {};
+  for (const [name, identity] of wrongIdentities) {
+    const refusal = await page.evaluate(async ({ endpoint, payload }) => {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      return { status: response.status, body: await response.json() };
+    }, { endpoint: sessionRPC, payload: identity });
+    assert.deepEqual(refusal, {
+      status: 404,
+      body: { code: "not_found", message: "unknown fixture world" },
+    }, name);
+    statuses[name] = refusal.status;
+  }
+  const refusals = await page.evaluate(async ({ issuedPath, missingPath }) => {
+    const denied = await fetch(issuedPath, { credentials: "omit" });
+    const missing = await fetch(missingPath);
+    return [
+      { status: denied.status, body: await denied.text() },
+      { status: missing.status, body: await missing.text() },
+    ];
+  }, { issuedPath, missingPath: `${fixtureMapPrefix}unissued/` });
+  assert.deepEqual(refusals, [
+    { status: 401, body: "Fixture map access denied" },
+    { status: 404, body: "Unknown fixture map session" },
+  ]);
+  return { session: statuses, missingCookie: refusals[0].status, unissuedMapPath: refusals[1].status };
 }
 
 async function snapshot(page) {
@@ -348,7 +439,7 @@ try {
           });
           page = await context.newPage();
           page.on("pageerror", (error) => pageErrors.push(error.message));
-          await installFixture(page);
+          const fixture = await installFixture(page);
 
           if (state === "loading") {
             armStatusGate();
@@ -389,30 +480,46 @@ try {
               page.getByRole("region", { name: /World map/ }).waitFor({ timeout: 30000 }),
             );
           } else if (state === "populated") {
-            if (statusMode !== "ready") statusMode = "ready";
-            await page.goto(base + routePath);
-            await page.getByTestId("showcase-world-map-content").waitFor({ timeout: 60000 });
+            await page.goto(base + "/servers/srv-1");
+            const serverHeading = page.getByRole("heading", { name: fixtureServerName, exact: true });
+            await expect(checks, "server detail shows the configured server name", () =>
+              serverHeading.waitFor({ timeout: 60000 }),
+            );
+            await expect(checks, "World tab opens from server detail", async () => {
+              const worldTab = page.getByRole("tab", { name: "World", exact: true });
+              await worldTab.click();
+              assert.equal(await worldTab.getAttribute("aria-selected"), "true");
+            });
+            const serverEntryScreenshot = path.join(evidence, `${label}-server-world-tab.png`);
+            const sessionsBeforeServerOpen = fixture.sessions.length;
+            await expect(checks, "Open map from the World tab launches the map", async () => {
+              const openMap = page.getByRole("button", { name: "Open map", exact: true });
+              await openMap.waitFor({ timeout: 60000 });
+              await page.screenshot({ path: serverEntryScreenshot, animations: "disabled", fullPage: true });
+              await openMap.click();
+              await page.waitForURL((url) =>
+                url.pathname === "/servers/srv-1" &&
+                url.searchParams.get("tab") === "world" &&
+                url.searchParams.get("map") === key,
+              );
+              await page.getByTestId("showcase-world-map-content").waitFor({ timeout: 60000 });
+            });
             await expect(checks, "dialog titled World map", () =>
               page.getByRole("dialog", { name: "World map" }).waitFor({ timeout: 30000 }),
             );
             await expect(checks, "world name heading renders", () =>
-              page.getByRole("heading", { name: "Fixture Overworld", exact: true }).waitFor(),
+              page.getByRole("heading", { name: fixtureWorldName, exact: true }).waitFor(),
             );
             await expect(checks, "map region renders", () =>
               page.getByRole("region", { name: /World map/ }).waitFor({ timeout: 30000 }),
             );
-            await expect(checks, "renderer iframe mounts with the session path", () =>
-              page.locator('iframe[src*="/fixture-key/"]').waitFor(),
-            );
             await expect(checks, "MAP READY tag renders", () =>
               page.getByText("MAP READY", { exact: true }).waitFor(),
             );
-            await expect(checks, "authorized fixture map document loads", () =>
-              page
-                .frameLocator('iframe[title^="World map for"]')
-                .getByText("fixture map", { exact: true })
-                .waitFor({ timeout: 20000 }),
-            );
+            let serverRenderer;
+            await expect(checks, "server dialog embeds the authorized fixture world with HTTP 200", async () => {
+              serverRenderer = await assertFixtureRenderer(page, fixture, sessionsBeforeServerOpen);
+            });
             await expect(checks, "no denied copy", () =>
               page.getByText(copy.deniedHeading, { exact: true }).waitFor({ state: "hidden", timeout: 500 }),
             );
@@ -430,6 +537,62 @@ try {
             );
             observed = await observe(page);
             await page.screenshot({ path: screenshot, animations: "disabled" });
+
+            await page.goto(base + "/worlds");
+            const inventory = page.getByTestId("showcase-worlds-content");
+            const mapLink = inventory.getByRole("link", {
+              name: `Open map for ${fixtureWorldName} on ${fixtureServerName}`,
+              exact: true,
+            });
+            const inventoryScreenshot = path.join(evidence, `${label}-world-view-inventory.png`);
+            const inventoryMapScreenshot = path.join(evidence, `${label}-world-view-map.png`);
+            await expect(checks, "World View card shows the world and configured server name", async () => {
+              await mapLink.getByText(fixtureWorldName, { exact: true }).waitFor({ timeout: 60000 });
+              await mapLink.getByText(`${fixtureServerName} · overworld`, { exact: true }).waitFor();
+              assert.equal(await page.locator("html").getAttribute("data-carbon-theme"), theme);
+              assert.equal(
+                await page.locator("html").evaluate((element) => element.scrollWidth > element.clientWidth),
+                false,
+                "World View inventory fits the viewport",
+              );
+              await page.screenshot({ path: inventoryScreenshot, animations: "disabled" });
+            });
+            const sessionsBeforeInventoryOpen = fixture.sessions.length;
+            let inventoryRenderer;
+            await expect(checks, "World View card opens the matching world and renderer", async () => {
+              await mapLink.click();
+              await page.waitForURL((url) =>
+                url.pathname === `/worlds/srv-1/${key}` &&
+                url.searchParams.get("dimension") === "overworld",
+              );
+              await page.getByRole("heading", { name: fixtureWorldName, exact: true }).waitFor();
+              inventoryRenderer = await assertFixtureRenderer(page, fixture, sessionsBeforeInventoryOpen);
+              assert.equal(await page.locator("html").getAttribute("data-carbon-theme"), theme);
+              assert.equal(
+                await page.locator("html").evaluate((element) => element.scrollWidth > element.clientWidth),
+                false,
+                "World View map fits the viewport",
+              );
+              await page.screenshot({ path: inventoryMapScreenshot, animations: "disabled" });
+            });
+            await expect(checks, "fixture refuses mismatched worlds and unauthorized map assets", async () => {
+              observed.fixtureRefusals = await assertFixtureRefusals(page, inventoryRenderer.path);
+            });
+            observed.entrypoints = {
+              serverWorldTab: {
+                serverName: fixtureServerName,
+                renderer: serverRenderer,
+                screenshot: path.relative(evidence, serverEntryScreenshot),
+                mapScreenshot: path.relative(evidence, screenshot),
+              },
+              worldViewInventory: {
+                serverName: fixtureServerName,
+                renderer: inventoryRenderer,
+                screenshot: path.relative(evidence, inventoryScreenshot),
+                mapUrl: page.url(),
+                mapScreenshot: path.relative(evidence, inventoryMapScreenshot),
+              },
+            };
           } else if (state === "empty") {
             statusMode = "setup";
             await page.goto(base + routePath);
@@ -441,7 +604,7 @@ try {
               page.getByText(copy.setupDescription, { exact: true }).waitFor(),
             );
             await expect(checks, "world name heading still renders", () =>
-              page.getByRole("heading", { name: "Fixture Overworld", exact: true }).waitFor(),
+              page.getByRole("heading", { name: fixtureWorldName, exact: true }).waitFor(),
             );
             await expect(checks, "actionable install control renders", () =>
               page.getByRole("button", { name: "Install BlueMap", exact: true }).waitFor(),

@@ -38,9 +38,26 @@ def _stderr_reader(stream: Any, chunks: list[str]) -> None:
 
 def run_smoke(command: list[str], env: dict[str, str], expect_tool: str,
               timeout: float = 20.0, call_tool: str = "",
-              tool_arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+              tool_arguments: dict[str, Any] | None = None,
+              expected_version: str = "") -> dict[str, Any]:
     if not command:
         raise ValueError("a command is required")
+
+    report: dict[str, Any] = {"command": command, "expect_tool": expect_tool,
+                              "call_tool": call_tool}
+    if expected_version:
+        report["expected_version"] = expected_version
+        try:
+            cli = subprocess.run([*command, "-version"], stdin=subprocess.DEVNULL,
+                                 capture_output=True, text=True, env=env, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return {**report, "status": "failed", "error": f"CLI version probe failed: {error}"}
+        fields = cli.stdout.split()
+        cli_version = fields[1] if len(fields) >= 2 and fields[0] == "carbonpanel-mcp" else None
+        report["cli_version"] = cli_version
+        if cli.returncode != 0 or cli_version != expected_version:
+            return {**report, "status": "failed", "error":
+                    f"CLI version {cli_version!r}, expected {expected_version!r} (exit {cli.returncode})"}
 
     process = subprocess.Popen(
         command,
@@ -77,8 +94,6 @@ def run_smoke(command: list[str], env: dict[str, str], expect_tool: str,
             if message.get("id") == request_id:
                 return message
 
-    report: dict[str, Any] = {"command": command, "expect_tool": expect_tool,
-                              "call_tool": call_tool}
     try:
         send({
             "jsonrpc": "2.0",
@@ -97,6 +112,17 @@ def run_smoke(command: list[str], env: dict[str, str], expect_tool: str,
             "protocolVersion": init["result"].get("protocolVersion"),
             "serverInfo": init["result"].get("serverInfo"),
         }
+        server_info = report["initialize"]["serverInfo"]
+        server_version = server_info.get("version") if isinstance(server_info, dict) else None
+        # An empty or "unknown" version is a broken artifact, not a value to
+        # skip. This holds even when --expect-version is omitted so an empty
+        # ldflag cannot slip through as status "ok".
+        if (not isinstance(server_version, str) or not server_version.strip()
+                or server_version.strip().lower() == "unknown"):
+            raise RuntimeError(
+                f"MCP initialize version {server_version!r} is not a concrete artifact version")
+        if expected_version and server_version != expected_version:
+            raise RuntimeError(f"MCP initialize version {server_version!r}, expected {expected_version!r}")
 
         send({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
@@ -150,10 +176,14 @@ def run_smoke(command: list[str], env: dict[str, str], expect_tool: str,
         report["status"] = "failed"
         report["error"] = str(error)
         try:
-            process.kill()
+            process.stdin.close()
         except OSError:
             pass
-        process.wait(timeout=timeout)
+        try:
+            process.wait(timeout=min(timeout, 5))
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=timeout)
         return report
     finally:
         thread.join(timeout=1)
@@ -170,6 +200,7 @@ def run_smoke(command: list[str], env: dict[str, str], expect_tool: str,
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expect-tool", default="")
+    parser.add_argument("--expect-version", default="", help="required CLI and MCP initialize version")
     parser.add_argument("--call-tool", default="", help="read-only tool to invoke after tools/list")
     parser.add_argument("--tool-arguments", default="{}", help="JSON object of tool arguments")
     parser.add_argument("--evidence", type=Path)
@@ -202,7 +233,8 @@ def main(argv: list[str] | None = None) -> int:
             if controller is not None:
                 env["CARBONPANEL_URL"] = controller.url
             report = run_smoke(command, env, args.expect_tool,
-                               call_tool=args.call_tool, tool_arguments=arguments)
+                               call_tool=args.call_tool, tool_arguments=arguments,
+                               expected_version=args.expect_version)
             if controller is not None:
                 report["fixture_requests"] = controller.requests
                 report["fixture_cleanup"] = "owned mock shut down"

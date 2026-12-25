@@ -10,12 +10,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/athNdev/carbon-panel/internal/activity"
-)
-
-const (
-	backupStatusRestoring = "restoring"
-	backupStatusFailed    = "failed"
+	storage "github.com/athNdev/carbon-panel/internal/db"
 )
 
 // ReconcileInterruptedRestores settles backup rows left in "restoring" by a
@@ -38,7 +33,7 @@ func (s *BackupService) ReconcileInterruptedRestores(ctx context.Context) (int, 
 		return 0, errors.New("backup restore reconciliation requires an initialized database")
 	}
 
-	records, err := s.store.ListBackupRecordsByStatus(ctx, backupStatusRestoring)
+	records, err := s.store.ListBackupRecordsByStatus(ctx, storage.BackupStatusRestoring)
 	if err != nil {
 		return 0, fmt.Errorf("list restoring backup records: %w", err)
 	}
@@ -71,7 +66,7 @@ func (s *BackupService) ReconcileInterruptedRestores(ctx context.Context) (int, 
 			continue
 		}
 
-		changed, err := s.store.SetBackupStatusIfCurrent(ctx, rec.ID, backupStatusRestoring, backupStatusFailed)
+		changed, err := s.store.ReconcileInterruptedBackupRestore(ctx, rec.ID, rec.ServerID)
 		if err != nil {
 			return reconciled, fmt.Errorf("mark interrupted restore %s failed: %w", rec.ID, err)
 		}
@@ -82,17 +77,6 @@ func (s *BackupService) ReconcileInterruptedRestores(ctx context.Context) (int, 
 		}
 		reconciled++
 
-		writeAudit(ctx, s.store, s.log, auditFields{
-			Event:      activity.EventBackupRestoreInterrupted,
-			SubjectTyp: "backup",
-			SubjectID:  rec.ID,
-			ServerID:   rec.ServerID,
-		}, map[string]any{
-			"previous_status":          backupStatusRestoring,
-			"status":                   backupStatusFailed,
-			"reason":                   "panel restarted while a restore was in progress and no active restore operation owns the server",
-			"requires_operator_review": true,
-		})
 		if s.log != nil {
 			s.log.Warn("Backup %s restore was interrupted before completion; marked failed for operator review (server %s)", rec.ID, rec.ServerID)
 		}

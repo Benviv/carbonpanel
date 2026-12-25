@@ -6,6 +6,7 @@
 	"scripts": {
 		"dev": "vite dev",
 		"build": "bash ../../scripts/web-build.sh",
+		"build:demo": "bash ../../scripts/web-demo-build.sh",
 		"preview": "vite preview",
 		"build:homepage": "node homepage-fragments/build.mjs",
 		"prepare": "svelte-kit sync || echo ''",
@@ -60,6 +61,7 @@
 		"@connectrpc/connect": "2.3.0",
 		"@connectrpc/connect-web": "^2.3.0",
 		"marked": "^18.3.0",
-		"monaco-editor": "^0.58.0"
+		"monaco-editor": "^0.58.0",
+		"qrcode-generator": "2.0.4"
 	}
 }

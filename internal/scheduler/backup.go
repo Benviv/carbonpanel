@@ -41,8 +41,8 @@ type BackupTaskConfig struct {
 	MinBackups    int      `json:"min_backups"`
 	// Exclude is extra globs on top of defaultBackupExcludes.
 	Exclude []string `json:"exclude"`
-	// StopForBackup stops a running or unhealthy server for the archive and
-	// starts it again afterwards, including when the archive fails. A failed
+	// StopForBackup stops a running, starting or unhealthy server for the archive
+	// and starts it again afterwards, including when the archive fails. A failed
 	// restart is returned with the backup error so the server is not left
 	// stopped silently.
 	StopForBackup bool `json:"stop_for_backup"`
@@ -202,12 +202,17 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 		}
 		if restart {
 			defer func() {
-				if startErr := s.startServerAfterBackup(ctx, server); startErr != nil {
+				restartCtx, done := s.restartContext(ctx)
+				defer done()
+				if startErr := s.startServerAfterBackup(restartCtx, server); startErr != nil {
 					if runErr != nil {
 						runErr = fmt.Errorf("%w; restart after backup failed: %v", runErr, startErr)
 						return
 					}
 					runErr = fmt.Errorf("backup written but restart failed: %w", startErr)
+				} else if runErr == nil && ctx.Err() != nil {
+					// The run is recorded as cancelled or timed out, not as completed.
+					runErr = fmt.Errorf("backup written and server started, but the run had ended: %w", ctx.Err())
 				}
 			}()
 		}
@@ -321,9 +326,11 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 			Encrypted: encrypted, EncryptionKeyID: keyID,
 		}
 		created = rec
-		if recErr := s.store.CreateBackupRecord(ctx, rec); recErr != nil {
+		recordCtx, recorded := recordContext(ctx)
+		if recErr := s.store.CreateBackupRecord(recordCtx, rec); recErr != nil {
 			s.log.Error("Backup: failed to record backup %s: %v", destPath, recErr)
 		}
+		recorded()
 
 		// Offsite upload (MINE-138 slice 2). Upload failures are reported in
 		// the output but never fail the local backup.
@@ -513,20 +520,31 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 	var firstErr error
 
 	if s.store != nil && server != nil {
-		recs, err := s.store.ListBackupRecords(ctx, server.ID, 0)
+		// The backup is finished, so its caller may have left.
+		listCtx, listed := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		recs, err := s.store.ListBackupRecords(listCtx, server.ID, 0)
+		var locked []*storage.BackupRecord
+		if err == nil {
+			locked, err = s.store.ListLockedBackupRecords(listCtx, server.ID)
+		}
+		listed()
 		if err != nil {
-			s.log.Warn("Failed to list backup records for pruning: %v", err)
+			// The records say which archives are locked.
+			s.log.Warn("Failed to list backup records, so no old backups were pruned: %v", err)
+			return 0, fmt.Errorf("no old backups were pruned: failed to list backup records: %w", err)
 		} else {
 			lockedNames = make(map[string]bool)
+			for _, r := range locked {
+				lockedNames[r.Name] = true
+				if r.Path != "" {
+					lockedNames[filepath.Base(r.Path)] = true
+				}
+			}
 			var eligible []*storage.BackupRecord
 
 			for _, r := range recs {
-				isLocked := r.Locked || strings.HasSuffix(r.Name, ".locked.zip")
+				isLocked := r.Locked || lockedNames[r.Name]
 				if isLocked {
-					lockedNames[r.Name] = true
-					if r.Path != "" {
-						lockedNames[filepath.Base(r.Path)] = true
-					}
 					continue
 				}
 				if prefix != "" && !strings.HasPrefix(r.Name, prefix) && (r.Path == "" || !strings.HasPrefix(filepath.Base(r.Path), prefix)) {
@@ -568,7 +586,16 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 				up, _ = s3uploader.NewUploader(s.appConfig.Storage.S3)
 			}
 
+			deadline, limited := ctx.Deadline()
 			for _, r := range toDelete {
+				// No delete starts after the deadline of the run, also when its
+				// caller has left.
+				if limited && !time.Now().Before(deadline) {
+					if firstErr == nil {
+						firstErr = fmt.Errorf("failed to delete backup record: %w", context.DeadlineExceeded)
+					}
+					break
+				}
 				// Delete remote S3 backup first: a failed remote delete must not
 				// orphan the object, so the record stays and a later prune
 				// retries (OSS-236). Locked and sole verified copies never
@@ -590,7 +617,10 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 					_ = os.Remove(p + ".sha256")
 				}
 				// Delete database record
-				if err := s.store.DeleteBackupRecord(ctx, r.ID); err != nil {
+				deleteCtx, deleted := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				err := s.store.DeleteBackupRecord(deleteCtx, r.ID)
+				deleted()
+				if err != nil {
 					if firstErr == nil {
 						firstErr = fmt.Errorf("failed to delete backup record: %w", err)
 					}
@@ -719,9 +749,10 @@ func (s *Scheduler) uploadBackupToS3(ctx context.Context, server *storage.Server
 	return key, nil
 }
 
-// stopServerForBackup stops a running or unhealthy container. A stopped
-// server is left alone. The caller starts it again after the archive,
-// including on failure.
+// stopServerForBackup stops a running, starting or unhealthy container. A stopped
+// or paused server is left alone, and so is one that the panel has marked as
+// failed while Docker still tries to start it. The caller starts the ones stopped here
+// again after the archive, including on failure.
 func (s *Scheduler) stopServerForBackup(ctx context.Context, server *storage.Server) (bool, error) {
 	if server.ContainerID == "" {
 		return false, nil
@@ -737,13 +768,62 @@ func (s *Scheduler) stopServerForBackup(ctx context.Context, server *storage.Ser
 	if err != nil {
 		return false, fmt.Errorf("stop_for_backup: %w", err)
 	}
-	if status != storage.StatusRunning && status != storage.StatusUnhealthy {
+	switch status {
+	case storage.StatusRunning, storage.StatusUnhealthy:
+	case storage.StatusStarting:
+		if server.Status == storage.StatusError {
+			// The panel has marked it as failed, usually because it keeps
+			// crashing. A new start would give it new attempts, and each time
+			// it gives up can trigger the next backup.
+			return false, nil
+		}
+	default:
 		return false, nil
 	}
 	if _, err := dockerCli.StopContainer(ctx, server.ContainerID); err != nil {
-		return false, fmt.Errorf("stop_for_backup: %w", err)
+		// The server can have stopped all the same: Docker refuses to kill one
+		// that exits just as the caller leaves.
+		checkCtx, checked := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer checked()
+		status, statusErr := dockerCli.GetContainerStatus(checkCtx, server.ContainerID)
+		if statusErr != nil || status != storage.StatusStopped {
+			return false, fmt.Errorf("stop_for_backup: %w", err)
+		}
 	}
 	return true, nil
+}
+
+// restartLimit is how long the restart after a backup goes on without its caller.
+// It is a variable for the tests.
+var restartLimit = 90 * time.Second
+
+// restartContext lets a server that was stopped for a backup start again after
+// the backup's caller has left or its time has run out. The limit counts from
+// then, or from the start of the restart if that is later: a caller who stays can
+// still wait for other starts on the node. A panel that is shutting down does not
+// start the server without its caller.
+func (s *Scheduler) restartContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	select {
+	case <-s.shutDown:
+		return ctx, func() {}
+	default:
+	}
+	limit := restartLimit
+	restartCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	go func() {
+		defer cancel()
+		select {
+		case <-ctx.Done():
+		case <-restartCtx.Done():
+			return
+		}
+		select {
+		case <-time.After(limit):
+		case <-s.shutDown:
+		case <-restartCtx.Done():
+		}
+	}()
+	return restartCtx, cancel
 }
 
 func (s *Scheduler) startServerAfterBackup(ctx context.Context, server *storage.Server) error {

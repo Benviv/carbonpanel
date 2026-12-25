@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -574,7 +575,7 @@ func (s *Server) registerServices(mux connectHandlerMux, opts []connect.HandlerO
 	blueprintPath, blueprintHandler := carbonpanelv1connect.NewBlueprintServiceHandler(blueprintService, opts...)
 	mux.Handle(blueprintPath, blueprintHandler)
 
-	backupPath, backupHandler := carbonpanelv1connect.NewBackupServiceHandler(backupService, opts...)
+	backupPath, backupHandler := services.NewBackupHandler(backupService, opts...)
 	mux.Handle(backupPath, backupHandler)
 
 	userPath, userHandler := carbonpanelv1connect.NewUserServiceHandler(userService, opts...)
@@ -685,6 +686,36 @@ func (s *Server) getFrontendFS() http.FileSystem {
 	return nil
 }
 
+// safeFrontendAssetPath normalizes a request URL path to a rooted,
+// slash-separated asset path suitable for http.FileSystem.Open, rejecting
+// traversal segments, backslashes, and NUL bytes.
+func safeFrontendAssetPath(rawPath string) (string, bool) {
+	if rawPath == "" {
+		return "/index.html", true
+	}
+	if strings.ContainsRune(rawPath, 0) || strings.ContainsRune(rawPath, '\\') {
+		return "", false
+	}
+	for _, seg := range strings.Split(rawPath, "/") {
+		if seg == ".." {
+			return "", false
+		}
+	}
+	cleaned := path.Clean("/" + rawPath)
+	if cleaned == "/" {
+		return "/index.html", true
+	}
+	if !strings.HasPrefix(cleaned, "/") {
+		return "", false
+	}
+	for _, seg := range strings.Split(cleaned, "/") {
+		if seg == ".." {
+			return "", false
+		}
+	}
+	return cleaned, true
+}
+
 // Create frontend handler
 func (s *Server) createFrontendHandler(fs http.FileSystem) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -694,19 +725,21 @@ func (s *Server) createFrontendHandler(fs http.FileSystem) http.HandlerFunc {
 			return
 		}
 
-		// Try to serve the file directly (static assets like JS, CSS, images)
-		path := r.URL.Path
-		if path == "/" {
-			path = "/index.html"
+		// Confine the requested asset path strictly within the frontend root.
+		assetPath, ok := safeFrontendAssetPath(r.URL.Path)
+		if !ok {
+			http.NotFound(w, r)
+			return
 		}
 
-		file, err := fs.Open(path)
+		file, err := fs.Open(assetPath)
 		if err == nil {
 			defer func() { _ = file.Close() }()
-			stat, _ := file.Stat()
-			setFrontendCacheHeaders(w, path)
-			http.ServeContent(w, r, path, stat.ModTime(), file)
-			return
+			if stat, statErr := file.Stat(); statErr == nil && !stat.IsDir() {
+				setFrontendCacheHeaders(w, assetPath)
+				http.ServeContent(w, r, assetPath, stat.ModTime(), file)
+				return
+			}
 		}
 
 		// Serve index.html for client-side routing
@@ -717,7 +750,11 @@ func (s *Server) createFrontendHandler(fs http.FileSystem) http.HandlerFunc {
 		}
 		defer func() { _ = indexFile.Close() }()
 
-		stat, _ := indexFile.Stat()
+		stat, err := indexFile.Stat()
+		if err != nil || stat.IsDir() {
+			http.NotFound(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeContent(w, r, "/index.html", stat.ModTime(), indexFile)

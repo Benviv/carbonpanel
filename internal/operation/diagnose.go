@@ -171,6 +171,12 @@ func DescribeAtForNode(op *db.ServerOperation, node *db.Node, now time.Time) Vie
 		return View{}
 	}
 	outcome, action, code, reason := classify(op, now)
+	if op.IsInterruptedRestore() {
+		outcome, action, code, reason = OutcomeUnknown, ActionResolve, ReasonUncertainEffect, RedactError(op.LastError)
+	} else if op.Kind == "restore" && op.ActiveServer != nil && action == ActionResolve {
+		action = ActionContactOperator
+		reason = "check the restore on the controller; only startup recovery can mark its lock as interrupted"
+	}
 	return View{
 		ID:                 op.ID,
 		ServerID:           op.ServerID,

@@ -29,6 +29,19 @@ type Observed struct {
 	Exists      bool
 	Running     bool
 	ContainerID string
+	// NodeID and EndpointGeneration identify the remote node endpoint that
+	// answered. They are empty when the controller's own daemon or a node
+	// marked local did, or when the observer does not know.
+	NodeID             string
+	EndpointGeneration int64
+	// Daemon reads the ID of the daemon that answered. It is nil when the
+	// observer cannot ask.
+	Daemon DaemonIdentifier
+}
+
+// DaemonIdentifier reads a Docker daemon's own ID. *docker.Client satisfies it.
+type DaemonIdentifier interface {
+	DaemonID(ctx context.Context) (string, error)
 }
 
 // Observer resolves the current container state for a server. Implementations
@@ -235,7 +248,7 @@ func nextAction(kind string) string {
 	case "backup":
 		return "backup was interrupted before the archive was finalized; run the backup again."
 	case "restore":
-		return "restore was interrupted; confirm the world before starting the server."
+		return db.RestoreInterruptedNote
 	case "delete":
 		return "delete was interrupted; confirm the container and the world before trying again."
 	case "migrate":

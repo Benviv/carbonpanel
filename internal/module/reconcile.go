@@ -43,7 +43,8 @@ const (
 	// no longer exists.
 	ReconcileStopped ReconcileOutcome = "stopped"
 	// ReconcileSkipped means there was nothing safe to do: the module is gone,
-	// its node cannot be reached, or its parent is not running.
+	// its node cannot be reached, its parent is not running, or another action is
+	// replacing its container.
 	ReconcileSkipped ReconcileOutcome = "skipped"
 	// ReconcileWaiting means convergence is blocked on a declared dependency,
 	// a host port reservation, a parent server that is not yet running, or
@@ -158,7 +159,8 @@ func decideModuleObservation(mod *storage.Module, parent *storage.Server, obs Mo
 	if observedRunning && !recordedRunning {
 		return actionAdopt
 	}
-	if !observedRunning && recordedRunning {
+	// A stop that was not confirmed at the time leaves the status "stopping".
+	if !observedRunning && (recordedRunning || mod.Status == storage.ModuleStatusStopping) {
 		return actionAdopt
 	}
 	return actionNone
@@ -196,6 +198,32 @@ func applyReconcileGates(mod *storage.Module, action moduleAction, gates reconci
 // daemon is not evidence that the container is gone. Missing or orphaned
 // containers are never removed with volumes so sidecar data is not purged.
 func (m *Manager) ReconcileModule(ctx context.Context, moduleID string) (ReconcileOutcome, error) {
+	outcome, err := m.reconcileModule(ctx, moduleID)
+	if errors.Is(err, errContainerReplaced) {
+		// The container that was not found is no longer the module's.
+		outcome, err = m.reconcileModule(ctx, moduleID)
+	}
+	return outcome, err
+}
+
+// errContainerReplaced ends a pass whose module got another container meanwhile.
+var errContainerReplaced = errors.New("the module's container was replaced during reconciliation")
+
+// containerReplaced returns errContainerReplaced if the module has a container. If
+// it has none, a recreation may be about to create it, and another pass would wait
+// for that and then start the module again.
+func (m *Manager) containerReplaced(ctx context.Context, moduleID string) error {
+	current, err := m.store.GetModule(ctx, moduleID)
+	if err != nil && !isModuleNotFoundError(err) {
+		return fmt.Errorf("get module: %w", err)
+	}
+	if err == nil && current.ContainerID != "" {
+		return errContainerReplaced
+	}
+	return nil
+}
+
+func (m *Manager) reconcileModule(ctx context.Context, moduleID string) (ReconcileOutcome, error) {
 	if strings.TrimSpace(moduleID) == "" {
 		return ReconcileSkipped, nil
 	}
@@ -229,9 +257,14 @@ func (m *Manager) ReconcileModule(ctx context.Context, moduleID string) (Reconci
 		}
 		parent = nil
 	}
-	depsReady, err := m.moduleDependenciesRunning(ctx, mod)
-	if err != nil {
-		return ReconcileSkipped, fmt.Errorf("check dependencies for module %s: %w", mod.Name, err)
+	// Only a module that is to run on waits for its dependencies, one of which
+	// may have been deleted.
+	depsReady := true
+	if mod.Status == storage.ModuleStatusRunning && (!obs.Exists || moduleObservationAlive(obs)) {
+		depsReady, err = m.moduleDependenciesRunning(ctx, mod)
+		if err != nil {
+			return ReconcileSkipped, fmt.Errorf("check dependencies for module %s: %w", mod.Name, err)
+		}
 	}
 	portsReady := true
 	if mod.Status == storage.ModuleStatusRunning && parent != nil && parent.Status == storage.StatusRunning {
@@ -251,13 +284,16 @@ func (m *Manager) ReconcileModule(ctx context.Context, moduleID string) (Reconci
 		return ReconcileInSync, nil
 
 	case actionMarkGone:
-		if err := m.store.UpdateModuleStatus(ctx, mod.ID, storage.ModuleStatusStopped); err != nil {
+		recorded, err := m.store.RecordModuleContainerGone(ctx, mod.ID, mod.ContainerID)
+		if err == nil && !recorded {
+			// Its ID has changed. If it was cleared, the status may need settling.
+			recorded, err = m.store.SettleModuleWithoutContainer(ctx, mod.ID)
+		}
+		if err != nil {
 			return ReconcileSkipped, fmt.Errorf("record module %s as stopped: %w", mod.Name, err)
 		}
-		if mod.ContainerID != "" {
-			if err := m.store.UpdateModuleContainerID(ctx, mod.ID, ""); err != nil {
-				return ReconcileSkipped, fmt.Errorf("clear container id for module %s: %w", mod.Name, err)
-			}
+		if !recorded {
+			return ReconcileSkipped, m.containerReplaced(ctx, mod.ID)
 		}
 		m.logger.Info("Module %s has no container; recorded as stopped", mod.Name)
 		return ReconcileStopped, nil
@@ -292,7 +328,7 @@ func (m *Manager) ReconcileModule(ctx context.Context, moduleID string) (Reconci
 		}
 		status := moduleObservationStatus(obs)
 		if status != mod.Status {
-			if err := m.store.UpdateModuleStatus(ctx, mod.ID, status); err != nil {
+			if err := m.store.CorrectModuleStatus(ctx, mod.ID, mod.Status, status); err != nil {
 				return ReconcileSkipped, fmt.Errorf("record module %s status: %w", mod.Name, err)
 			}
 		}
@@ -437,9 +473,14 @@ func (m *Manager) restoreMissingModuleContainer(ctx context.Context, moduleID st
 		return denial
 	}
 	if mod.ContainerID != "" {
-		mod.ContainerID = ""
-		if err := m.store.UpdateModule(ctx, mod); err != nil {
+		cleared, err := m.store.ClearModuleContainerID(ctx, mod.ID, mod.ContainerID)
+		if err != nil {
 			return fmt.Errorf("clear vanished container id: %w", err)
+		}
+		if !cleared {
+			if err := m.containerReplaced(ctx, mod.ID); err != nil {
+				return err
+			}
 		}
 	}
 	return m.CreateAndStartModule(ctx, moduleID, true)

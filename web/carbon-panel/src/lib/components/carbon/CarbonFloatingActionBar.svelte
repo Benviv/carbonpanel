@@ -405,6 +405,12 @@
 		const observer =
 			typeof ResizeObserver === 'function' ? new ResizeObserver(syncClearance) : null;
 		observer?.observe(host);
+		// A wrapping banner can move the bar without resizing it. The shell
+		// scrollport changes height with the inset, including after a resize.
+		if (root.style.getPropertyValue('--carbon-bottom-inset')) {
+			const scrollport = host.closest('#carbon-main');
+			if (scrollport) observer?.observe(scrollport);
+		}
 		window.addEventListener('resize', syncClearance);
 		return () => {
 			observer?.disconnect();
@@ -775,7 +781,7 @@
 
 {#if dirtyCount > 0}
 	<div
-		class="fixed right-0 bottom-0 left-0 z-50 pr-[env(safe-area-inset-right)] pb-[max(var(--carbon-space-3),env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] sm:right-auto sm:bottom-6 sm:left-1/2 sm:-translate-x-1/2 sm:pr-0 sm:pb-0 sm:pl-0"
+		class="fixed right-0 bottom-0 left-0 z-50 mb-[var(--carbon-bottom-inset,0px)] pr-[env(safe-area-inset-right)] pb-[max(var(--carbon-space-3),env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] sm:right-auto sm:bottom-6 sm:left-1/2 sm:-translate-x-1/2 sm:pr-0 sm:pb-0 sm:pl-0"
 		transition:fly={{ y: 8, duration: motionDuration(200), easing: cubicOut }}
 	>
 		<div

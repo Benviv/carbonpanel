@@ -12,12 +12,18 @@ import { resolve } from '$app/paths';
 import { browser } from '$app/env';
 import { create } from '@bufbuild/protobuf';
 import { rpcClient } from '$lib/api/rpc-client';
+import {
+	persistBrowserSession,
+	readBrowserSessionToken,
+	syncSessionCookie
+} from '$lib/api/auth-persistence';
 import type { User, Permission } from '$lib/proto/carbonpanel/v1/common_pb';
 import {
 	LoginRequestSchema,
 	RegisterRequestSchema,
 	ChangePasswordRequestSchema,
-	UseRecoveryKeyRequestSchema
+	UseRecoveryKeyRequestSchema,
+	VerifySecondFactorRequestSchema
 } from '$lib/proto/carbonpanel/v1/auth_pb';
 import * as _ from 'lodash-es';
 
@@ -50,21 +56,6 @@ function checkPermission(
 	);
 }
 
-function syncSessionCookie(token: string | null) {
-	// Same-origin browser resources, including maps and WebSockets, cannot set
-	// Bearer headers. Synchronize before exposing the authenticated session.
-	const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-	const expiry = token ? '' : '; Max-Age=0';
-	document.cookie = `cp_session=${encodeURIComponent(token ?? '')}; Path=/; SameSite=Strict${secure}${expiry}`;
-}
-
-function persistBrowserSession(token: string | null) {
-	if (!browser) return;
-	if (token) localStorage.setItem('auth_token', token);
-	else localStorage.removeItem('auth_token');
-	syncSessionCookie(token);
-}
-
 function createAuthStore() {
 	let sessionRevision = 0;
 	const { subscribe, set, update } = writable<AuthState>({
@@ -81,13 +72,10 @@ function createAuthStore() {
 		anonymousAccessEnabled: false
 	});
 
-	// Load token from localStorage on init
-	if (browser) {
-		const token = localStorage.getItem('auth_token');
-		if (token) {
-			syncSessionCookie(token);
-			update((state) => ({ ...state, token }));
-		}
+	const initialToken = readBrowserSessionToken();
+	if (initialToken) {
+		syncSessionCookie(initialToken);
+		update((state) => ({ ...state, token: initialToken }));
 	}
 
 	return {
@@ -142,6 +130,12 @@ function createAuthStore() {
 			}
 		},
 
+		/**
+		 * Sign in with a password. When the account has two-factor
+		 * authentication the response carries `secondFactorRequired` and a
+		 * challenge instead of a session: nothing is stored and the caller
+		 * completes sign-in with `verifySecondFactor`.
+		 */
 		async login(username: string, password: string) {
 			const generation = ++sessionRevision;
 			try {
@@ -149,29 +143,60 @@ function createAuthStore() {
 				const response = await rpcClient.auth.login(request);
 				if (generation !== sessionRevision) return response;
 
-				persistBrowserSession(response.token || null);
+				if (response.secondFactorRequired) {
+					update((state) => ({ ...state, isLoading: false }));
+					return response;
+				}
 
-				update((state) => ({
-					...state,
-					user: response.user || null,
-					token: response.token,
-					isAuthenticated: true,
-					canLinkOidc: false,
-					// A successful login (including the login after first-user
-					// registration) means setup is complete. Keep the stale flag
-					// from resetting inventory on the next in-app navigation.
-					firstUserSetup: false,
-					isLoading: false
-				}));
-
-				// Fetch permissions after login
-				await this.validateSession();
-
+				await this.adoptSession(response.token, response.user ?? null, generation);
 				return response;
 			} catch (error) {
 				if (generation === sessionRevision) update((state) => ({ ...state, isLoading: false }));
 				throw error;
 			}
+		},
+
+		/**
+		 * Complete a two-factor sign-in with an authenticator code or a
+		 * recovery code. Exactly one of `totpCode` and `recoveryCode` is sent.
+		 */
+		async verifySecondFactor(
+			challenge: string,
+			factor: { totpCode: string } | { recoveryCode: string }
+		) {
+			const generation = ++sessionRevision;
+			try {
+				const request = create(VerifySecondFactorRequestSchema, { challenge, ...factor });
+				const response = await rpcClient.auth.verifySecondFactor(request);
+				if (generation !== sessionRevision) return response;
+				await this.adoptSession(response.token, response.user ?? null, generation);
+				return response;
+			} catch (error) {
+				if (generation === sessionRevision) update((state) => ({ ...state, isLoading: false }));
+				throw error;
+			}
+		},
+
+		/** Store a newly issued session and load its permissions. */
+		async adoptSession(token: string, user: User | null, generation: number) {
+			if (generation !== sessionRevision) return;
+			persistBrowserSession(token || null);
+
+			update((state) => ({
+				...state,
+				user,
+				token,
+				isAuthenticated: true,
+				canLinkOidc: false,
+				// A successful login (including the login after first-user
+				// registration) means setup is complete. Keep the stale flag
+				// from resetting inventory on the next in-app navigation.
+				firstUserSetup: false,
+				isLoading: false
+			}));
+
+			// Fetch permissions after login
+			await this.validateSession();
 		},
 
 		async logout() {
@@ -333,7 +358,7 @@ function createAuthStore() {
 
 		getHeaders() {
 			const state = get({ subscribe });
-			const token = state.token || (browser ? localStorage.getItem('auth_token') : null);
+			const token = state.token || readBrowserSessionToken();
 			const headers: Record<string, string> = {};
 			if (token) {
 				headers['Authorization'] = `Bearer ${token}`;
@@ -343,7 +368,7 @@ function createAuthStore() {
 
 		getToken(): string | null {
 			const state = get({ subscribe });
-			return state.token || (browser ? localStorage.getItem('auth_token') : null);
+			return state.token || readBrowserSessionToken();
 		},
 
 		refreshBrowserSessionCookie() {

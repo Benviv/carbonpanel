@@ -19,7 +19,8 @@ get new audit rows in this slice.
   `internal/rpc/services/audit.go:writeAudit` and adds a focused test.
 - **Covered** means source already writes an activity row before this change.
   The row cites the existing helper; `—` in the test column means no
-  audit-specific test was found in this slice, not that the action is untested.
+  audit-specific test was found in this slice, or that `internal/docscheck`
+  cannot recognise the one that exists (A33), not that the action is untested.
 - **Deferred** is an explicit gap. The slice deliberately does not guess an
   event schema for these; they are follow-up work, not claimed coverage.
 - **Internal** marks a non-admin, bootstrap or high-frequency path that must
@@ -69,7 +70,7 @@ fails the check instead of skipping it.
 | A30 | Discard staged change | `internal/rpc/services/staged_config.go:DiscardStagedChange` | `server_config:create` on server | `none` | `none` | `—` | **Deferred** |
 | A31 | Create backup | `internal/rpc/services/backup.go:CreateBackup` | `backups:create` on server | `none` | `none` | `—` | **Deferred** |
 | A32 | Delete backup | `internal/rpc/services/backup.go:DeleteBackup` | `backups:delete` global | `none` | `none` | `—` | **Deferred** |
-| A33 | Restore backup | `internal/rpc/services/backup.go:RestoreBackup` | `backups:update` global | `none` | `none` | `—` | **Deferred** |
+| A33 | Restore backup | `internal/rpc/services/backup.go:RestoreBackup` | `backups:update` global | `backup.restore` / `backup.restore.refused` | `internal/rpc/services/backup.go:auditRestore` | `—` | **Covered** |
 | A34 | Set backup lock | `internal/rpc/services/backup.go:SetBackupLocked` | `backups:update` global | `none` | `none` | `—` | **Deferred** |
 | A35 | Create scheduled task | `internal/rpc/services/task.go:CreateTask` | `tasks:create` on server | `none` | `none` | `—` | **Deferred** |
 | A36 | Update scheduled task | `internal/rpc/services/task.go:UpdateTask` | `tasks:update` on task | `none` | `none` | `—` | **Deferred** |
@@ -147,13 +148,18 @@ fails the check instead of skipping it.
 | A108 | Resolve server operation | `internal/rpc/services/operation.go:ResolveOperation` | `servers:update` on server | `server.operation.resolve` | `internal/rpc/services/operation.go:recordResolution` | `internal/rpc/services/activity_test.go:TestResolveOperationRecordsActivityWithRequestID` | **Covered** |
 | A109 | Generate support bundle | `internal/rpc/services/support.go:GenerateSupportBundle` | `support:create` global | `none` | `none` | `—` | **Deferred** |
 | A110 | Upload support bundle | `internal/rpc/services/support.go:UploadSupportBundle` | `support:create` global | `none` | `none` | `—` | **Deferred** |
+| A111 | Reset another user's two-factor authentication | `internal/rpc/services/user.go:ResetUserTwoFactor` | `users:update` global; never the caller's own account | `user.two_factor_reset` | `internal/rpc/services/user.go:ResetUserTwoFactor` | `internal/rpc/services/auth_two_factor_test.go:TestResetUserTwoFactorWritesAuditRow` | **Covered** |
 
 ## Internal, bootstrap and high-frequency surfaces (no admin audit added)
 
 These are explicitly not admin-action gaps in this slice:
 
 - Authentication bootstrap and session lifecycle: `Login`, `Logout`, `Register`,
-  `UseRecoveryKey`, `ChangePassword`, `GetCurrentUser`, `GetAuthStatus`.
+  `UseRecoveryKey`, `ChangePassword`, `GetCurrentUser`, `GetAuthStatus`,
+  `VerifySecondFactor`, and the caller's own two-factor settings
+  (`GetTwoFactorStatus`, `BeginTwoFactorEnrollment`,
+  `ConfirmTwoFactorEnrollment`, `DisableTwoFactor`, `RegenerateRecoveryCodes`).
+  The two-factor changes write their own `auth.two_factor.*` events.
   Login/logout/failed-login/recovery already have dedicated events in
   `internal/activity/activity.go`; adding generic admin rows would duplicate
   them or expose credentials. Registration/first-user setup is bootstrap, not
@@ -181,14 +187,15 @@ These are explicitly not admin-action gaps in this slice:
 
 | Disposition | Count | Meaning |
 | --- | ---: | --- |
-| Added | 18 | New bounded activity row plus focused test in this slice |
-| Covered | 27 | Existing activity row; inventory only |
-| Deferred | 65 | Explicit gap; no event schema guessed in this bounded slice |
-| **Total admin rows** | **110** | Mutation rows in the table above |
+| Added | 20 | New bounded activity row plus focused test in this slice |
+| Covered | 29 | Existing activity row; inventory only |
+| Deferred | 62 | Explicit gap; no event schema guessed in this bounded slice |
+| **Total admin rows** | **111** | Mutation rows in the table above |
 
-The 18 additions are: auth settings (1), invite create/delete (2), API-token
-create/delete (2), user create/update/delete (3), role create/update/delete/
-permissions/assign/unassign (6), node create/update/delete/TLS-clear (4).
+The 20 additions are: auth settings (1), invite create/delete (2), API-token
+create/delete (2), user create/update/delete (3), server subuser set/remove (2),
+role create/update/delete/permissions/assign/unassign (6), node
+create/update/delete/TLS-clear (4).
 
 ## Bounded-slice limits
 
@@ -197,6 +204,11 @@ permissions/assign/unassign (6), node create/update/delete/TLS-clear (4).
 - Rejected mutations do not write audit rows. `DeleteUser` and `DeleteInvite`
   return not-found for a missing id instead of recording a misleading deleted
   row; tests cover those no-op deletes and the other representative refusals.
+  The covered restore row A33 differs: `RestoreBackup` records some refusals as
+  `backup.restore.refused`. `TestRestoreWritesAuditRows` in
+  `internal/rpc/services/backup_restore_gate_test.go` asserts one refused row
+  and one `backup.restore` row; the A33 test cell stays `—` because
+  `internal/docscheck` does not recognise that test's query helper.
 - No new event was invented for the deferred classes. Backup, task, module,
   proxy, config, content-catalog and world-lifecycle rows need a property
   schema reviewed for secrets (for example provider URLs, repository

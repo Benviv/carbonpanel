@@ -51,5 +51,8 @@ sources:
   Only when that artifact is no longer retained may a baseline be reconstructed
   from its exact deployment SHA confirmed on `origin/main` in a separate
   worktree with re-qualified live channel state; it is never claimed exact.
+  A deployment that published a probe or rollback artifact serves bytes built
+  from an earlier commit: once that artifact has expired it is refused before
+  any rebuild and blocks the run.
 - See [Website and documentation publication](website-docs-decision.md) and the
   [website publishing runbook](../../docs/website-publishing.md).
