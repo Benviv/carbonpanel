@@ -113,6 +113,16 @@ jobs:
             echo "::error::source is not a full 40-hex commit"
             exit 1
           }
+          main_tip=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
+          printf '%s' "$main_tip" | grep -Eq '^[0-9a-f]{40}$' || {
+            echo "::error::could not pin the main branch tip"
+            exit 1
+          }
+          relation=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${sha}...${main_tip}" --jq .status)
+          case "$relation" in
+            ahead|identical) ;;
+            *) echo "::error::source is not an ancestor of the pinned main tip"; exit 1 ;;
+          esac
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Check out the exact tested revision
