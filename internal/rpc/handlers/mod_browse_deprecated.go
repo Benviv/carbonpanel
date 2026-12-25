@@ -13,8 +13,9 @@ import (
 
 // DeprecatedModBrowseHandler retires the three legacy mod browse/install REST
 // routes in favour of the generated ModBrowseService procedures. It answers
-// each route with 410 Gone and a JSON body naming the successor procedure; it
-// never authenticates, reads the store, calls a provider, or writes a mod.
+// each route with 410 Gone, a Link header, and a JSON body naming the successor
+// procedure; it never authenticates, reads the store, calls a provider, or
+// writes a mod.
 //
 // Next is optional and is never invoked. It exists so a test (or an operator
 // instrumentation wrapper) can prove the retired ModOnlineManager is not
@@ -43,6 +44,7 @@ func (h *DeprecatedModBrowseHandler) ServeHTTP(w http.ResponseWriter, r *http.Re
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Link", "<"+successor+">; rel=\"successor-version\"")
 	w.WriteHeader(http.StatusGone)
 	_ = json.NewEncoder(w).Encode(map[string]string{
 		"error":     "gone",

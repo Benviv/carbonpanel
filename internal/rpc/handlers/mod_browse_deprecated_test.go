@@ -62,6 +62,10 @@ func TestDeprecatedModBrowseHandlerReturnsGoneWithSuccessor(t *testing.T) {
 			if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
 				t.Errorf("Content-Type = %q, want application/json", got)
 			}
+			wantLink := "<" + tc.successor + ">; rel=\"successor-version\""
+			if got := rec.Header().Get("Link"); got != wantLink {
+				t.Errorf("Link = %q, want %q", got, wantLink)
+			}
 			var body struct {
 				Error     string `json:"error"`
 				Message   string `json:"message"`

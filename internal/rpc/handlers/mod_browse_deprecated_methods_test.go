@@ -58,4 +58,8 @@ func TestDeprecatedModBrowseHandlerAcceptsHead(t *testing.T) {
 	if rec.Code != http.StatusGone {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusGone)
 	}
+	wantLink := "</carbonpanel.v1.ModBrowseService/SearchMods>; rel=\"successor-version\""
+	if got := rec.Header().Get("Link"); got != wantLink {
+		t.Errorf("Link = %q, want %q", got, wantLink)
+	}
 }
