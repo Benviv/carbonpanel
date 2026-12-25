@@ -28,7 +28,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `/library/:id` | dynamic | artifact | artifact.deep-link | [data-testid="showcase-library-detail-content"] |
 | `/library/import` | static | artifact | artifact.deep-link | [data-testid="library-import-page"] |
 | `/library/new` | static | artifact | artifact.deep-link | [data-testid="library-new-page"] |
-| `/login` | static | artifact | artifact.deep-link | [data-testid="login-page"] |
+| `/login` | static | artifact | artifact.deep-link.redirect | [data-testid="showcase-dashboard-content"] |
 | `/modpacks` | static | artifact | artifact.deep-link | [data-testid="showcase-modpacks-content"] |
 | `/modpacks/studio` | static | artifact | artifact.deep-link | [data-testid="showcase-studio-content"] |
 | `/modpacks/studio/:id` | dynamic | artifact | artifact.deep-link | [data-testid="showcase-studio-workspace"] h1 |

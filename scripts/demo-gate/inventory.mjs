@@ -78,7 +78,7 @@ const ROUTE_PROBES = Object.freeze({
   '/library/:id': '[data-testid="showcase-library-detail-content"]',
   '/library/import': '[data-testid="library-import-page"]',
   '/library/new': '[data-testid="library-new-page"]',
-  '/login': '[data-testid="login-page"]',
+  '/login': '[data-testid="showcase-dashboard-content"]',
   '/modpacks': '[data-testid="showcase-modpacks-content"]',
   '/modpacks/studio': '[data-testid="showcase-studio-content"]',
   '/modpacks/studio/:id': '[data-testid="showcase-studio-workspace"] h1',
@@ -104,6 +104,7 @@ const ROUTE_PROBES = Object.freeze({
 // are rebuilt wholesale; redirect metadata stored only in matrix.json would be
 // dropped by the next regeneration.
 export const REDIRECT_ROUTES = Object.freeze({
+  '/login': Object.freeze({ kind: 'client', to: '/' }),
   '/servers/:id/players': Object.freeze({
     status: 307,
     to: '/servers/:id?tab=players',
@@ -578,7 +579,7 @@ export function validateMatrix(matrix, { root = null } = {}) {
             );
           }
         }
-        if (!REDIRECT_STATUSES.has(redirect.status)) {
+        if (!(redirect.kind === 'client' && redirect.status === undefined) && !REDIRECT_STATUSES.has(redirect.status)) {
           issues.push(`route ${route.path} has unsupported redirect status ${redirect.status}`);
         }
         // Without an explicit sample the deep-link check discovers the parent

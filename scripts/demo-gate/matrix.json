@@ -63,8 +63,12 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "probe": "[data-testid=\"login-page\"]",
-      "evidence": "artifact.deep-link"
+      "probe": "[data-testid=\"showcase-dashboard-content\"]",
+      "evidence": "artifact.deep-link.redirect",
+      "redirect": {
+        "kind": "client",
+        "to": "/"
+      }
     },
     {
       "path": "/modpacks",
@@ -3864,7 +3868,8 @@
       "/players/:key": "/players/demo_ada",
       "/servers/:id": "/servers/demo-server-vanilla",
       "/servers/:id/players": "/servers/demo-server-vanilla/players",
-      "/worlds/:server/:world": "/worlds/demo-server-vanilla/w1.WzIsImRlbW8tc2VydmVyLXZhbmlsbGEiLCJ3b3JsZCIsIiIsIiJd"
+      "/worlds/:server/:world": "/worlds/demo-server-vanilla/w1.WzIsImRlbW8tc2VydmVyLXZhbmlsbGEiLCJ3b3JsZCIsIiIsIiJd",
+      "/login": "/login"
     },
     "mutation": {
       "name": "start a seeded stopped server",

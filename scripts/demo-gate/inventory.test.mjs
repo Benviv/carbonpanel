@@ -139,7 +139,7 @@ test('static routes that used to have no probe now name a data hook', () => {
     '/changelog': '[data-testid="changelog-page"]',
     '/library/import': '[data-testid="library-import-page"]',
     '/library/new': '[data-testid="library-new-page"]',
-    '/login': '[data-testid="login-page"]',
+    '/login': '[data-testid="showcase-dashboard-content"]',
     '/servers/new': '[data-testid="server-new-page"]',
   };
   for (const [path, probe] of Object.entries(expected)) {
@@ -499,6 +499,17 @@ test('a redirect declaration must name a supported status and an absolute target
   const accepted = structuredClone(matrix);
   accepted.routes[index].redirect = { status: 307, to: '/servers/:id?tab=players' };
   assert.deepEqual(validateMatrix(accepted), []);
+});
+
+test('the demo login route redirects to the dashboard', () => {
+  const matrix = readMatrix();
+  const route = matrix.routes.find((entry) => entry.path === '/login');
+  assert.deepEqual(route.redirect, { kind: 'client', to: '/' });
+  assert.equal(route.probe, '[data-testid="showcase-dashboard-content"]');
+  assert.equal(matrix.artifact.routeSamples['/login'], '/login');
+  const invalid = structuredClone(matrix);
+  invalid.routes.find((entry) => entry.path === '/login').redirect.kind = 'unknown';
+  assert.ok(validateMatrix(invalid).some((issue) => issue.includes('unsupported redirect status')));
 });
 
 test('the matrix reports current route, service, and method totals', () => {

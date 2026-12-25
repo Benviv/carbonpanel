@@ -79,13 +79,12 @@
 - [Protected public demo Worker rollout](public-demo-worker-rollout.md) — Promote a specific successful Nightly demo package through a protected Worker rollout.
 - [Provider HTTP credentials](provider-http-policy.md) — Provider credentials stay with the configured origin and never accompany keyless fallback or cross-origin redirects.
 - [Public demo browser gate](public-demo-browser-gate.md) — A disposable gate owns the demo coverage matrix, same-origin static request allowlist and atomic baseline/artifact/public eligibility.
-- [Public demo build profile](public-demo-build-profile.md) — The public demo is a separate compile-time build whose demo transport, session, download and socket adapters are selected by exact import aliases.
+- [Public demo build profile](public-demo-build-profile.md) — The shared Panel app selects synthetic demo adapters only in a separate compile-time build.
 - [Public demo fleet honesty](public-demo-fleet-honesty.md) — The demo applies only fleet metadata, reports proxy not enabled, and leaves unsupported mutations typed Unimplemented.
 - [Public demo read-only content gating and stale-request fencing](public-demo-read-only-content-fencing.md) — Read-only demo content hides mutations and fences every listing by request and server so a stale response cannot own the view.
+- [Public demo runtime boundary](public-demo-runtime-boundary.md) — Demo runtime isolates sign-in, browser state, and preview interactions.
 - [Public demo runtime seams](public-demo-runtime-seams.md) — Non-RPC guard policies, canonical fixture IDs and typed refusals keep the public demo navigable but unable to reach a real origin.
 - [Public demo Studio REST](public-demo-studio-rest.md) — Studio serves deterministic local packwiz records and refuses unsupported provider actions instead of faking success.
-- [Public demo build profile](public-demo-build-profile.md) — The shared Panel app selects synthetic demo adapters only in a separate compile-time build.
-- [Public demo runtime boundary](public-demo-runtime-boundary.md) — Demo runtime isolates sign-in, browser state, and preview interactions.
 - [Public Docker log demultiplexer](public-log-demux.md) — Downstream consumers can decode Docker log frames independently of the Panel RPC package.
 - [Public roadmap aggregate boundary](public-roadmap.md) — Serve a reviewed static roadmap and refresh candidate totals and epic progress independently of site publication.
 - [Public runtime profile contract](public-runtime-profile.md) — Effective Docker runtime and storage checks are a public package so callers share one implementation.
