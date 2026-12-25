@@ -72,7 +72,7 @@ jobs:
       run:
         shell: bash
     container:
-      image: mcr.microsoft.com/playwright:v1.61.0-resolute@sha256:4c25040900271bf52199dc776160ecbbfeac7db4df94ba935a92cbad1c538a11
+      image: mcr.microsoft.com/playwright:v1.66.1-resolute@sha256:07fc423d482c7c7f6d901f2f0ed3b1c8d091210f10d413a4ea03d8d3a24ec8d7
       options: --user 1001 --ipc=host --init
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
