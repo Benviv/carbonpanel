@@ -56,5 +56,5 @@ sources:
 
 # Read next
 
-- [Channel promotion gates](channel-promotion.md)
+- [Channel promotion gates](channel-promotion.md) and [Nightly prior docs baseline after artifact expiry](nightly-prior-docs-baseline.md)
 - [Release](../workflows/release.md)

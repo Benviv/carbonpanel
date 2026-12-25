@@ -678,6 +678,11 @@ jobs:
       # Preserve the EXACT bytes of the currently DEPLOYED Pages artifact before
       # any write. A freshly rebuilt site is not a rollback source: the prior
       # artifact is downloaded and byte-verified against the live index.
+      # Only when that artifact is no longer retained is the baseline rebuilt,
+      # as in docs-only-publish.yml: from the exact commit of the last
+      # successful Pages deployment, confirmed on origin/main, in a separate
+      # worktree, and compared with the live bytes. The result is a
+      # reconstruction, never claimed as the artifact.
       - name: Preserve the exact prior docs artifact before any candidate write
         id: preserve_prior
         if: steps.docs.outcome == 'success'
@@ -689,6 +694,40 @@ jobs:
           # and real live-byte qualification all live in docs_publication_gate.
           BASE=$(python3 scripts/docs_publication_gate.py pages-baseline \
             --repository "$GITHUB_REPOSITORY")
+          if [ -z "$(printf '%s' "$BASE" | jq -r '.artifact_id // empty')" ]; then
+            # A probe or rollback deployment serves bytes built from an earlier
+            # commit, so its own commit cannot rebuild them.
+            if [ "$(printf '%s' "$BASE" | jq -r .artifact_name)" != "github-pages" ]; then
+              echo "::error::the Pages artifact is no longer retained and its deploy step ($(printf '%s' "$BASE" | jq -r .deploy_step)) did not publish a full build of its own commit; no baseline can be rebuilt"
+              exit 1
+            fi
+            DEPLOY_SHA=$(printf '%s' "$BASE" | jq -r .sha)
+            printf '%s' "$DEPLOY_SHA" | grep -Eq '^[0-9a-f]{40}$' || {
+              echo "::error::no exact deployment SHA for recovery"; exit 1; }
+            mkdir -p .website-build
+            curl -fsSL https://carbonpanel.dev/version-index.json \
+              -o .website-build/live-version-index.json
+            # The final Nightly build takes the Stable image reference from the
+            # deployed index, so the rebuild is given the same one.
+            STABLE_GHCR=$(jq -er .channels.stable.image.ghcr .website-build/live-version-index.json)
+            export CARBONPANEL_STABLE_GHCR="$STABLE_GHCR"
+            git fetch origin main --no-tags
+            git worktree add --detach .recover "$DEPLOY_SHA"
+            # The build log shares stdout with the result, so the hash is taken
+            # from the verified tree instead of the command output.
+            python3 scripts/docs_publication_gate.py recover-prior-pages \
+              --site .website-build/prior-site --base-url https://carbonpanel.dev \
+              --root .recover --deployment-sha "$DEPLOY_SHA" \
+              --stable-source "$GITHUB_WORKSPACE/.website-build/live-version-index.json" \
+              --trusted-declaration "$GITHUB_WORKSPACE/docs/maintained-guides.json"
+            test -s .website-build/prior-site/version-index.json
+            echo "::warning::the Pages artifact of deployment $(printf '%s' "$BASE" | jq -r .deployment_id) is no longer retained; the baseline was rebuilt from $DEPLOY_SHA and matched the live bytes"
+            echo "hash=sha256:$(sha256sum .website-build/prior-site/version-index.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+            echo "baseline_mode=reconstructed" >> "$GITHUB_OUTPUT"
+            echo "deployment_id=$(printf '%s' "$BASE" | jq -r .deployment_id)" >> "$GITHUB_OUTPUT"
+            echo "run_id=$(printf '%s' "$BASE" | jq -r .run_id)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           test "$(printf '%s' "$BASE" | jq -r .artifact_verified)" = "true"
           if [ "$(printf '%s' "$BASE" | jq -r '.degraded // false')" = "true" ]; then
             echo "::warning::Pages baseline skipped unverified deployment(s) $(printf '%s' "$BASE" | jq -c '.degraded_from'); live bytes must still match the artifact exactly"
