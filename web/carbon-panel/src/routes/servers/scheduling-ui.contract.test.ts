@@ -311,6 +311,28 @@ test('server-detail forms reserve the floating bar clearance', () => {
 	);
 });
 
+test('only the demo adds banner clearance to notifications once the save bar closes', () => {
+	const banner = read('../../lib/public-demo/DemoBanner.svelte');
+	assert.ok(banner.includes('html:not([data-carbon-floating-bar-visible]) .carbon-toaster'));
+	for (const name of ['--offset-bottom', '--mobile-offset-bottom']) {
+		assert.match(banner, new RegExp(name + ': calc\\(\\s*var\\(--carbon-bottom-inset, 0px\\)'));
+	}
+	assert.doesNotMatch(toaster, /--carbon-bottom-inset/);
+});
+
+test('the fixed save bar clears the demo banner without changing ordinary anchoring', () => {
+	const wrapper = bar.match(/\{#if dirtyCount > 0\}\s*<div\s+class="([^"]+)"/)?.[1] ?? '';
+	assert.match(wrapper, /\bbottom-0\b/);
+	assert.match(wrapper, /\bsm:bottom-6\b/);
+	assert.ok(wrapper.includes('mb-[var(--carbon-bottom-inset,0px)]'));
+	assert.ok(wrapper.includes('env(safe-area-inset-bottom)'));
+	assert.match(
+		bar,
+		/if \(root\.style\.getPropertyValue\('--carbon-bottom-inset'\)\) \{[^}]*host\.closest\('#carbon-main'\)[^}]*observer\?\.observe\(scrollport\)/
+	);
+	assert.match(bar, /observer\?\.disconnect\(\)/);
+});
+
 test('the page and every form scrollport reserve the bar only while it is mounted', () => {
 	// The token is the bar's measured footprint from the viewport bottom.
 	assert.match(bar, /Math\.ceil\(window\.innerHeight - host\.getBoundingClientRect\(\)\.top\)/);
@@ -379,4 +401,27 @@ test('the card and dialog lock content actions during a replacement read or remo
 	assert.match(dialog, /busy = \$derived\(submitting \|\| removing !== null\)/);
 	assert.match(dialog, /disabled=\{busy\}/);
 	assert.match(dialog, /onclick=\{\(\) => void askRemove\(item\.id\)\}/);
+});
+
+test('both server-page world mounts pass the real server state to the Live toggle', () => {
+	assert.match(
+		route,
+		/import \{[^}]*\bServerStatus\b[^}]*\} from '\$lib\/proto\/carbonpanel\/v1\/common_pb'/
+	);
+	assert.match(
+		route,
+		/serverRunning=\{server\.status === ServerStatus\.RUNNING \|\|\s*server\.status === ServerStatus\.STARTING\}/
+	);
+	assert.equal(
+		route.match(
+			/serverRunning=\{server\.status === ServerStatus\.RUNNING \|\|\s*server\.status === ServerStatus\.STARTING\}/g
+		)?.length,
+		2,
+		'the preview card and the dialog both report the server state'
+	);
+	assert.doesNotMatch(
+		route,
+		/<WorldViewWorkspace[^>]*serverRunning=\{true\}/,
+		'no mount hard-codes the Live toggle on'
+	);
 });

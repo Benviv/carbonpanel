@@ -124,6 +124,9 @@ func (s *OperationService) ResolveOperation(ctx context.Context, req *connect.Re
 
 	if op.ActiveServer != nil {
 		if err := s.store.ResolveServerOperation(ctx, op.ID, note); err != nil {
+			if errors.Is(err, storage.ErrRestoreNotInterrupted) {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+			}
 			s.log.Error("Failed to resolve server operation %s: %v", op.ID, err)
 			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to resolve the operation"))
 		}

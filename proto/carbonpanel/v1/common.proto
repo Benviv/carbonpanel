@@ -68,6 +68,8 @@ message User {
   repeated string local_roles = 10;
   // Roles managed by the OIDC provider, populated by UserService.
   repeated string oidc_roles = 11;
+  // The local account has confirmed two-factor authentication.
+  bool two_factor_enabled = 12;
 }
 
 // Minecraft server instance

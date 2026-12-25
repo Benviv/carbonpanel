@@ -188,3 +188,107 @@ func TestOperationRecordsTheEndpointGeneration(t *testing.T) {
 		t.Fatalf("repeat after daemon change = %v, want an identity conflict", err)
 	}
 }
+
+func TestRecoverServerOperationComparesTheBinding(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name    string
+		binding ServerBinding
+		change  func(t *testing.T, store *Store) // after the binding was accepted
+		want    bool
+	}{
+		{"unchanged", ServerBinding{"node-1", 1, "daemon-1"}, nil, true},
+		{"node without a daemon ID when accepted", ServerBinding{"node-1", 1, ""}, nil, true},
+		{"no endpoint accepted", ServerBinding{NodeID: "node-1"}, nil, true},
+		{"node row lost its daemon ID", ServerBinding{"node-1", 1, "daemon-1"}, editTestNode(func(n *Node) { n.DaemonID = "" }), true},
+		{"node renamed", ServerBinding{"node-1", 1, "daemon-1"}, editTestNode(func(n *Node) { n.Name = "renamed" }), true},
+		{"node host edited", ServerBinding{"node-1", 1, "daemon-1"}, editTestNode(func(n *Node) { n.Host = "tcp://127.0.0.1:2" }), false},
+		{"node certificate edited", ServerBinding{"node-1", 1, "daemon-1"}, editTestNode(func(n *Node) { n.TLSCACert = "ca" }), false},
+		{"node daemon replaced", ServerBinding{"node-1", 1, "daemon-1"}, editTestNode(func(n *Node) { n.DaemonID = "daemon-2" }), false},
+		{"another node accepted", ServerBinding{"node-2", 1, ""}, nil, false},
+		{"another node accepted without an endpoint", ServerBinding{NodeID: "node-2"}, nil, false},
+		{"no node accepted", ServerBinding{}, nil, false},
+		{"node row deleted", ServerBinding{"node-1", 1, "daemon-1"}, func(t *testing.T, store *Store) {
+			if err := store.db.Delete(&Node{}, "id = ?", "node-1").Error; err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"server row deleted", ServerBinding{"node-1", 1, "daemon-1"}, func(t *testing.T, store *Store) {
+			if err := store.db.Delete(&Server{}, "id = ?", "srv-1").Error; err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newTestStore(t)
+			defer func() { _ = store.Close() }()
+			for _, id := range []string{"node-1", "node-2"} {
+				if err := store.CreateNode(ctx, &Node{ID: id, Name: id, Host: "tcp://127.0.0.1:1", Enabled: true, DaemonID: "daemon-1"}); err != nil {
+					t.Fatalf("CreateNode: %v", err)
+				}
+			}
+			for server, node := range map[string]string{"srv-1": "node-1", "srv-2": "node-2"} {
+				if err := store.CreateServer(ctx, &Server{ID: server, Name: server, NodeID: node}); err != nil {
+					t.Fatalf("CreateServer: %v", err)
+				}
+			}
+			op, _, err := store.BeginServerOperation(ctx, "srv-1", "node-1", "cont-1", "key-1", "start", "digest-1")
+			if err != nil {
+				t.Fatalf("BeginServerOperation: %v", err)
+			}
+			if tc.change != nil {
+				tc.change(t, store)
+			}
+			err = store.RecoverServerOperation(ctx, op.ID, ServerOperationPrepared, "observed", tc.binding)
+			got, getErr := store.GetServerOperation(ctx, op.ID)
+			if getErr != nil {
+				t.Fatalf("GetServerOperation: %v", getErr)
+			}
+			released := got.ActiveServer == nil && got.Phase == ServerOperationRecovered && got.LastError == "observed"
+			untouched := got.ActiveServer != nil && got.Phase == ServerOperationPrepared && got.LastError == ""
+			if (err == nil) != tc.want || released != tc.want || untouched == tc.want {
+				t.Fatalf("err = %v, operation = %+v, want released = %v", err, got, tc.want)
+			}
+		})
+	}
+}
+
+func editTestNode(edit func(*Node)) func(*testing.T, *Store) {
+	return func(t *testing.T, store *Store) {
+		t.Helper()
+		node, err := store.GetNode(context.Background(), "node-1")
+		if err != nil {
+			t.Fatalf("GetNode: %v", err)
+		}
+		edit(node)
+		if err := store.UpdateNode(context.Background(), node); err != nil {
+			t.Fatalf("UpdateNode: %v", err)
+		}
+	}
+}
+
+// A release needs the phase it was decided on, and an operation still holding
+// its lock.
+func TestRecoverServerOperationNeedsTheActivePhase(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	defer func() { _ = store.Close() }()
+	if err := store.CreateServer(ctx, &Server{ID: "srv-1", Name: "srv-1", NodeID: "default"}); err != nil {
+		t.Fatalf("CreateServer: %v", err)
+	}
+	op, _, err := store.BeginServerOperation(ctx, "srv-1", "default", "cont-1", "key-1", "start", "digest-1")
+	if err != nil {
+		t.Fatalf("BeginServerOperation: %v", err)
+	}
+	binding := ServerBinding{NodeID: "default"}
+	if err := store.RecoverServerOperation(ctx, op.ID, ServerOperationExecuting, "observed", binding); err == nil {
+		t.Fatal("released from a phase the operation is not in")
+	}
+	if err := store.ResolveServerOperation(ctx, op.ID, "by an operator"); err != nil {
+		t.Fatalf("ResolveServerOperation: %v", err)
+	}
+	if err := store.RecoverServerOperation(ctx, op.ID, ServerOperationRecovered, "observed", binding); err == nil {
+		t.Fatal("released an operation that no longer holds its lock")
+	}
+}

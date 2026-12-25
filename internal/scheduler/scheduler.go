@@ -80,6 +80,10 @@ type Scheduler struct {
 	stopChan chan struct{}
 	wg       sync.WaitGroup
 
+	// Closed when the panel begins to shut down, which is before Stop.
+	shutDown     chan struct{}
+	shutDownOnce sync.Once
+
 	// Execution tracking
 	runningExecutions map[string]context.CancelFunc // executionID -> cancel func
 	executionMu       sync.RWMutex
@@ -87,6 +91,9 @@ type Scheduler struct {
 	// In-flight task tracking to prevent double-dispatching
 	runningTasks   map[string]bool // taskID -> bool
 	runningTasksMu sync.Mutex
+
+	// Held while the commit of a legacy modpack clone is kept.
+	legacyModpackLocks sync.Map // clone directory -> *sync.Mutex
 
 	// Cron parser
 	cronParser cron.Parser
@@ -185,6 +192,7 @@ func NewScheduler(store *storage.Store, docker *docker.Client, sender *command.S
 		log:                 log,
 		checkInterval:       cfg.CheckInterval,
 		stopChan:            make(chan struct{}),
+		shutDown:            make(chan struct{}),
 		runningExecutions:   make(map[string]context.CancelFunc),
 		runningTasks:        make(map[string]bool),
 		cronParser:          cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
@@ -235,8 +243,9 @@ func (s *Scheduler) SetModuleRecreator(recreate func(ctx context.Context, module
 }
 
 // SetRouteRefresher installs the live proxy-route update run after a staged
-// batch that claimed routing. The batch is not reported as applied when this
-// callback fails.
+// batch that claimed routing, after a scheduled restart or start, and after a
+// scheduled restart or stop that finds the container gone. A due batch is not
+// reported as applied when this callback fails; the tasks only log the failure.
 func (s *Scheduler) SetRouteRefresher(refresh func(ctx context.Context, serverID string) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -295,6 +304,10 @@ func (s *Scheduler) armPublicationRecoveryRetry(summary staging.PublicationRecov
 		s.publicationRecoveryRetries = 0
 		return
 	}
+	s.schedulePublicationRecoveryRetry()
+}
+
+func (s *Scheduler) schedulePublicationRecoveryRetry() {
 	s.publicationRecoveryRetries = publicationRecoveryMaxRetries
 	s.publicationRecoveryNext = time.Now().Add(publicationRecoveryRetryDelay)
 }
@@ -376,6 +389,7 @@ func (s *Scheduler) Stop() error {
 		return nil
 	}
 	s.running = false
+	s.BeginShutdown()
 	close(s.stopChan)
 	s.mu.Unlock()
 
@@ -392,6 +406,12 @@ func (s *Scheduler) Stop() error {
 
 	s.log.Info("Task scheduler stopped")
 	return nil
+}
+
+// BeginShutdown tells the scheduler that the panel is about to stop its servers.
+// A backup whose caller has left does not start its server after that.
+func (s *Scheduler) BeginShutdown() {
+	s.shutDownOnce.Do(func() { close(s.shutDown) })
 }
 
 // IsRunning returns whether the scheduler is running
@@ -467,9 +487,8 @@ func (s *Scheduler) checkAndRunDueTasks() {
 
 	ctx := context.Background()
 
-	// A staged publication retained by the startup pass because its daemon was
-	// unreachable gets a bounded retry before this tick's sweep. Recovery only
-	// observes identity, so a still-unknown lock stays held.
+	// Bounded recovery retries run before the sweep. A retained lock stays
+	// held until recovery observes the identity and reconciles the batch.
 	s.retryStagedPublications(ctx, time.Now())
 
 	// Audit-trail retention (MINE-141): prune daily, keep 90 days / min 1000 rows.
@@ -498,7 +517,7 @@ func (s *Scheduler) checkAndRunDueTasks() {
 		}
 	}
 
-	// Staged config waits for its apply window. This tick must not merge it.
+	// Apply only staged batches whose window has arrived.
 	s.applyDueStagedConfigs(ctx)
 
 	// Get all due tasks
@@ -665,6 +684,15 @@ func (s *Scheduler) executeTask(ctx context.Context, task *storage.ScheduledTask
 // maxChainDepth caps reaction-chain nesting (MINE-142).
 const maxChainDepth = 4
 
+// recordContext is for recording what a run did after its caller has left. A run
+// without a caller, such as a scheduled one, keeps its context, which never ends.
+func recordContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx.Done() == nil {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+}
+
 func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.ScheduledTask, trigger string, eventType v1.TriggeredEventType, eventData map[string]any, depth int) (*storage.TaskExecution, error) {
 
 	// Check if server exists
@@ -692,7 +720,11 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 		}
 		now := time.Now()
 		execution.EndedAt = &now
-		s.store.CreateTaskExecution(ctx, execution)
+		recordCtx, recorded := recordContext(ctx)
+		if err := s.store.CreateTaskExecution(recordCtx, execution); err != nil {
+			s.log.Error("Task %s: failed to record the skipped run: %v", task.Name, err)
+		}
+		recorded()
 
 		// Skipped steps still fan out to children (each child applies its
 		// own online gate), so chains degrade to per-step skip records.
@@ -776,7 +808,7 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 		}
 		execution.RetryNum = attempt + 1
 	}
-	if execErr != nil && task.TaskType == storage.TaskTypeCommand && task.RetryCount > 0 {
+	if execErr != nil && task.TaskType == storage.TaskTypeCommand && task.RetryCount > 0 && !errors.Is(execErr, operation.ErrDataBeingReplaced) {
 		if output != "" {
 			output += "\n"
 		}
@@ -790,7 +822,7 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 	execution.Output = output
 
 	if execErr != nil {
-		if execCtx.Err() == context.DeadlineExceeded {
+		if execCtx.Err() == context.DeadlineExceeded && !errors.Is(execErr, operation.ErrDataBeingReplaced) {
 			execution.Status = storage.ExecutionStatusTimeout
 			execution.Error = "execution timed out"
 		} else if execCtx.Err() == context.Canceled {
@@ -806,7 +838,13 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 		s.log.Info("Task %s: completed successfully", task.Name)
 	}
 
-	s.store.UpdateTaskExecution(ctx, execution)
+	// The caller of a manual run may have left. A row that stays "running" keeps
+	// the task and a restore of its server refused.
+	recordCtx, recorded := recordContext(ctx)
+	if err := s.store.UpdateTaskExecution(recordCtx, execution); err != nil {
+		s.log.Error("Task execution %s: failed to record the result: %v", execution.ID, err)
+	}
+	recorded()
 
 	// Reaction chain (MINE-142): run enabled children in step order when the
 	// parent succeeded, or when it failed but allows continuation. A child
@@ -832,12 +870,19 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 // the child where the chain stopped; later children were not started. A
 // non-nil error means the child list itself could not be read.
 func (s *Scheduler) runChildChain(ctx context.Context, parent *storage.ScheduledTask, trigger string, eventType v1.TriggeredEventType, eventData map[string]any, depth int) (string, error) {
-	children, err := s.store.ListChildTasks(ctx, parent.ID)
+	// Listed even if the caller has left, so that the record names the step.
+	listCtx, listed := recordContext(ctx)
+	children, err := s.store.ListChildTasks(listCtx, parent.ID)
+	listed()
 	if err != nil {
 		s.log.Error("Task %s: failed to list child tasks: %v", parent.Name, err)
 		return "", err
 	}
 	for _, child := range children {
+		if ctx.Err() != nil {
+			s.log.Info("Task %s: chain cancelled before step %s", parent.Name, child.Name)
+			return child.Name, nil
+		}
 		if child.TimeOffsetSecs > 0 {
 			s.log.Info("Task %s: waiting %ds before child step %s", parent.Name, child.TimeOffsetSecs, child.Name)
 			// Cancellable wait: an uninterruptible time.Sleep meant a cancel or
@@ -872,13 +917,26 @@ func (s *Scheduler) recordChainStop(ctx context.Context, execution *storage.Task
 		execution.Output += "\n"
 	}
 	execution.Output += note
-	if err := s.store.UpdateTaskExecution(ctx, execution); err != nil {
+	recordCtx, recorded := recordContext(ctx)
+	defer recorded()
+	if err := s.store.UpdateTaskExecution(recordCtx, execution); err != nil {
 		s.log.Error("Task execution %s: failed to record chain stop: %v", execution.ID, err)
 	}
 }
 
 // runTaskType dispatches a single execution attempt to the type-specific executor
 func (s *Scheduler) runTaskType(ctx context.Context, server *storage.Server, task *storage.ScheduledTask, eventType v1.TriggeredEventType, eventData map[string]any) (string, error) {
+	switch task.TaskType {
+	case storage.TaskTypeWebhook, storage.TaskTypeStart, storage.TaskTypeStop, storage.TaskTypeRestart, storage.TaskTypeBackup:
+		// A webhook does not touch the server, and the others need its lifecycle
+		// transition, which a restore holds.
+	default:
+		end, err := operation.BeginDataWork(server.ID)
+		if err != nil {
+			return "", err
+		}
+		defer end()
+	}
 	switch task.TaskType {
 	case storage.TaskTypeCommand:
 		return s.executeCommandTask(ctx, server, task)
@@ -1001,6 +1059,20 @@ func (s *Scheduler) executeCommandTask(ctx context.Context, server *storage.Serv
 		return "", fmt.Errorf("server has no container")
 	}
 
+	// A scheduled console command is unattended. If it is the command that
+	// turns world saves back on, it must take the same guard the two console
+	// entry points take, or a schedule can resume world writes in the middle of
+	// a backup whose own resume path is deliberately unguarded (OSS-358).
+	var guard *command.SaveCommandGuard
+	if s.store != nil {
+		held, err := command.HoldSaveCommandGuard(ctx, s.store, server, config.Command)
+		if err != nil {
+			return "", err
+		}
+		guard = held
+		defer guard.Release()
+	}
+
 	output, err := s.sender.SendCommand(ctx, server.ID, config.Command)
 	return output, err
 }
@@ -1044,6 +1116,7 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 		if err != nil {
 			return "", err
 		}
+		s.refreshRouteAfterLifecycle(ctx, server.ID, "restart")
 		return "server restarted with staged configuration", nil
 	}
 
@@ -1058,10 +1131,12 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 		// The restart owns only the identity it lost and the stopped status.
 		// A whole-row save would roll back a routing claim made while Docker
 		// was stopping the container (OSS-508).
-		_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+		if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
 			"container_id": "",
 			"status":       storage.StatusStopped,
-		})
+		}); err == nil {
+			s.refreshRouteAfterLifecycle(ctx, server.ID, "restart")
+		}
 		return "container not found, marked as stopped", nil
 	}
 
@@ -1089,11 +1164,34 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	}); err != nil {
 		return "", fmt.Errorf("server restarted but status could not be saved: %w", err)
 	}
+	s.refreshRouteAfterLifecycle(ctx, server.ID, "restart")
 	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
 		return "", err
 	}
 
 	return "server restarted successfully", nil
+}
+
+// refreshRouteAfterLifecycle applies the stored route after a scheduled restart
+// or start, which may have published a staged routing change or replaced the
+// container. The task has already done its work, so a failure only warns, as it
+// does after an RPC restart. The reconciler applies the route again when it sees
+// the status, container or address change, and retries its own update if the
+// proxy refuses it. Boot start and deep-sleep wake do not come through here;
+// cmd/carbon-panel updates their routes, and boot start does so only for a
+// server that still has a hostname. A restart or stop that finds the container
+// gone comes through here as well, because nothing makes the reconciler act on
+// a stopped server without a container; a failure there has no second attempt.
+func (s *Scheduler) refreshRouteAfterLifecycle(ctx context.Context, serverID, operation string) {
+	s.mu.RLock()
+	refresh := s.refreshRoute
+	s.mu.RUnlock()
+	if refresh == nil {
+		return
+	}
+	if err := refresh(ctx, serverID); err != nil && s.log != nil {
+		s.log.Warn("Failed to update proxy route after scheduled %s for server %s: %v", operation, serverID, err)
+	}
 }
 
 func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server, _ *storage.ScheduledTask) (string, error) {
@@ -1125,6 +1223,7 @@ func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server
 		if err != nil {
 			return "", err
 		}
+		s.refreshRouteAfterLifecycle(ctx, server.ID, "start")
 		return "server started with staged configuration", nil
 	}
 
@@ -1144,6 +1243,7 @@ func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server
 	}); err != nil {
 		return "", fmt.Errorf("server started but status could not be saved: %w", err)
 	}
+	s.refreshRouteAfterLifecycle(ctx, server.ID, "start")
 	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
 		return "", err
 	}
@@ -1551,6 +1651,7 @@ func (s *Scheduler) executeStopTask(ctx context.Context, server *storage.Server,
 		return "", fmt.Errorf("server stopped but status could not be saved: %w", err)
 	}
 	if !found {
+		s.refreshRouteAfterLifecycle(ctx, server.ID, "stop")
 		return "container not found, marked as stopped", nil
 	}
 
@@ -1816,13 +1917,35 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		cmdHead := exec.CommandContext(ctx, "git", "-C", cacheDir, "rev-parse", "HEAD")
 		headOut, _ := cmdHead.Output()
 		currentHash = strings.TrimSpace(string(headOut))
+		legacyCommit, err := s.keepLegacyModpackCommit(ctx, cacheDir, currentHash)
+		if err != nil {
+			return "", err
+		}
+		if legacyCommit != "" {
+			if err := s.countLegacyModpackCommit(ctx, cacheDir, server.ID, legacyCommit); err != nil {
+				if cfg.StageIntoBatch {
+					return "", err
+				}
+				// A sync does not read the records, and the next run tries again.
+				s.log.Warn("ModpackTask %s: %v", task.Name, err)
+			}
+		}
 
 		cmdRemote := exec.CommandContext(ctx, "git", "-C", cacheDir, "rev-parse", "FETCH_HEAD")
 		remoteOut, _ := cmdRemote.Output()
 		remoteHash = strings.TrimSpace(string(remoteOut))
 
 		if currentHash == remoteHash && currentHash != "" {
-			return fmt.Sprintf("Modpack is up to date at commit %s (no updates)", currentHash[:min(8, len(currentHash))]), nil
+			delivered := currentHash
+			if cfg.StageIntoBatch {
+				var err error
+				if delivered, err = deliveredModpackCommit(ctx, cacheDir, task.ID); err != nil {
+					return "", err
+				}
+			}
+			if delivered == currentHash {
+				return fmt.Sprintf("Modpack is up to date at commit %s (no updates)", currentHash[:min(8, len(currentHash))]), nil
+			}
 		}
 
 		// Inspect changed files between current commit and new FETCH_HEAD
@@ -1848,6 +1971,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		updateSummary = fmt.Sprintf("Updated modpack from commit %s to %s",
 			currentHash[:min(8, len(currentHash))],
 			remoteHash[:min(8, len(remoteHash))])
+		if currentHash == remoteHash {
+			updateSummary = fmt.Sprintf("Modpack commit %s was fetched earlier, with no record that this task staged it", remoteHash[:min(8, len(remoteHash))])
+		}
 	}
 
 	if hasUpdates {
@@ -1860,8 +1986,16 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			if remoteHash != "" {
 				label = "modpack " + remoteHash[:min(8, len(remoteHash))]
 			}
+			// This takes the lock that recording the delivery needs. Failing here
+			// stops a clone that cannot be written from staging on every run.
+			if err := forgetDeliveredModpack(ctx, cacheDir, task.ID); err != nil {
+				return updateSummary, err
+			}
 			if _, err := staging.StageModpackTree(ctx, s.store, server, srcDir, label, s.storageResolver); err != nil {
 				return updateSummary, fmt.Errorf("stage modpack into batch: %w", err)
+			}
+			if err := recordDeliveredModpack(ctx, cacheDir, task.ID, remoteHash); err != nil {
+				s.log.Warn("ModpackTask %s: the next run will stage this commit again: %v", task.Name, err)
 			}
 			return updateSummary + "; staged into the open batch", nil
 		}
@@ -1904,6 +2038,12 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			return updateSummary, err
 		}
 
+		// A sync that fails may have replaced part of the live pack, so the
+		// earlier record no longer holds.
+		if err := forgetDeliveredModpack(ctx, cacheDir, task.ID); err != nil {
+			s.log.Warn("ModpackTask %s: %v", task.Name, err)
+		}
+
 		// Sync files into the world on the node's storage (excluding internal
 		// directories). The copy holds the lifecycle transition and releases it
 		// before a restart, which claims that transition itself.
@@ -1912,6 +2052,10 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 				_ = s.snapshotEngine.Rollback(ctx, server, createdSnapshot.ID)
 			}
 			return out, syncErr
+		}
+		// Only a run that stages reads this, after the task is switched to that.
+		if err := recordDeliveredModpack(ctx, cacheDir, task.ID, remoteHash); err != nil {
+			s.log.Warn("ModpackTask %s: this commit will be staged again if the task is switched to staging: %v", task.Name, err)
 		}
 
 		// Check if maintenance window or immediate restart is triggered

@@ -15,6 +15,11 @@ import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
 
+// The build profile is the only compile-time demo selector, shared with
+// sveltekit.config.js. The retired public-demo opt-in is never consulted. No
+// runtime flag.
+const publicDemo = process.env.CARBONPANEL_BUILD_PROFILE === 'demo';
+
 // Get version from env for CI builds || version file || git tag for local
 function getVersion() {
 	if (process.env.APP_VERSION) {
@@ -48,7 +53,14 @@ function getVersion() {
 export default defineConfig({
 	plugins: [tailwindcss(), sveltekit(sveltekitConfig)],
 	define: {
-		__APP_VERSION__: JSON.stringify(getVersion())
+		__APP_VERSION__: JSON.stringify(getVersion()),
+		...(publicDemo
+			? {
+					__DEMO_SOURCE_REVISION__: JSON.stringify(
+						process.env.CARBONPANEL_DEMO_SOURCE ?? execSync('git rev-parse HEAD').toString().trim()
+					)
+				}
+			: {})
 	},
 	build: {
 		sourcemap: false
@@ -57,39 +69,41 @@ export default defineConfig({
 		host: process.env.CARBONPANEL_DEV_HOST ?? '127.0.0.1',
 		port: 5174,
 		strictPort: true,
-		proxy: (() => {
-			// Default matches a local controller. Override for a staged or remote
-			// backend without editing this file.
-			const apiTarget = process.env.CARBONPANEL_API_TARGET ?? 'http://localhost:8080';
-			const wsTarget = apiTarget.replace(/^http/, 'ws');
-			return {
-				'/api': {
-					target: apiTarget,
-					changeOrigin: true
-				},
-				// Proxy Connect RPC service paths
-				'/carbonpanel.v1': {
-					target: apiTarget,
-					changeOrigin: true
-				},
-				// Proxy gRPC reflection service
-				'/grpc.reflection': {
-					target: apiTarget,
-					changeOrigin: true
-				},
-				// Proxy Connect service paths
-				'/connect': {
-					target: apiTarget,
-					changeOrigin: true
-				},
-				// Proxy WebSocket connections
-				'/ws': {
-					target: wsTarget,
-					ws: true,
-					changeOrigin: true
-				}
-			};
-		})()
+		proxy: publicDemo
+			? undefined
+			: (() => {
+					// Default matches a local controller. Override for a staged or remote
+					// backend without editing this file.
+					const apiTarget = process.env.CARBONPANEL_API_TARGET ?? 'http://localhost:8080';
+					const wsTarget = apiTarget.replace(/^http/, 'ws');
+					return {
+						'/api': {
+							target: apiTarget,
+							changeOrigin: true
+						},
+						// Proxy Connect RPC service paths
+						'/carbonpanel.v1': {
+							target: apiTarget,
+							changeOrigin: true
+						},
+						// Proxy gRPC reflection service
+						'/grpc.reflection': {
+							target: apiTarget,
+							changeOrigin: true
+						},
+						// Proxy Connect service paths
+						'/connect': {
+							target: apiTarget,
+							changeOrigin: true
+						},
+						// Proxy WebSocket connections
+						'/ws': {
+							target: wsTarget,
+							ws: true,
+							changeOrigin: true
+						}
+					};
+				})()
 	},
 	optimizeDeps: {
 		include: ['monaco-editor']

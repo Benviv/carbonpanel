@@ -569,6 +569,15 @@ h1 span {
   border: 1px solid var(--input);
   vertical-align: -1px;
 }
+.status-pie-example {
+  --planned-share: 20%;
+  --active-end: 80%;
+  width: min(100%, 30rem);
+  padding: var(--carbon-space-4);
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+
 .chart-ramp {
   display: grid;
   gap: 1px;

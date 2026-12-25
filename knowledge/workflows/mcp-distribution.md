@@ -15,10 +15,16 @@ sources:
 
 Build from the pinned revision for linux/amd64 and linux/arm64. The read-only
 packaging workflow verifies both entrypoint ELF headers and runs the native
-container over stdio against an isolated owned fixture. Publication requires
-trusted-main dispatch, exact-main CI, the strict coverage gate and the
-packaged smoke. GHCR must resolve the immutable digest to both platforms and
-permit anonymous pull before official MCP Registry publication.
+container over stdio against an isolated owned fixture. The package CLI and
+MCP initialize response must both report the requested artifact version.
+`docker/Dockerfile.mcp` has no default version: `MCP_ARTIFACT_VERSION` is
+mandatory and the image build fails when it is empty, whitespace or `unknown`.
+A binary linked with an empty `-X main.version` refuses to start instead of
+advertising a blank version. An unversioned development build (`go build`
+without linker flags) reports `dev` through both interfaces.
+Publication requires trusted-main dispatch, exact-main CI, the strict coverage
+gate and the packaged smoke. GHCR must resolve the immutable digest to both
+platforms and permit anonymous pull before official MCP Registry publication.
 
 The OCI package identifier carries the registry, version tag and digest.
 Verify the public Registry response for the exact version and an active

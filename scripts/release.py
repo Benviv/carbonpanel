@@ -637,8 +637,8 @@ def verify_sha_identity(commit, digest, observation, revisions, index_digest=Non
     return True, "sha identity verified from platform configs"
 
 
-def trusted_pinned_evidence(commit, digest, ci_verified, observation, revisions,
-                            index_digest=None):
+def verified_commit_evidence(commit, digest, ci_verified, observation, revisions,
+                             index_digest=None):
     """Verify independent pinned-build evidence before moving a shared alias.
 
     Requires exact-commit CI confirmation, the observed index digest, both
@@ -1094,7 +1094,7 @@ def sha_tag_decision(commit, observation, expected_digest=None, evidence=None,
         return "refuse", "", "sha tag digest conflicts with the verified expected digest"
     if evidence and evidence.get("digest") != expected_digest:
         return "refuse", "", "expected digest is not backed by the pinned build evidence"
-    ok, reason = trusted_pinned_evidence(
+    ok, reason = verified_commit_evidence(
         commit, expected_digest, ci_verified, observation, revisions or {},
         index_digest)
     if not ok:
@@ -1185,7 +1185,7 @@ def nightly_promotion_decision(commit, digest, immutable_observation,
         return False, "missing or invalid verified digest"
     if evidence and evidence.get("digest") != digest:
         return False, "expected digest is not backed by pinned build evidence"
-    ok, reason = trusted_pinned_evidence(
+    ok, reason = verified_commit_evidence(
         commit, digest, ci_verified, immutable_observation, revisions or {},
         index_digest)
     if not ok:
@@ -2006,7 +2006,7 @@ def nightly_schedule_sha_gate(args):
         digest = info["digest"]
         index_digest, revisions = platform_manifest_revisions(
             reference, anchor_digest=digest)
-        ok, detail = trusted_pinned_evidence(
+        ok, detail = verified_commit_evidence(
             args.commit, digest, args.ci_verified, observation, revisions,
             index_digest)
         if ok:
@@ -2613,9 +2613,11 @@ def channel_move_decision(channel, candidate_commit, candidate_digest,
     """Return (action, reason, target_digest) for one channel move.
 
     action is publish (including an idempotent convergence of a partial move),
-    noop (alias already at the verified digest), rollback (preserve the previous
-    verified digest after a failed candidate) or refuse. No action ever
-    overwrites an immutable version tag or deletes a tag.
+    noop (alias already at the verified digest), already-bound (Nightly already
+    publishes this exact commit at the verified digest, so a scheduled rebuild
+    has nothing to move), rollback (preserve the previous verified digest after
+    a failed candidate) or refuse. No action ever overwrites an immutable
+    version tag or deletes a tag.
     """
     if channel not in CHANNEL_MOVABLE:
         return "refuse", "unknown channel", ""
@@ -2698,6 +2700,10 @@ def _channel_alias_transition(channel, candidate_commit, candidate_digest,
                               alias_observations, previous, ancestry,
                               bootstrap=False):
     """Digest-anchored alias state machine shared by OCI and docs moves."""
+    if (channel == "nightly" and previous and previous.get("commit") == candidate_commit
+            and previous.get("digest") != candidate_digest
+            and set(alias_observations) != set(CHANNEL_REGISTRIES)):
+        return "refuse", "Nightly rebuild needs alias observations from both registries", ""
     present = {}
     for registry, observation in alias_observations.items():
         state, info = observation
@@ -2730,8 +2736,26 @@ def _channel_alias_transition(channel, candidate_commit, candidate_digest,
     if not previous or not previous.get("bound") or previous.get("digest") != bound_digest:
         return "refuse", "alias digest has no verified previous binding", bound_digest
     previous_commit = previous.get("commit", "")
-    if not valid_commit(previous_commit) or previous_commit == candidate_commit:
+    if not valid_commit(previous_commit):
         return "refuse", "previous binding is not a distinct full-SHA commit", bound_digest
+    # Same-commit rebuild (OSS-554): the channel already publishes this exact
+    # revision at the verified bound digest. A scheduled run that rebuilds an
+    # unchanged main produces a new digest, but the legal end state is
+    # "this commit is already Nightly": there is no alias to move and no
+    # publication to claim. This is NOT a rollback or a refusal. Stable and
+    # docs keep the historical refusal: their digest is identity, not a
+    # rebuild target.
+    if previous_commit == candidate_commit:
+        if channel != "nightly":
+            return "refuse", "previous binding is not a distinct full-SHA commit", bound_digest
+        # Claim already-bound only when every observed registry still holds the
+        # bound digest. A partial move (one registry on the rebuilt candidate) is
+        # not "already published"; it falls through to the convergence path so
+        # the aliases meet on one digest instead of being described as healthy.
+        if set(present) == set(alias_observations) and set(present.values()) == {bound_digest}:
+            return ("already-bound",
+                    "nightly is already published for this commit at the verified digest",
+                    bound_digest)
     checker = ancestry or commit_is_ancestor
     if not checker(previous_commit, candidate_commit):
         return ("refuse",
@@ -2817,9 +2841,9 @@ def channel_transaction_decision(candidate, previous=None, live=None,
     """Decide one qualified channel transaction.
 
     `phase=stage` applies every gate EXCEPT the public-candidate-marker
-    confirmation and returns a zero-write staging plan: no alias move, no docs
-    deploy, no receipt. `phase=commit` requires the confirmed public marker and
-    may return publish/noop/reconcile/rollback. Returns (action, reason,
+    confirmation. It returns a staging plan or preserves an already-bound
+    Nightly receipt without staging. `phase=commit` requires the confirmed
+    public marker and may return publish/noop/reconcile/rollback. Returns (action, reason,
     receipt, steps). `previous` is the preserved verified receipt; `live` is the
     observed registry-alias and docs-marker state. A generic manual/site-only
     dispatch can only re-publish an ALREADY-ACTIVE exact source from the receipt;
@@ -2930,6 +2954,23 @@ def channel_transaction_decision(candidate, previous=None, live=None,
     # can authorize a move. This is not a gate bypass: stage returns no write
     # steps and no new receipt.
     if phase == TX_STAGE:
+        # Detect a healthy same-revision rebuild before the Pages probe is
+        # uploaded. A changed or incomplete live observation keeps the normal
+        # staging path and its existing guards.
+        bound_digest = previous.get("digest")
+        if (channel == "nightly" and (event in ("schedule", "workflow_run") or explicit_nightly)
+                and previous.get("verified") is True and previous.get("channel") == channel
+                and seq > prev_seq and previous.get("revision") == commit
+                and digest != bound_digest
+                and previous.get("docs_commit") == commit
+                and previous.get("docs_digest") == bound_digest
+                and previous.get("registries") == dict.fromkeys(CHANNEL_REGISTRIES, bound_digest)
+                and (live.get("docs_commit"), live.get("docs_digest")) == (commit, bound_digest)
+                and channel_active_receipt(channel, live.get("alias_observations") or {},
+                                           commit, bound_digest)):
+            return ("already-bound",
+                    "nightly is already published for this commit at the verified digest",
+                    previous, [])
         return ("stage", "qualified staging plan: no alias move and no docs deploy",
                 previous, TX_STAGE_STEPS)
 

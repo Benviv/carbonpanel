@@ -77,7 +77,7 @@ with Git and is not automatically removed during teardown.
   `/var/run/docker.sock`, which is exactly what the ownership review needs.
 - **Real UI.** The image embeds the compiled SvelteKit build, so what you review
   is the same binary shape as production, including `/healthz`.
-- **No prompts.** Health is polled via Docker health checks; the admin is created
+- **No prompts.** Health is polled from the host through `/healthz`; the admin is created
   through the public `AuthService.Register` RPC. The first registered user is
   admin by design. No credentials from 1Password are needed.
 - **Safe teardown.** `down` keeps data. The separately named `reset` verifies

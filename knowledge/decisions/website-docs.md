@@ -16,6 +16,7 @@ sources:
 - [Homepage entry paths and channel-neutral metadata — Decision](homepage-entry-paths.md) — Two hero entry paths, subordinate sample controls, no version claim.
 - [Website and documentation publication — Decision (part 2)](website-docs-decision-2.md) — reserve artwork space with viewport-relative percentage padding on that
 - [Website and documentation publication — Rationale + Verification](website-docs-rationale.md) — Independent Pages deployments overwrite one another. A single artifact preserves
+- [Public roadmap aggregate boundary](public-roadmap.md)
 
 The combined artifact carries Carbon Desktop's legal pages and public Entra
 proof. Pages uploads retain the proof's dot-directory. The website build excludes
@@ -48,3 +49,8 @@ The Pages artifact owns the homepage resource CSP and referrer metadata.
 Cloudflare owns HTTP response policy for the website host. Keep the demo
 origin and anonymous static artifact consumers outside website session policy.
 The website CI validates generated OpenAPI documents and local link targets.
+
+Fresh documentation builds require the deferred same-origin version switcher
+and reject inline change handlers. The Nightly staging transaction validates
+its freshly generated candidate separately from the byte-verified prior site
+that it preserves.

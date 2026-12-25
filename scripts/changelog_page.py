@@ -137,6 +137,9 @@ def presentation_fingerprint(root=ROOT):
     yaml_example = root / "docs/carbon-panel/src/components/YamlExample.astro"
     if yaml_example.is_file():
         payload["yaml_example_sha256"] = _sha256(_stable_bytes(yaml_example.read_bytes()))
+    switcher = root / "docs/carbon-panel/public/version-switch.js"
+    if switcher.is_file():
+        payload["version_switch_sha256"] = _sha256(switcher.read_bytes())
     return {"fingerprint": _sha256(json.dumps(payload, sort_keys=True).encode("utf-8")),
             "schema_version": 1, "inputs": payload}
 

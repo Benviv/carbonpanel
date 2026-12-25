@@ -13,6 +13,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import ScheduleChangesDialog from '$lib/components/ScheduleChangesDialog.svelte';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { inlineRpcMessage } from '$lib/api/rpc-error';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
+	import { subscribeScheduledBatchChanges } from '$lib/stores/scheduled-batch-events';
 	import {
 		loadScheduledBatch,
 		refreshScheduledBatch,
@@ -94,6 +96,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	onMount(() => {
 		void loadScheduledBatch(serverId);
+		if (!isPublicDemoSession()) return;
+		return subscribeScheduledBatchChanges((changedServerId) => {
+			if (changedServerId === serverId) void loadScheduledBatch(serverId);
+		});
 	});
 
 	let previousServerId = '';

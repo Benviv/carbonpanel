@@ -91,6 +91,24 @@ const (
 	// AuthServiceUseRecoveryKeyProcedure is the fully-qualified name of the AuthService's
 	// UseRecoveryKey RPC.
 	AuthServiceUseRecoveryKeyProcedure = "/carbonpanel.v1.AuthService/UseRecoveryKey"
+	// AuthServiceVerifySecondFactorProcedure is the fully-qualified name of the AuthService's
+	// VerifySecondFactor RPC.
+	AuthServiceVerifySecondFactorProcedure = "/carbonpanel.v1.AuthService/VerifySecondFactor"
+	// AuthServiceGetTwoFactorStatusProcedure is the fully-qualified name of the AuthService's
+	// GetTwoFactorStatus RPC.
+	AuthServiceGetTwoFactorStatusProcedure = "/carbonpanel.v1.AuthService/GetTwoFactorStatus"
+	// AuthServiceBeginTwoFactorEnrollmentProcedure is the fully-qualified name of the AuthService's
+	// BeginTwoFactorEnrollment RPC.
+	AuthServiceBeginTwoFactorEnrollmentProcedure = "/carbonpanel.v1.AuthService/BeginTwoFactorEnrollment"
+	// AuthServiceConfirmTwoFactorEnrollmentProcedure is the fully-qualified name of the AuthService's
+	// ConfirmTwoFactorEnrollment RPC.
+	AuthServiceConfirmTwoFactorEnrollmentProcedure = "/carbonpanel.v1.AuthService/ConfirmTwoFactorEnrollment"
+	// AuthServiceDisableTwoFactorProcedure is the fully-qualified name of the AuthService's
+	// DisableTwoFactor RPC.
+	AuthServiceDisableTwoFactorProcedure = "/carbonpanel.v1.AuthService/DisableTwoFactor"
+	// AuthServiceRegenerateRecoveryCodesProcedure is the fully-qualified name of the AuthService's
+	// RegenerateRecoveryCodes RPC.
+	AuthServiceRegenerateRecoveryCodesProcedure = "/carbonpanel.v1.AuthService/RegenerateRecoveryCodes"
 )
 
 // AuthServiceClient is a client for the carbonpanel.v1.AuthService service.
@@ -131,6 +149,19 @@ type AuthServiceClient interface {
 	DeleteAPIToken(context.Context, *connect.Request[v1.DeleteAPITokenRequest]) (*connect.Response[v1.DeleteAPITokenResponse], error)
 	// Use recovery key to reset all users and return to first-user-setup (public)
 	UseRecoveryKey(context.Context, *connect.Request[v1.UseRecoveryKeyRequest]) (*connect.Response[v1.UseRecoveryKeyResponse], error)
+	// Complete a local sign-in that Login answered with second_factor_required,
+	// using an authenticator code or a recovery code (public)
+	VerifySecondFactor(context.Context, *connect.Request[v1.VerifySecondFactorRequest]) (*connect.Response[v1.VerifySecondFactorResponse], error)
+	// Report whether the caller's account has two-factor authentication
+	GetTwoFactorStatus(context.Context, *connect.Request[v1.GetTwoFactorStatusRequest]) (*connect.Response[v1.GetTwoFactorStatusResponse], error)
+	// Start adding an authenticator app to the caller's local account
+	BeginTwoFactorEnrollment(context.Context, *connect.Request[v1.BeginTwoFactorEnrollmentRequest]) (*connect.Response[v1.BeginTwoFactorEnrollmentResponse], error)
+	// Turn two-factor authentication on with a code from the new authenticator
+	ConfirmTwoFactorEnrollment(context.Context, *connect.Request[v1.ConfirmTwoFactorEnrollmentRequest]) (*connect.Response[v1.ConfirmTwoFactorEnrollmentResponse], error)
+	// Turn two-factor authentication off for the caller's local account
+	DisableTwoFactor(context.Context, *connect.Request[v1.DisableTwoFactorRequest]) (*connect.Response[v1.DisableTwoFactorResponse], error)
+	// Replace the caller's two-factor recovery codes
+	RegenerateRecoveryCodes(context.Context, *connect.Request[v1.RegenerateRecoveryCodesRequest]) (*connect.Response[v1.RegenerateRecoveryCodesResponse], error)
 }
 
 // NewAuthServiceClient constructs a client for the carbonpanel.v1.AuthService service. By default,
@@ -252,29 +283,71 @@ func NewAuthServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithSchema(authServiceMethods.ByName("UseRecoveryKey")),
 			connect.WithClientOptions(opts...),
 		),
+		verifySecondFactor: connect.NewClient[v1.VerifySecondFactorRequest, v1.VerifySecondFactorResponse](
+			httpClient,
+			baseURL+AuthServiceVerifySecondFactorProcedure,
+			connect.WithSchema(authServiceMethods.ByName("VerifySecondFactor")),
+			connect.WithClientOptions(opts...),
+		),
+		getTwoFactorStatus: connect.NewClient[v1.GetTwoFactorStatusRequest, v1.GetTwoFactorStatusResponse](
+			httpClient,
+			baseURL+AuthServiceGetTwoFactorStatusProcedure,
+			connect.WithSchema(authServiceMethods.ByName("GetTwoFactorStatus")),
+			connect.WithClientOptions(opts...),
+		),
+		beginTwoFactorEnrollment: connect.NewClient[v1.BeginTwoFactorEnrollmentRequest, v1.BeginTwoFactorEnrollmentResponse](
+			httpClient,
+			baseURL+AuthServiceBeginTwoFactorEnrollmentProcedure,
+			connect.WithSchema(authServiceMethods.ByName("BeginTwoFactorEnrollment")),
+			connect.WithClientOptions(opts...),
+		),
+		confirmTwoFactorEnrollment: connect.NewClient[v1.ConfirmTwoFactorEnrollmentRequest, v1.ConfirmTwoFactorEnrollmentResponse](
+			httpClient,
+			baseURL+AuthServiceConfirmTwoFactorEnrollmentProcedure,
+			connect.WithSchema(authServiceMethods.ByName("ConfirmTwoFactorEnrollment")),
+			connect.WithClientOptions(opts...),
+		),
+		disableTwoFactor: connect.NewClient[v1.DisableTwoFactorRequest, v1.DisableTwoFactorResponse](
+			httpClient,
+			baseURL+AuthServiceDisableTwoFactorProcedure,
+			connect.WithSchema(authServiceMethods.ByName("DisableTwoFactor")),
+			connect.WithClientOptions(opts...),
+		),
+		regenerateRecoveryCodes: connect.NewClient[v1.RegenerateRecoveryCodesRequest, v1.RegenerateRecoveryCodesResponse](
+			httpClient,
+			baseURL+AuthServiceRegenerateRecoveryCodesProcedure,
+			connect.WithSchema(authServiceMethods.ByName("RegenerateRecoveryCodes")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // authServiceClient implements AuthServiceClient.
 type authServiceClient struct {
-	getAuthStatus      *connect.Client[v1.GetAuthStatusRequest, v1.GetAuthStatusResponse]
-	login              *connect.Client[v1.LoginRequest, v1.LoginResponse]
-	logout             *connect.Client[v1.LogoutRequest, v1.LogoutResponse]
-	register           *connect.Client[v1.RegisterRequest, v1.RegisterResponse]
-	getCurrentUser     *connect.Client[v1.GetCurrentUserRequest, v1.GetCurrentUserResponse]
-	changePassword     *connect.Client[v1.ChangePasswordRequest, v1.ChangePasswordResponse]
-	getOIDCLoginURL    *connect.Client[v1.GetOIDCLoginURLRequest, v1.GetOIDCLoginURLResponse]
-	getAuthConfig      *connect.Client[v1.GetAuthConfigRequest, v1.GetAuthConfigResponse]
-	updateAuthSettings *connect.Client[v1.UpdateAuthSettingsRequest, v1.UpdateAuthSettingsResponse]
-	createInvite       *connect.Client[v1.CreateInviteRequest, v1.CreateInviteResponse]
-	listInvites        *connect.Client[v1.ListInvitesRequest, v1.ListInvitesResponse]
-	getInvite          *connect.Client[v1.GetInviteRequest, v1.GetInviteResponse]
-	deleteInvite       *connect.Client[v1.DeleteInviteRequest, v1.DeleteInviteResponse]
-	validateInvite     *connect.Client[v1.ValidateInviteRequest, v1.ValidateInviteResponse]
-	createAPIToken     *connect.Client[v1.CreateAPITokenRequest, v1.CreateAPITokenResponse]
-	listAPITokens      *connect.Client[v1.ListAPITokensRequest, v1.ListAPITokensResponse]
-	deleteAPIToken     *connect.Client[v1.DeleteAPITokenRequest, v1.DeleteAPITokenResponse]
-	useRecoveryKey     *connect.Client[v1.UseRecoveryKeyRequest, v1.UseRecoveryKeyResponse]
+	getAuthStatus              *connect.Client[v1.GetAuthStatusRequest, v1.GetAuthStatusResponse]
+	login                      *connect.Client[v1.LoginRequest, v1.LoginResponse]
+	logout                     *connect.Client[v1.LogoutRequest, v1.LogoutResponse]
+	register                   *connect.Client[v1.RegisterRequest, v1.RegisterResponse]
+	getCurrentUser             *connect.Client[v1.GetCurrentUserRequest, v1.GetCurrentUserResponse]
+	changePassword             *connect.Client[v1.ChangePasswordRequest, v1.ChangePasswordResponse]
+	getOIDCLoginURL            *connect.Client[v1.GetOIDCLoginURLRequest, v1.GetOIDCLoginURLResponse]
+	getAuthConfig              *connect.Client[v1.GetAuthConfigRequest, v1.GetAuthConfigResponse]
+	updateAuthSettings         *connect.Client[v1.UpdateAuthSettingsRequest, v1.UpdateAuthSettingsResponse]
+	createInvite               *connect.Client[v1.CreateInviteRequest, v1.CreateInviteResponse]
+	listInvites                *connect.Client[v1.ListInvitesRequest, v1.ListInvitesResponse]
+	getInvite                  *connect.Client[v1.GetInviteRequest, v1.GetInviteResponse]
+	deleteInvite               *connect.Client[v1.DeleteInviteRequest, v1.DeleteInviteResponse]
+	validateInvite             *connect.Client[v1.ValidateInviteRequest, v1.ValidateInviteResponse]
+	createAPIToken             *connect.Client[v1.CreateAPITokenRequest, v1.CreateAPITokenResponse]
+	listAPITokens              *connect.Client[v1.ListAPITokensRequest, v1.ListAPITokensResponse]
+	deleteAPIToken             *connect.Client[v1.DeleteAPITokenRequest, v1.DeleteAPITokenResponse]
+	useRecoveryKey             *connect.Client[v1.UseRecoveryKeyRequest, v1.UseRecoveryKeyResponse]
+	verifySecondFactor         *connect.Client[v1.VerifySecondFactorRequest, v1.VerifySecondFactorResponse]
+	getTwoFactorStatus         *connect.Client[v1.GetTwoFactorStatusRequest, v1.GetTwoFactorStatusResponse]
+	beginTwoFactorEnrollment   *connect.Client[v1.BeginTwoFactorEnrollmentRequest, v1.BeginTwoFactorEnrollmentResponse]
+	confirmTwoFactorEnrollment *connect.Client[v1.ConfirmTwoFactorEnrollmentRequest, v1.ConfirmTwoFactorEnrollmentResponse]
+	disableTwoFactor           *connect.Client[v1.DisableTwoFactorRequest, v1.DisableTwoFactorResponse]
+	regenerateRecoveryCodes    *connect.Client[v1.RegenerateRecoveryCodesRequest, v1.RegenerateRecoveryCodesResponse]
 }
 
 // GetAuthStatus calls carbonpanel.v1.AuthService.GetAuthStatus.
@@ -367,6 +440,36 @@ func (c *authServiceClient) UseRecoveryKey(ctx context.Context, req *connect.Req
 	return c.useRecoveryKey.CallUnary(ctx, req)
 }
 
+// VerifySecondFactor calls carbonpanel.v1.AuthService.VerifySecondFactor.
+func (c *authServiceClient) VerifySecondFactor(ctx context.Context, req *connect.Request[v1.VerifySecondFactorRequest]) (*connect.Response[v1.VerifySecondFactorResponse], error) {
+	return c.verifySecondFactor.CallUnary(ctx, req)
+}
+
+// GetTwoFactorStatus calls carbonpanel.v1.AuthService.GetTwoFactorStatus.
+func (c *authServiceClient) GetTwoFactorStatus(ctx context.Context, req *connect.Request[v1.GetTwoFactorStatusRequest]) (*connect.Response[v1.GetTwoFactorStatusResponse], error) {
+	return c.getTwoFactorStatus.CallUnary(ctx, req)
+}
+
+// BeginTwoFactorEnrollment calls carbonpanel.v1.AuthService.BeginTwoFactorEnrollment.
+func (c *authServiceClient) BeginTwoFactorEnrollment(ctx context.Context, req *connect.Request[v1.BeginTwoFactorEnrollmentRequest]) (*connect.Response[v1.BeginTwoFactorEnrollmentResponse], error) {
+	return c.beginTwoFactorEnrollment.CallUnary(ctx, req)
+}
+
+// ConfirmTwoFactorEnrollment calls carbonpanel.v1.AuthService.ConfirmTwoFactorEnrollment.
+func (c *authServiceClient) ConfirmTwoFactorEnrollment(ctx context.Context, req *connect.Request[v1.ConfirmTwoFactorEnrollmentRequest]) (*connect.Response[v1.ConfirmTwoFactorEnrollmentResponse], error) {
+	return c.confirmTwoFactorEnrollment.CallUnary(ctx, req)
+}
+
+// DisableTwoFactor calls carbonpanel.v1.AuthService.DisableTwoFactor.
+func (c *authServiceClient) DisableTwoFactor(ctx context.Context, req *connect.Request[v1.DisableTwoFactorRequest]) (*connect.Response[v1.DisableTwoFactorResponse], error) {
+	return c.disableTwoFactor.CallUnary(ctx, req)
+}
+
+// RegenerateRecoveryCodes calls carbonpanel.v1.AuthService.RegenerateRecoveryCodes.
+func (c *authServiceClient) RegenerateRecoveryCodes(ctx context.Context, req *connect.Request[v1.RegenerateRecoveryCodesRequest]) (*connect.Response[v1.RegenerateRecoveryCodesResponse], error) {
+	return c.regenerateRecoveryCodes.CallUnary(ctx, req)
+}
+
 // AuthServiceHandler is an implementation of the carbonpanel.v1.AuthService service.
 type AuthServiceHandler interface {
 	// Check auth system status (public)
@@ -405,6 +508,19 @@ type AuthServiceHandler interface {
 	DeleteAPIToken(context.Context, *connect.Request[v1.DeleteAPITokenRequest]) (*connect.Response[v1.DeleteAPITokenResponse], error)
 	// Use recovery key to reset all users and return to first-user-setup (public)
 	UseRecoveryKey(context.Context, *connect.Request[v1.UseRecoveryKeyRequest]) (*connect.Response[v1.UseRecoveryKeyResponse], error)
+	// Complete a local sign-in that Login answered with second_factor_required,
+	// using an authenticator code or a recovery code (public)
+	VerifySecondFactor(context.Context, *connect.Request[v1.VerifySecondFactorRequest]) (*connect.Response[v1.VerifySecondFactorResponse], error)
+	// Report whether the caller's account has two-factor authentication
+	GetTwoFactorStatus(context.Context, *connect.Request[v1.GetTwoFactorStatusRequest]) (*connect.Response[v1.GetTwoFactorStatusResponse], error)
+	// Start adding an authenticator app to the caller's local account
+	BeginTwoFactorEnrollment(context.Context, *connect.Request[v1.BeginTwoFactorEnrollmentRequest]) (*connect.Response[v1.BeginTwoFactorEnrollmentResponse], error)
+	// Turn two-factor authentication on with a code from the new authenticator
+	ConfirmTwoFactorEnrollment(context.Context, *connect.Request[v1.ConfirmTwoFactorEnrollmentRequest]) (*connect.Response[v1.ConfirmTwoFactorEnrollmentResponse], error)
+	// Turn two-factor authentication off for the caller's local account
+	DisableTwoFactor(context.Context, *connect.Request[v1.DisableTwoFactorRequest]) (*connect.Response[v1.DisableTwoFactorResponse], error)
+	// Replace the caller's two-factor recovery codes
+	RegenerateRecoveryCodes(context.Context, *connect.Request[v1.RegenerateRecoveryCodesRequest]) (*connect.Response[v1.RegenerateRecoveryCodesResponse], error)
 }
 
 // NewAuthServiceHandler builds an HTTP handler from the service implementation. It returns the path
@@ -522,6 +638,42 @@ func NewAuthServiceHandler(svc AuthServiceHandler, opts ...connect.HandlerOption
 		connect.WithSchema(authServiceMethods.ByName("UseRecoveryKey")),
 		connect.WithHandlerOptions(opts...),
 	)
+	authServiceVerifySecondFactorHandler := connect.NewUnaryHandler(
+		AuthServiceVerifySecondFactorProcedure,
+		svc.VerifySecondFactor,
+		connect.WithSchema(authServiceMethods.ByName("VerifySecondFactor")),
+		connect.WithHandlerOptions(opts...),
+	)
+	authServiceGetTwoFactorStatusHandler := connect.NewUnaryHandler(
+		AuthServiceGetTwoFactorStatusProcedure,
+		svc.GetTwoFactorStatus,
+		connect.WithSchema(authServiceMethods.ByName("GetTwoFactorStatus")),
+		connect.WithHandlerOptions(opts...),
+	)
+	authServiceBeginTwoFactorEnrollmentHandler := connect.NewUnaryHandler(
+		AuthServiceBeginTwoFactorEnrollmentProcedure,
+		svc.BeginTwoFactorEnrollment,
+		connect.WithSchema(authServiceMethods.ByName("BeginTwoFactorEnrollment")),
+		connect.WithHandlerOptions(opts...),
+	)
+	authServiceConfirmTwoFactorEnrollmentHandler := connect.NewUnaryHandler(
+		AuthServiceConfirmTwoFactorEnrollmentProcedure,
+		svc.ConfirmTwoFactorEnrollment,
+		connect.WithSchema(authServiceMethods.ByName("ConfirmTwoFactorEnrollment")),
+		connect.WithHandlerOptions(opts...),
+	)
+	authServiceDisableTwoFactorHandler := connect.NewUnaryHandler(
+		AuthServiceDisableTwoFactorProcedure,
+		svc.DisableTwoFactor,
+		connect.WithSchema(authServiceMethods.ByName("DisableTwoFactor")),
+		connect.WithHandlerOptions(opts...),
+	)
+	authServiceRegenerateRecoveryCodesHandler := connect.NewUnaryHandler(
+		AuthServiceRegenerateRecoveryCodesProcedure,
+		svc.RegenerateRecoveryCodes,
+		connect.WithSchema(authServiceMethods.ByName("RegenerateRecoveryCodes")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/carbonpanel.v1.AuthService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case AuthServiceGetAuthStatusProcedure:
@@ -560,6 +712,18 @@ func NewAuthServiceHandler(svc AuthServiceHandler, opts ...connect.HandlerOption
 			authServiceDeleteAPITokenHandler.ServeHTTP(w, r)
 		case AuthServiceUseRecoveryKeyProcedure:
 			authServiceUseRecoveryKeyHandler.ServeHTTP(w, r)
+		case AuthServiceVerifySecondFactorProcedure:
+			authServiceVerifySecondFactorHandler.ServeHTTP(w, r)
+		case AuthServiceGetTwoFactorStatusProcedure:
+			authServiceGetTwoFactorStatusHandler.ServeHTTP(w, r)
+		case AuthServiceBeginTwoFactorEnrollmentProcedure:
+			authServiceBeginTwoFactorEnrollmentHandler.ServeHTTP(w, r)
+		case AuthServiceConfirmTwoFactorEnrollmentProcedure:
+			authServiceConfirmTwoFactorEnrollmentHandler.ServeHTTP(w, r)
+		case AuthServiceDisableTwoFactorProcedure:
+			authServiceDisableTwoFactorHandler.ServeHTTP(w, r)
+		case AuthServiceRegenerateRecoveryCodesProcedure:
+			authServiceRegenerateRecoveryCodesHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -639,4 +803,28 @@ func (UnimplementedAuthServiceHandler) DeleteAPIToken(context.Context, *connect.
 
 func (UnimplementedAuthServiceHandler) UseRecoveryKey(context.Context, *connect.Request[v1.UseRecoveryKeyRequest]) (*connect.Response[v1.UseRecoveryKeyResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.AuthService.UseRecoveryKey is not implemented"))
+}
+
+func (UnimplementedAuthServiceHandler) VerifySecondFactor(context.Context, *connect.Request[v1.VerifySecondFactorRequest]) (*connect.Response[v1.VerifySecondFactorResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.AuthService.VerifySecondFactor is not implemented"))
+}
+
+func (UnimplementedAuthServiceHandler) GetTwoFactorStatus(context.Context, *connect.Request[v1.GetTwoFactorStatusRequest]) (*connect.Response[v1.GetTwoFactorStatusResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.AuthService.GetTwoFactorStatus is not implemented"))
+}
+
+func (UnimplementedAuthServiceHandler) BeginTwoFactorEnrollment(context.Context, *connect.Request[v1.BeginTwoFactorEnrollmentRequest]) (*connect.Response[v1.BeginTwoFactorEnrollmentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.AuthService.BeginTwoFactorEnrollment is not implemented"))
+}
+
+func (UnimplementedAuthServiceHandler) ConfirmTwoFactorEnrollment(context.Context, *connect.Request[v1.ConfirmTwoFactorEnrollmentRequest]) (*connect.Response[v1.ConfirmTwoFactorEnrollmentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.AuthService.ConfirmTwoFactorEnrollment is not implemented"))
+}
+
+func (UnimplementedAuthServiceHandler) DisableTwoFactor(context.Context, *connect.Request[v1.DisableTwoFactorRequest]) (*connect.Response[v1.DisableTwoFactorResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.AuthService.DisableTwoFactor is not implemented"))
+}
+
+func (UnimplementedAuthServiceHandler) RegenerateRecoveryCodes(context.Context, *connect.Request[v1.RegenerateRecoveryCodesRequest]) (*connect.Response[v1.RegenerateRecoveryCodesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.AuthService.RegenerateRecoveryCodes is not implemented"))
 }

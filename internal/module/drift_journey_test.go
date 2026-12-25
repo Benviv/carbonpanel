@@ -497,9 +497,8 @@ func TestCreateModuleCancellationRecordsStoppedContainer(t *testing.T) {
 	// Cancellation at the HTTP handler would race the client decoding it.
 	if err := store.DB().Callback().Update().Before("gorm:update").
 		Register("fixture:cancel_created_module", func(tx *gorm.DB) {
-			row, ok := tx.Statement.Dest.(*storage.Module)
-			if ok && row.ID == mod.ID && row.ContainerID == daemon.nextCreateID &&
-				row.Status == storage.ModuleStatusStopped {
+			columns, _ := tx.Statement.Dest.(map[string]any)
+			if columns["container_id"] == daemon.nextCreateID && columns["status"] == storage.ModuleStatusStopped {
 				cancel()
 			}
 		}); err != nil {

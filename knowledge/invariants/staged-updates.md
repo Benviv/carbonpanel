@@ -27,6 +27,7 @@ finishes that target before releasing the lease. An unconsumed applied engine ro
 
 # Publisher outcome
 
+A due batch commits each live config change and its `staged_config.apply` event in one transaction. Compensation and interrupted-publication recovery likewise commit the restored config, retryable status and `staged_config.revert` together. An audit insertion failure leaves the previous config and staged status intact. Each event links the config, batch and server. An authenticated execution supplies the actor. Background sweeps and startup recovery leave it empty.
 A due batch publisher returns a typed definite or uncertain outcome. A rejected publish or a proven
 pre-acceptance failure compensates files, config, module rows and the undo snapshot exactly as
 before, keeps rows staged and leaves the batch open. Once any module container in the batch has been
@@ -42,11 +43,11 @@ lock for review. A module row whose staged change needs no container recreate is
 with the other compensated state; only a staged module recreate can have replaced a runtime whose
 identity is not recorded on the server row, so that case still retains the batch for review. A retry
 restores a field still at the staged value, skips one already at its recorded base, and refuses any
-other value. Startup recovery runs once, then a bounded scheduler retry (three attempts, thirty seconds
-apart, before the sweep) re-observes a batch retained because the daemon was unreachable. The retry
-never publishes: a still-unknown identity leaves the batch, snapshot and review lock exactly as they
-were. Startup container reconciliation leaves the recorded identity of a server with an active
-staged publication unadopted so recovery makes that comparison first.
+other value. Unresolved startup recovery or failed sweep compensation arms bounded recovery
+(three attempts, thirty seconds apart, before the sweep). Recovery retries never publish or release
+an unverified lock. An existing lease does not reset the budget. Startup container reconciliation
+leaves the recorded identity of a server with an active staged publication unadopted so recovery
+makes that comparison first.
 
 A due sweep that meets a batch retained by its own active server-operation lock
 treats it as an intentional hold: no apply error, no republish and no second

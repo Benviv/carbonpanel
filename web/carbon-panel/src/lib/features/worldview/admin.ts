@@ -6,7 +6,7 @@
  * the gating and confirmation copy can be tested without a browser.
  */
 
-export type AdminActionId = 'teleport' | 'save-world' | 'pause-autosave';
+export type AdminActionId = 'teleport' | 'save-world' | 'pause-autosave' | 'resume-autosave';
 
 export interface AdminAction {
 	id: AdminActionId;
@@ -86,6 +86,13 @@ export function adminActions(canCommandServer: boolean, dimension?: string | nul
 				'Pauses automatic world saves. Changes made while paused are not written to disk until saving is resumed.',
 			allowed: canCommandServer,
 			deniedReason: DENIED
+		},
+		{
+			id: 'resume-autosave',
+			label: 'Resume autosave',
+			consequence: 'Re-enables automatic world saves on this server.',
+			allowed: canCommandServer,
+			deniedReason: DENIED
 		}
 	];
 }
@@ -116,6 +123,8 @@ export function buildAdminRequest(
 			return { serverId, command: 'save-all flush' };
 		case 'pause-autosave':
 			return { serverId, command: 'save-off' };
+		case 'resume-autosave':
+			return { serverId, command: 'save-on' };
 		default:
 			return null;
 	}

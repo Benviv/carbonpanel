@@ -55,6 +55,9 @@ const (
 	// UserServiceBeginOIDCLinkProcedure is the fully-qualified name of the UserService's BeginOIDCLink
 	// RPC.
 	UserServiceBeginOIDCLinkProcedure = "/carbonpanel.v1.UserService/BeginOIDCLink"
+	// UserServiceResetUserTwoFactorProcedure is the fully-qualified name of the UserService's
+	// ResetUserTwoFactor RPC.
+	UserServiceResetUserTwoFactorProcedure = "/carbonpanel.v1.UserService/ResetUserTwoFactor"
 )
 
 // UserServiceClient is a client for the carbonpanel.v1.UserService service.
@@ -72,6 +75,9 @@ type UserServiceClient interface {
 	// Begin explicit local-admin OIDC identity linking. The authenticated local
 	// admin receives a short-lived single-use link token for the OIDC login URL.
 	BeginOIDCLink(context.Context, *connect.Request[v1.BeginOIDCLinkRequest]) (*connect.Response[v1.BeginOIDCLinkResponse], error)
+	// Remove another user's two-factor authentication and sign them out, for a
+	// user who lost both their authenticator and their recovery codes
+	ResetUserTwoFactor(context.Context, *connect.Request[v1.ResetUserTwoFactorRequest]) (*connect.Response[v1.ResetUserTwoFactorResponse], error)
 }
 
 // NewUserServiceClient constructs a client for the carbonpanel.v1.UserService service. By default,
@@ -121,17 +127,24 @@ func NewUserServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithSchema(userServiceMethods.ByName("BeginOIDCLink")),
 			connect.WithClientOptions(opts...),
 		),
+		resetUserTwoFactor: connect.NewClient[v1.ResetUserTwoFactorRequest, v1.ResetUserTwoFactorResponse](
+			httpClient,
+			baseURL+UserServiceResetUserTwoFactorProcedure,
+			connect.WithSchema(userServiceMethods.ByName("ResetUserTwoFactor")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // userServiceClient implements UserServiceClient.
 type userServiceClient struct {
-	listUsers     *connect.Client[v1.ListUsersRequest, v1.ListUsersResponse]
-	getUser       *connect.Client[v1.GetUserRequest, v1.GetUserResponse]
-	createUser    *connect.Client[v1.CreateUserRequest, v1.CreateUserResponse]
-	updateUser    *connect.Client[v1.UpdateUserRequest, v1.UpdateUserResponse]
-	deleteUser    *connect.Client[v1.DeleteUserRequest, v1.DeleteUserResponse]
-	beginOIDCLink *connect.Client[v1.BeginOIDCLinkRequest, v1.BeginOIDCLinkResponse]
+	listUsers          *connect.Client[v1.ListUsersRequest, v1.ListUsersResponse]
+	getUser            *connect.Client[v1.GetUserRequest, v1.GetUserResponse]
+	createUser         *connect.Client[v1.CreateUserRequest, v1.CreateUserResponse]
+	updateUser         *connect.Client[v1.UpdateUserRequest, v1.UpdateUserResponse]
+	deleteUser         *connect.Client[v1.DeleteUserRequest, v1.DeleteUserResponse]
+	beginOIDCLink      *connect.Client[v1.BeginOIDCLinkRequest, v1.BeginOIDCLinkResponse]
+	resetUserTwoFactor *connect.Client[v1.ResetUserTwoFactorRequest, v1.ResetUserTwoFactorResponse]
 }
 
 // ListUsers calls carbonpanel.v1.UserService.ListUsers.
@@ -164,6 +177,11 @@ func (c *userServiceClient) BeginOIDCLink(ctx context.Context, req *connect.Requ
 	return c.beginOIDCLink.CallUnary(ctx, req)
 }
 
+// ResetUserTwoFactor calls carbonpanel.v1.UserService.ResetUserTwoFactor.
+func (c *userServiceClient) ResetUserTwoFactor(ctx context.Context, req *connect.Request[v1.ResetUserTwoFactorRequest]) (*connect.Response[v1.ResetUserTwoFactorResponse], error) {
+	return c.resetUserTwoFactor.CallUnary(ctx, req)
+}
+
 // UserServiceHandler is an implementation of the carbonpanel.v1.UserService service.
 type UserServiceHandler interface {
 	// Get all system users
@@ -179,6 +197,9 @@ type UserServiceHandler interface {
 	// Begin explicit local-admin OIDC identity linking. The authenticated local
 	// admin receives a short-lived single-use link token for the OIDC login URL.
 	BeginOIDCLink(context.Context, *connect.Request[v1.BeginOIDCLinkRequest]) (*connect.Response[v1.BeginOIDCLinkResponse], error)
+	// Remove another user's two-factor authentication and sign them out, for a
+	// user who lost both their authenticator and their recovery codes
+	ResetUserTwoFactor(context.Context, *connect.Request[v1.ResetUserTwoFactorRequest]) (*connect.Response[v1.ResetUserTwoFactorResponse], error)
 }
 
 // NewUserServiceHandler builds an HTTP handler from the service implementation. It returns the path
@@ -224,6 +245,12 @@ func NewUserServiceHandler(svc UserServiceHandler, opts ...connect.HandlerOption
 		connect.WithSchema(userServiceMethods.ByName("BeginOIDCLink")),
 		connect.WithHandlerOptions(opts...),
 	)
+	userServiceResetUserTwoFactorHandler := connect.NewUnaryHandler(
+		UserServiceResetUserTwoFactorProcedure,
+		svc.ResetUserTwoFactor,
+		connect.WithSchema(userServiceMethods.ByName("ResetUserTwoFactor")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/carbonpanel.v1.UserService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case UserServiceListUsersProcedure:
@@ -238,6 +265,8 @@ func NewUserServiceHandler(svc UserServiceHandler, opts ...connect.HandlerOption
 			userServiceDeleteUserHandler.ServeHTTP(w, r)
 		case UserServiceBeginOIDCLinkProcedure:
 			userServiceBeginOIDCLinkHandler.ServeHTTP(w, r)
+		case UserServiceResetUserTwoFactorProcedure:
+			userServiceResetUserTwoFactorHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -269,4 +298,8 @@ func (UnimplementedUserServiceHandler) DeleteUser(context.Context, *connect.Requ
 
 func (UnimplementedUserServiceHandler) BeginOIDCLink(context.Context, *connect.Request[v1.BeginOIDCLinkRequest]) (*connect.Response[v1.BeginOIDCLinkResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.UserService.BeginOIDCLink is not implemented"))
+}
+
+func (UnimplementedUserServiceHandler) ResetUserTwoFactor(context.Context, *connect.Request[v1.ResetUserTwoFactorRequest]) (*connect.Response[v1.ResetUserTwoFactorResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.UserService.ResetUserTwoFactor is not implemented"))
 }

@@ -39,16 +39,18 @@ one at https://mozilla.org/MPL/2.0/.
 		Save,
 		KeyRound,
 		Mail,
-		UserCog
+		UserCog,
+		ShieldOff
 	} from '@lucide/svelte';
 	import { create } from '@bufbuild/protobuf';
-	import { rpcClient } from '$lib/api/rpc-client';
+	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import type { User, Role } from '$lib/proto/carbonpanel/v1/common_pb';
 	import type { RegistrationInvite } from '$lib/proto/carbonpanel/v1/auth_pb';
 	import {
 		CreateUserRequestSchema,
 		UpdateUserRequestSchema,
-		DeleteUserRequestSchema
+		DeleteUserRequestSchema,
+		ResetUserTwoFactorRequestSchema
 	} from '$lib/proto/carbonpanel/v1/user_pb';
 	import {
 		CreateInviteRequestSchema,
@@ -232,6 +234,76 @@ one at https://mozilla.org/MPL/2.0/.
 		confirmOpen = true;
 	}
 
+	let pendingTwoFactorReset = $state<User | null>(null);
+	let resetTwoFactorOpen = $state(false);
+	// One reset at a time: while it runs, the confirmation cannot be sent again
+	// and no other reset can open, so its cleanup cannot close a later one.
+	let resettingTwoFactor = $state(false);
+	let root = $state<HTMLElement | null>(null);
+
+	function resetTwoFactor(user: User) {
+		if (resettingTwoFactor) return;
+		pendingTwoFactorReset = user;
+		resetTwoFactorOpen = true;
+	}
+
+	async function confirmResetTwoFactor() {
+		const user = pendingTwoFactorReset;
+		if (!user || resettingTwoFactor) return;
+		resettingTwoFactor = true;
+		try {
+			const request = create(ResetUserTwoFactorRequestSchema, { id: user.id });
+			await rpcClient.user.resetUserTwoFactor(request);
+			toast.success(`Two-factor authentication reset for ${user.username}`);
+			// Show the committed result even if the reload below fails.
+			users = users.map((u) => (u.id === user.id ? { ...u, twoFactorEnabled: false } : u));
+			const focusTarget = focusTargetAfterReset(user.username);
+			await loadUsers();
+			restoreFocusAfterReset(focusTarget);
+		} catch (error: unknown) {
+			if (!wasRpcErrorToasted(error)) {
+				toast.error(
+					error instanceof Error ? error.message : 'Failed to reset two-factor authentication'
+				);
+			}
+		} finally {
+			resettingTwoFactor = false;
+			if (pendingTwoFactorReset === user) pendingTwoFactorReset = null;
+		}
+	}
+
+	// A successful reset reloads the table, replacing its buttons, including
+	// the Reset button the confirmation would return focus to. Before the
+	// reload, decide where focus belongs: the same account's Edit button if
+	// focus is still with the confirmation (or nowhere), or the button the
+	// administrator moved to if it is in a user row, which the reload
+	// replaces (their labels name the user, so they are unique). Returns that
+	// button's label, or null when focus is elsewhere, such as the invite
+	// list, and will survive the reload.
+	function focusTargetAfterReset(username: string): string | null {
+		const active = document.activeElement;
+		if (!active || active === document.body || active.closest('[role="dialog"]')) {
+			return `Edit ${username}`;
+		}
+		return active.closest('tr[data-user-row]') ? active.getAttribute('aria-label') : null;
+	}
+
+	// Runs after the confirmation has closed. Svelte makes a closing dialog
+	// inert, so focus is then on the page body unless the user has moved it.
+	// Cancelling keeps the dialog's own return to the Reset button.
+	function restoreFocusAfterReset(label: string | null) {
+		if (!label) return;
+		setTimeout(() => {
+			const active = document.activeElement;
+			if (active && active !== document.body) return;
+			Array.from(
+				root?.querySelectorAll<HTMLButtonElement>('tr[data-user-row] button[aria-label]') ?? []
+			)
+				.find((button) => button.getAttribute('aria-label') === label)
+				?.focus();
+		}, 0);
+	}
+
 	async function confirmDeleteUser() {
 		const user = pendingDelete;
 		if (!user) return;
@@ -361,7 +433,7 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 </script>
 
-<div class="space-y-4">
+<div class="space-y-4" bind:this={root}>
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		<p class="text-sm text-muted-foreground">
 			Manage user accounts, role assignments, and invite links
@@ -427,6 +499,7 @@ one at https://mozilla.org/MPL/2.0/.
 						<th scope="col" class="px-3 py-2">Provider</th>
 						<th scope="col" class="px-3 py-2">Roles</th>
 						<th scope="col" class="px-3 py-2">Status</th>
+						<th scope="col" class="px-3 py-2">Two-factor</th>
 						<th scope="col" class="px-3 py-2">Created</th>
 						{#if canUpdate || canDelete}
 							<th scope="col" class="px-3 py-2 text-right">Actions</th>
@@ -435,7 +508,7 @@ one at https://mozilla.org/MPL/2.0/.
 				{/snippet}
 
 				{#each users as user (user.id)}
-					<tr>
+					<tr data-user-row>
 						<td class="max-w-[160px] px-3 py-2 font-medium whitespace-nowrap">
 							<span class="block truncate" title={user.username}>{user.username}</span>
 						</td>
@@ -460,6 +533,29 @@ one at https://mozilla.org/MPL/2.0/.
 								<CarbonTag type="green" size="sm">Active</CarbonTag>
 							{:else}
 								<CarbonTag type="red" size="sm">Inactive</CarbonTag>
+							{/if}
+						</td>
+						<td class="px-3 py-2">
+							{#if user.twoFactorEnabled}
+								<div class="flex items-center gap-2 whitespace-nowrap">
+									<CarbonTag type="green" size="sm">On</CarbonTag>
+									<!-- Admins turn off their own factor from the profile, with a code. -->
+									{#if canUpdate && user.id !== $authStore.user?.id}
+										<CarbonButton
+											size="sm"
+											kind="ghost"
+											aria-label={`Reset two-factor authentication for ${user.username}`}
+											title="Reset two-factor authentication"
+											disabled={resettingTwoFactor}
+											onclick={() => resetTwoFactor(user)}
+										>
+											<ShieldOff class="h-4 w-4" />
+											Reset
+										</CarbonButton>
+									{/if}
+								</div>
+							{:else}
+								<CarbonTag type="gray" size="sm">Off</CarbonTag>
 							{/if}
 						</td>
 						<td class="px-3 py-2 text-sm whitespace-nowrap text-muted-foreground">
@@ -1006,6 +1102,20 @@ one at https://mozilla.org/MPL/2.0/.
 		</div>
 	{/snippet}
 </CarbonModal>
+<CarbonConfirm
+	bind:open={resetTwoFactorOpen}
+	title="Reset two-factor authentication?"
+	message="Their authenticator and recovery codes stop working and their sessions end. They sign in with only their password until they turn it on again."
+	confirmLabel="Reset two-factor"
+	danger
+	confirming={resettingTwoFactor}
+	onconfirm={confirmResetTwoFactor}
+	onclose={() => (pendingTwoFactorReset = null)}
+>
+	{#snippet details()}
+		{#if pendingTwoFactorReset}{pendingTwoFactorReset.username}{/if}
+	{/snippet}
+</CarbonConfirm>
 <CarbonConfirm
 	bind:open={confirmOpen}
 	title="Delete user?"

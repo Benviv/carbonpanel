@@ -21,7 +21,7 @@ row after the store or runtime mutation succeeds. The actor comes from the
 request context, never the request payload. `writeAudit` in
 `internal/rpc/services` bounds string properties and `SubjectID`, and logs a
 failed insert without returning it, so auditing never changes the operation
-result.
+result. `activity.List` is newest first; on equal timestamps, the later insert first.
 
 The inventory's **Deferred** rows are explicit gaps: those mutations do not
 write an admin activity row in this slice and are not claimed as audited.
