@@ -47,8 +47,7 @@ A pass does not replace CI. The Go steps cover the operating system they run on;
 CI lints and runs the full suite on Linux, and compiles every package and runs
 some tests for Windows. The Windows, race, browser, vulnerability, protobuf
 compatibility, installer, release, MCP and landing page jobs and the production
-frontend build are not included. On a checkout with CRLF line endings, some
-frontend tests that search source text fail; use a checkout with LF endings.
+frontend build are not included.
 
 ## Frontend source layout
 

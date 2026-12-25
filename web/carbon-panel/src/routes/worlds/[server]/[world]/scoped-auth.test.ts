@@ -6,10 +6,12 @@ import { readFileSync } from 'node:fs';
 // The world detail route separates read access (world_view/read) from action
 // scopes (update, observe_players, servers/command). Read-only users must keep a
 // usable map view, while action failures and denials stay local to that action.
+
+// Read as LF: blockFor finds the end of a function by its LF line breaks.
 const source = readFileSync(
 	new URL('../../../../lib/components/worldview/WorldViewWorkspace.svelte', import.meta.url),
 	'utf8'
-);
+).replace(/\r\n/g, '\n');
 
 function blockFor(marker: string): string {
 	const start = source.indexOf(marker);
