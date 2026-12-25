@@ -1,7 +1,7 @@
 # OSS-507 acceptance gap — scheduling of task, backup and player settings
 
 **Audited head:** `26c43bab9802563923470bd019e4bac05738d8aa` (`deps(web): bump monaco-editor to ^0.58.0 (#918)`)
-**Checkout:** `C:/carbonpanel-wt/oss507-acceptance-gap`
+**Checkout:** `.` (the repository root)
 **Date:** 2026-12-09
 **Mode:** read-only acceptance audit. No product code or test was modified.
 **Working tree before this document:** clean (`git status --porcelain` empty).
@@ -261,5 +261,5 @@ definition contract is addressed.
 - **In scope for scheduling only as Configuration:** `ops`, `opsFile`, `enableWhitelist`,
   `whitelist`, `whitelistFile`, `enforceWhitelist` in `ServerConfig`.
 
-**Document path:** `C:/carbonpanel-wt/oss507-acceptance-gap/OSS507-ACCEPTANCE-GAP.md`
+**Document path:** `docs/audits/oss507-acceptance-gap.md`
 **Head at audit:** `26c43bab9802563923470bd019e4bac05738d8aa`
