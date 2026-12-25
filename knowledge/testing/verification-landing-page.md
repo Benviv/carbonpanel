@@ -34,6 +34,9 @@ node scripts/mcp-smoke.mjs
 The linter runs the fixed queries in `knowledge/queries.yaml`. The MCP smoke
 needs Node 24+ and network access on the first run.
 
+`make verify` and `make verify-fast` run `buf lint` and the knowledge lint
+without `-fix`, among other checks: see [Verification](verification.md).
+
 # Local note
 
 The lint script passes `--end-of-line auto` to Prettier so existing LF and CRLF
