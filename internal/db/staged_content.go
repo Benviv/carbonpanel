@@ -507,6 +507,16 @@ func requireBatchAdmission(tx *gorm.DB, serverID string) error {
 	if len(active) != 0 {
 		return fmt.Errorf("%w: server operation %s (%s) is active; retry after it finishes or is resolved", ErrUpdateBatchConflict, active[0].ID, active[0].Kind)
 	}
+	open, err := openUpdateBatch(tx, serverID)
+	if err != nil {
+		return err
+	}
+	if open != nil && open.PublishedAt != nil {
+		return fmt.Errorf("%w: open batch %s is already published and awaiting cleanup; retry after cleanup finishes", ErrUpdateBatchConflict, open.ID)
+	}
+	if open != nil && open.SealedAt != nil {
+		return fmt.Errorf("%w: open batch %s is sealed for an active or incomplete publication; retry after it resolves", ErrUpdateBatchConflict, open.ID)
+	}
 	return nil
 }
 
@@ -722,6 +732,60 @@ func (s *Store) CloseUpdateBatch(ctx context.Context, id, status string) error {
 		"status":   status,
 		"open_key": nil,
 	}).Error
+}
+
+// SealUpdateBatch stops admission into a batch whose publication left durable
+// applied rows without a confirmed lifecycle outcome. It is idempotent.
+func (s *Store) SealUpdateBatch(ctx context.Context, id string) error {
+	now := time.Now()
+	return s.db.WithContext(ctx).Model(&ServerUpdateBatch{}).
+		Where("id = ? AND status = ? AND sealed_at IS NULL", id, UpdateBatchOpen).
+		Update("sealed_at", now).Error
+}
+
+// ClaimUpdateBatchForPublication durably seals an open, unacknowledged batch
+// before a next-restart attempt copies live files or applies config.
+func (s *Store) ClaimUpdateBatchForPublication(ctx context.Context, id string) (bool, error) {
+	res := s.db.WithContext(ctx).Model(&ServerUpdateBatch{}).
+		Where("id = ? AND status = ? AND sealed_at IS NULL AND published_at IS NULL", id, UpdateBatchOpen).
+		Update("sealed_at", time.Now())
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
+}
+
+// ReleaseUpdateBatchSeal clears a seal when an attempt fully compensated and
+// left no durable applied evidence. It never clears PublishedAt.
+func (s *Store) ReleaseUpdateBatchSeal(ctx context.Context, id string) error {
+	return s.db.WithContext(ctx).Model(&ServerUpdateBatch{}).
+		Where("id = ? AND status = ? AND published_at IS NULL", id, UpdateBatchOpen).
+		Update("sealed_at", nil).Error
+}
+
+// MarkUpdateBatchPublished records acceptance of the batch's runtime
+// publication so retries finish cleanup without republishing.
+func (s *Store) MarkUpdateBatchPublished(ctx context.Context, id string) error {
+	now := time.Now()
+	return s.db.WithContext(ctx).Model(&ServerUpdateBatch{}).
+		Where("id = ? AND status = ? AND published_at IS NULL", id, UpdateBatchOpen).
+		Updates(map[string]any{"published_at": now, "sealed_at": now}).Error
+}
+
+// CountBatchContentByStatus counts one batch's content rows in a status.
+func (s *Store) CountBatchContentByStatus(ctx context.Context, batchID string, status StagedStatus) (int64, error) {
+	var count int64
+	err := s.db.WithContext(ctx).Model(&StagedContentChange{}).
+		Where("batch_id = ? AND status = ?", batchID, status).Count(&count).Error
+	return count, err
+}
+
+// WindowMatches reports whether the batch window matches the supplied schedule.
+func (b *ServerUpdateBatch) WindowMatches(window UpdateWindow, applyAt *time.Time, idleMinutes int) bool {
+	if b == nil {
+		return false
+	}
+	return batchWindowMatches(b, window, applyAt, idleMinutes)
 }
 
 // ListBatchContent returns staged content still waiting in one batch.
