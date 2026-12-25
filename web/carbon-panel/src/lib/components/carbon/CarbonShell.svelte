@@ -38,6 +38,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { type Node } from '$lib/proto/carbonpanel/v1/node_pb';
 	import { describeNodeStatus, summarizeNodes } from '$lib/utils/node-status';
 	import CarbonTag from './CarbonTag.svelte';
+	import CredentialUnavailableNotice from './CredentialUnavailableNotice.svelte';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { theme } from '$lib/display-preferences.svelte';
 
 	interface Props {
@@ -45,6 +47,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	let { children }: Props = $props();
+	const demoMode = isPublicDemoSession();
 
 	let sideNavExpanded = $state(true);
 	let profileOpen = $state(false);
@@ -528,59 +531,74 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					onclick={() => (profileDialogOpen = false)}
 					class="focus-ring block truncate text-sm text-accent-text hover:underline"
 				>
-					Manage profile, password and API tokens
+					{demoMode ? 'Manage profile and API tokens' : 'Manage profile, password and API tokens'}
 				</a>
-				<div class="space-y-3 border-t border-border pt-4">
-					<h3 class="text-sm font-semibold text-foreground">Change password</h3>
-					<CarbonTextInput
-						revealable
-						type="password"
-						label="Current password"
-						autocomplete="current-password"
-						bind:value={passwordOld}
-						disabled={passwordSaving}
-					/>
-					<CarbonTextInput
-						revealable
-						type="password"
-						label="New password"
-						autocomplete="new-password"
-						placeholder="Minimum 12 characters"
-						bind:value={passwordNew}
-						disabled={passwordSaving}
-					/>
-					<CarbonTextInput
-						revealable
-						type="password"
-						label="Confirm new password"
-						autocomplete="new-password"
-						bind:value={passwordConfirm}
-						disabled={passwordSaving}
-					/>
-					{#if passwordError}
-						<p class="text-xs text-destructive-text">{passwordError}</p>
-					{/if}
-					{#if passwordDone}
-						<p class="text-xs text-success-text">Password changed.</p>
-					{/if}
-					<div class="flex items-center justify-end gap-3">
-						<CarbonButton
-							kind="secondary"
-							onclick={() => (profileDialogOpen = false)}
-							class="rounded-none"
-						>
-							Close
-						</CarbonButton>
-						<CarbonButton
-							kind="primary"
-							onclick={handleDialogPasswordChange}
-							disabled={passwordSaving}
-							class="rounded-none"
-						>
-							{#if passwordSaving}Updating…{:else}Update password{/if}
-						</CarbonButton>
+				{#if demoMode}
+					<div class="space-y-3 border-t border-border pt-4">
+						<CredentialUnavailableNotice />
+						<div class="flex items-center justify-end gap-3">
+							<CarbonButton
+								kind="secondary"
+								onclick={() => (profileDialogOpen = false)}
+								class="rounded-none"
+							>
+								Close
+							</CarbonButton>
+						</div>
 					</div>
-				</div>
+				{:else}
+					<div class="space-y-3 border-t border-border pt-4">
+						<h3 class="text-sm font-semibold text-foreground">Change password</h3>
+						<CarbonTextInput
+							revealable
+							type="password"
+							label="Current password"
+							autocomplete="current-password"
+							bind:value={passwordOld}
+							disabled={passwordSaving}
+						/>
+						<CarbonTextInput
+							revealable
+							type="password"
+							label="New password"
+							autocomplete="new-password"
+							placeholder="Minimum 12 characters"
+							bind:value={passwordNew}
+							disabled={passwordSaving}
+						/>
+						<CarbonTextInput
+							revealable
+							type="password"
+							label="Confirm new password"
+							autocomplete="new-password"
+							bind:value={passwordConfirm}
+							disabled={passwordSaving}
+						/>
+						{#if passwordError}
+							<p class="text-xs text-destructive-text">{passwordError}</p>
+						{/if}
+						{#if passwordDone}
+							<p class="text-xs text-success-text">Password changed.</p>
+						{/if}
+						<div class="flex items-center justify-end gap-3">
+							<CarbonButton
+								kind="secondary"
+								onclick={() => (profileDialogOpen = false)}
+								class="rounded-none"
+							>
+								Close
+							</CarbonButton>
+							<CarbonButton
+								kind="primary"
+								onclick={handleDialogPasswordChange}
+								disabled={passwordSaving}
+								class="rounded-none"
+							>
+								{#if passwordSaving}Updating…{:else}Update password{/if}
+							</CarbonButton>
+						</div>
+					</div>
+				{/if}
 			</div>
 		{:else}
 			<p class="text-sm text-muted-foreground">No signed-in user.</p>

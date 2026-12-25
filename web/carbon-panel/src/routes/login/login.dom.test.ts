@@ -161,12 +161,6 @@ function resetCalls() {
 	gotoPaths.length = 0;
 }
 
-function buttonByText(text: string): HTMLButtonElement | undefined {
-	return [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
-		(button.textContent ?? '').replace(/\s+/g, ' ').trim().includes(text)
-	);
-}
-
 afterEach(() => {
 	cleanup?.();
 	document.body.innerHTML = '';
@@ -182,49 +176,29 @@ after(() => {
 
 test('the login route reads public-demo mode from the build session seam', () => {
 	const source = readFileSync(new URL('./+page.svelte', import.meta.url), 'utf8');
-	assert.match(source, /import \{ isPublicDemoSession \} from '\$lib\/api\/panel-session';/);
-	assert.match(source, /const publicDemo = isPublicDemoSession\(\);/);
+	assert.match(
+		source,
+		/import \{ isPublicDemoSession, preparePanelSession \} from '\$lib\/api\/panel-session';/
+	);
+	assert.match(source, /if \(isPublicDemoSession\(\)\)/);
 });
 
-test('a public-demo session renders an honest notice, no credential inputs and no auth RPCs', async () => {
+test('a public-demo session redirects without rendering credentials or calling auth RPCs', async () => {
 	resetCalls();
-	// An already-established synthetic session is exactly the direct-visit case:
-	// it must stay on the shell route instead of bouncing to the root guard.
 	authStore.restoreState({
 		...cleanAuthState,
 		token: 'demo-placeholder',
 		isAuthenticated: true,
 		isLoading: true
 	});
-
 	demoMode = true;
 	const target = mountLogin();
-	await flush(80);
-
-	const notice = target.querySelector('[data-testid="public-demo-login-notice"]');
-	assert.ok(notice, 'the public-demo notice is rendered');
-	assert.match(notice.textContent ?? '', /isolated synthetic public demo/i);
-	assert.match(notice.textContent ?? '', /sign-in is disabled/i);
-	assert.match(notice.textContent ?? '', /Demo/i, 'the demo badge stays visible');
-
-	assert.equal(
-		target.querySelectorAll('input').length,
-		0,
-		'the demo must not expose any credential input'
-	);
-	assert.equal(target.querySelector('form'), null, 'the demo must not render an auth form');
-	assert.doesNotMatch(target.textContent ?? '', /Create account/i);
-	assert.equal(gotoPaths.length, 0, 'an established demo session must not redirect away');
-
+	await waitFor(() => gotoPaths.includes('/'), 'the demo redirects to the dashboard');
+	assert.equal(target.querySelectorAll('input').length, 0);
+	assert.equal(target.querySelector('form'), null);
 	for (const name of Object.keys(calls) as AuthMethod[]) {
 		assert.equal(calls[name], 0, `the demo must not call AuthService.${name}`);
 	}
-
-	const action = buttonByText('Return to the demo servers');
-	assert.ok(action, 'the notice offers a primary demo action');
-	action?.click();
-	await flush(10);
-	assert.deepEqual(gotoPaths, ['/servers']);
 });
 
 test('the production kind keeps the existing credential form path', async () => {

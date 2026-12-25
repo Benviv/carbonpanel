@@ -352,7 +352,11 @@ test('only the demo adds banner clearance to notifications once the save bar clo
 	for (const name of ['--offset-bottom', '--mobile-offset-bottom']) {
 		assert.match(banner, new RegExp(name + ': calc\\(\\s*var\\(--carbon-bottom-inset, 0px\\)'));
 	}
-	assert.doesNotMatch(toaster, /--carbon-bottom-inset/);
+	assert.match(toaster, /html:has\(\[data-demo-banner\]\)/);
+	assert.match(
+		toaster,
+		/max\(var\(--carbon-floating-bar-clearance, 0px\), var\(--carbon-bottom-inset, 0px\)\)/
+	);
 });
 
 test('the fixed save bar clears the demo banner without changing ordinary anchoring', () => {

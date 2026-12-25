@@ -406,7 +406,7 @@ test('public-demo mode with a dirty section keeps the bar clear of the demo bann
 			'a dirty demo session keeps the focus-target label'
 		);
 		assert.equal(
-			bar.parentElement?.classList.contains('bottom-[var(--carbon-bottom-inset,0px)]'),
+			bar.parentElement?.classList.contains('mb-[var(--carbon-bottom-inset,0px)]'),
 			true,
 			'the bottom layer keeps the demo banner inset rule'
 		);

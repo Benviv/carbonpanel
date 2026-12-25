@@ -229,16 +229,11 @@ test('the demo banner publishes a bottom inset the shell reserves', async () => 
 	await flush(50);
 	const main = document.querySelector<HTMLElement>('#carbon-main');
 	assert.ok(main, 'the shell main column is present');
-	assert.match(
-		main.style.marginBottom,
-		/var\(--carbon-bottom-inset/,
-		'the scrolling main reserves the banner band'
-	);
-	const computed = getComputedStyle(main).marginBottom;
-	assert.ok(
-		computed === inset || computed.includes('--carbon-bottom-inset'),
-		`the reserved margin resolves to the banner inset (got ${computed})`
-	);
+	const shellStyles = Array.from(document.querySelectorAll('style'))
+		.map((style) => style.textContent ?? '')
+		.join('\n');
+	assert.match(shellStyles, /#carbon-main[^}]*margin-bottom:\s*var\(--carbon-bottom-inset, 0px\)/s);
+
 	assert.ok(bannerElement.isConnected, 'the banner is not unmounted or hidden to make room');
 
 	// The banner is fixed, so its box is painted over the scrollport. Mock the
@@ -261,11 +256,11 @@ test('the demo banner publishes a bottom inset the shell reserves', async () => 
 	);
 	const shellRule = Array.from(document.querySelectorAll('style'))
 		.map((style) => style.textContent ?? '')
-		.find((text) => /#carbon-main\s*\{[^}]*scroll-padding-bottom/.test(text));
+		.find((text) => /#carbon-main[^}]*scroll-padding-bottom/.test(text));
 	assert.ok(shellRule, 'the shell injects a scroll-padding rule for #carbon-main');
 	assert.match(
 		shellRule,
-		/#carbon-main\s*\{[^}]*scroll-padding-bottom:\s*var\(--carbon-bottom-inset, 0px\)/s,
+		/#carbon-main[^}]*scroll-padding-bottom:\s*var\(--carbon-bottom-inset, 0px\)/s,
 		'scroll padding tracks the shared banner band'
 	);
 

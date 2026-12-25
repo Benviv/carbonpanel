@@ -26,7 +26,7 @@ test('the bar anchors to the bottom center and never overflows the viewport', ()
 	assert.match(bar, /\bfixed\b/, 'the bar floats over the content');
 	assert.match(
 		bar,
-		/bottom-\[var\(--carbon-bottom-inset,0px\)\]/,
+		/mb-\[var\(--carbon-bottom-inset,0px\)\]/,
 		'mobile: full-width bottom sheet clears the fixed demo banner inset'
 	);
 	assert.match(bar, /\bleft-0\b/, 'mobile: spans the content pane');
