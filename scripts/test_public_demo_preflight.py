@@ -207,3 +207,34 @@ class PreflightTest(unittest.TestCase):
                         preflight.checkpoint("71", "org/repo", "2")
                 else:
                     self.assertEqual(preflight.checkpoint("71", "org/repo", "2"), expected)
+
+    def test_public_reads_send_explicit_user_agent(self):
+        seen = {}
+        response = io.BytesIO(b"{}")
+        response.status = 200
+
+        class FakeOpener:
+            def open(self, req, timeout):
+                seen["ua"] = req.get_header("User-agent")
+                seen["cache"] = req.get_header("Cache-control")
+                seen["timeout"] = timeout
+                return self
+
+            def __enter__(self):
+                return response
+
+            def __exit__(self, *exc):
+                return False
+
+        def fake_build_opener(handler):
+            seen["no_redirect"] = isinstance(handler, preflight.NoRedirect)
+            return FakeOpener()
+
+        with patch.object(preflight, "build_opener", side_effect=fake_build_opener):
+            self.assertEqual(preflight.read_public_bytes(preflight.DEMO_ORIGIN + "/demo.json"), b"{}")
+        self.assertEqual(seen, {
+            "no_redirect": True,
+            "ua": "carbonpanel-public-demo-preflight/1.0",
+            "cache": "no-cache",
+            "timeout": 20,
+        })
