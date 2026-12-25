@@ -350,6 +350,17 @@ jobs:
         env:
           DEPLOY_SHA: ${{ steps.baseline.outputs.sha }}
         run: |
+          # A probe or rollback deployment serves bytes built from an earlier
+          # commit, so its own commit cannot rebuild them.
+          ARTIFACT_NAME=$(jq -r '.artifact_name // empty' .website-build/pages-baseline.json || true)
+          if [ -z "$ARTIFACT_NAME" ]; then
+            echo "::error::the baseline deployment record is missing or names no Pages artifact; no baseline can be rebuilt"
+            exit 1
+          fi
+          if [ "$ARTIFACT_NAME" != "github-pages" ]; then
+            echo "::error::the Pages artifact is no longer retained and its deploy step ($(jq -r .deploy_step .website-build/pages-baseline.json)) did not publish a full build of its own commit; no baseline can be rebuilt"
+            exit 1
+          fi
           printf '%s' "$DEPLOY_SHA" | grep -Eq '^[0-9a-f]{40}$' || {
             echo "::error::no exact deployment SHA for recovery"; exit 1; }
           git fetch origin main --no-tags

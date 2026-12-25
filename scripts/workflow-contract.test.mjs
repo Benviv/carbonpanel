@@ -671,3 +671,11 @@ test('PR race lanes share one aggregate dependency and main keeps the full lane'
   assert.match(race, /run: python3 scripts\/race_ci\.py "\$RACE_LANE"/);
   assert.match(gate, /^      - test-race$/m);
 });
+
+test('pull requests run the tests of the ruleset check', () => {
+  // ruleset-drift.yml runs them on a schedule or by hand, never for a pull
+  // request, so this job is what stops a change that breaks the check.
+  const tools = jobSection(read('ci.yml'), 'release-tools');
+  assert.doesNotMatch(tools, /^    if:/m);
+  assert.match(tools, /^      - run: python3 -m unittest (?:\S+ )*scripts\.test_check_rulesets(?: \S+)*$/m);
+});

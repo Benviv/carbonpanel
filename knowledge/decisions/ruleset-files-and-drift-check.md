@@ -22,6 +22,9 @@ sources:
   there, then commits a new export to `.github/rulesets/`.
 - The scheduled workflow only reads. It fails on a changed, unrecorded, deleted
   or disabled ruleset, and fails separately when it cannot read them.
+- Pull request CI runs the comparison's tests, which use no network and no
+  token. The scheduled workflow runs them again before it reads the live
+  rulesets.
 - The files leave out timestamps, links, node ids and caller-specific fields, so
   they change only when a setting or GitHub's own schema changes.
 - `bypass_actors` is neither recorded nor compared. GitHub returns it only to
