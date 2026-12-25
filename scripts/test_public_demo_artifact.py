@@ -140,6 +140,7 @@ class PublicDemoArtifactTest(unittest.TestCase):
         self.assertEqual(result["source_commit"], COMMIT)
         self.assertEqual(manifest["build_profile"], artifact.PROFILE)
         self.assertEqual(manifest["build_selection"], artifact.BUILD_SELECTION)
+        self.assertEqual(manifest["source"]["repository"], "https://github.com/carbon-mine/carbonpanel")
         self.assertEqual(manifest["source"]["commit"], COMMIT)
         self.assertEqual(manifest["source"]["ci"], {
             "workflow": "ci.yml",
