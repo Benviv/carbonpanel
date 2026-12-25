@@ -120,6 +120,11 @@ func PlanFor(in PlanInput) RoutePlan {
 		plan.Hibernated = in.Server.Status == db.StatusPaused
 		plan.Down = in.Server.Status == db.StatusDeepSleep
 	case db.StatusStopped, db.StatusStopping, db.StatusError:
+		if in.Server.ProxyHostname == "" {
+			// plan.Hostname is a generated name here, which another server may
+			// be serving. Apply still retires every route this server owns.
+			return plan
+		}
 		plan.Action = PlanRemove
 	}
 	return plan

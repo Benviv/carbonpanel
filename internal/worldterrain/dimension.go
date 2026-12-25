@@ -34,9 +34,10 @@ var (
 // Dimensions lists the served dimension IDs in manifest order.
 func Dimensions() []string { return []string{Overworld.ID, Nether.ID, End.ID} }
 
-// DimensionByID resolves a manifest or tile-path dimension name. Bukkit-style
-// sibling worlds and modded dimension folders are intentionally absent: their
-// folder layout is loader-specific and stays out of scope (see OSS-463).
+// DimensionByID resolves a manifest or tile-path dimension name. Overworld-
+// shaped sibling save folders are discovered separately as server-local
+// targets; Bukkit DIM-1/DIM1 sibling layouts and modded dimension folders are
+// intentionally absent and stay out of scope (see OSS-463).
 func DimensionByID(id string) (Dimension, bool) {
 	switch id {
 	case Overworld.ID:

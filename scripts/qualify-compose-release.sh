@@ -75,9 +75,10 @@ inspect_panel() {
 
 privileges() {
   local id=$1
+  # An image with no USER and one with USER 0 both run as uid 0.
   docker inspect "$id" | jq -e '
     .[0] | select(.HostConfig.Privileged == false) |
-    {user: .Config.User, privileged: .HostConfig.Privileged,
+    {user: ((.Config.User // "") | if . == "" then "0" else . end), privileged: .HostConfig.Privileged,
      cap_add: .HostConfig.CapAdd, cap_drop: .HostConfig.CapDrop,
      security: .HostConfig.SecurityOpt, devices: .HostConfig.Devices,
      readonly_rootfs: .HostConfig.ReadonlyRootfs, network: .HostConfig.NetworkMode,
@@ -242,5 +243,13 @@ compose up -d --pull always
 node "$game_script" restart "$state/game.json"
 inspect_panel "$BASELINE_COMMIT" > "$out/panel-rollback.json"
 test "$(jq -r '.image' "$out/panel-rollback.json")" = "$(jq -r '.image' "$out/panel-before.json")"
+rollback_id=$(jq -er '.id' "$out/panel-rollback.json")
+test "$rollback_id" != "$after_id"
+privileges "$rollback_id" > "$out/panel-privileges-rollback.json"
+cmp "$out/panel-privileges-before.json" "$out/panel-privileges-rollback.json"
+test "$(cat "$state/game.json.container")" = "$game_id"
+privileges "$game_id" > "$out/game-privileges-rollback.json"
+cmp "$out/game-privileges-before.json" "$out/game-privileges-rollback.json"
+echo "Panel and game effective Docker privileges and mounts match the baseline after rollback"
 node "$game_script" stop "$state/game.json"
 echo "PASS: $mode clean install, ENOSPC refusal, interrupted pull, staged upgrade, privilege comparison, rollback, restart and join"

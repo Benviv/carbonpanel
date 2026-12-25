@@ -135,7 +135,7 @@ class ArtifactWaitTests(unittest.TestCase):
         ):
             with self.subTest(step=step):
                 body = source.split(f"id: {step}", 1)[1].split("\n      - name:", 1)[0]
-                self.assertIn(f"python3 scripts/wait_pages_artifact.py --name {name}", body)
+                self.assertIn(f"python3 .trusted-release/scripts/wait_pages_artifact.py --name {name}", body)
         rollback = source.split("id: rollback\n", 1)[1].split("\n        env:", 1)[0]
         self.assertIn("always() && steps.stage_decision.outputs.action == 'stage'", rollback)
         self.assertIn("steps.final_artifact_wait.outcome == 'failure'", rollback)
@@ -274,6 +274,78 @@ class RecoveryRehearsal(unittest.TestCase):
             registry.tags[tag] = original
 
 
+class StableAliasTests(unittest.TestCase):
+    """`latest` and `stable` belong to Stable, so recovery moves only `nightly`."""
+
+    def run_main(self, *arguments, plan, hub, ghcr, decision=None):
+        env = {"GITHUB_RUN_ID": "73", "GITHUB_REPOSITORY": recovery.REPOSITORY,
+               "GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch"}
+        with (
+            patch.dict(recovery.os.environ, env),
+            patch("sys.argv", ["nightly_recovery", *arguments]),
+            patch.object(recovery, "registries", return_value=(hub, ghcr)),
+            patch.object(recovery, "load_plan", return_value=plan),
+            patch.object(recovery, "phase_check", return_value=decision),
+            patch.object(recovery.subprocess, "run") as docker,
+        ):
+            recovery.main()
+        return docker
+
+    def test_alias_actions_write_only_nightly(self):
+        for phase, action, repository, target in (
+            ("hub", "hub", recovery.HUB, TARGET_IMAGE),
+            ("restore-hub", "hub-prior", recovery.HUB, PRIOR_IMAGE),
+            ("commit", "ghcr", recovery.GHCR, TARGET_IMAGE),
+        ):
+            with self.subTest(action=action):
+                docker = self.run_main("alias", "--phase", phase, plan={"config": CONFIG},
+                                       hub=None, ghcr=None, decision=(None, action, None))
+                self.assertEqual(docker.call_args_list, [
+                    call(["docker", "buildx", "imagetools", "create", "--tag",
+                          f"{repository}:nightly", f"{repository}@{target}"], check=True),
+                ])
+
+    def verify_hub_phase(self, hub_latest):
+        """Run the real verification after the Hub move, with only `nightly` moved."""
+        stable = {"commit": DOCS, "tag": "carbonpanel-v2.0.1", "version": "2.0.1",
+                  "image": {"revision": DOCS, "digest": DOCS_IMAGE}}
+        index = {"channels": {"stable": stable}}
+        aliases = {"latest": DOCS_IMAGE, "stable": DOCS_IMAGE}
+        hub = RegistryFixture({**aliases, "nightly": TARGET_IMAGE, f"sha-{PRIOR}": PRIOR_IMAGE,
+                               f"sha-{TARGET}": TARGET_IMAGE},
+                              {DOCS_IMAGE: DOCS, PRIOR_IMAGE: PRIOR, TARGET_IMAGE: TARGET})
+        ghcr = RegistryFixture({**aliases, f"sha-{TARGET}": TARGET_IMAGE},
+                               {DOCS_IMAGE: DOCS, TARGET_IMAGE: TARGET})
+        plan = {"config": CONFIG, "images": recovery.qualify_images(CONFIG, hub, ghcr),
+                "stable": recovery.verify_stable(index, hub, ghcr), "ci": {},
+                "prior_aliases": {}, "pages_baseline": {}}
+        hub.tags["latest"] = hub_latest
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "prior").mkdir()
+            (root / "prior/version-index.json").write_text(json.dumps(index), encoding="utf-8")
+            receipt = root / "receipt.json"
+            with (
+                patch.object(recovery, "observe_pages", return_value=("stage", {})),
+                patch.object(recovery, "Path", side_effect=lambda name: (
+                    receipt if name == "nightly-recovery-receipt.json" else Path(name))),
+                patch("builtins.print"),
+            ):
+                self.run_main("verify", "--phase", "hub", "--directory", directory,
+                              "--expected", "candidate,absent,stage", plan=plan, hub=hub, ghcr=ghcr)
+            return json.loads(receipt.read_bytes())
+
+    def test_verification_accepts_nightly_moved_with_stable_aliases_unchanged(self):
+        receipt = self.verify_hub_phase(DOCS_IMAGE)
+        self.assertEqual(receipt["state"]["docker_hub"], "candidate")
+        self.assertEqual(receipt["stable"]["aliases"]["latest"],
+                         {"docker_hub": DOCS_IMAGE, "ghcr": DOCS_IMAGE})
+
+    def test_verification_refuses_latest_on_nightly(self):
+        with self.assertRaisesRegex(ValueError, "Stable/latest aliases disagree"):
+            self.verify_hub_phase(TARGET_IMAGE)
+
+
 class QualificationTests(unittest.TestCase):
     def test_digest_address_checks_actual_bytes(self):
         with patch.object(recovery, "fetch", side_effect=[b'{"token":"token"}', b"{}"]):
@@ -360,17 +432,38 @@ class QualificationTests(unittest.TestCase):
         final["channels"]["stable"] = json.loads(Path("docs/website-source.json").read_bytes())["channels"]["stable"]
         with self.assertRaisesRegex(ValueError, "changes the publicly verified Stable identity"):
             recovery.verify_final_index(final, identity, CONFIG["candidate"])
-        # Stable alias is required (legacy case handled separately); latest is
-        # Nightly-owned and must not be required to match Stable.
-        broken_stable = RegistryFixture({"latest": PRIOR_IMAGE}, {PRIOR_IMAGE: PRIOR})
-        broken_ghcr = RegistryFixture({"latest": PRIOR_IMAGE}, {PRIOR_IMAGE: PRIOR})
-        with self.assertRaisesRegex(ValueError, "Public Stable alias disagrees"):
-            recovery.verify_stable(public, broken_stable, broken_ghcr)
-        ghcr.tags["stable"] = PRIOR_IMAGE
-        hub.tags["stable"] = PRIOR_IMAGE
-        ghcr.tags["latest"] = DOCS_IMAGE  # migration/misalignment: not a Stable failure
-        identity2 = recovery.verify_stable(public, hub, ghcr)
-        self.assertEqual(identity2["digest"], PRIOR_IMAGE)
+        # Both aliases belong to Stable on both registries.
+        for registry in (hub, ghcr):
+            for alias in ("stable", "latest"):
+                for value in (None, DOCS_IMAGE):
+                    with self.subTest(registry=registry, alias=alias, value=value), \
+                            patch.dict(registry.tags, {alias: value}), \
+                            self.assertRaisesRegex(ValueError, "Stable/latest aliases disagree"):
+                        recovery.verify_stable(public, hub, ghcr)
+        self.assertEqual(recovery.verify_stable(public, hub, ghcr), identity)
+
+        without_stable = [RegistryFixture({"latest": PRIOR_IMAGE}, {PRIOR_IMAGE: PRIOR})] * 2
+        with self.assertRaisesRegex(ValueError, "Stable/latest aliases disagree"):
+            recovery.verify_stable(public, *without_stable)
+
+    def test_legacy_stable_may_lack_only_both_stable_aliases(self):
+        tag = recovery.release.LEGACY_STABLE_TAG
+        public = {"channels": {"stable": {
+            "commit": PRIOR, "tag": tag, "version": tag.removeprefix("v"),
+            "image": {"revision": PRIOR, "digest": PRIOR_IMAGE}}}}
+
+        def verify(hub_tags, ghcr_tags):
+            return recovery.verify_stable(public, RegistryFixture(hub_tags, {PRIOR_IMAGE: PRIOR}),
+                                          RegistryFixture(ghcr_tags, {PRIOR_IMAGE: PRIOR}))
+
+        latest = {"latest": PRIOR_IMAGE}
+        both = {**latest, "stable": PRIOR_IMAGE}
+        self.assertEqual(verify(latest, latest)["aliases"]["stable"], {"docker_hub": None, "ghcr": None})
+        for hub_tags, ghcr_tags in ((both, latest), (latest, both), ({}, latest),
+                                    (latest, {"latest": DOCS_IMAGE})):
+            with self.subTest(hub=hub_tags, ghcr=ghcr_tags), \
+                    self.assertRaisesRegex(ValueError, "Stable/latest aliases disagree"):
+                verify(hub_tags, ghcr_tags)
 
     def test_legacy_stable_build_requires_exact_tracked_identity(self):
         tracked = recovery.stable_identity(json.loads(Path("docs/website-source.json").read_bytes()))

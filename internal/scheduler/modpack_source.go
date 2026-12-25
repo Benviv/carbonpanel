@@ -16,7 +16,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
+	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/pkg/files"
 )
 
@@ -159,23 +161,203 @@ func isWindowsAbsolutePath(value string) bool {
 // test can still exercise clone/stage/sync end to end without production
 // ever accepting a local path (which would be a host-read primitive).
 //
-// Every other git invocation in the modpack flow (rev-parse, diff, reset) takes
-// no user-controlled argument, so it needs no seam.
+// Every other git invocation in the modpack flow (rev-parse, diff, reset and the
+// ref commands below) takes no user-controlled argument, so it needs no seam.
 var (
 	cloneFn = defaultGitClone
 	fetchFn = defaultGitFetch
 )
 
 func defaultGitClone(ctx context.Context, url, branch, dir string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", "clone", "--depth", "1", "-b", branch, "--", url, dir)
+	cmd := exec.CommandContext(ctx, "git", modpackCloneArgs(url, branch, dir)...)
 	cmd.Env = hardenedGitEnv(os.Environ())
 	return cmd.CombinedOutput()
+}
+
+// modpackRecordsKey is a mark that every new clone gets. Git writes it before it
+// fetches anything, so a clone that was interrupted has it too. A commit without
+// a record in a marked clone is treated as not delivered.
+const modpackRecordsKey = "carbon-panel.deliveryrecords"
+
+func modpackCloneArgs(url, branch, dir string) []string {
+	return []string{"clone", "--depth", "1", "-c", modpackRecordsKey + "=true", "-b", branch, "--", url, dir}
 }
 
 func defaultGitFetch(ctx context.Context, dir, branch string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", "-C", dir, "fetch", "origin", "--", branch)
 	cmd.Env = hardenedGitEnv(os.Environ())
 	return cmd.CombinedOutput()
+}
+
+// deliveredModpackRef names the commit that a task last staged into the batch or
+// synced into the live tree. The clone's HEAD moves to a commit before its files
+// are delivered, so HEAD alone cannot tell a later run that staging was refused
+// or that the panel stopped in between. The ref is removed before a delivery and
+// written after it, so for a task that stages, a stop at any point before that
+// leaves the commit due. Tasks of one server share the clone and may use
+// different subfolders, so each task has its own ref.
+func deliveredModpackRef(taskID string) string {
+	return "refs/carbon-panel/delivered/" + taskID
+}
+
+// legacyModpackDir holds one file for each modpack task that existed when a legacy
+// clone was first used. The file names the commit of the clone at that time and
+// stands in for the ref until the task delivers something.
+func legacyModpackDir(cacheDir string) string {
+	return filepath.Join(cacheDir, ".git", "carbon-panel-legacy-delivered")
+}
+
+// writeLegacyModpackFile syncs the file before it appears, so that a power loss
+// cannot leave an empty one. It is a variable so that a test can make it fail.
+var writeLegacyModpackFile = func(path, commit string) error {
+	w, err := files.NewAtomicWriter(path, int64(len(commit)))
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write([]byte(commit)); err != nil {
+		return errors.Join(err, w.Abort())
+	}
+	return w.Close()
+}
+
+var fullCommit = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// keepLegacyModpackCommit returns the commit that a legacy clone had when it was
+// first used, until that commit is counted as delivered. It returns "" for every
+// other clone.
+//
+// A legacy clone has neither the mark nor a trace of delivery records, so nothing
+// says what was delivered from it. A clone that was made before the mark has a
+// trace once a delivery was started in it, and is treated like a marked one.
+//
+// The caller reads head first and moves the clone only after this returned no
+// error, so whichever run is first, the commit it keeps is the old one.
+func (s *Scheduler) keepLegacyModpackCommit(ctx context.Context, cacheDir, head string) (string, error) {
+	mark, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "config", "--local", "--default", "", "--get", modpackRecordsKey).Output()
+	if err != nil {
+		return "", fmt.Errorf("read the settings of the modpack clone: %w", err)
+	}
+	if strings.TrimSpace(string(mark)) != "" {
+		return "", nil
+	}
+	if _, err := os.Stat(legacyModpackDir(cacheDir)); err == nil {
+		return "", nil
+	}
+
+	// On Windows, two runs that write and read the file together can fail.
+	lock, _ := s.legacyModpackLocks.LoadOrStore(cacheDir, &sync.Mutex{})
+	lock.(*sync.Mutex).Lock()
+	defer lock.(*sync.Mutex).Unlock()
+
+	// The kept commit comes before the trace, which this version leaves as well.
+	path := filepath.Join(cacheDir, ".git", "carbon-panel-legacy-commit")
+	kept, err := os.ReadFile(path)
+	if err == nil && !fullCommit.Match(kept) {
+		// The clone may have moved since, so its commit now could be a new one that
+		// is still due. Staging the old one again is the smaller fault.
+		s.log.Warn("%s names no commit, so a modpack task without a delivery record counts as not delivered", path)
+		return "", nil
+	}
+	if err == nil {
+		return string(kept), nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("read the kept commit of the modpack clone: %w", err)
+	}
+	if used, err := modpackRecordsUsed(ctx, cacheDir); used || err != nil {
+		return "", err
+	}
+	if head == "HEAD" { // Git's answer when the first fetch never finished
+		head = strings.Repeat("0", 40)
+	}
+	if !fullCommit.MatchString(head) {
+		return "", fmt.Errorf("the commit of the modpack clone cannot be read: %q", head)
+	}
+	if err := writeLegacyModpackFile(path, head); err != nil {
+		return "", fmt.Errorf("keep the commit of the modpack clone: %w", err)
+	}
+	return head, nil
+}
+
+// modpackRecordsUsed reports whether delivery records were ever used in the
+// clone. Git leaves the directory behind when it removes the last one, also if
+// there was none. Packed records are only in the list.
+func modpackRecordsUsed(ctx context.Context, cacheDir string) (bool, error) {
+	if _, err := os.Stat(filepath.Join(cacheDir, ".git", "refs", "carbon-panel")); err == nil {
+		return true, nil
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "for-each-ref", "refs/carbon-panel/").Output()
+	if err != nil {
+		return false, fmt.Errorf("list the delivery records of the modpack clone: %w", err)
+	}
+	return len(out) > 0, nil
+}
+
+// countLegacyModpackCommit counts the commit of a legacy clone as delivered by
+// every modpack task that the server has now. Nothing says whether it was, and
+// staging it again could replace local edits. The directory appears complete, in
+// one rename, so this happens once.
+func (s *Scheduler) countLegacyModpackCommit(ctx context.Context, cacheDir, serverID, commit string) error {
+	tasks, err := s.store.ListScheduledTasks(ctx, serverID)
+	if err != nil {
+		return fmt.Errorf("list the tasks that use the modpack clone: %w", err)
+	}
+	dir := legacyModpackDir(cacheDir)
+	tmp, err := os.MkdirTemp(filepath.Dir(dir), filepath.Base(dir)+"-")
+	if err != nil {
+		return fmt.Errorf("record the commit of a legacy modpack clone: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	for _, task := range tasks {
+		if task.TaskType != storage.TaskTypeModpackUpdate {
+			continue
+		}
+		if err := writeLegacyModpackFile(filepath.Join(tmp, task.ID), commit); err != nil {
+			return fmt.Errorf("record the commit of a legacy modpack clone: %w", err)
+		}
+	}
+	if err := os.Rename(tmp, dir); err != nil {
+		// Another run may have been first. It has written the same commit.
+		if _, statErr := os.Stat(dir); statErr != nil {
+			return fmt.Errorf("record the commit of a legacy modpack clone: %w", err)
+		}
+	}
+	return nil
+}
+
+// deliveredModpackCommit returns "" when the task has no record of a delivery.
+func deliveredModpackCommit(ctx context.Context, cacheDir, taskID string) (string, error) {
+	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "for-each-ref", "--format=%(objectname)", deliveredModpackRef(taskID)).Output()
+	if err != nil {
+		return "", fmt.Errorf("read the delivered modpack commit: %w", err)
+	}
+	if commit := strings.TrimSpace(string(out)); commit != "" {
+		return commit, nil
+	}
+	legacy, err := os.ReadFile(filepath.Join(legacyModpackDir(cacheDir), taskID))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("read the delivered modpack commit: %w", err)
+	}
+	return string(legacy), nil
+}
+
+func recordDeliveredModpack(ctx context.Context, cacheDir, taskID, commit string) error {
+	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "update-ref", deliveredModpackRef(taskID), commit).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("record the delivered modpack commit: %w: %s", err, out)
+	}
+	return nil
+}
+
+func forgetDeliveredModpack(ctx context.Context, cacheDir, taskID string) error {
+	if err := os.Remove(filepath.Join(legacyModpackDir(cacheDir), taskID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove the old record of the delivered modpack commit: %w", err)
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", cacheDir, "update-ref", "-d", deliveredModpackRef(taskID)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("remove the old record of the delivered modpack commit: %w: %s", err, out)
+	}
+	return nil
 }
 
 // ValidateModpackUpdateConfigJSON parses a modpack-update task config JSON and

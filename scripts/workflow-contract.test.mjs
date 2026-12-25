@@ -5,7 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, existsSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseA11yOptions } from './manual-review/e2e/a11y-options.mjs';
@@ -185,6 +186,29 @@ test('every gh-calling publication step carries its own GH_TOKEN', () => {
     }
   }
   assert.deepEqual(offenders, [], `gh-calling steps without GH_TOKEN: ${offenders.join(', ')}`);
+});
+
+test('node VM arm64 acceptance runs at exact same-repo PR heads without secrets', () => {
+  const source = read('node-vm-arm64-acceptance.yml');
+  assert.match(source, /on:\n  workflow_dispatch:/);
+  assert.match(source, /\n  pull_request:\n    paths:\n/);
+  assert.doesNotMatch(source, /pull_request_target/);
+  assert.match(source, /github\.event_name != 'pull_request' \|\| github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
+  assert.match(source, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/);
+  assert.match(source, /EVENT_SHA: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/);
+  assert.match(source, /persist-credentials: false/);
+  assert.match(source, /permissions:\n  contents: read/);
+  assert.match(source, /disk_size:\n/);
+  assert.match(source, /--disk-size "\$DISK_SIZE"/);
+  assert.match(
+    readFileSync(join(root, 'scripts', 'node_vm_arm64_acceptance.py'), 'utf8'),
+    /--restrict-user-network/
+  );
+  assert.match(
+    readFileSync(join(root, 'scripts', 'node_vm_arm64_acceptance.py'), 'utf8'),
+    /--disk-size/
+  );
+  assert.equal((source.match(/secrets\./g) ?? []).length, 0);
 });
 
 test('verify-publication-ref gate sets GH_TOKEN in its own step env', () => {
@@ -528,12 +552,114 @@ test('merge-group CI cannot qualify as a main publication trigger', () => {
 
 test('registry mirror deploy serialization matches its mutating job eligibility', () => {
   const source = read('registry-mirror.yml');
-  const writer = jobSection(source, 'docker').match(/if: >-\n([\s\S]*?)\n    runs-on:/)[1]
-    .replace(/\s+/g, ' ').trim();
-  const concurrency = source.match(/concurrency:\n  group: >-\n    \$\{\{ ([\s\S]*?) \}\}\n/)[1]
-    .replace(/\s+/g, ' ').trim();
-  assert.equal(concurrency, writer + " && 'pages-deploy' || format('registry-mirror-skip-{0}', github.run_id)");
-  assert.match(source, /cancel-in-progress: false\n  queue: max/);
+  assert.match(source, /^permissions: \{\}$/m);
+  assert.doesNotMatch(source, /^concurrency:/m);
+  const gate = jobSection(source, 'gate');
+  const docker = jobSection(source, 'docker');
+  const ghcr = jobSection(source, 'ghcr');
+  assert.match(gate, /permissions:\n      actions: read/);
+  assert.match(
+    gate,
+    /if: >-\n      github\.repository == 'carbon-mine\/carbonpanel' &&\n      \(\(github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'\) \|\|\n      \(github\.event_name == 'workflow_run' && github\.event\.workflow_run\.conclusion == 'success' &&\n      github\.event\.workflow_run\.head_repository\.full_name == github\.repository\)\)/
+  );
+  assert.doesNotMatch(gate, /\n    concurrency:/);
+  assert.doesNotMatch(gate, /pages-deploy/);
+  assert.doesNotMatch(gate, /\|\s*WORKFLOW_NAME=.*python3\s+-\s+<<'PY'/);
+  assert.match(docker, /needs: gate/);
+  assert.match(docker, /if: needs\.gate\.outputs\.publish == 'true'/);
+  assert.match(docker, /concurrency:\n      group: pages-deploy\n      cancel-in-progress: false\n      queue: max/);
+  assert.match(ghcr, /concurrency:\n      group: pages-deploy\n      cancel-in-progress: false\n      queue: max/);
+
+  assert.match(gate, /attempts\/\$\{RUN_ATTEMPT\}\/jobs\?per_page=100/);
+  const scriptSource = gate.match(/python3 - "\$jobs_file" <<'PY'\n([\s\S]*?)^ {10}PY$/m)?.[1];
+  assert.ok(scriptSource, 'mirror gate evaluator is missing');
+  const script = scriptSource.replace(/^ {10}/gm, '');
+  const cd = read('cd.yml');
+  const release = read('release.yml');
+  assert.match(cd, /^name: Docker Hub CD$/m);
+  assert.match(cd, /name: Qualified channel transaction \(both registries and docs\)/);
+  assert.match(cd, /name: Confirm final alias and canonical docs agreement/);
+  assert.match(release, /^name: Carbon Panel Release$/m);
+  assert.match(release, /name: Publish immutable version tag after fail-closed preflight/);
+  assert.match(release, /name: Verify the version tag digest and both architectures/);
+  assert.match(release, /name: Qualified stable channel transaction \(docs marker bound\)/);
+  assert.match(release, /name: Verify the deployed public stable marker matches the exact revision/);
+  assert.match(release, /name: Promote moving aliases from the verified digest/);
+  assert.match(release, /name: Verify promoted aliases by live observation before publication/);
+
+  const python = process.platform === 'win32' ? 'python' : 'python3';
+  const dir = mkdtempSync(join(tmpdir(), 'mirror-gate-test-'));
+  try {
+    const scriptFile = join(dir, 'gate.py');
+    writeFileSync(scriptFile, script, 'utf8');
+    let seq = 0;
+    const runScript = (workflow, pages) => {
+      const payloadFile = join(dir, `jobs-${seq++}.json`);
+      writeFileSync(payloadFile, JSON.stringify(pages), 'utf8');
+      const result = spawnSync(python, [scriptFile, payloadFile], {
+        encoding: 'utf8',
+        env: { ...process.env, WORKFLOW_NAME: workflow },
+      });
+      assert.ifError(result.error);
+      return result;
+    };
+
+    const nightlyJob = 'Qualified channel transaction (both registries and docs)';
+    const nightlyProof = 'Confirm final alias and canonical docs agreement';
+    const releaseProofs = {
+      'Publish immutable version tag after fail-closed preflight': 'Verify the version tag digest and both architectures',
+      'Qualified stable channel transaction (docs marker bound)': 'Verify the deployed public stable marker matches the exact revision',
+      'Promote moving aliases from the verified digest': 'Verify promoted aliases by live observation before publication',
+    };
+    const jobWithStep = (name, stepName, stepConclusion = 'success', jobConclusion = 'success', jobStatus = 'completed', stepStatus = 'completed') => ({
+      name,
+      status: jobStatus,
+      conclusion: jobConclusion,
+      steps: stepName ? [{ name: stepName, status: stepStatus, conclusion: stepConclusion }] : [],
+    });
+
+    // Real Nightly publication succeeds; no-op (stale main) with skipped proof step returns false.
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof)] }]).stdout.trim(), 'true');
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof, 'skipped')] }]).stdout.trim(), 'false');
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, 'Resolve the exact current main revision', 'success')] }]).stdout.trim(), 'false');
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof, 'success', 'success', 'completed', 'in_progress')] }]).stdout.trim(), 'false');
+    for (const bad of ['skipped', 'cancelled', 'neutral', 'failure', null]) {
+      assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof, 'success', bad)] }]).stdout.trim(), 'false');
+      assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof, bad, 'success')] }]).stdout.trim(), 'false');
+    }
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof, 'success', 'success', 'in_progress')] }]).stdout.trim(), 'false');
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep('Build the Nightly image and stage its digest', nightlyProof)] }]).stdout.trim(), 'false');
+    for (const [jobName, proofStep] of Object.entries(releaseProofs)) {
+      assert.equal(runScript('Carbon Panel Release', [
+        { total_count: 2, jobs: [jobWithStep('Validate release version and source', null)] },
+        { total_count: 2, jobs: [jobWithStep(jobName, proofStep)] },
+      ]).stdout.trim(), 'true');
+      assert.equal(runScript('Carbon Panel Release', [
+        { total_count: 2, jobs: [jobWithStep('Validate release version and source', null)] },
+        { total_count: 2, jobs: [jobWithStep(jobName, proofStep, 'skipped')] },
+      ]).stdout.trim(), 'false');
+    }
+    // Cross-workflow job name does not match.
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep('Promote moving aliases from the verified digest', 'Verify promoted aliases by live observation before publication')] }]).stdout.trim(), 'false');
+    // Fail closed on incomplete, changing, omitted, bool, oversized, malformed, duplicate, or unsupported payloads.
+    assert.equal(runScript('Carbon Panel Release', [{ total_count: 2, jobs: [jobWithStep('Validate release version and source', null)] }]).status, 1);
+    assert.equal(runScript('Carbon Panel Release', [
+      { total_count: 2, jobs: [jobWithStep('Validate release version and source', null)] },
+      { total_count: 3, jobs: [jobWithStep('Promote moving aliases from the verified digest', releaseProofs['Promote moving aliases from the verified digest'])] },
+    ]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ jobs: [jobWithStep(nightlyJob, nightlyProof)] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: true, jobs: [jobWithStep(nightlyJob, nightlyProof)] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [jobWithStep('Validate release version and source', null), jobWithStep(nightlyJob, nightlyProof)] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: null }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [{ name: nightlyJob, status: 'completed', conclusion: 'success', steps: null }] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 1, jobs: [{ name: nightlyJob, status: 'completed', conclusion: 'success', steps: [{ name: nightlyProof, status: 'completed', conclusion: 'success' }, { name: nightlyProof, status: 'completed', conclusion: 'skipped' }] }] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 2, jobs: [jobWithStep(nightlyJob, nightlyProof), jobWithStep(nightlyJob, nightlyProof, 'skipped', 'failure')] }]).status, 1);
+    assert.equal(runScript('Other Workflow', [{ total_count: 1, jobs: [jobWithStep(nightlyJob, nightlyProof)] }]).status, 1);
+    assert.equal(runScript('Docker Hub CD', []).status, 1);
+    assert.equal(runScript('Docker Hub CD', [{ total_count: 0, jobs: [] }]).status, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('PR race lanes share one aggregate dependency and main keeps the full lane', () => {

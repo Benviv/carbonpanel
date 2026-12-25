@@ -73,13 +73,17 @@ mock.module('$lib/stores/websocket.svelte', () => ({
 
 const { rpcClient } = await import('$lib/api/rpc-client');
 const originalServerClient = rpcClient.server;
+const originalOperationClient = rpcClient.operation;
 afterEach(() => {
 	jest.useRealTimers();
 	wsState.connectionState = 'disconnected';
 	(rpcClient as unknown as { server: typeof originalServerClient }).server = originalServerClient;
+	(rpcClient as unknown as { operation: typeof originalOperationClient }).operation =
+		originalOperationClient;
 });
 const { ServerSchema, ServerStatus } = await import('$lib/proto/carbonpanel/v1/common_pb');
 const { LogEntrySchema } = await import('$lib/proto/carbonpanel/v1/server_pb');
+const { LifecycleOperationSchema } = await import('$lib/proto/carbonpanel/v1/operation_pb');
 const { default: ServerConsole } = await import('./server-console.svelte');
 
 const flush = async (ms = 80) => {
@@ -95,7 +99,7 @@ const settle = async () => {
 type ServerClient = {
 	getServerLogs: () => Promise<unknown>;
 	clearServerLogs: () => Promise<unknown>;
-	sendCommand: () => Promise<unknown>;
+	sendCommand: (request?: { command?: string }) => Promise<unknown>;
 	uploadToMCLogs: () => Promise<unknown>;
 };
 
@@ -108,6 +112,14 @@ function stubServerClient(overrides: Partial<ServerClient>): ServerClient {
 		...overrides
 	};
 	(rpcClient as unknown as { server: ServerClient }).server = stub;
+	return stub;
+}
+
+type OperationClient = { listOperations: () => Promise<unknown> };
+
+function stubOperationClient(operations: unknown[] = []): OperationClient {
+	const stub: OperationClient = { listOperations: async () => ({ operations }) };
+	(rpcClient as unknown as { operation: OperationClient }).operation = stub;
 	return stub;
 }
 
@@ -542,6 +554,7 @@ test('a superseded same-server listing cannot repaint the console with older lin
 
 test('unmounting clears the fallback polling interval and stops log fetches', async () => {
 	jest.useFakeTimers();
+	stubOperationClient();
 	let calls = 0;
 	stubServerClient({
 		getServerLogs: async () => {
@@ -554,7 +567,11 @@ test('unmounting clears the fallback polling interval and stops log fetches', as
 		await settle();
 		assert.equal(calls, 1, 'mount fetches the initial log listing');
 		assert.equal(wsState.connectionState, 'connecting');
-		assert.equal(jest.getTimerCount(), 1, 'the fallback interval is scheduled');
+		assert.equal(
+			jest.getTimerCount(),
+			2,
+			'the 5s fallback interval and the 15s backup-state poll are scheduled'
+		);
 
 		jest.advanceTimersByTime(4999);
 		await settle();
@@ -569,6 +586,56 @@ test('unmounting clears the fallback polling interval and stops log fetches', as
 		jest.advanceTimersByTime(15000);
 		await settle();
 		assert.equal(calls, 2, 'no log fetch may run after unmount');
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a backup holding the lock warns, refuses save-on, and still sends other commands', async () => {
+	errorToasts.length = 0;
+	stubOperationClient([
+		create(LifecycleOperationSchema, {
+			id: 'op-backup',
+			serverId: 'srv-1',
+			kind: 'backup',
+			holdsLock: true
+		})
+	]);
+	const sent: string[] = [];
+	stubServerClient({
+		sendCommand: async (request) => {
+			sent.push(request?.command ?? '');
+			return { success: true };
+		}
+	});
+	const ui = mountUi(true);
+	const input = () =>
+		ui.target.querySelector('[data-testid="console-command"]') as HTMLInputElement;
+	const send = () =>
+		(ui.target.querySelector('[data-testid="console-send"]') as HTMLButtonElement).click();
+	const type = async (value: string) => {
+		input().value = value;
+		input().dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+		await flush();
+	};
+	try {
+		await flush();
+		assert.ok(
+			ui.target.querySelector('[data-testid="console-backup-notice"]'),
+			'the notice renders while the backup holds the lock'
+		);
+
+		await type('/save-on');
+		send();
+		await flush();
+		assert.deepEqual(sent, [], 'save-on must not reach the server');
+		assert.match(alertText(ui.target), /A backup owns this server/);
+		assert.equal(input().value, '/save-on', 'the refused command stays in the input');
+
+		await type('say hi');
+		send();
+		await flush();
+		assert.deepEqual(sent, ['say hi'], 'other commands still reach the server');
 	} finally {
 		ui.unmount();
 	}

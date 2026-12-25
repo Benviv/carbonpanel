@@ -56,6 +56,17 @@ EOF
 chmod +x "$test_root/bin/docker"
 cat > "$test_root/bin/curl" <<'EOF'
 #!/usr/bin/env bash
+if [ "${FAKE_CURL_MODE:-}" = dual-loopback ]; then
+  # Record controls and the destination only. Never record the auth body.
+  if [[ "$1" == --disable && "${2:-}" == --noproxy && "${3:-}" == '*' &&
+        "${5:-}" == --max-time && "${6:-}" =~ ^[0-9]+$ ]]; then
+    printf '%s|%s|%s|%s|%s|%s\n' "$1" "$2" "$3" "$5" "$6" "${!#}" >> "$FAKE_LOOPBACK_LOG"
+  else
+    printf 'missing required curl options|%s\n' "${!#}" >> "$FAKE_LOOPBACK_LOG"
+  fi
+  case "${!#}" in */carbonpanel.v1.AuthService/Login) printf '{"token":"fixture"}' ;; esac
+  exit 0
+fi
 if [ "${FAKE_CURL_MODE:-}" = controller-only ]; then
   case "$*" in
     */healthz*|*AuthService/Register*|*AuthService/Login*) ;;
@@ -203,3 +214,18 @@ mkdir -p "$legacy/b/data"
 bash "$script_dir/../manual-review/review.sh" reset >/dev/null
 [ ! -e "$legacy/a" ] && [ ! -e "$legacy/b" ] && [ -f "$legacy/src/source.go" ] && [ -d "$neighbor" ]
 echo "PASS: review teardown preserves unowned and neighboring data"
+
+# Exercise the dual review helpers with a fake HTTP client. No proxy, daemon or
+# real credentials are needed to test the actual flags passed for each call.
+(
+  export FAKE_CURL_MODE=dual-loopback FAKE_LOOPBACK_LOG="$test_root/loopback.log"
+  source "$script_dir/../manual-review/review.sh" help >/dev/null
+  healthy 18081
+  bootstrap_admin 18081 >/dev/null
+  diff -u - "$FAKE_LOOPBACK_LOG" <<'EOF'
+--disable|--noproxy|*|--max-time|3|http://127.0.0.1:18081/healthz
+--disable|--noproxy|*|--max-time|10|http://127.0.0.1:18081/carbonpanel.v1.AuthService/Register
+--disable|--noproxy|*|--max-time|10|http://127.0.0.1:18081/carbonpanel.v1.AuthService/Login
+EOF
+)
+echo "PASS: dual review health and authentication bypass proxies and use bounded requests"

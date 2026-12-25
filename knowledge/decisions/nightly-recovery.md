@@ -23,6 +23,9 @@ sources:
   qualified immutable image digests, platform provenance and main CI. Stage only
   a non-canonical candidate path before moving Hub, then deploy and probe
   canonical HTML and OpenAPI before creating GHCR Nightly.
+- Recovery moves only the `nightly` alias. `stable` and `latest` both follow the
+  Stable release, so each phase checks them against the Stable docs. Only the
+  legacy `v1.0.40` may lack `stable`, and then on both registries.
 - Both docs builds consume the verified public Stable release identity. Recovery
   stops if that identity or its registry evidence changes. Each rendered build
   must pass `scripts/check_website.py` with the exact pinned identities before a

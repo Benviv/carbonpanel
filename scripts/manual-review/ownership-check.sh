@@ -59,8 +59,11 @@ echo "project: $PROJECT"
 FAILED=0
 
 # 1. Distinct installation identities ------------------------------------
-IDA="$(docker exec "$A" cat /app/data/installation-id 2>/dev/null | tr -d '\r\n')"
-IDB="$(docker exec "$B" cat /app/data/installation-id 2>/dev/null | tr -d '\r\n')"
+installation_id() {
+  docker cp "$1:/app/data/installation-id" - 2>/dev/null | tar -xO 2>/dev/null | tr -d '\r\n'
+}
+IDA="$(installation_id "$A" || true)"
+IDB="$(installation_id "$B" || true)"
 info "A installation: $IDA"
 info "B installation: $IDB"
 if [ -n "$IDA" ] && [ -n "$IDB" ] && [ "$IDA" != "$IDB" ]; then

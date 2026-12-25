@@ -36,6 +36,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		createModsBrowserStore,
 		type ModsBrowserPorts,
 		type ModsBrowserStore,
+		type InstallOutcomeRow,
 		type ModsCatalogPlatform,
 		type ModsCatalogResult,
 		type ModsCatalogVersion
@@ -379,9 +380,82 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		return plan.items;
 	}
 
+	// A partial install must name what failed without turning the toast into a
+	// duplicate of the outcome rows. Keep the operator-visible summary short:
+	// at most three named failures (detail trimmed) plus a remaining count.
+	const FAILURE_SUMMARY_LIMIT = 3;
+	const FAILURE_REASON_LIMIT = 80;
+
+	function failedRows(rows: InstallOutcomeRow[]): InstallOutcomeRow[] {
+		return rows.filter((row) => row.tone === 'red');
+	}
+
+	function compactFailureDetail(raw: string | undefined): string {
+		const detail = (raw ?? '').replace(/\s+/g, ' ').trim();
+		if (!detail) return '';
+		return detail.length > FAILURE_REASON_LIMIT
+			? `${detail.slice(0, FAILURE_REASON_LIMIT - 1).trimEnd()}…`
+			: detail;
+	}
+
+	function failureRowsSummary(rows: InstallOutcomeRow[]): string {
+		const failed = failedRows(rows);
+		if (failed.length === 0) return '';
+		const named = failed.slice(0, FAILURE_SUMMARY_LIMIT).map((row) => {
+			const reason = compactFailureDetail(row.detail);
+			return reason ? `${row.label} (${reason})` : row.label;
+		});
+		const remaining = failed.length - named.length;
+		if (remaining > 0) named.push(`+${remaining} more`);
+		return named.join('; ');
+	}
+
+	function failureToastContent(
+		rows: InstallOutcomeRow[],
+		message: string,
+		errors: string[]
+	): { title: string; description: string | undefined } {
+		const count = failedRows(rows).length;
+		const reason = message.trim() || 'Failed to install mod';
+		const title =
+			count > 0 ? `${reason} (${count} ${count === 1 ? 'item' : 'items'} failed)` : reason;
+		return {
+			title,
+			// The outcome rows already carry each raw server error; keep the
+			// first error only as a fallback when no row could attribute it.
+			description: failureRowsSummary(rows) || compactFailureDetail(errors[0]) || undefined
+		};
+	}
+
+	// A failed install leaves the dialog open. Keep its toast above the modal
+	// (top-center, clear of the footer actions) and let Escape dismiss the toast
+	// without reaching the dialog's escape layer.
+	let failureToastId: string | number | undefined;
+
+	function dismissFailureToast(): boolean {
+		if (failureToastId === undefined) return false;
+		toast.dismiss(failureToastId);
+		failureToastId = undefined;
+		return true;
+	}
+
+	function onWindowKeydown(event: KeyboardEvent): void {
+		if (!open || event.key !== 'Escape' || !dismissFailureToast()) return;
+		event.preventDefault();
+		event.stopPropagation();
+	}
+
+	function ignoreToasterInteractOutside(event: Event): void {
+		const target = event.target;
+		if (target instanceof Element && target.closest('[data-sonner-toaster], [data-sonner-toast]')) {
+			event.preventDefault();
+		}
+	}
+
 	async function installMod() {
 		const mod = store.selectedResult;
 		if (!mod || !selectedVersion) return;
+		dismissFailureToast();
 
 		if (onQueue) {
 			const installToken = store.beginInstall();
@@ -491,10 +565,22 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				}
 				store.closeDetail();
 			} else {
-				const detail = response.errors.join('; ');
-				toast.error(
-					detail ? `${response.message} ${detail}` : response.message || 'Failed to install mod'
+				const { title, description } = failureToastContent(
+					store.installOutcomes,
+					response.message,
+					response.errors
 				);
+				const id = toast.error(title, {
+					description,
+					position: 'top-center',
+					onDismiss: () => {
+						if (failureToastId === id) failureToastId = undefined;
+					},
+					onAutoClose: () => {
+						if (failureToastId === id) failureToastId = undefined;
+					}
+				});
+				failureToastId = id;
 			}
 		} catch (err) {
 			if (staleAfter()) {
@@ -567,6 +653,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			});
 		} else if (!open && wasOpen) {
 			wasOpen = false;
+			failureToastId = undefined;
 			untrack(() => {
 				store.closeDialog();
 			});
@@ -574,9 +661,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	});
 </script>
 
+<svelte:window onkeydowncapture={onWindowKeydown} />
+
 <DialogPrimitive.Root bind:open>
 	<DialogContent
 		class="flex max-h-[90vh] !max-w-4xl flex-col overflow-x-hidden overflow-y-auto p-4 sm:overflow-hidden sm:p-6"
+		preventBodyPointerEvents={false}
+		onInteractOutside={ignoreToasterInteractOutside}
 	>
 		<DialogHeader>
 			<!-- Reserve the absolutely positioned close button's corner on narrow

@@ -733,8 +733,10 @@ func WithinReal(root, target string) bool {
 		return true
 	}
 
+	cleanRealRoot := filepath.Clean(realRoot)
+	rootPrefix := strings.TrimSuffix(cleanRealRoot, string(os.PathSeparator)) + string(os.PathSeparator)
 	components := strings.Split(filepath.Clean(rel), string(filepath.Separator))
-	current := realRoot
+	current := cleanRealRoot
 
 	for _, comp := range components {
 		if comp == "" || comp == "." {
@@ -745,6 +747,9 @@ func WithinReal(root, target string) bool {
 		}
 
 		next := filepath.Join(current, comp)
+		if !strings.HasPrefix(next, rootPrefix) {
+			return false
+		}
 		fi, err := os.Lstat(next)
 		if os.IsNotExist(err) {
 			// Once a path component does not exist, any subsequent components

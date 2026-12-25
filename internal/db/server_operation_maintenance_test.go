@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -44,6 +45,72 @@ func TestResolveServerOperationReleasesLockWithoutDeletingHistory(t *testing.T) 
 	}
 	if err := store.ResolveServerOperation(ctx, "missing", ""); err == nil {
 		t.Fatal("expected a missing operation to fail")
+	}
+}
+
+func TestResolveInterruptedRestoreSettlesOnlyRestoringBackupsForItsServer(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	defer func() { _ = store.Close() }()
+
+	backups := []BackupRecord{
+		{ID: "active-backup", ServerID: "srv-1", Status: BackupStatusRestoring, RemoteKey: "archive.zip"},
+		{ID: "older-orphan", ServerID: "srv-1", Status: BackupStatusRestoring},
+		{ID: "finished", ServerID: "srv-1", Status: "complete"},
+		{ID: "other-server", ServerID: "srv-2", Status: BackupStatusRestoring},
+	}
+	for i := range backups {
+		if err := store.CreateBackupRecord(ctx, &backups[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	op, _, err := store.BeginServerOperation(ctx, "srv-1", "node-1", "", "restore-key", "restore", "digest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AdvanceServerOperation(ctx, op.ID, ServerOperationPrepared, ServerOperationExecuting, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ResolveServerOperation(ctx, op.ID, "checked"); !errors.Is(err, ErrRestoreNotInterrupted) {
+		t.Fatalf("unobserved restore resolution: %v", err)
+	}
+	if err := store.NoteActiveServerOperation(ctx, op.ID, RestoreInterruptedNote); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := store.ResolveServerOperation(ctx, op.ID, "checked"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, backup := range backups {
+		want := backup.Status
+		if backup.ServerID == "srv-1" && want == BackupStatusRestoring {
+			want = "failed"
+		}
+		got, err := store.GetBackupRecord(ctx, backup.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != want || got.RemoteKey != backup.RemoteKey {
+			t.Fatalf("backup %s: status=%q want %q; remote key=%q want %q",
+				backup.ID, got.Status, want, got.RemoteKey, backup.RemoteKey)
+		}
+	}
+	var audits []ActivityLog
+	if err := store.db.Where("event = ?", EventBackupRestoreInterrupted).Find(&audits).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(audits) != 2 {
+		t.Fatalf("expected one audit per affected backup, got %+v", audits)
+	}
+	for _, audit := range audits {
+		var properties map[string]any
+		if err := json.Unmarshal([]byte(audit.Properties), &properties); err != nil {
+			t.Fatal(err)
+		}
+		if audit.ServerID != "srv-1" || properties["operation_id"] != op.ID {
+			t.Fatalf("audit is not linked to the resolved restore: %+v, %v", audit, properties)
+		}
 	}
 }
 

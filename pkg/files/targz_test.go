@@ -97,3 +97,48 @@ func TestExtractTarGz(t *testing.T) {
 		t.Fatalf("symlink materialised: %v", err)
 	}
 }
+
+func TestExtractTarGzRejectsTraversalAndSpecialEntries(t *testing.T) {
+	badEntries := []tar.Header{
+		{Name: "../evil", Mode: 0o644, Typeflag: tar.TypeReg},
+		{Name: `..\evil`, Mode: 0o644, Typeflag: tar.TypeReg},
+		{Name: "/etc/passwd", Mode: 0o644, Typeflag: tar.TypeReg},
+		{Name: "a/../../evil", Mode: 0o644, Typeflag: tar.TypeReg},
+		{Name: "C:/evil", Mode: 0o644, Typeflag: tar.TypeReg},
+		{Name: `C:\evil`, Mode: 0o644, Typeflag: tar.TypeReg},
+		{Name: "", Mode: 0o644, Typeflag: tar.TypeReg},
+		{Name: ".", Mode: 0o644, Typeflag: tar.TypeReg},
+		{Name: "hard", Typeflag: tar.TypeLink, Linkname: "target", Mode: 0o644},
+	}
+	for _, hdr := range badEntries {
+		t.Run(hdr.Name, func(t *testing.T) {
+			dest := t.TempDir()
+			body := "bad"
+			if hdr.Typeflag == tar.TypeLink {
+				body = ""
+			}
+			archive := tarGz(t, []tar.Header{hdr}, []string{body})
+			if err := ExtractTarGz(archive, dest); err == nil {
+				t.Fatalf("expected error for tar entry %q (type %v), got nil", hdr.Name, hdr.Typeflag)
+			}
+		})
+	}
+
+	t.Run("allows safe dotdir and double-dot filename", func(t *testing.T) {
+		dest := t.TempDir()
+		archive := tarGz(t,
+			[]tar.Header{
+				{Name: "./", Mode: 0o755, Typeflag: tar.TypeDir},
+				{Name: "world/foo..bar.txt", Mode: 0o644, Typeflag: tar.TypeReg},
+			},
+			[]string{"", "ok"},
+		)
+		if err := ExtractTarGz(archive, dest); err != nil {
+			t.Fatalf("ExtractTarGz: %v", err)
+		}
+		got, err := os.ReadFile(filepath.Join(dest, "world", "foo..bar.txt"))
+		if err != nil || string(got) != "ok" {
+			t.Fatalf("read safe entry: %v %q", err, got)
+		}
+	})
+}

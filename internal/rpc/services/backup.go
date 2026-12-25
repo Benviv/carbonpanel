@@ -10,10 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -278,6 +280,7 @@ func (s *BackupService) CreateBackup(ctx context.Context, req *connect.Request[v
 	if err := s.authorizeServerBackup(ctx, server.ID, rbac.ActionCreate); err != nil {
 		return nil, err
 	}
+	defer s.liftWriteDeadline(ctx)()
 	if s.scheduler == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("backup runner is not configured"))
 	}
@@ -342,6 +345,57 @@ func (s *BackupService) auditRestore(ctx context.Context, req connect.AnyRequest
 	}
 }
 
+// refuseOpenBatch refuses a restore while the server's open update batch holds
+// config or runtime work. A restore replaces data and restarts the server
+// outside that batch, which would invalidate the staged work.
+func (s *BackupService) refuseOpenBatch(ctx context.Context, req connect.AnyRequest, serverID, backupID string) error {
+	pending, err := s.store.HasPendingStagedBatch(ctx, serverID)
+	if err != nil {
+		return connect.NewError(connect.CodeInternal,
+			fmt.Errorf("cannot verify staged updates before restore: %w", err))
+	}
+	if pending {
+		s.auditRestore(ctx, req, activity.EventBackupRestoreRefused, serverID, backupID, "open_staged_batch")
+		return connect.NewError(connect.CodeFailedPrecondition,
+			fmt.Errorf("%w; apply or discard it before restoring", ErrRestoreBlockedByOpenBatch))
+	}
+	return nil
+}
+
+// NewBackupHandler returns the path and the HTTP handler of the backup service.
+// It lets CreateBackup and RestoreBackup set their own write deadline.
+func NewBackupHandler(s *BackupService, opts ...connect.HandlerOption) (string, http.Handler) {
+	path, handler := carbonpanelv1connect.NewBackupServiceHandler(s, opts...)
+	return path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case carbonpanelv1connect.BackupServiceCreateBackupProcedure,
+			carbonpanelv1connect.BackupServiceRestoreBackupProcedure:
+			set := http.NewResponseController(w).SetWriteDeadline
+			r = r.WithContext(WithArchiveResponseDeadline(r.Context(), set))
+		}
+		handler.ServeHTTP(w, r)
+	})
+}
+
+// backupAnswerTime is how long the answer to a backup or a restore may take to
+// send.
+const backupAnswerTime = time.Minute
+
+// liftWriteDeadline keeps the HTTP server's write timeout from ending a backup or
+// a restore. Past it, HTTP/1.1 loses the answer, and HTTP/2 cancels the request,
+// which can leave the server stopped and a restore unfinished. A longer limit
+// would do the same to a larger backup, so the work has none. Call the returned
+// function when the answer is ready.
+func (s *BackupService) liftWriteDeadline(ctx context.Context) (answerReady func()) {
+	set := func(deadline time.Time) {
+		if err := setArchiveResponseDeadline(ctx, deadline); err != nil {
+			s.log.Warn("Set backup response deadline: %v", err)
+		}
+	}
+	set(time.Time{})
+	return func() { set(time.Now().Add(backupAnswerTime)) }
+}
+
 func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[v1.RestoreBackupRequest]) (*connect.Response[v1.RestoreBackupResponse], error) {
 	rec, err := s.store.GetBackupRecord(ctx, req.Msg.Id)
 	if err != nil {
@@ -353,22 +407,16 @@ func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[
 		s.auditRestore(ctx, req, activity.EventBackupRestoreRefused, rec.ServerID, rec.ID, "authorization_denied")
 		return nil, err
 	}
+	defer s.liftWriteDeadline(ctx)()
 	server, err := s.store.GetServer(ctx, rec.ServerID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
 	}
-	// A restore replaces data and restarts the server outside the staged update
-	// batch. Refuse before any stop, swap, or archive extraction when the batch
-	// still holds config or runtime work the restore would invalidate.
-	pendingBatch, err := s.store.HasPendingStagedBatch(ctx, server.ID)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal,
-			fmt.Errorf("cannot verify staged updates before restore: %w", err))
-	}
-	if pendingBatch {
-		s.auditRestore(ctx, req, activity.EventBackupRestoreRefused, server.ID, rec.ID, "open_staged_batch")
-		return nil, connect.NewError(connect.CodeFailedPrecondition,
-			fmt.Errorf("%w; apply or discard it before restoring", ErrRestoreBlockedByOpenBatch))
+	// Refuse a server with staged work before resolving storage or recording an
+	// operation. The check that decides is repeated below, once the restore
+	// owns the server.
+	if err := s.refuseOpenBatch(ctx, req, server.ID, rec.ID); err != nil {
+		return nil, err
 	}
 	// The same lock check the scheduler uses for a task's running execution:
 	// stopping the container under an active execution would race its work.
@@ -433,6 +481,12 @@ func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[
 	// used by World Library bind and unbind.
 	var restoreResp *v1.RestoreBackupResponse
 	err = operation.RunJournaled(ctx, s.store, s.log, server, "restore", "", func() error {
+		// Work staged since the first check is committed by now, and staging is
+		// refused while this operation is active, so this is the answer the
+		// restore acts on.
+		if batchErr := s.refuseOpenBatch(ctx, req, server.ID, rec.ID); batchErr != nil {
+			return batchErr
+		}
 		// A backup restore replaces whole level families outside the World
 		// Library binder. WorldBinding is authoritative for which world is
 		// live (ADR 0016): restoring while a binding is active would leave a
@@ -462,6 +516,11 @@ func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[
 		if errors.Is(err, storage.ErrActiveOperation) || errors.Is(err, operation.ErrInProgress) {
 			s.auditRestore(ctx, req, activity.EventBackupRestoreRefused, server.ID, rec.ID, "operation_in_progress")
 			return nil, connect.NewError(connect.CodeAborted, fmt.Errorf("restore refused while another operation owns the server: %w", err))
+		}
+		if errors.Is(err, operation.ErrDataInUse) {
+			s.auditRestore(ctx, req, activity.EventBackupRestoreRefused, server.ID, rec.ID, "task_execution_running")
+			return nil, connect.NewError(connect.CodeFailedPrecondition,
+				fmt.Errorf("%w; wait for it to finish before restoring", ErrRestoreBlockedByRunningExecution))
 		}
 		return nil, err
 	}
@@ -592,18 +651,30 @@ func (s *BackupService) restoreBackupNow(ctx context.Context, server *storage.Se
 		}
 		if status == storage.StatusRunning || status == storage.StatusUnhealthy || status == storage.StatusStarting || status == storage.StatusPaused {
 			wasRunning = true
-			if _, err := dockerCli.StopContainer(ctx, server.ContainerID); err != nil {
-				done("failed")
-				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to stop server: %w", err))
+		}
+	}
+
+	// A task may have started since the check at the start of the restore. From
+	// here until the data is replaced, and a server that ran is started again,
+	// none may work on the server.
+	endReplacement, err := operation.BeginDataReplacement(server.ID)
+	if err != nil {
+		done(rec.Status)
+		return nil, err
+	}
+	defer endReplacement()
+	if wasRunning {
+		if _, err := dockerCli.StopContainer(ctx, server.ContainerID); err != nil {
+			done("failed")
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to stop server: %w", err))
+		}
+		status, err := dockerCli.GetContainerStatus(ctx, server.ContainerID)
+		if err != nil || status != storage.StatusStopped {
+			done("failed")
+			if err != nil {
+				return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("cannot confirm server stopped before restore: %w", err))
 			}
-			status, err = dockerCli.GetContainerStatus(ctx, server.ContainerID)
-			if err != nil || status != storage.StatusStopped {
-				done("failed")
-				if err != nil {
-					return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("cannot confirm server stopped before restore: %w", err))
-				}
-				return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("server state is %q after stop; refusing to restore", status))
-			}
+			return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("server state is %q after stop; refusing to restore", status))
 		}
 	}
 
@@ -679,6 +750,8 @@ func (s *BackupService) restoreBackupNow(ctx context.Context, server *storage.Se
 			"status": storage.StatusStarting,
 		})
 	}
+
+	endReplacement()
 
 	// Recovery evidence, not just a checksum: report how the world data was
 	// verified and whether players can join the restored server (OSS-235).

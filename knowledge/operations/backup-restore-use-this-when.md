@@ -20,13 +20,13 @@ A backup, snapshot, restore or retention change is being made.
   no longer seeded; its template row is removed only while no module
   references it, so existing installs keep working until their owners
   remove them.
-- S3 credentials and any backup keys come from configuration, never from
-  tracked source.
+- Supply S3 credentials and backup keys through configuration outside tracked source.
+- The SDK addresses the configured bucket at the service endpoint. Object keys join the optional prefix, server ID and archive filename.
 - Retention must not delete the only surviving copy of a world.
 - A restore must not overwrite a live world without an explicit confirmation.
-- RestoreBackup checks World Library bindings under the server journal lock;
-  unbind levels, then retry. It also fails closed while staged config/runtime
-  work or a running task execution remains.
+- RestoreBackup checks World Library bindings and staged config/runtime work
+  under the server journal lock; staging is refused while a restore holds it.
+  Unbind, or clear the batch, then retry. A task already running also refuses it, and so does a command, script, modpack or pre-generation attempt still at work when the archive is ready.
 - Streaming local/shared/worker backups enforce the same 4 GiB/file and 64 GiB
   total limits, plus 500,000 entries and a 1 MiB manifest. Backup refuses a
   manifest restore would reject. Existing restore stage/old trees and failed

@@ -10,6 +10,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { isPublicDemoSession, preparePanelSession } from '$lib/api/panel-session';
 	import { formatRpcError } from '$lib/api/rpc-error';
 	import { Code, ConnectError } from '@connectrpc/connect';
 	import { goto } from '$app/navigation';
@@ -82,6 +83,14 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 
 	async function initializeSignIn() {
+		// The login child can mount before the layout installs the demo guard.
+		// Never process a real callback, invite or sign-in form in this profile.
+		if (isPublicDemoSession()) {
+			await preparePanelSession();
+			await goto(resolve('/'), { replaceState: true });
+			return;
+		}
+
 		const urlParams = new URLSearchParams(window.location.search);
 
 		// Canonical OIDC error states from the callback. Never render raw IdP text.

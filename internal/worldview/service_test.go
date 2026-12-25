@@ -191,6 +191,43 @@ func TestGetWorldViewSessionFixture(t *testing.T) {
 	}
 }
 
+// TestGetWorldViewSessionCapacityRefusalFixture proves the registry ceiling is
+// reported through the real RPC handler as a retryable resource-exhausted
+// error, not an indistinguishable internal failure, and that the first session
+// still issues normally.
+func TestGetWorldViewSessionCapacityRefusalFixture(t *testing.T) {
+	f := newServiceFixture(t, false)
+	f.service.deps.Sessions.limit = 1
+	ctx := svcCtx("user-a", "user")
+	req := func() *connect.Request[v1.GetWorldViewSessionRequest] {
+		return connect.NewRequest(&v1.GetWorldViewSessionRequest{
+			ServerId: "srv-a", WorldRef: fixtureRef("srv-a", "custom_world"),
+		})
+	}
+
+	first, err := f.service.GetWorldViewSession(ctx, req())
+	if err != nil {
+		t.Fatalf("first session: %v", err)
+	}
+	if first.Msg.GetProxyPath() == "" || first.Msg.GetState() != v1.RendererState_RENDERER_STATE_READY {
+		t.Fatalf("first session = %+v; want issued READY session", first.Msg)
+	}
+
+	second, err := f.service.GetWorldViewSession(ctx, req())
+	if err == nil {
+		t.Fatalf("second session = %+v; want capacity refusal", second)
+	}
+	if second != nil {
+		t.Fatalf("second response = %+v; want nil alongside the refusal", second)
+	}
+	if code := connect.CodeOf(err); code != connect.CodeResourceExhausted {
+		t.Fatalf("capacity refusal code = %v (%d), want %v", code, int(code), connect.CodeResourceExhausted)
+	}
+	if !errors.Is(err, ErrSessionCapacity) || !strings.Contains(err.Error(), "capacity") {
+		t.Fatalf("capacity refusal = %v; want ErrSessionCapacity", err)
+	}
+}
+
 // TestListCapabilitiesFixture verifies the capability matrix gates controls:
 // players require the explicit feed flag and unverified features stay false.
 func TestListCapabilitiesFixture(t *testing.T) {

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/athNdev/carbon-panel/internal/minecraft"
+	"github.com/athNdev/carbon-panel/pkg/files"
 )
 
 // This file implements the read-only compatibility detect/infer/unknown
@@ -321,7 +322,19 @@ func (w *worldFS) readFile(name string) ([]byte, error) {
 			return nil, fmt.Errorf("worldlib: %s exceeds %d bytes", name, maxWorldFileBytes)
 		}
 		if w.dir != "" {
-			return os.ReadFile(filepath.Join(w.dir, filepath.FromSlash(e.name)))
+			rootAbs, err := filepath.Abs(w.dir)
+			if err != nil {
+				return nil, fmt.Errorf("worldlib: resolve root: %w", err)
+			}
+			target, err := files.ResolveInRoot(rootAbs, filepath.FromSlash(e.name))
+			if err != nil {
+				return nil, fmt.Errorf("worldlib: %s: %w", name, err)
+			}
+			prefix := strings.TrimSuffix(filepath.Clean(rootAbs), string(os.PathSeparator)) + string(os.PathSeparator)
+			if !strings.HasPrefix(target, prefix) {
+				return nil, fmt.Errorf("worldlib: %s escapes world root", name)
+			}
+			return os.ReadFile(target)
 		}
 		if e.zf == nil {
 			return nil, fmt.Errorf("worldlib: %s has no readable source", name)
@@ -446,16 +459,20 @@ func openWorldFS(ctx context.Context, archivePath, levelName string) (*worldFS, 
 			_ = w.Close()
 			return nil, fmt.Errorf("worldlib: archive has more than %d entries", maxWorldEntries)
 		}
-		if unsafeMemberName(strings.TrimPrefix(f.Name, "./")) {
+		if unsafeMemberName(normalizeMemberName(f.Name)) {
 			continue
 		}
 		name, err := canonicalWorldZipMember(f.Name)
-		if err != nil {
+		if err != nil || unsafeMemberName(name) {
+			continue
+		}
+		info := f.FileInfo()
+		if !info.IsDir() && !f.Mode().IsRegular() {
 			continue
 		}
 		w.entries = append(w.entries, worldEntry{
 			name:  name,
-			isDir: f.FileInfo().IsDir(),
+			isDir: info.IsDir(),
 			size:  int64(f.UncompressedSize64),
 			zf:    f,
 		})
@@ -843,7 +860,19 @@ func inspectDatapacks(w *worldFS, target Target, now time.Time) (Finding, bool) 
 		switch {
 		case strings.HasSuffix(base, ".zip") && w.dir != "":
 			// A real on-disk datapack archive: use the shared parser.
-			pf, err := minecraft.ReadPackFormat(filepath.Join(w.dir, filepath.FromSlash(n)))
+			rootAbs, absErr := filepath.Abs(w.dir)
+			if absErr != nil {
+				continue
+			}
+			target, err := files.ResolveInRoot(rootAbs, filepath.FromSlash(n))
+			if err != nil {
+				continue
+			}
+			prefix := strings.TrimSuffix(filepath.Clean(rootAbs), string(os.PathSeparator)) + string(os.PathSeparator)
+			if !strings.HasPrefix(target, prefix) {
+				continue
+			}
+			pf, err := minecraft.ReadPackFormat(target)
 			if err == nil {
 				format, ok = pf, pf.Known()
 			}
