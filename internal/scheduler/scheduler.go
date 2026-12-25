@@ -80,6 +80,10 @@ type Scheduler struct {
 	stopChan chan struct{}
 	wg       sync.WaitGroup
 
+	// Closed when the panel begins to shut down, which is before Stop.
+	shutDown     chan struct{}
+	shutDownOnce sync.Once
+
 	// Execution tracking
 	runningExecutions map[string]context.CancelFunc // executionID -> cancel func
 	executionMu       sync.RWMutex
@@ -87,6 +91,9 @@ type Scheduler struct {
 	// In-flight task tracking to prevent double-dispatching
 	runningTasks   map[string]bool // taskID -> bool
 	runningTasksMu sync.Mutex
+
+	// Held while the commit of a legacy modpack clone is kept.
+	legacyModpackLocks sync.Map // clone directory -> *sync.Mutex
 
 	// Cron parser
 	cronParser cron.Parser
@@ -185,6 +192,7 @@ func NewScheduler(store *storage.Store, docker *docker.Client, sender *command.S
 		log:                 log,
 		checkInterval:       cfg.CheckInterval,
 		stopChan:            make(chan struct{}),
+		shutDown:            make(chan struct{}),
 		runningExecutions:   make(map[string]context.CancelFunc),
 		runningTasks:        make(map[string]bool),
 		cronParser:          cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
@@ -296,6 +304,10 @@ func (s *Scheduler) armPublicationRecoveryRetry(summary staging.PublicationRecov
 		s.publicationRecoveryRetries = 0
 		return
 	}
+	s.schedulePublicationRecoveryRetry()
+}
+
+func (s *Scheduler) schedulePublicationRecoveryRetry() {
 	s.publicationRecoveryRetries = publicationRecoveryMaxRetries
 	s.publicationRecoveryNext = time.Now().Add(publicationRecoveryRetryDelay)
 }
@@ -377,6 +389,7 @@ func (s *Scheduler) Stop() error {
 		return nil
 	}
 	s.running = false
+	s.BeginShutdown()
 	close(s.stopChan)
 	s.mu.Unlock()
 
@@ -393,6 +406,12 @@ func (s *Scheduler) Stop() error {
 
 	s.log.Info("Task scheduler stopped")
 	return nil
+}
+
+// BeginShutdown tells the scheduler that the panel is about to stop its servers.
+// A backup whose caller has left does not start its server after that.
+func (s *Scheduler) BeginShutdown() {
+	s.shutDownOnce.Do(func() { close(s.shutDown) })
 }
 
 // IsRunning returns whether the scheduler is running
@@ -468,9 +487,8 @@ func (s *Scheduler) checkAndRunDueTasks() {
 
 	ctx := context.Background()
 
-	// A staged publication retained by the startup pass because its daemon was
-	// unreachable gets a bounded retry before this tick's sweep. Recovery only
-	// observes identity, so a still-unknown lock stays held.
+	// Bounded recovery retries run before the sweep. A retained lock stays
+	// held until recovery observes the identity and reconciles the batch.
 	s.retryStagedPublications(ctx, time.Now())
 
 	// Audit-trail retention (MINE-141): prune daily, keep 90 days / min 1000 rows.
@@ -499,7 +517,7 @@ func (s *Scheduler) checkAndRunDueTasks() {
 		}
 	}
 
-	// Staged config waits for its apply window. This tick must not merge it.
+	// Apply only staged batches whose window has arrived.
 	s.applyDueStagedConfigs(ctx)
 
 	// Get all due tasks
@@ -666,6 +684,15 @@ func (s *Scheduler) executeTask(ctx context.Context, task *storage.ScheduledTask
 // maxChainDepth caps reaction-chain nesting (MINE-142).
 const maxChainDepth = 4
 
+// recordContext is for recording what a run did after its caller has left. A run
+// without a caller, such as a scheduled one, keeps its context, which never ends.
+func recordContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx.Done() == nil {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+}
+
 func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.ScheduledTask, trigger string, eventType v1.TriggeredEventType, eventData map[string]any, depth int) (*storage.TaskExecution, error) {
 
 	// Check if server exists
@@ -693,7 +720,11 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 		}
 		now := time.Now()
 		execution.EndedAt = &now
-		s.store.CreateTaskExecution(ctx, execution)
+		recordCtx, recorded := recordContext(ctx)
+		if err := s.store.CreateTaskExecution(recordCtx, execution); err != nil {
+			s.log.Error("Task %s: failed to record the skipped run: %v", task.Name, err)
+		}
+		recorded()
 
 		// Skipped steps still fan out to children (each child applies its
 		// own online gate), so chains degrade to per-step skip records.
@@ -777,7 +808,7 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 		}
 		execution.RetryNum = attempt + 1
 	}
-	if execErr != nil && task.TaskType == storage.TaskTypeCommand && task.RetryCount > 0 {
+	if execErr != nil && task.TaskType == storage.TaskTypeCommand && task.RetryCount > 0 && !errors.Is(execErr, operation.ErrDataBeingReplaced) {
 		if output != "" {
 			output += "\n"
 		}
@@ -791,7 +822,7 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 	execution.Output = output
 
 	if execErr != nil {
-		if execCtx.Err() == context.DeadlineExceeded {
+		if execCtx.Err() == context.DeadlineExceeded && !errors.Is(execErr, operation.ErrDataBeingReplaced) {
 			execution.Status = storage.ExecutionStatusTimeout
 			execution.Error = "execution timed out"
 		} else if execCtx.Err() == context.Canceled {
@@ -807,7 +838,13 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 		s.log.Info("Task %s: completed successfully", task.Name)
 	}
 
-	s.store.UpdateTaskExecution(ctx, execution)
+	// The caller of a manual run may have left. A row that stays "running" keeps
+	// the task and a restore of its server refused.
+	recordCtx, recorded := recordContext(ctx)
+	if err := s.store.UpdateTaskExecution(recordCtx, execution); err != nil {
+		s.log.Error("Task execution %s: failed to record the result: %v", execution.ID, err)
+	}
+	recorded()
 
 	// Reaction chain (MINE-142): run enabled children in step order when the
 	// parent succeeded, or when it failed but allows continuation. A child
@@ -833,12 +870,19 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 // the child where the chain stopped; later children were not started. A
 // non-nil error means the child list itself could not be read.
 func (s *Scheduler) runChildChain(ctx context.Context, parent *storage.ScheduledTask, trigger string, eventType v1.TriggeredEventType, eventData map[string]any, depth int) (string, error) {
-	children, err := s.store.ListChildTasks(ctx, parent.ID)
+	// Listed even if the caller has left, so that the record names the step.
+	listCtx, listed := recordContext(ctx)
+	children, err := s.store.ListChildTasks(listCtx, parent.ID)
+	listed()
 	if err != nil {
 		s.log.Error("Task %s: failed to list child tasks: %v", parent.Name, err)
 		return "", err
 	}
 	for _, child := range children {
+		if ctx.Err() != nil {
+			s.log.Info("Task %s: chain cancelled before step %s", parent.Name, child.Name)
+			return child.Name, nil
+		}
 		if child.TimeOffsetSecs > 0 {
 			s.log.Info("Task %s: waiting %ds before child step %s", parent.Name, child.TimeOffsetSecs, child.Name)
 			// Cancellable wait: an uninterruptible time.Sleep meant a cancel or
@@ -873,13 +917,26 @@ func (s *Scheduler) recordChainStop(ctx context.Context, execution *storage.Task
 		execution.Output += "\n"
 	}
 	execution.Output += note
-	if err := s.store.UpdateTaskExecution(ctx, execution); err != nil {
+	recordCtx, recorded := recordContext(ctx)
+	defer recorded()
+	if err := s.store.UpdateTaskExecution(recordCtx, execution); err != nil {
 		s.log.Error("Task execution %s: failed to record chain stop: %v", execution.ID, err)
 	}
 }
 
 // runTaskType dispatches a single execution attempt to the type-specific executor
 func (s *Scheduler) runTaskType(ctx context.Context, server *storage.Server, task *storage.ScheduledTask, eventType v1.TriggeredEventType, eventData map[string]any) (string, error) {
+	switch task.TaskType {
+	case storage.TaskTypeWebhook, storage.TaskTypeStart, storage.TaskTypeStop, storage.TaskTypeRestart, storage.TaskTypeBackup:
+		// A webhook does not touch the server, and the others need its lifecycle
+		// transition, which a restore holds.
+	default:
+		end, err := operation.BeginDataWork(server.ID)
+		if err != nil {
+			return "", err
+		}
+		defer end()
+	}
 	switch task.TaskType {
 	case storage.TaskTypeCommand:
 		return s.executeCommandTask(ctx, server, task)
@@ -1000,6 +1057,20 @@ func (s *Scheduler) executeCommandTask(ctx context.Context, server *storage.Serv
 
 	if server.ContainerID == "" {
 		return "", fmt.Errorf("server has no container")
+	}
+
+	// A scheduled console command is unattended. If it is the command that
+	// turns world saves back on, it must take the same guard the two console
+	// entry points take, or a schedule can resume world writes in the middle of
+	// a backup whose own resume path is deliberately unguarded (OSS-358).
+	var guard *command.SaveCommandGuard
+	if s.store != nil {
+		held, err := command.HoldSaveCommandGuard(ctx, s.store, server, config.Command)
+		if err != nil {
+			return "", err
+		}
+		guard = held
+		defer guard.Release()
 	}
 
 	output, err := s.sender.SendCommand(ctx, server.ID, config.Command)
@@ -1846,6 +1917,19 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		cmdHead := exec.CommandContext(ctx, "git", "-C", cacheDir, "rev-parse", "HEAD")
 		headOut, _ := cmdHead.Output()
 		currentHash = strings.TrimSpace(string(headOut))
+		legacyCommit, err := s.keepLegacyModpackCommit(ctx, cacheDir, currentHash)
+		if err != nil {
+			return "", err
+		}
+		if legacyCommit != "" {
+			if err := s.countLegacyModpackCommit(ctx, cacheDir, server.ID, legacyCommit); err != nil {
+				if cfg.StageIntoBatch {
+					return "", err
+				}
+				// A sync does not read the records, and the next run tries again.
+				s.log.Warn("ModpackTask %s: %v", task.Name, err)
+			}
+		}
 
 		cmdRemote := exec.CommandContext(ctx, "git", "-C", cacheDir, "rev-parse", "FETCH_HEAD")
 		remoteOut, _ := cmdRemote.Output()

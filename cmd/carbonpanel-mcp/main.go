@@ -27,7 +27,7 @@ import (
 //	-X main.commit=<full source commit>
 //	-X main.buildDate=<RFC3339 build time>
 var (
-	version   = "dev"
+	version   = mcp.DevelopmentVersion
 	commit    = "unknown"
 	buildDate = "unknown"
 )
@@ -35,15 +35,20 @@ var (
 func main() {
 	showVersion := flag.Bool("version", false, "print version and build metadata")
 	flag.Parse()
+	resolvedVersion, err := mcp.ResolveVersion(version)
+	if err != nil {
+		log.Printf("carbonpanel-mcp: %v", err)
+		os.Exit(1)
+	}
 	if *showVersion {
-		fmt.Printf("carbonpanel-mcp %s commit=%s built=%s\n", version, commit, buildDate)
+		fmt.Printf("carbonpanel-mcp %s commit=%s built=%s\n", resolvedVersion, commit, buildDate)
 		return
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := mcp.Run(ctx); err != nil {
+	if err := mcp.Run(ctx, resolvedVersion); err != nil {
 		log.Printf("carbonpanel-mcp: %v", err)
 		os.Exit(1)
 	}

@@ -32,16 +32,13 @@ const players = source('../components/server-players.svelte');
 const tabPanel = source('../components/server-ui/ServerTabPanel.svelte');
 
 test('the shell reserves the banner band without overriding floating-bar clearance', () => {
-	// The margin stays inline because it tracks the same published band as the
-	// floating bar's bottom offset. Scroll padding must live in the stylesheet:
-	// an inline 0px would beat the server page's floating-bar rule.
-	assert.match(shell, /style="margin-bottom: var\(--carbon-bottom-inset, 0px\)"/);
-	assert.doesNotMatch(shell, /style="[^"]*scroll-padding-bottom/, 'scroll padding is not inline');
+	// Keep the base rule low-specificity so the floating-bar rule can reserve
+	// the larger of the two bands regardless of stylesheet order.
 	assert.match(
 		shell,
-		/:global\(#carbon-main\)\s*\{\s*scroll-padding-bottom:\s*var\(--carbon-bottom-inset, 0px\);\s*\}/,
-		'the base rule pads only by the banner inset (0px in ordinary builds)'
+		/:global\(:where\(#carbon-main\)\)\s*\{\s*margin-bottom:\s*var\(--carbon-bottom-inset, 0px\);\s*scroll-padding-bottom:\s*var\(--carbon-bottom-inset, 0px\);\s*\}/
 	);
+	assert.doesNotMatch(shell, /style="[^"]*scroll-padding-bottom/, 'scroll padding is not inline');
 });
 
 test('the floating save bar and demo banner bands coexist in scroll padding', () => {

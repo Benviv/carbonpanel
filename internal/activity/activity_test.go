@@ -6,6 +6,7 @@
 package activity
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -146,6 +147,37 @@ func TestLogAndList(t *testing.T) {
 	got, err = List(db, "", "u2", time.Time{}, 10)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("expected 1 record for u2, got %+v err=%v", got, err)
+	}
+}
+
+func TestListOrdersEqualTimestampsByInsertion(t *testing.T) {
+	db := testDB(t)
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, rec := range []storage.ActivityLog{
+		{ID: "m", Event: "latest", SubjectTyp: "server", SubjectID: "s1", CreatedAt: at.Add(time.Second)},
+		{ID: "z", Event: "first", SubjectTyp: "server", SubjectID: "s1", CreatedAt: at},
+		{ID: "a", Event: "second", SubjectTyp: "server", SubjectID: "s1", CreatedAt: at},
+		{ID: "k", Event: "third", SubjectTyp: "server", SubjectID: "s1", CreatedAt: at},
+	} {
+		if err := db.Create(&rec).Error; err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	want := []string{"latest", "third", "second", "first"}
+	for _, serverID := range []string{"", "s1"} {
+		for limit := 1; limit <= len(want); limit++ {
+			rows, err := List(db, serverID, "", time.Time{}, limit)
+			if err != nil {
+				t.Fatalf("list: %v", err)
+			}
+			var got []string
+			for _, row := range rows {
+				got = append(got, row.Event)
+			}
+			if !slices.Equal(got, want[:limit]) {
+				t.Fatalf("server %q, limit %d: got %v, want %v", serverID, limit, got, want[:limit])
+			}
+		}
 	}
 }
 

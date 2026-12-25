@@ -13,13 +13,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import ScheduleChangesDialog from '$lib/components/ScheduleChangesDialog.svelte';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { inlineRpcMessage } from '$lib/api/rpc-error';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
+	import { subscribeScheduledBatchChanges } from '$lib/stores/scheduled-batch-events';
 	import {
 		loadScheduledBatch,
 		refreshScheduledBatch,
 		rescheduleScheduledBatch,
 		scheduledBatch
 	} from '$lib/stores/scheduled-batch';
-	import { subscribeScheduledBatchChanges } from '$lib/stores/scheduled-batch-events';
 	import {
 		draftFromStoredWindow,
 		scheduleWindowDetail,
@@ -95,9 +96,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	onMount(() => {
 		void loadScheduledBatch(serverId);
-		// A public-demo lifecycle action can publish or close this server's
-		// batch in the same request. Reload only the server this card shows;
-		// another server's staged card keeps its authoritative state.
+		if (!isPublicDemoSession()) return;
 		return subscribeScheduledBatchChanges((changedServerId) => {
 			if (changedServerId === serverId) void loadScheduledBatch(serverId);
 		});

@@ -42,7 +42,7 @@ BUILD_SELECTION = {
     "output": "web/carbon-panel/demo-build",
 }
 GATE_MANIFEST_NAME = "demo-manifest.json"
-GATE_SCHEMA = "carbon-panel-demo-gate/v1"
+GATE_SCHEMA = "carbon-panel-demo-gate/v2"
 # The JS gate (scripts/demo-gate/artifact.mjs) excludes exactly these identity
 # files from the digest. They carry the digest they describe; compiled bytes and
 # every other file stay covered.
@@ -157,19 +157,14 @@ def artifact_tree(root):
 def gate_artifact_digest(root):
     """Match scripts/demo-gate/artifact.mjs hashArtifact.
 
-    The digest covers sorted ``path NUL bytes NUL`` records and excludes the two
-    explicit identity manifests: ``demo-manifest.json`` from the build and
-    ``public-demo-manifest.json`` added by packaging. Any other file is hashed,
-    so a raw demo build and a packaged root recover the same build identity.
+    The digest covers the schema and sorted path, size and file digest records.
+    Both manifest files are excluded so packaging preserves build identity.
     """
-    digest = hashlib.sha256()
-    for relative, path in artifact_files(root, exclude=GATE_METADATA_FILES):
-        digest.update(relative.encode("utf-8"))
-        digest.update(b"\0")
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        digest.update(b"\0")
+    digest = hashlib.sha256((GATE_SCHEMA + "\n").encode("utf-8"))
+    files = artifact_files(root, exclude=GATE_METADATA_FILES)
+    for relative, path in sorted(files, key=lambda entry: entry[0].encode("utf-16-be")):
+        record = [relative, path.stat().st_size, sha256_file(path).removeprefix("sha256:")]
+        digest.update((json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
     return digest.hexdigest()
 
 

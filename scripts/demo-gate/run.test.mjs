@@ -425,6 +425,7 @@ test('artifact reports reject a caller-supplied subset and name the missing expe
     root: join(root, 'artifact'),
     digest,
     manifest: {
+      schema: 'carbon-panel-demo-gate/v2',
       sourceCommit: 'd'.repeat(40),
       buildProfile: 'public-demo',
       assetDigest: digest,
@@ -491,6 +492,7 @@ test('a malformed matrix is validated before reports render and blocks instead o
     root: join(root, 'artifact'),
     digest,
     manifest: {
+      schema: 'carbon-panel-demo-gate/v2',
       sourceCommit: 'f'.repeat(40),
       buildProfile: 'public-demo',
       assetDigest: digest,

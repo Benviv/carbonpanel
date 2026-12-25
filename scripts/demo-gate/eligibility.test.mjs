@@ -8,6 +8,7 @@ import { expectedArtifactChecks } from './run.mjs';
 const DIGEST = 'a'.repeat(64);
 const COMMIT = 'b'.repeat(40);
 const manifest = {
+  schema: 'carbon-panel-demo-gate/v2',
   sourceCommit: COMMIT,
   buildProfile: 'public-demo',
   assetDigest: DIGEST,

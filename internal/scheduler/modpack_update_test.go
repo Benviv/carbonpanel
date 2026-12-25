@@ -8,19 +8,25 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/internal/staging"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func createGitRepo(t *testing.T) string {
@@ -298,8 +304,8 @@ func newModpackStageFixture(t *testing.T) *modpackStageFixture {
 
 	origClone, origFetch := cloneFn, fetchFn
 	t.Cleanup(func() { cloneFn, fetchFn = origClone, origFetch })
-	cloneFn = func(ctx context.Context, _ string, _ string, dir string) ([]byte, error) {
-		return exec.CommandContext(ctx, "git", "clone", "-b", "main", "--", remoteRepo, dir).CombinedOutput()
+	cloneFn = func(ctx context.Context, _ string, branch string, dir string) ([]byte, error) {
+		return exec.CommandContext(ctx, "git", modpackCloneArgs(remoteRepo, branch, dir)...).CombinedOutput()
 	}
 	fetchFn = func(ctx context.Context, dir, branch string) ([]byte, error) {
 		return exec.CommandContext(ctx, "git", "-C", dir, "fetch", "origin", "--", branch).CombinedOutput()
@@ -402,7 +408,7 @@ func TestModpackUpdate_RefusedStageIsRetriedWithoutNewCommit(t *testing.T) {
 func TestModpackUpdate_InterruptedFirstCloneIsStagedAfterRestart(t *testing.T) {
 	f := newModpackStageFixture(t)
 	task := f.task("git-modpack-restart")
-	out, err := cloneFn(context.Background(), "", "", f.cacheDir)
+	out, err := cloneFn(context.Background(), "", "main", f.cacheDir)
 	require.NoError(t, err, string(out))
 
 	f.s = NewScheduler(f.store, nil, nil, nil, nil, logger.New())
@@ -413,6 +419,408 @@ func TestModpackUpdate_InterruptedFirstCloneIsStagedAfterRestart(t *testing.T) {
 	f.s = NewScheduler(f.store, nil, nil, nil, nil, logger.New())
 	settled := f.run(task, storage.ExecutionStatusCompleted, want)
 	require.Contains(t, settled.Output, "is up to date at commit")
+}
+
+// A new clone is marked before anything is fetched. Without the mark, an
+// interrupted first clone would count as one from an earlier version.
+func TestModpackUpdate_CloneIsMarkedBeforeItFetches(t *testing.T) {
+	remote, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = remote.Close() })
+	dir := filepath.Join(t.TempDir(), "clone")
+	config := make(chan string, 1)
+	go func() {
+		conn, err := remote.Accept()
+		if err != nil {
+			return
+		}
+		body, _ := os.ReadFile(filepath.Join(dir, ".git", "config"))
+		config <- string(body)
+		_ = conn.Close()
+		_ = remote.Close()
+	}()
+	t.Setenv("NO_PROXY", "127.0.0.1")
+	_, err = defaultGitClone(context.Background(), "https://"+remote.Addr().String()+"/pack.git", "main", dir)
+	require.Error(t, err, "the remote sends nothing")
+	select {
+	case body := <-config:
+		require.Contains(t, body, "deliveryrecords = true")
+	default:
+		t.Fatal("Git did not contact the remote")
+	}
+}
+
+// oldClone leaves the clone of a version that kept no delivery records.
+func (f *modpackStageFixture) oldClone() {
+	f.t.Helper()
+	f.git(".", "clone", "-b", "main", "--", f.remoteRepo, f.cacheDir)
+}
+
+func (f *modpackStageFixture) git(dir string, args ...string) string {
+	f.t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	require.NoError(f.t, err, string(out))
+	return strings.TrimSpace(string(out))
+}
+
+// refused runs the task while a restore holds the server.
+func (f *modpackStageFixture) refused(task *storage.ScheduledTask, staged []string) {
+	f.t.Helper()
+	ctx := context.Background()
+	op, _, err := f.store.BeginServerOperation(ctx, f.server.ID, f.server.NodeID, "", uuid.NewString(), "restore", "digest")
+	require.NoError(f.t, err)
+	run := f.run(task, storage.ExecutionStatusFailed, staged)
+	require.Contains(f.t, run.Error, storage.ErrUpdateBatchConflict.Error())
+	require.NoError(f.t, f.store.AdvanceServerOperation(ctx, op.ID, op.Phase, storage.ServerOperationComplete, ""))
+}
+
+// onTaskList calls fn each time the tasks of a server are listed.
+func (f *modpackStageFixture) onTaskList(fn func() error) {
+	f.t.Helper()
+	require.NoError(f.t, f.store.DB().Callback().Query().Before("gorm:query").Register("test:task_list", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*[]*storage.ScheduledTask); ok {
+			if err := fn(); err != nil {
+				_ = tx.AddError(err)
+			}
+		}
+	}))
+}
+
+// The clone of an earlier version is at the remote commit, and the operator has
+// edited the live pack since. Scheduled runs and a restart must leave the edit.
+func TestModpackUpdate_LegacyCloneKeepsLocalEdits(t *testing.T) {
+	f := newModpackStageFixture(t)
+	ctx := context.Background()
+	task, other, direct := f.task("git-modpack-legacy"), f.task("git-modpack-legacy-other"), f.task("git-modpack-legacy-direct")
+	f.setStaged(direct, false)
+	backup := f.task("later-a-modpack-task")
+	require.NoError(t, f.store.DB().Model(backup).Update("task_type", storage.TaskTypeBackup).Error)
+	f.oldClone()
+	live := filepath.Join(f.server.DataPath, "config", "modpack.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(live), 0o755))
+	require.NoError(t, os.WriteFile(live, []byte("local edit"), 0o644))
+
+	restartKeepsEdit := func() {
+		t.Helper()
+		undo, err := staging.CommitNextRestartFiles(ctx, f.store, f.server, nil, nil)
+		require.NoError(t, err)
+		if undo != nil {
+			undo.Finish()
+		}
+		body, err := os.ReadFile(live)
+		require.NoError(t, err)
+		require.Equal(t, "local edit", string(body), "a scheduled run and a restart replaced the edit")
+	}
+	_, err := f.s.executeTask(ctx, task, "scheduled", 0, nil)
+	require.NoError(t, err)
+	restartKeepsEdit()
+
+	for range 2 {
+		for _, next := range []*storage.ScheduledTask{task, other, direct} {
+			// A restart of the panel does not change the answer.
+			f.s = NewScheduler(f.store, nil, nil, nil, nil, logger.New())
+			settled := f.run(next, storage.ExecutionStatusCompleted, []string{})
+			require.Contains(t, settled.Output, "is up to date at commit")
+		}
+	}
+	require.NoDirExists(t, filepath.Join(f.cacheDir, ".git", "refs", "carbon-panel"), "nothing was delivered yet")
+	// Switching a task to staging is not a new commit either.
+	f.setStaged(direct, true)
+	f.run(direct, storage.ExecutionStatusCompleted, []string{})
+	restartKeepsEdit()
+
+	// A modpack task that is added afterwards has delivered nothing, as in any
+	// other clone. So has one that was no modpack task before.
+	want := []string{`{"version": "1.0.0"}`}
+	f.run(f.task("git-modpack-added"), storage.ExecutionStatusCompleted, want)
+	backup.TaskType = storage.TaskTypeModpackUpdate
+	want = append(want, `{"version": "1.0.0"}`)
+	f.run(backup, storage.ExecutionStatusCompleted, want)
+}
+
+// The first run in a legacy clone may be the one that moves it. The other tasks
+// still get the new commit, and a refused staging is still retried, also when
+// the remote has gone back to the commit of the older clone.
+func TestModpackUpdate_LegacyCloneStagesNewCommit(t *testing.T) {
+	for _, first := range []string{"staged", "refused", "refused after the remote went back", "direct"} {
+		t.Run(first, func(t *testing.T) {
+			f := newModpackStageFixture(t)
+			task, other := f.task("git-modpack-legacy"), f.task("git-modpack-legacy-other")
+			f.oldClone()
+			f.push(`{"version": "1.1.0"}`)
+			want, tasks := []string{}, []*storage.ScheduledTask{task, other}
+			switch first {
+			case "refused":
+				f.refused(task, want)
+			case "refused after the remote went back":
+				f.refused(task, want)
+				f.git(f.remoteRepo, "reset", "--hard", "HEAD~1")
+				f.refused(task, want)
+				want = []string{`{"version": "1.0.0"}`}
+				f.run(task, storage.ExecutionStatusCompleted, want)
+				return
+			case "direct":
+				f.setStaged(task, false)
+				f.run(task, storage.ExecutionStatusCompleted, want)
+				tasks = tasks[1:]
+			}
+			for _, next := range tasks {
+				want = append(want, `{"version": "1.1.0"}`)
+				f.run(next, storage.ExecutionStatusCompleted, want)
+			}
+			for _, next := range []*storage.ScheduledTask{task, other} {
+				settled := f.run(next, storage.ExecutionStatusCompleted, want)
+				require.Contains(t, settled.Output, "is up to date at commit")
+			}
+		})
+	}
+}
+
+// The version before the mark kept records too. A clone in which it started a
+// delivery works as before, so a commit that a task has not recorded there is still due.
+func TestModpackUpdate_UnmarkedCloneWithRecordsIsNoLegacyClone(t *testing.T) {
+	ctx := context.Background()
+	for _, state := range []string{"new commit refused", "first clone refused", "moved by another task", "packed records only"} {
+		t.Run(state, func(t *testing.T) {
+			f := newModpackStageFixture(t)
+			task, other := f.task("git-modpack-unmarked"), f.task("git-modpack-unmarked-other")
+			f.oldClone()
+			want := []string{`{"version": "1.1.0"}`}
+			if state == "first clone refused" {
+				require.NoError(t, forgetDeliveredModpack(ctx, f.cacheDir, task.ID))
+				want = []string{`{"version": "1.0.0"}`}
+			} else {
+				require.NoError(t, recordDeliveredModpack(ctx, f.cacheDir, task.ID, "HEAD"))
+				f.push(`{"version": "1.1.0"}`)
+				f.git(f.cacheDir, "fetch", "origin", "--", "main")
+				f.git(f.cacheDir, "reset", "--hard", "FETCH_HEAD")
+				require.NoError(t, forgetDeliveredModpack(ctx, f.cacheDir, task.ID))
+			}
+			switch state {
+			case "moved by another task":
+				require.NoError(t, recordDeliveredModpack(ctx, f.cacheDir, other.ID, "HEAD"))
+			case "packed records only":
+				require.NoError(t, recordDeliveredModpack(ctx, f.cacheDir, other.ID, "HEAD"))
+				f.git(f.cacheDir, "pack-refs", "--all")
+				require.NoError(t, os.RemoveAll(filepath.Join(f.cacheDir, ".git", "refs", "carbon-panel")))
+			}
+			f.run(task, storage.ExecutionStatusCompleted, want)
+			settled := f.run(task, storage.ExecutionStatusCompleted, want)
+			require.Contains(t, settled.Output, "is up to date at commit")
+			require.NoDirExists(t, legacyModpackDir(f.cacheDir))
+		})
+	}
+}
+
+// A legacy clone whose first fetch never finished has delivered nothing.
+func TestModpackUpdate_LegacyCloneWithoutCommitIsStaged(t *testing.T) {
+	f := newModpackStageFixture(t)
+	task := f.task("git-modpack-legacy-empty")
+	f.git(".", "init", "-b", "main", f.cacheDir)
+	f.git(f.cacheDir, "remote", "add", "origin", f.remoteRepo)
+	f.refused(task, []string{})
+	f.run(task, storage.ExecutionStatusCompleted, []string{`{"version": "1.0.0"}`})
+}
+
+// A direct run goes on when the task list cannot be read, and moves the older
+// clone. The next run must not take the new commit for the old one, or the other
+// tasks would never stage it.
+func TestModpackUpdate_LegacyCloneMovedBeforeItsTasksAreRecorded(t *testing.T) {
+	f := newModpackStageFixture(t)
+	ctx := context.Background()
+	direct, other := f.task("git-modpack-legacy-direct"), f.task("git-modpack-legacy-other")
+	f.setStaged(direct, false)
+	f.oldClone()
+	old := f.git(f.cacheDir, "rev-parse", "HEAD")
+
+	// Without the commit itself there is nothing to go on with.
+	_, err := f.s.keepLegacyModpackCommit(ctx, f.cacheDir, "")
+	require.Error(t, err)
+	config := filepath.Join(f.cacheDir, ".git", "config")
+	valid, err := os.ReadFile(config)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(config, []byte("[broken"), 0o644))
+	_, err = f.s.keepLegacyModpackCommit(ctx, f.cacheDir, old)
+	require.ErrorContains(t, err, "read the settings of the modpack clone")
+	require.NoError(t, os.WriteFile(config, valid, 0o644))
+	// Nor when Git cannot say whether the clone has records.
+	packed := filepath.Join(f.cacheDir, ".git", "packed-refs")
+	valid, err = os.ReadFile(packed)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(packed, []byte("broken\n"), 0o644))
+	_, err = f.s.keepLegacyModpackCommit(ctx, f.cacheDir, old)
+	require.ErrorContains(t, err, "list the delivery records of the modpack clone")
+	require.NoError(t, os.WriteFile(packed, valid, 0o644))
+	f.push(`{"version": "1.1.0"}`)
+	kept := filepath.Join(f.cacheDir, ".git", "carbon-panel-legacy-commit")
+	require.NoError(t, os.Mkdir(kept, 0o755))
+	failed := f.run(direct, storage.ExecutionStatusFailed, []string{})
+	require.Contains(t, failed.Error, "read the kept commit")
+	require.Equal(t, old, f.git(f.cacheDir, "rev-parse", "HEAD"))
+	require.NoError(t, os.Remove(kept))
+
+	listErr := errors.New("the task list cannot be read")
+	f.onTaskList(func() error { return listErr })
+	f.run(direct, storage.ExecutionStatusCompleted, []string{})
+	failed = f.run(other, storage.ExecutionStatusFailed, []string{})
+	require.Contains(t, failed.Error, listErr.Error())
+	require.NoDirExists(t, legacyModpackDir(f.cacheDir))
+	// The direct run has left a trace of records, which must not count.
+	require.DirExists(t, filepath.Join(f.cacheDir, ".git", "refs", "carbon-panel"))
+	commit, err := f.s.keepLegacyModpackCommit(ctx, f.cacheDir, f.git(f.cacheDir, "rev-parse", "HEAD"))
+	require.NoError(t, err)
+	require.Equal(t, old, commit)
+	listErr = nil
+	body, err := os.ReadFile(filepath.Join(f.server.DataPath, "config", "modpack.json"))
+	require.NoError(t, err)
+	require.Equal(t, `{"version": "1.1.0"}`, string(body))
+	f.run(other, storage.ExecutionStatusCompleted, []string{`{"version": "1.1.0"}`})
+
+	// The tasks are recorded once.
+	listErr = errors.New("the task list is read again")
+	f.run(other, storage.ExecutionStatusCompleted, []string{`{"version": "1.1.0"}`})
+}
+
+// A legacy clone does not move, and nothing is staged from it, until its commit
+// is kept and counted.
+func TestModpackUpdate_LegacyCommitThatCannotBeWritten(t *testing.T) {
+	f := newModpackStageFixture(t)
+	direct, staged := f.task("git-modpack-legacy-direct"), f.task("git-modpack-legacy-staged")
+	f.setStaged(direct, false)
+	f.oldClone()
+	old := f.git(f.cacheDir, "rev-parse", "HEAD")
+	write := writeLegacyModpackFile
+	t.Cleanup(func() { writeLegacyModpackFile = write })
+
+	f.push(`{"version": "1.1.0"}`)
+	writeLegacyModpackFile = func(string, string) error {
+		lock, ok := f.s.legacyModpackLocks.Load(f.cacheDir)
+		require.True(t, ok)
+		require.False(t, lock.(*sync.Mutex).TryLock(), "another run could write the file as well")
+		return errors.New("disk full")
+	}
+	failed := f.run(direct, storage.ExecutionStatusFailed, []string{})
+	require.Contains(t, failed.Error, "keep the commit of the modpack clone: disk full")
+	require.Equal(t, old, f.git(f.cacheDir, "rev-parse", "HEAD"))
+	f.git(f.remoteRepo, "reset", "--hard", "HEAD~1")
+
+	inDir := func(path string) bool { return filepath.Base(path) == staged.ID }
+	writeLegacyModpackFile = func(path, commit string) error {
+		if inDir(path) {
+			return errors.New("disk full")
+		}
+		return write(path, commit)
+	}
+	failed = f.run(staged, storage.ExecutionStatusFailed, []string{})
+	require.Contains(t, failed.Error, "record the commit of a legacy modpack clone: disk full")
+	writeLegacyModpackFile = func(path, commit string) error {
+		if inDir(path) {
+			return os.RemoveAll(filepath.Dir(path)) // the rename that follows fails
+		}
+		return nil
+	}
+	failed = f.run(staged, storage.ExecutionStatusFailed, []string{})
+	require.Contains(t, failed.Error, "record the commit of a legacy modpack clone: rename")
+
+	writeLegacyModpackFile = write
+	f.run(staged, storage.ExecutionStatusCompleted, []string{})
+}
+
+// A kept commit that is damaged says nothing, and the clone may have moved since.
+// The runs go on as in a clone that has records, and no commit is lost.
+func TestModpackUpdate_DamagedLegacyCommit(t *testing.T) {
+	for _, body := range []string{"", "0123abc"} {
+		f := newModpackStageFixture(t)
+		task := f.task("git-modpack-legacy-damaged")
+		f.oldClone()
+		require.NoError(t, os.WriteFile(filepath.Join(f.cacheDir, ".git", "carbon-panel-legacy-commit"), []byte(body), 0o600))
+		want := []string{`{"version": "1.0.0"}`}
+		f.run(task, storage.ExecutionStatusCompleted, want)
+		f.run(task, storage.ExecutionStatusCompleted, want)
+		require.NoDirExists(t, legacyModpackDir(f.cacheDir))
+	}
+}
+
+// A run waits only for runs that use the same legacy clone for the first time.
+func TestModpackUpdate_LegacyLockStopsNoOtherClone(t *testing.T) {
+	for _, clone := range []string{"marked", "legacy, counted", "legacy, another clone is locked"} {
+		t.Run(clone, func(t *testing.T) {
+			f := newModpackStageFixture(t)
+			task, want := f.task("git-modpack-lock"), []string{}
+			locked := f.cacheDir
+			switch clone {
+			case "marked":
+				want = append(want, `{"version": "1.0.0"}`)
+				f.run(task, storage.ExecutionStatusCompleted, want)
+			case "legacy, counted":
+				f.oldClone()
+				f.run(task, storage.ExecutionStatusCompleted, want)
+			default:
+				f.oldClone()
+				locked = filepath.Join(t.TempDir(), "another")
+			}
+			lock := &sync.Mutex{}
+			lock.Lock()
+			f.s.legacyModpackLocks.Store(locked, lock)
+			done := make(chan error, 1)
+			go func() {
+				_, err := f.s.executeModpackUpdateTask(context.Background(), f.server, task)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				lock.Unlock()
+				require.NoError(t, err)
+			case <-time.After(30 * time.Second):
+				lock.Unlock()
+				<-done
+				t.Fatal("the run waited for the lock")
+			}
+		})
+	}
+}
+
+// Two runs can reach a legacy clone together. The one that comes second must not
+// count the commit that the first has moved the clone to as delivered.
+func TestModpackUpdate_LegacyCloneReachedByTwoRuns(t *testing.T) {
+	f := newModpackStageFixture(t)
+	first, second := f.task("git-modpack-first"), f.task("git-modpack-second")
+	f.oldClone()
+	f.push(`{"version": "1.1.0"}`)
+	met := false
+	f.onTaskList(func() error {
+		if !met {
+			met = true
+			f.refused(first, []string{})
+			require.DirExists(t, legacyModpackDir(f.cacheDir))
+		}
+		return nil
+	})
+	want := []string{`{"version": "1.1.0"}`}
+	f.run(second, storage.ExecutionStatusCompleted, want)
+	require.True(t, met)
+	left, err := filepath.Glob(legacyModpackDir(f.cacheDir) + "-*")
+	require.NoError(t, err)
+	require.Empty(t, left)
+	want = append(want, `{"version": "1.1.0"}`)
+	f.run(first, storage.ExecutionStatusCompleted, want)
+}
+
+// If the kept commit of a legacy clone can be neither read nor removed, nothing
+// is staged, because the next run could not tell either.
+func TestModpackUpdate_UnreadableLegacyCommitStagesNothing(t *testing.T) {
+	f := newModpackStageFixture(t)
+	task := f.task("git-modpack-legacy-unreadable")
+	f.oldClone()
+	f.run(task, storage.ExecutionStatusCompleted, []string{})
+	kept := filepath.Join(legacyModpackDir(f.cacheDir), task.ID)
+	require.NoError(t, os.Remove(kept))
+	require.NoError(t, os.MkdirAll(filepath.Join(kept, "in-the-way"), 0o755))
+	unread := f.run(task, storage.ExecutionStatusFailed, []string{})
+	require.Contains(t, unread.Error, "read the delivered modpack commit")
+	f.push(`{"version": "1.1.0"}`)
+	unremoved := f.run(task, storage.ExecutionStatusFailed, []string{})
+	require.Contains(t, unremoved.Error, "remove the old record of the delivered modpack commit")
 }
 
 // A clone whose record cannot be written fails the run before it stages.

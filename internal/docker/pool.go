@@ -719,11 +719,12 @@ func NewClientForNodeContext(ctx context.Context, node *models.Node, log *logger
 	}
 
 	c := &Client{
-		docker:      dockerCli,
-		host:        host,
-		log:         log,
-		config:      baseConfig,
-		nodeStorage: node.StorageInfo(),
+		docker:             dockerCli,
+		host:               host,
+		log:                log,
+		config:             baseConfig,
+		nodeStorage:        node.StorageInfo(),
+		endpointGeneration: node.EndpointGeneration,
 	}
 
 	go func() {

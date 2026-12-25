@@ -104,6 +104,13 @@ func (s *Store) DB() *gorm.DB {
 	return s.db
 }
 
+// Transaction binds store operations and any accompanying writes to one commit.
+func (s *Store) Transaction(ctx context.Context, fn func(*Store) error) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(&Store{db: tx, cfg: s.cfg})
+	})
+}
+
 func (s *Store) Close() error {
 	sqlDB, err := s.db.DB()
 	if err != nil {
@@ -2062,10 +2069,22 @@ func (s *Store) UpdateModule(ctx context.Context, module *Module) error {
 	return s.db.WithContext(ctx).Omit("PendingStartContainerID").Save(module).Error
 }
 
-// UpdateModuleStartState saves every column. The caller must hold the server's
-// module lifecycle gate.
+// UpdateModuleStartState saves only what a lifecycle action decides, so it keeps
+// settings saved since the row was read. That includes the container ID, which
+// an UpdateModule with an older row may have undone, and the node it is on. The
+// caller must hold the server's module lifecycle gate.
 func (s *Store) UpdateModuleStartState(ctx context.Context, module *Module) error {
-	return s.db.WithContext(ctx).Save(module).Error
+	result := s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", module.ID).Updates(map[string]any{
+		"node_id":                    module.NodeID,
+		"container_id":               module.ContainerID,
+		"status":                     module.Status,
+		"last_started":               module.LastStarted,
+		"pending_start_container_id": module.PendingStartContainerID,
+	})
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 // ClearModulePendingStart records that the start of this container is finished.
@@ -2083,11 +2102,75 @@ func (s *Store) UpdateModuleContainerID(ctx context.Context, id string, containe
 	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Update("container_id", containerID).Error
 }
 
+// ClearModuleContainerID records that a container is gone and reports whether it
+// did. It leaves a module that has another container by now alone.
+func (s *Store) ClearModuleContainerID(ctx context.Context, id, containerID string) (bool, error) {
+	result := s.db.WithContext(ctx).Model(&Module{}).Where("id = ? AND container_id = ?", id, containerID).Update("container_id", "")
+	return result.RowsAffected > 0, result.Error
+}
+
 // UpdateModuleStatus is a targeted column update. Reconciliation must never
 // write a whole module row: another subsystem may be writing ContainerID at
 // the same time.
 func (s *Store) UpdateModuleStatus(ctx context.Context, id string, status ModuleStatus) error {
 	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Update("status", status).Error
+}
+
+// CorrectModuleStatus replaces a stored status that turned out to be wrong,
+// unless an action has changed it by now.
+func (s *Store) CorrectModuleStatus(ctx context.Context, id string, from, to ModuleStatus) error {
+	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ? AND status = ?", id, from).Update("status", to).Error
+}
+
+// RecordModuleStatus saves a status observed on a container, unless the module
+// has another container by now.
+func (s *Store) RecordModuleStatus(ctx context.Context, id, containerID string, status ModuleStatus) error {
+	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ? AND container_id = ?", id, containerID).Update("status", status).Error
+}
+
+// RecordModuleContainerGone records a module whose container is gone as stopped
+// and reports whether it did. It leaves a module that has another container by
+// now alone.
+func (s *Store) RecordModuleContainerGone(ctx context.Context, id, containerID string) (bool, error) {
+	result := s.db.WithContext(ctx).Model(&Module{}).
+		Where("id = ? AND COALESCE(container_id, '') = ?", id, containerID).
+		Updates(map[string]any{"container_id": "", "status": ModuleStatusStopped})
+	return result.RowsAffected > 0, result.Error
+}
+
+// SettleModuleWithoutContainer records a module as stopped if it is starting or
+// stopping and has no container, and reports whether it did. Nothing else would
+// settle these two.
+func (s *Store) SettleModuleWithoutContainer(ctx context.Context, id string) (bool, error) {
+	result := s.db.WithContext(ctx).Model(&Module{}).
+		Where("id = ? AND COALESCE(container_id, '') = '' AND status IN ?", id, []ModuleStatus{ModuleStatusStarting, ModuleStatusStopping}).
+		Update("status", ModuleStatusStopped)
+	return result.RowsAffected > 0, result.Error
+}
+
+// RecordModuleContainerRemoved clears the container ID and saves the status in one
+// write, so that nothing reads one without the other. The caller must hold the
+// server's module lifecycle gate.
+func (s *Store) RecordModuleContainerRemoved(ctx context.Context, id string, status ModuleStatus) error {
+	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).
+		Updates(map[string]any{"container_id": "", "status": status}).Error
+}
+
+// RecordStalledModuleCreation marks a creation that produced no container as
+// failed, unless it has ended by now.
+func (s *Store) RecordStalledModuleCreation(ctx context.Context, id string) error {
+	return s.db.WithContext(ctx).Model(&Module{}).
+		Where("id = ? AND COALESCE(container_id, '') = '' AND status = ?", id, ModuleStatusCreating).
+		Update("status", ModuleStatusError).Error
+}
+
+// RecordModuleStopped saves that a container was stopped, unless the module has
+// another container, or was moved to another node, by now.
+func (s *Store) RecordModuleStopped(ctx context.Context, id, containerID string) error {
+	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ? AND container_id = ?", id, containerID).Updates(map[string]any{
+		"status":                     ModuleStatusStopped,
+		"pending_start_container_id": "",
+	}).Error
 }
 
 // UpdateModuleHostExtensionApproval writes only the persisted host-extension

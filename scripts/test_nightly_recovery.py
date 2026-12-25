@@ -135,7 +135,7 @@ class ArtifactWaitTests(unittest.TestCase):
         ):
             with self.subTest(step=step):
                 body = source.split(f"id: {step}", 1)[1].split("\n      - name:", 1)[0]
-                self.assertIn(f"python3 scripts/wait_pages_artifact.py --name {name}", body)
+                self.assertIn(f"python3 .trusted-release/scripts/wait_pages_artifact.py --name {name}", body)
         rollback = source.split("id: rollback\n", 1)[1].split("\n        env:", 1)[0]
         self.assertIn("always() && steps.stage_decision.outputs.action == 'stage'", rollback)
         self.assertIn("steps.final_artifact_wait.outcome == 'failure'", rollback)

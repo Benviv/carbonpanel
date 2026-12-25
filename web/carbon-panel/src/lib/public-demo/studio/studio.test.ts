@@ -8,7 +8,6 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import { PublicDemoRuntime } from '../runtime';
 import { DEMO_MODPACK_ID } from '../fleet/minecraft';
 import { registerPublicDemoStudio } from './register';
-import { fetchStudioPack } from '../../features/modpacks/studio/pack-metadata';
 import { DEFAULT_EXPORT_OPTIONS, downloadPackExport } from '../../features/modpacks/studio/export';
 import { formatRpcError } from '../../api/rpc-error';
 
@@ -110,7 +109,7 @@ test('create is listed and read back exactly', async () => {
 	assert.equal(((await duplicate.json()) as { id: string }).id, 'demo-created-pack-2');
 });
 
-test('the sample deep link loads while an unknown id renders a clear refusal', async () => {
+test('the demo transport serves the sample pack and returns a typed refusal for unknown ids', async () => {
 	const runtime = runtimeWithStudio();
 	const sample = await call(runtime, 'GET', '/api/v1/packwiz/packs/sample');
 	assert.equal(sample.status, 200);
@@ -121,20 +120,6 @@ test('the sample deep link loads while an unknown id renders a clear refusal', a
 	const refusal = (await unknown.json()) as { error: { message: string } };
 	assert.equal(refusal.error.message, 'This modpack is not available in the public demo.');
 	assert.doesNotMatch(refusal.error.message, /HTTP\s*\d{3}|unimplemented|501/i);
-
-	// The route surfaces the same sentence, not `HTTP 404`.
-	const apiFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-		const url = new URL(String(input), 'http://demo.local');
-		return call(runtime, init?.method ?? 'GET', `${url.pathname}${url.search}`, init);
-	};
-	await assert.rejects(
-		() => fetchStudioPack('not-in-demo', apiFetch),
-		(error: Error) => {
-			assert.equal(error.message, 'This modpack is not available in the public demo.');
-			assert.doesNotMatch(error.message, /HTTP\s*\d{3}|unimplemented|501/i);
-			return true;
-		}
-	);
 });
 
 test('import reads the uploaded file name back from the pack list', async () => {

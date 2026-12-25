@@ -10,7 +10,7 @@ import (
 	"bytes"
 	"io"
 
-	stdcopy "github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/athNdev/carbon-panel/pkg/dockerlogs"
 )
 
 // DockerLogLine is one line from a non-TTY Docker log stream.
@@ -21,9 +21,9 @@ type DockerLogLine struct {
 }
 
 // CopyDockerLogs demultiplexes a non-TTY Docker log stream.
-// stdout and stderr are separate writers. The signature has no protobuf type.
+// Callers that only need the decoder can import [dockerlogs.CopyDockerLogs] directly.
 func CopyDockerLogs(stdout, stderr io.Writer, src io.Reader) (int64, error) {
-	return stdcopy.StdCopy(stdout, stderr, src)
+	return dockerlogs.CopyDockerLogs(stdout, stderr, src)
 }
 
 // ReadDockerLogLines reads a complete non-TTY Docker log stream into lines.

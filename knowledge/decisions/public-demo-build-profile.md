@@ -1,60 +1,41 @@
 ---
 type: Decision
 title: Public demo build profile
-description: The public demo is a separate compile-time build whose demo transport, session, download and socket adapters are selected by exact import aliases.
+description: The shared Panel app selects synthetic demo adapters only in a separate compile-time build.
 status: draft
 owners: [oss-runtime]
 code_refs:
   - web/carbon-panel/src/lib/public-demo
-  - web/carbon-panel/src/lib/api/panel-transport.ts
-  - web/carbon-panel/src/lib/api/panel-session.ts
-  - web/carbon-panel/src/lib/api/panel-demo-banner.svelte
-  - web/carbon-panel/src/lib/api/session-persistence.ts
-  - web/carbon-panel/src/lib/api/download-url.ts
-  - web/carbon-panel/src/lib/stores/websocket-dependencies.ts
   - web/carbon-panel/sveltekit.config.js
   - scripts/web-demo-build.sh
   - scripts/web-build.sh
+  - scripts/demo-gate/artifact.mjs
+  - scripts/demo-gate/write-manifest.mjs
 ---
 
 # Choice
 
-`CARBONPANEL_BUILD_PROFILE=demo` is the only demo selector. It rewrites six
-exact module specifiers to `src/lib/public-demo/*` and writes
-`web/carbon-panel/demo-build`. The OSS-522 workflow builds through
-`scripts/web-demo-build.sh` and packages that directory, never the ordinary
-`build` output. The legacy `CARBONPANEL_PUBLIC_DEMO` selector is retired and is
-not read by the web configuration. Ordinary builds embed only
-`web/carbon-panel/build`; there is no runtime profile flag.
+CARBONPANEL_BUILD_PROFILE=demo selects the synthetic RPC transport, session,
+banner, persistence, download and WebSocket adapters through exact module
+aliases. The build emits to demo-build, outside the ordinary embed tree.
+The demo runtime registers local handlers and refuses unimplemented methods
+without forwarding them to a controller.
+The [demo runtime boundary](public-demo-runtime-boundary.md) governs shared routes and preview interactions.
 
-The aliases select the generated-Connect transport, synthetic session, demo
-banner/reset, credential persistence, download URL and local socket adapter.
+# Boundary
 
-The demo transport registers generated service implementations on one shared
-runtime model. Missing methods are Connect `Unimplemented`; no call delegates to
-`fetch`. [Public demo runtime seams](public-demo-runtime-seams.md) owns the
-non-RPC policies, canonical fixture IDs and typed-refusal rules.
+The ordinary build refuses an inherited demo profile, ignores the retired
+selector and checks that the normal output contains no demo markers. Its
+transport, auth persistence and socket dependencies remain production adapters.
+The demo profile preserves the shared Panel routes and does not change normal
+support error copy or establish a normal Players redirect. Demo assets carry
+an exact source stamp and manifest for downstream byte verification. The v2
+manifest binds sorted file paths, lengths and content hashes. The
+demo build binds its source to Git HEAD and resolves one UI version before
+compilation. Repackaging must match the existing stamp. A failed scan stops
+either build before it can report success.
 
-# Alternatives
-
-- A runtime `isDemo` flag would ship demo handlers and guards in the installed
-  Panel and could be flipped by a visitor.
-- A per-request or hostname switch is not a build boundary and can select the demo backend in production.
-- A service worker cannot cover the first load or the WebSocket handshake.
-
-# Consequence
-
-Demo adapters register through `getPublicDemoRuntime().registerService`,
-`registerRestHandler` and `registerPublicDemoService/RestHandler`; their
-properties are published on `globalThis.__CARBON_PUBLIC_DEMO__`. Fleet, settings,
-content, players, proxy and Studio each ship a `register.ts` exporting a
-`registerPublicDemo*` function; the demo session loads every matching module
-through a Vite glob, and every demo build must be checked for ordinary-build
-demo absence and real browser rendering.
-
-`scripts/web-build.sh` refuses and unsets `CARBONPANEL_BUILD_PROFILE=demo` and
-unsets the retired `CARBONPANEL_PUBLIC_DEMO`, so an inherited shell cannot
-compile demo modules into `build/`. `scripts/web-demo-build.sh` requires the demo
-profile, unsets the legacy selector, writes only `demo-build/` and fails if
-output contains `node:test`, `node:assert` or `.test.ts` identifiers (excluding
-Monaco's TypeScript worker). An inherited legacy value cannot select demo aliases.
+The build-only CI contract verifies both build roots on the same disposable
+runner and checks the demo identity and digest again after archive extraction.
+Its retained output records the commit and package digest without qualifying
+that build for deployment.

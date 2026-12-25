@@ -2092,8 +2092,8 @@
       "method": "ExportServerArchive",
       "proto": "server.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (archive, migration, update and MCLogs writes are outside the synthetic fleet)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/fleet/register.ts#exportServerArchive — explicitly refuses archive export with FailedPrecondition"
     },
     {
       "key": "ServerService.GetNextAvailablePort",
@@ -3526,8 +3526,8 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.deleteServer"
     },
     "ServerService.ExportServerArchive": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (archive, migration, update and MCLogs writes are outside the synthetic fleet)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/fleet/register.ts#exportServerArchive — explicitly refuses archive export with FailedPrecondition"
     },
     "ServerService.GetNextAvailablePort": {
       "status": "modeled",

@@ -315,8 +315,11 @@ class WebsiteTests(unittest.TestCase):
 
     def test_banner_dropdown_and_pinned_links_fail_closed(self):
         root = Path(__file__).resolve().parent.parent
+        template = root / "docs/carbon-panel/src/components/VersionBanner.astro"
+        self.assertNotIn("onchange=", template.read_text(encoding="utf-8"))
         contract, catalog = vc.load(root)
         index = vc.version_index(contract, catalog, root)
+        switcher_script = '<script defer data-version-switcher-script src="/docs/version-switch.js"></script>'
 
         def banner(sha, pinned, channel, stable_href="/docs/"):
             entry = index["channels"][channel]
@@ -329,10 +332,12 @@ class WebsiteTests(unittest.TestCase):
                 f'<a href="{pinned}">Pinned to {sha[:7]}</a>'
                 '<label for="version-channel-select">Documentation version</label>'
                 '<select id="version-channel-select" data-version-switcher '
-                'aria-label="Documentation version" onchange="location.assign(this.value)">'
+                'aria-label="Documentation version" disabled>'
                 f'<option value="{stable_href}">Stable</option>'
                 '<option value="/docs/nightly/">Nightly</option>'
-                '</select></div></body></html>')
+                '</select></div>'
+                f'{switcher_script}'
+                '</body></html>')
 
         with tempfile.TemporaryDirectory() as temporary:
             site = Path(temporary)
@@ -365,6 +370,28 @@ class WebsiteTests(unittest.TestCase):
             stable_page = pages["stable"]
             stable_sha = index["channels"]["stable"]["commit"]
             original = stable_page.read_text(encoding="utf-8")
+            legacy = original.replace(switcher_script, "").replace(
+                ' disabled>', ' onchange="location.assign(this.value)">',
+            )
+            stable_page.write_text(legacy, encoding="utf-8")
+            legacy_errors = validate_all()
+            self.assertTrue(any("inline change handler" in error for error in legacy_errors))
+            self.assertTrue(any("external deferred" in error for error in legacy_errors))
+
+            for old, new, expected in (
+                ("data-version-switcher aria-label",
+                 'data-version-switcher onchange="legacy()" aria-label', "inline change handler"),
+                ("/docs/version-switch.js", "//example.com/version-switch.js", "external deferred"),
+                (switcher_script, "", "external deferred"),
+                (switcher_script, f"{switcher_script}{switcher_script}", "external deferred"),
+                ("defer data-version-switcher-script", "async data-version-switcher-script",
+                 "external deferred"),
+                (' disabled>', '>', "must start disabled"),
+            ):
+                with self.subTest(expected=expected, mutation=new):
+                    stable_page.write_text(original.replace(old, new), encoding="utf-8")
+                    self.assertTrue(any(expected in error for error in validate_all()))
+
             # Truncated SHA in the pinned URL is not an immutable link.
             stable_page.write_text(
                 original.replace(f"/commit/{stable_sha}", f"/commit/{stable_sha[:7]}"),
@@ -655,7 +682,7 @@ class ChannelChangelogTests(unittest.TestCase):
         """Channel state stays with the verified promotion authority, not this gate."""
         payload = changelog_page.presentation_fingerprint()["inputs"]
         self.assertEqual(set(payload), {"declaration", "notes", "generator_sha256",
-                                        "banner_sha256", "stable_docs_backports",
+                                        "banner_sha256", "version_switch_sha256", "stable_docs_backports",
                                         "nightly_docs_backports", "docs_backport_engine_sha256",
                                         "yaml_example_sha256"})
         self.assertNotIn("index", payload)

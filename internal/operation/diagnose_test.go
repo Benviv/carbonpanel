@@ -85,6 +85,32 @@ func TestAnExecutingOperationInsideTheWindowIsRunning(t *testing.T) {
 	}
 }
 
+func TestActiveRestoreOffersResolutionOnlyAfterStartupMarksInterruption(t *testing.T) {
+	o := op(db.ServerOperationExecuting)
+	o.Kind = "restore"
+	o.ActiveServer = &o.ServerID
+	stale := o.UpdatedAt.Add(ExecutionStaleAfter + time.Second)
+
+	for _, tc := range []struct {
+		name   string
+		now    time.Time
+		note   string
+		action NextAction
+	}{
+		{"in progress", o.UpdatedAt, "", ActionWait},
+		{"stale without startup observation", stale, "", ActionContactOperator},
+		{"uncertain without startup observation", o.UpdatedAt, UncertainOutcomeMarker, ActionContactOperator},
+		{"retained by startup", o.UpdatedAt, db.RestoreInterruptedNote + " container stopped", ActionResolve},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o.LastError = tc.note
+			if view := DescribeAt(o, tc.now); view.NextAction != tc.action {
+				t.Errorf("next action = %s, want %s", view.NextAction, tc.action)
+			}
+		})
+	}
+}
+
 func TestAFutureTimestampIsNotMistakenForAnAbandonedOperation(t *testing.T) {
 	// A clock that jumped backwards must not turn a live mutation into an
 	// orphaned one: acting on "resolve" while the panel is mid-call is the

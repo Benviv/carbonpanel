@@ -18,9 +18,13 @@ import {
 } from '$lib/proto/carbonpanel/v1/support_pb';
 import { ListNodesRequestSchema, ScanNodesRequestSchema } from '$lib/proto/carbonpanel/v1/node_pb';
 import {
+	ExportServerArchiveRequestSchema,
 	GetServerLogsRequestSchema,
+	ServerArchiveConsistency,
+	ServerArchiveFormat,
 	UploadToMCLogsRequestSchema
 } from '$lib/proto/carbonpanel/v1/server_pb';
+import { DEMO_SERVER_PAPER_ID } from './ids';
 import { PublicDemoRuntime } from './runtime';
 import { getDemoFleet, registerPublicDemoFleet } from './fleet/register';
 import { registerPublicDemoSettings } from './settings/register';
@@ -166,6 +170,30 @@ test('support bundle generate, upload and download are typed refusals', async ()
 
 	assert.equal(runtime.currentModel.generation, 0, 'a refusal does not reset the model');
 	assert.deepEqual(runtime.properties().deniedRequests, [], 'a refusal records no denied request');
+});
+
+test('archive preparation refuses both formats before creating a download session', async () => {
+	const runtime = combinedRuntime();
+	const fleet = getDemoFleet(runtime);
+	const server = implementation(runtime, 'carbonpanel.v1.ServerService');
+	const revision = fleet.state.revision();
+
+	await withBlockedFetch(async () => {
+		for (const format of [ServerArchiveFormat.ZIP, ServerArchiveFormat.TAR_GZ]) {
+			const request = create(ExportServerArchiveRequestSchema, {
+				serverId: DEMO_SERVER_PAPER_ID,
+				format,
+				consistency: ServerArchiveConsistency.STOPPED
+			});
+			await assert.rejects(
+				async () => server.exportServerArchive(request),
+				(error: unknown) =>
+					assertRefusal(error, 'Server archive export is unavailable in the public demo.')
+			);
+		}
+	});
+	assert.equal(fleet.state.revision(), revision);
+	assert.deepEqual(runtime.properties().deniedRequests, []);
 });
 
 test('node scan and mclo.gs upload are typed refusals with no state change', async () => {

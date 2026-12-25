@@ -67,13 +67,21 @@ for attempt in $(seq 1 "$max_attempts"); do
 	if [ "$rc" -eq 0 ]; then
 		# The retired selector must not have compiled demo modules into the
 		# ordinary output. These strings exist only in the public-demo package.
-		if grep -R -I -q --exclude='*.map' \
-			-e '__CARBON_PUBLIC_DEMO__' -e 'data-demo-badge' build; then
-			echo "error: ordinary build contains demo markers" >&2
-			grep -R -I -l --exclude='*.map' \
-				-e '__CARBON_PUBLIC_DEMO__' -e 'data-demo-badge' build >&2 || true
-			exit 1
+		test -s build/index.html || { echo "error: missing ordinary shell" >&2; exit 1; }
+		# BusyBox grep has no --exclude. Only exit 1 is a clean no-match.
+		scan=0
+		matches="$(LC_ALL=C grep -r -l -F -e '__CARBON_PUBLIC_DEMO__' -e 'data-demo-badge' build)" || scan=$?
+		if [ "$scan" -gt 1 ]; then
+			echo "error: ordinary build scan failed (grep status $scan)" >&2
+			exit "$scan"
 		fi
+		while IFS= read -r file; do
+			case "$file" in
+				''|*.map) continue ;;
+			esac
+			echo "error: ordinary build contains demo markers: $file" >&2
+			exit 1
+		done <<< "$matches"
 		# Authoritative runtime UI version for release parity checks. APP_VERSION
 		# is the same input that Vite defines as __APP_VERSION__; an incidental
 		# version string in any built asset is not a parity proof.

@@ -26,7 +26,7 @@ A backup, snapshot, restore or retention change is being made.
 - A restore must not overwrite a live world without an explicit confirmation.
 - RestoreBackup checks World Library bindings and staged config/runtime work
   under the server journal lock; staging is refused while a restore holds it.
-  Unbind, or clear the batch, then retry. A task already running also refuses it.
+  Unbind, or clear the batch, then retry. A task already running also refuses it, and so does a command, script, modpack or pre-generation attempt still at work when the archive is ready.
 - Streaming local/shared/worker backups enforce the same 4 GiB/file and 64 GiB
   total limits, plus 500,000 entries and a 1 MiB manifest. Backup refuses a
   manifest restore would reject. Existing restore stage/old trees and failed

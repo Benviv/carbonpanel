@@ -5,6 +5,10 @@
 import { browser } from '$app/env';
 import { PERSIST_BROWSER_SESSION } from '$lib/api/session-persistence';
 
+export function readBrowserSessionToken(): string | null {
+	return browser && PERSIST_BROWSER_SESSION ? localStorage.getItem('auth_token') : null;
+}
+
 export function syncSessionCookie(
 	token: string | null,
 	enabled: boolean = PERSIST_BROWSER_SESSION

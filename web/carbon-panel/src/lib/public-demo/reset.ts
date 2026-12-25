@@ -10,18 +10,17 @@ const DEMO_STORAGE_PREFIX = 'carbon-public-demo:';
 /** Remove only demo-owned browser state and any credential-shaped leftovers. */
 export function clearDemoStorage(): void {
 	if (typeof window === 'undefined') return;
-	try {
-		localStorage.removeItem('auth_token');
-		for (const key of Object.keys(localStorage)) {
-			if (key.startsWith(DEMO_STORAGE_PREFIX)) localStorage.removeItem(key);
+	for (const name of ['localStorage', 'sessionStorage'] as const) {
+		try {
+			const storage = window[name];
+			storage.removeItem('auth_token');
+			for (let i = storage.length - 1; i >= 0; i--) {
+				const key = storage.key(i);
+				if (key?.startsWith(DEMO_STORAGE_PREFIX)) storage.removeItem(key);
+			}
+		} catch {
+			// Either storage getter may throw in a privacy-restricted context.
 		}
-	} catch {
-		// Storage can be unavailable in a privacy-restricted context.
-	}
-	try {
-		sessionStorage.clear();
-	} catch {
-		// The demo model is in memory; storage availability is not required.
 	}
 	document.cookie = 'cp_session=; Path=/; SameSite=Strict; Max-Age=0';
 }

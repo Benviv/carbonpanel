@@ -22,7 +22,6 @@
 	import { cubicOut } from 'svelte/easing';
 	import { CalendarClock, Loader2, Save, Undo2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
-	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { motionDuration } from '../../motion';
 	import { wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import {
@@ -60,7 +59,6 @@
 	}
 
 	let { serverId, onSelectSection, restoreFocusTo = null }: Props = $props();
-	const demoMode = isPublicDemoSession();
 
 	/** Two carbon-shake cycles at --motion-slow (300ms each). */
 	const shakeMs = 600;
@@ -407,6 +405,12 @@
 		const observer =
 			typeof ResizeObserver === 'function' ? new ResizeObserver(syncClearance) : null;
 		observer?.observe(host);
+		// A wrapping banner can move the bar without resizing it. The shell
+		// scrollport changes height with the inset, including after a resize.
+		if (root.style.getPropertyValue('--carbon-bottom-inset')) {
+			const scrollport = host.closest('#carbon-main');
+			if (scrollport) observer?.observe(scrollport);
+		}
 		window.addEventListener('resize', syncClearance);
 		return () => {
 			observer?.disconnect();
@@ -770,19 +774,14 @@
 	bind:this={focusAnchor}
 	tabindex="-1"
 	class="schedule-focus-anchor"
-	aria-label={dirtyCount > 0 ? 'Unsaved changes' : undefined}
 	data-schedule-focus-anchor="bar"
 >
-	{#if !demoMode || dirtyCount > 0}Unsaved changes{/if}
+	Unsaved changes
 </span>
 
 {#if dirtyCount > 0}
-	<!-- The narrow bar shares the bottom edge with the public-demo banner, whose
-	     Reset control the bar would cover. Clear the exact band the banner
-	     publishes as --carbon-bottom-inset (0 outside the demo) while the
-	     desktop variant keeps its own offset. -->
 	<div
-		class="fixed right-0 bottom-[var(--carbon-bottom-inset,0px)] left-0 z-50 pr-[env(safe-area-inset-right)] pb-[max(var(--carbon-space-3),env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] sm:right-auto sm:bottom-6 sm:left-1/2 sm:-translate-x-1/2 sm:pr-0 sm:pb-0 sm:pl-0"
+		class="fixed right-0 bottom-0 left-0 z-50 mb-[var(--carbon-bottom-inset,0px)] pr-[env(safe-area-inset-right)] pb-[max(var(--carbon-space-3),env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] sm:right-auto sm:bottom-6 sm:left-1/2 sm:-translate-x-1/2 sm:pr-0 sm:pb-0 sm:pl-0"
 		transition:fly={{ y: 8, duration: motionDuration(200), easing: cubicOut }}
 	>
 		<div
@@ -1020,27 +1019,15 @@
 			bottom: calc(var(--carbon-floating-bar-clearance, 0px) + 1.5rem);
 		}
 	}
-	/* On a phone the bar can unmount while the toast it triggered stays. The
-	   tallest observed toast is the two-line validation message
-	   ('Save or undo your changes in Server Configuration before starting the
-	   server.'), which measures 89px. Sonner places it 12px above the viewport
-	   edge (--carbon-space-3) and the focused chip's ring extends 4px past its
-	   box (2px outline + 2px offset), so the chip must reserve
-	   89 + 12 + 4 = 105px. Reserve 112px, which covers that model with 7px of
-	   slack; the 48px one-line toasts are covered by the same reservation.
-	   The clearance token still lifts it when the bar remains mounted. In the
-	   public demo the fixed banner also publishes --carbon-bottom-inset, and
-	   Sonner lifts its toast band by max(clearance, inset), so the chip must
-	   reserve whichever is larger: max(clearance, inset) + 112px. Production
-	   publishes no inset, so the fallback keeps its output at exactly 112px.
-	   This keeps the focused chip above the toast (geometry, not z-index)
-	   instead of painting over the confirmation text. */
+	/* On a phone the bar can unmount while the toast it triggered stays. A
+	   single Sonner toast is 48px tall, sits 12px above the viewport edge and
+	   needs an 8px gap, so reserve 48 + 8 + 12 = 68px below the chip. The
+	   clearance token still lifts it when the bar remains mounted. This keeps
+	   the focused chip above the toast (geometry, not z-index) instead of
+	   painting over the confirmation text. */
 	@media (max-width: 600px) {
 		:global(.schedule-focus-anchor) {
-			/* Local aliases keep the max() on one line for Happy DOM's CSS parser. */
-			--carbon-focus-clearance: var(--carbon-floating-bar-clearance, 0px);
-			--carbon-focus-inset: var(--carbon-bottom-inset, 0px);
-			bottom: calc(max(var(--carbon-focus-clearance), var(--carbon-focus-inset)) + 112px);
+			bottom: calc(var(--carbon-floating-bar-clearance, 0px) + 68px);
 		}
 	}
 	:global(.schedule-focus-anchor:focus),

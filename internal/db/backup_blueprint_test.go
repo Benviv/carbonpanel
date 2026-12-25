@@ -8,6 +8,7 @@ package db
 
 import (
 	"context"
+	"fmt"
 	"testing"
 )
 
@@ -116,5 +117,43 @@ func TestBlueprint_SaveListGet(t *testing.T) {
 	listed, err = store.ListBlueprints(ctx)
 	if err != nil || len(listed) != 2 {
 		t.Fatalf("resave duplicated rows: %v, %v", listed, err)
+	}
+}
+
+func TestListLockedBackupRecords(t *testing.T) {
+	store := newTestStore(t)
+	defer func() { _ = store.Close() }()
+	ctx := context.Background()
+	for _, rec := range []*BackupRecord{
+		{ID: "marked", ServerID: "srv-1", Name: "a.zip", Locked: true},
+		{ID: "named", ServerID: "srv-1", Name: "b.locked.zip"},
+		{ID: "unlocked", ServerID: "srv-1", Name: "locked.zip"},
+		{ID: "elsewhere", ServerID: "srv-2", Name: "c.zip", Locked: true},
+	} {
+		if err := store.CreateBackupRecord(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	locked, err := store.ListLockedBackupRecords(ctx, "srv-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, rec := range locked {
+		got[rec.ID] = true
+	}
+	if len(got) != 2 || !got["marked"] || !got["named"] {
+		t.Fatalf("locked backups = %v; want marked and named", got)
+	}
+
+	// There is no limit.
+	for i := range 600 {
+		id := fmt.Sprintf("many-%d", i)
+		if err := store.CreateBackupRecord(ctx, &BackupRecord{ID: id, ServerID: "srv-3", Name: id, Locked: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if locked, err = store.ListLockedBackupRecords(ctx, "srv-3"); err != nil || len(locked) != 600 {
+		t.Fatalf("%d locked backups, %v; want 600", len(locked), err)
 	}
 }

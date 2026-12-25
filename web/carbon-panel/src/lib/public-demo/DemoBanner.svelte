@@ -91,3 +91,13 @@ actions out from under the banner without hiding it.
 	</p>
 	<p class="mt-1 hidden font-mono text-[11px] text-muted-foreground sm:block">Source {source}</p>
 </aside>
+
+<style>
+	/* While edits are pending, the save bar's clearance already includes the banner. */
+	:global(html:not([data-carbon-floating-bar-visible]) .carbon-toaster[data-sonner-toaster]) {
+		--offset-bottom: calc(var(--carbon-bottom-inset, 0px) + var(--carbon-space-5)) !important;
+		--mobile-offset-bottom: calc(
+			var(--carbon-bottom-inset, 0px) + max(var(--carbon-space-3), env(safe-area-inset-bottom))
+		) !important;
+	}
+</style>

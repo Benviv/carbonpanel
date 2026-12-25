@@ -514,6 +514,13 @@ jobs:
         with:
           ref: ${{ steps.pinned.outputs.sha }}
           fetch-depth: 0
+      - name: Checkout the workflow revision for the artifact waiter
+        if: steps.pinned.outputs.stable == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .trusted-release
+          persist-credentials: false
       - name: Assert checked-out HEAD equals the pinned revision
         if: steps.pinned.outputs.stable == 'true'
         env:
@@ -671,6 +678,11 @@ jobs:
       # Preserve the EXACT bytes of the currently DEPLOYED Pages artifact before
       # any write. A freshly rebuilt site is not a rollback source: the prior
       # artifact is downloaded and byte-verified against the live index.
+      # Only when that artifact is no longer retained is the baseline rebuilt,
+      # as in docs-only-publish.yml: from the exact commit of the last
+      # successful Pages deployment, confirmed on origin/main, in a separate
+      # worktree, and compared with the live bytes. The result is a
+      # reconstruction, never claimed as the artifact.
       - name: Preserve the exact prior docs artifact before any candidate write
         id: preserve_prior
         if: steps.docs.outcome == 'success'
@@ -682,6 +694,40 @@ jobs:
           # and real live-byte qualification all live in docs_publication_gate.
           BASE=$(python3 scripts/docs_publication_gate.py pages-baseline \
             --repository "$GITHUB_REPOSITORY")
+          if [ -z "$(printf '%s' "$BASE" | jq -r '.artifact_id // empty')" ]; then
+            # A probe or rollback deployment serves bytes built from an earlier
+            # commit, so its own commit cannot rebuild them.
+            if [ "$(printf '%s' "$BASE" | jq -r .artifact_name)" != "github-pages" ]; then
+              echo "::error::the Pages artifact is no longer retained and its deploy step ($(printf '%s' "$BASE" | jq -r .deploy_step)) did not publish a full build of its own commit; no baseline can be rebuilt"
+              exit 1
+            fi
+            DEPLOY_SHA=$(printf '%s' "$BASE" | jq -r .sha)
+            printf '%s' "$DEPLOY_SHA" | grep -Eq '^[0-9a-f]{40}$' || {
+              echo "::error::no exact deployment SHA for recovery"; exit 1; }
+            mkdir -p .website-build
+            curl -fsSL https://carbonpanel.dev/version-index.json \
+              -o .website-build/live-version-index.json
+            # The final Nightly build takes the Stable image reference from the
+            # deployed index, so the rebuild is given the same one.
+            STABLE_GHCR=$(jq -er .channels.stable.image.ghcr .website-build/live-version-index.json)
+            export CARBONPANEL_STABLE_GHCR="$STABLE_GHCR"
+            git fetch origin main --no-tags
+            git worktree add --detach .recover "$DEPLOY_SHA"
+            # The hash is taken from the verified tree, not from the command
+            # output.
+            python3 scripts/docs_publication_gate.py recover-prior-pages \
+              --site .website-build/prior-site --base-url https://carbonpanel.dev \
+              --root .recover --deployment-sha "$DEPLOY_SHA" \
+              --stable-source "$GITHUB_WORKSPACE/.website-build/live-version-index.json" \
+              --trusted-declaration "$GITHUB_WORKSPACE/docs/maintained-guides.json"
+            test -s .website-build/prior-site/version-index.json
+            echo "::warning::the Pages artifact of deployment $(printf '%s' "$BASE" | jq -r .deployment_id) is no longer retained; the baseline was rebuilt from $DEPLOY_SHA and matched the live bytes"
+            echo "hash=sha256:$(sha256sum .website-build/prior-site/version-index.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+            echo "baseline_mode=reconstructed" >> "$GITHUB_OUTPUT"
+            echo "deployment_id=$(printf '%s' "$BASE" | jq -r .deployment_id)" >> "$GITHUB_OUTPUT"
+            echo "run_id=$(printf '%s' "$BASE" | jq -r .run_id)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           test "$(printf '%s' "$BASE" | jq -r .artifact_verified)" = "true"
           if [ "$(printf '%s' "$BASE" | jq -r '.degraded // false')" = "true" ]; then
             echo "::warning::Pages baseline skipped unverified deployment(s) $(printf '%s' "$BASE" | jq -c '.degraded_from'); live bytes must still match the artifact exactly"
@@ -762,8 +808,8 @@ jobs:
               candidate_marker_verified:false,canonical_marker_verified:false,
               marker_urls:{nightly:"https://carbonpanel.dev/docs/nightly/"},
               run_ids:{ci:$run_id},timestamp:$now}')
-          LIVE=$(jq -nc --arg c "$LIVE_COMMIT" --arg d "$LIVE_DIGEST" \
-            '{registries:{},docs_commit:$c,docs_digest:$d}')
+          LIVE=$(jq -nc --arg c "$LIVE_COMMIT" --arg d "$LIVE_DIGEST" --argjson aliases "$ALIASES" \
+            '{registries:{},docs_commit:$c,docs_digest:$d,alias_observations:$aliases}')
           printf 'candidate=%s\n' "$CANDIDATE" >> "$GITHUB_OUTPUT"
           python3 scripts/release.py channel-transaction --phase stage \
             --candidate "$CANDIDATE" --previous "$PREV_JSON" --live "$LIVE" \
@@ -796,8 +842,8 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-nightly-probe
+          retention-days: 90
           path: .website-build/site
-          retention-days: 30
           include-hidden-files: true
       - name: Wait until the probe Pages artifact is visible to the artifacts API
         id: probe_artifact_wait
@@ -807,7 +853,7 @@ jobs:
         run: |
           # The REST listing precedes the artifact service used by deploy-pages.
           # Wait for visibility and allow that service time to catch up.
-          python3 scripts/wait_pages_artifact.py --name github-pages-nightly-probe
+          python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages-nightly-probe
       - name: Deploy the off-path Nightly candidate probe
         id: deploy
         if: steps.probe_artifact_wait.outcome == 'success'
@@ -865,9 +911,12 @@ jobs:
             --candidate "$CANDIDATE" --previous "$PREV_JSON" --live "$LIVE" \
             --event "$CHANNEL_EVENT" --nightly-opt-in "$NIGHTLY_OPT_IN"
 
-      - name: Re-check the main pin before moving aliases
+      - name: Re-check the main pin before moving aliases or accepting existing Nightly
         id: late_recheck
-        if: steps.commit_decision.outputs.action == 'publish' || steps.commit_decision.outputs.action == 'reconcile'
+        if: >-
+          steps.stage_decision.outputs.action == 'already-bound' ||
+          steps.commit_decision.outputs.action == 'publish' ||
+          steps.commit_decision.outputs.action == 'reconcile'
         env:
           GH_TOKEN: ${{ github.token }}
           PINNED_COMMIT: ${{ steps.pinned.outputs.sha }}
@@ -880,7 +929,10 @@ jobs:
           python3 scripts/release.py verify-main-ci --commit "$PINNED_COMMIT"
       - name: Move the Nightly alias in both registries by verified digest
         id: alias_move
-        if: steps.late_recheck.outcome == 'success'
+        if: >-
+          steps.late_recheck.outcome == 'success' &&
+          (steps.commit_decision.outputs.action == 'publish' ||
+           steps.commit_decision.outputs.action == 'reconcile')
         env:
           CHANNEL_COMMIT: ${{ steps.pinned.outputs.sha }}
           CHANNEL_DIGEST: ${{ steps.stage.outputs.digest }}
@@ -898,12 +950,32 @@ jobs:
             --previous-commit "$PREVIOUS_COMMIT" --previous-digest "$PREVIOUS_DIGEST" \
             --previous-binding true --apply
 
+      # OSS-554: a scheduled run can rebuild a commit that Nightly already
+      # publishes. The verified alias is already correct, so there is nothing
+      # to move, nothing to publish, and nothing to roll back.
+      - name: Note that Nightly is already published for this commit
+        id: already_bound
+        if: >-
+          (steps.stage_decision.outputs.action == 'already-bound' && steps.late_recheck.outcome == 'success') ||
+          steps.alias_move.outputs.action == 'already-bound'
+        env:
+          BOUND_DIGEST: ${{ steps.alias_move.outputs.target_digest || steps.live_marker.outputs.digest }}
+        run: |
+          echo "Nightly already published for this commit ${{ steps.pinned.outputs.sha }} at $BOUND_DIGEST; skipping the alias move and claiming no publication."
+          {
+            echo "### Nightly already published for this commit"
+            echo ""
+            echo "Commit \`${{ steps.pinned.outputs.sha }}\` is already the verified Nightly revision at \`$BOUND_DIGEST\`."
+            echo "The scheduled rebuild digest \`${{ steps.stage.outputs.digest }}\` was not promoted; no alias was moved and no rollback was required."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       # Reconcile the public canonical site with the NEW aliases only after both
       # registry moves succeed. Before this point the canonical docs stay at the
       # active receipt, so no interval can disagree with the registries.
+      # An already-bound Nightly commit has no new aliases to reconcile.
       - name: Build and validate the final canonical artifact from the exact pair
         id: final_artifact
-        if: steps.alias_move.outcome == 'success'
+        if: steps.alias_move.outcome == 'success' && steps.alias_move.outputs.action != 'already-bound'
         env:
           CHANNEL_COMMIT: ${{ steps.pinned.outputs.sha }}
           CHANNEL_DIGEST: ${{ steps.stage.outputs.digest }}
@@ -953,8 +1025,8 @@ jobs:
         if: steps.browser_ui.outcome == 'success'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
+          retention-days: 90
           path: .website-build/site
-          retention-days: 30
           include-hidden-files: true
       - name: Wait until the final canonical artifact is visible to the artifacts API
         id: final_artifact_wait
@@ -962,7 +1034,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/wait_pages_artifact.py --name github-pages
+          python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages
       - name: Deploy the final canonical artifact
         id: final_deploy
         if: steps.final_artifact_wait.outcome == 'success'
@@ -1093,6 +1165,7 @@ jobs:
         id: rollback
         if: >-
           always() && steps.stage_decision.outputs.action == 'stage' &&
+          steps.alias_move.outputs.action != 'already-bound' &&
           (steps.markers.outcome == 'failure' || steps.deploy.outcome == 'failure' ||
            steps.probe.outcome == 'failure' || steps.canonical.outcome == 'failure' ||
            steps.commit_decision.outcome == 'failure' ||
@@ -1117,8 +1190,8 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-prior
+          retention-days: 90
           path: .website-build/prior-site
-          retention-days: 30
           include-hidden-files: true
       - name: Wait until the prior docs artifact is visible to the artifacts API
         id: rollback_artifact_wait
@@ -1126,7 +1199,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/wait_pages_artifact.py --name github-pages-prior
+          python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages-prior
       - name: Deploy the exact prior docs bytes
         id: rollback_deploy
         if: always() && steps.rollback_artifact_wait.outcome == 'success'
@@ -1162,7 +1235,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Fail when an explicit Nightly transaction was requested but not completed
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.nightly && inputs.recovery == 'off' && steps.final_verify.outcome != 'success' && steps.stage_decision.outputs.action != 'noop' && steps.commit_decision.outputs.action != 'noop'
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.nightly && inputs.recovery == 'off' && steps.final_verify.outcome != 'success' && steps.stage_decision.outputs.action != 'noop' && steps.commit_decision.outputs.action != 'noop' && steps.already_bound.outcome != 'success'
         run: |
           echo "::error::explicit Nightly transaction was requested but did not complete"
           exit 1
@@ -1341,7 +1414,7 @@ jobs:
         with:
           path: .nightly-recovery/${{ steps.decision.outputs.pages_tree }}
           include-hidden-files: true
-          retention-days: 30
+          retention-days: 90
       # Verified restoration can proceed when the artifact REST listing is unavailable.
       - name: Wait for the forward recovery Pages artifact to settle
         id: recovery_artifact_wait

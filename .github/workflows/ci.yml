@@ -62,10 +62,12 @@ jobs:
           # tags by default even with full history, so request them explicitly.
           fetch-depth: 0
           fetch-tags: true
-      - run: python3 -m unittest scripts.test_release scripts.test_docs_publication_gate scripts.test_go_mod_download scripts.test_runtime_artifacts scripts.test_historical_version_proposal scripts.test_acceptance_matrix scripts.test_ci_scope scripts.test_race_ci
+      - run: python3 -m unittest scripts.test_release scripts.test_docs_publication_gate scripts.test_go_mod_download scripts.test_runtime_artifacts scripts.test_historical_version_proposal scripts.test_acceptance_matrix scripts.test_ci_scope scripts.test_race_ci scripts.test_check_rulesets
       - run: python3 -m unittest scripts.test_validate_mcp_server_json
       # Offline only: this PR test never authenticates or writes Docker Hub.
-      - run: python3 -m unittest scripts.test_dockerhub_description scripts.test_version_bump_channels scripts.test_dockerhub_publication_guard scripts.test_dockerhub_tag_cleanup scripts.test_registry_mirror
+      - run: python3 -m unittest scripts.test_dockerhub_description scripts.test_version_bump_channels scripts.test_dockerhub_publication_guard scripts.test_dockerhub_tag_cleanup scripts.test_registry_mirror scripts.test_docker_readable_aliases
+      # Offline fixtures with synthetic keys: no VM, network or downloaded image.
+      - run: python3 -m unittest scripts.test_node_vm_build scripts.test_node_vm_enroll scripts.test_node_vm_integrity scripts.test_node_vm_upgrade scripts.test_node_vm_verify_image
 
   proxmox-installer:
     name: Proxmox installer fixtures
@@ -96,6 +98,13 @@ jobs:
       # Makefile and local dev all agree on what "the test suite" means.
       - name: Run Backend Test Suite
         run: make test
+
+      # Builds the installer with the Go cache from the suite above and writes
+      # only to a temporary directory. The daemon check also looks up paths
+      # under /run and /srv on the runner, and creates nothing there.
+      - name: Run node installer fixtures
+        timeout-minutes: 5
+        run: python3 scripts/test_node_installer_fixture.py
 
   # OSS-406: the STRICT MCP full-coverage gate and the real-binary stdio
   # conformance harness are ordinary CI, not only the dispatch-only MCP
@@ -186,6 +195,11 @@ jobs:
       - name: No-UAC verification evidence guard
         shell: pwsh
         run: ./scripts/test-windows-verification-evidence.ps1
+
+      # Reads the updater script as text and parses it; never runs it.
+      - name: Local Nightly updater contract
+        shell: pwsh
+        run: ./scripts/test-update-carbonpaneldev.ps1
 
   lint-backend:
     name: Backend Lint & Vet
@@ -500,20 +514,119 @@ jobs:
 
   # Optional cross-engine smoke: the same packaged routes (dashboard, players,
   # world library) under both themes at 1440/360, driven in Firefox and WebKit
-  # with the locked review driver and an owned runner-temp browser cache. This
-  # is a smoke check, not a claim of full cross-engine coverage.
+  # inside a digest-pinned, non-root Playwright container (UID 1001) so CI does
+  # not depend on Ubuntu mirror apt-get downloads (OSS-570 proof run 51466264807).
+  # This is a smoke check, not a claim of full cross-engine coverage.
   test-frontend-a11y-cross-engine:
     if: github.event_name != 'merge_group'
     name: Frontend Route Accessibility Smoke (Firefox/WebKit)
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: mcr.microsoft.com/playwright:v1.61.0-resolute@sha256:4c25040900271bf52199dc776160ecbbfeac7db4df94ba935a92cbad1c538a11
+      options: --user 1001 --ipc=host --init
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
 
     steps:
-      - name: Configure private browser cache
-        run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/carbonpanel-a11y-browsers" >> "$GITHUB_ENV"
+      - name: Verify non-root UID, toolchain utilities, and writable paths
+        run: |
+          set -euo pipefail
+          uid="$(id -u)"
+          if [ "$uid" -ne 1001 ]; then
+            echo "::error::Expected UID 1001, got $uid"
+            exit 1
+          fi
+          missing=0
+          for cmd in curl tar; do
+            if command -v "$cmd" >/dev/null 2>&1; then
+              echo "cmd OK: $cmd -> $(command -v "$cmd")"
+            else
+              echo "::error::Missing utility: $cmd"
+              missing=1
+            fi
+          done
+          if command -v unzip >/dev/null 2>&1; then
+            echo "cmd OK: unzip -> $(command -v unzip)"
+          elif command -v python3 >/dev/null 2>&1; then
+            mkdir -p "$RUNNER_TEMP/bin"
+            cat > "$RUNNER_TEMP/bin/unzip" <<'PYEOF'
+          #!/usr/bin/env python3
+          import os, stat, sys, zipfile
+          args = sys.argv[1:]
+          dest = "."
+          archive = None
+          i = 0
+          while i < len(args):
+              a = args[i]
+              if a in ("-q", "-qq", "-o", "-n"):
+                  i += 1
+              elif a == "-d" and i + 1 < len(args):
+                  dest = args[i + 1]
+                  i += 2
+              elif a.startswith("-"):
+                  i += 1
+              else:
+                  archive = a
+                  i += 1
+          if not archive:
+              sys.stderr.write("unzip shim: missing archive path\n")
+              sys.exit(2)
+          dest_abs = os.path.abspath(dest)
+          os.makedirs(dest_abs, exist_ok=True)
+          with zipfile.ZipFile(archive) as zf:
+              for info in zf.infolist():
+                  target = os.path.abspath(os.path.join(dest_abs, info.filename))
+                  if os.path.commonpath([dest_abs, target]) != dest_abs:
+                      raise ValueError(f"unsafe zip member: {info.filename}")
+                  raw_mode = info.external_attr >> 16
+                  mode = raw_mode & 0o7777
+                  if stat.S_ISLNK(raw_mode):
+                      continue
+                  if info.is_dir():
+                      os.makedirs(target, exist_ok=True)
+                  else:
+                      os.makedirs(os.path.dirname(target), exist_ok=True)
+                      with zf.open(info) as src, open(target, "wb") as dst:
+                          dst.write(src.read())
+                      if mode:
+                          os.chmod(target, mode)
+                      elif stat.S_ISREG(raw_mode):
+                          os.chmod(target, 0o644)
+          PYEOF
+            chmod 0755 "$RUNNER_TEMP/bin/unzip"
+            echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          else
+            echo "::error::Missing utility: unzip (and python3 unavailable for shim)"
+            missing=1
+          fi
+          for dir in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
+            if [ ! -w "$dir" ]; then
+              echo "::error::Not writable by uid=$uid: $dir"
+              missing=1
+            fi
+          done
+          if [ -n "${RUNNER_TOOL_CACHE:-}" ]; then
+            if ! (mkdir -p "$RUNNER_TOOL_CACHE" && [ -w "$RUNNER_TOOL_CACHE" ]); then
+              echo "::error::Not writable by uid=$uid: RUNNER_TOOL_CACHE=$RUNNER_TOOL_CACHE"
+              missing=1
+            fi
+          fi
+          if ! (mkdir -p "$HOME/.bun" && [ -w "$HOME/.bun" ]); then
+            echo "::error::Not writable by uid=$uid: $HOME/.bun"
+            missing=1
+          fi
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
 
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -537,9 +650,29 @@ jobs:
         working-directory: scripts/manual-review/e2e
         run: bun install --frozen-lockfile
 
-      - name: Install Firefox and WebKit into the owned cache
+      - name: Fail closed on Playwright version or browser binary drift
         working-directory: scripts/manual-review/e2e
-        run: bunx playwright install --with-deps firefox webkit
+        run: |
+          node --input-type=module <<'EOF'
+          import fs from "node:fs";
+          import { createRequire } from "node:module";
+          const require = createRequire(import.meta.url);
+          const pkg = require("./package.json");
+          const pwPkg = require("playwright/package.json");
+          const expected = pkg.dependencies.playwright;
+          if (pwPkg.version !== expected) {
+            throw new Error(`Playwright version mismatch: installed ${pwPkg.version}, expected ${expected}`);
+          }
+          const { firefox, webkit } = await import("playwright");
+          for (const [name, browser] of [["firefox", firefox], ["webkit", webkit]]) {
+            const exe = browser.executablePath();
+            if (!exe.startsWith("/ms-playwright/")) {
+              throw new Error(`${name} executable outside /ms-playwright/: ${exe}`);
+            }
+            fs.accessSync(exe, fs.constants.X_OK);
+            console.log(`${name}: ${exe}`);
+          }
+          EOF
 
       - name: Smoke packaged routes in Firefox
         working-directory: scripts/manual-review/e2e

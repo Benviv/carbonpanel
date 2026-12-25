@@ -74,7 +74,11 @@ jobs:
           path: retained/prior
           include-hidden-files: true
           retention-days: 30
-      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Wait for the Pages artifact to be listed before deploy-pages
+        id: pages_artifact_wait
         if: steps.recovery.outputs.restore_pages == 'true'
+        run: python3 scripts/wait_pages_artifact.py --name github-pages
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        if: steps.recovery.outputs.restore_pages == 'true' && steps.pages_artifact_wait.outcome == 'success'
       - name: Verify the restored public Pages bytes
         run: python3 scripts/docs_publication_gate.py verify-prior-bytes --site retained/prior --base-url https://carbonpanel.dev

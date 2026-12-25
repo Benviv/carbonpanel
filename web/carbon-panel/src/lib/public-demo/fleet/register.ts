@@ -32,7 +32,7 @@ export function getDemoFleet(runtime: PublicDemoRuntime): DemoFleet {
  */
 export function registerPublicDemoFleet(runtime: PublicDemoRuntime): void {
 	const fleet = getDemoFleet(runtime);
-	// These operations would need a Docker host or an external log service.
+	// These operations would need a Docker host, server files or an external log service.
 	// Refuse them here, at the first call, so the UI can show one demo sentence
 	// instead of Connect's generic `[unimplemented]` error.
 	const scanNodes = () => {
@@ -47,8 +47,18 @@ export function registerPublicDemoFleet(runtime: PublicDemoRuntime): void {
 			Code.FailedPrecondition
 		);
 	};
+	const exportServerArchive = () => {
+		throw new ConnectError(
+			'Server archive export is unavailable in the public demo.',
+			Code.FailedPrecondition
+		);
+	};
 	runtime.registerService(NodeService, { ...fleet.nodeService, scanNodes });
-	runtime.registerService(ServerService, { ...fleet.serverService, uploadToMCLogs });
+	runtime.registerService(ServerService, {
+		...fleet.serverService,
+		uploadToMCLogs,
+		exportServerArchive
+	});
 	// The create-server wizard needs a typed runtime catalog before it can
 	// advance its engine step; these are deterministic handlers, not state.
 	runtime.registerService(MinecraftService, demoMinecraftHandlers());

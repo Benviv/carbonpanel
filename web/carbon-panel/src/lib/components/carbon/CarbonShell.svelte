@@ -38,8 +38,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { type Node } from '$lib/proto/carbonpanel/v1/node_pb';
 	import { describeNodeStatus, summarizeNodes } from '$lib/utils/node-status';
 	import CarbonTag from './CarbonTag.svelte';
-	import CredentialUnavailableNotice from './CredentialUnavailableNotice.svelte';
-	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { theme } from '$lib/display-preferences.svelte';
 
 	interface Props {
@@ -47,10 +45,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	let { children }: Props = $props();
-
-	// Same public-demo seam the /profile route uses: the popup must not offer a
-	// credential form that ChangePassword refuses in the synthetic session.
-	const demoMode = isPublicDemoSession();
 
 	let sideNavExpanded = $state(true);
 	let profileOpen = $state(false);
@@ -471,7 +465,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		<main
 			id="carbon-main"
 			tabindex="-1"
-			style="margin-bottom: var(--carbon-bottom-inset, 0px)"
 			class="scrollbar-stable ml-0 flex min-h-0 flex-1 flex-col overflow-y-auto p-4 transition-[margin] duration-(--motion-fast) ease-[var(--ease-out-quart)] md:p-6 {sideNavExpanded
 				? 'md:ml-64'
 				: 'md:ml-12'}"
@@ -535,74 +528,59 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					onclick={() => (profileDialogOpen = false)}
 					class="focus-ring block truncate text-sm text-accent-text hover:underline"
 				>
-					{demoMode ? 'Manage profile and API tokens' : 'Manage profile, password and API tokens'}
+					Manage profile, password and API tokens
 				</a>
-				{#if demoMode}
-					<div class="space-y-3 border-t border-border pt-4">
-						<CredentialUnavailableNotice />
-						<div class="flex items-center justify-end gap-3">
-							<CarbonButton
-								kind="secondary"
-								onclick={() => (profileDialogOpen = false)}
-								class="rounded-none"
-							>
-								Close
-							</CarbonButton>
-						</div>
+				<div class="space-y-3 border-t border-border pt-4">
+					<h3 class="text-sm font-semibold text-foreground">Change password</h3>
+					<CarbonTextInput
+						revealable
+						type="password"
+						label="Current password"
+						autocomplete="current-password"
+						bind:value={passwordOld}
+						disabled={passwordSaving}
+					/>
+					<CarbonTextInput
+						revealable
+						type="password"
+						label="New password"
+						autocomplete="new-password"
+						placeholder="Minimum 12 characters"
+						bind:value={passwordNew}
+						disabled={passwordSaving}
+					/>
+					<CarbonTextInput
+						revealable
+						type="password"
+						label="Confirm new password"
+						autocomplete="new-password"
+						bind:value={passwordConfirm}
+						disabled={passwordSaving}
+					/>
+					{#if passwordError}
+						<p class="text-xs text-destructive-text">{passwordError}</p>
+					{/if}
+					{#if passwordDone}
+						<p class="text-xs text-success-text">Password changed.</p>
+					{/if}
+					<div class="flex items-center justify-end gap-3">
+						<CarbonButton
+							kind="secondary"
+							onclick={() => (profileDialogOpen = false)}
+							class="rounded-none"
+						>
+							Close
+						</CarbonButton>
+						<CarbonButton
+							kind="primary"
+							onclick={handleDialogPasswordChange}
+							disabled={passwordSaving}
+							class="rounded-none"
+						>
+							{#if passwordSaving}Updating…{:else}Update password{/if}
+						</CarbonButton>
 					</div>
-				{:else}
-					<div class="space-y-3 border-t border-border pt-4">
-						<h3 class="text-sm font-semibold text-foreground">Change password</h3>
-						<CarbonTextInput
-							revealable
-							type="password"
-							label="Current password"
-							autocomplete="current-password"
-							bind:value={passwordOld}
-							disabled={passwordSaving}
-						/>
-						<CarbonTextInput
-							revealable
-							type="password"
-							label="New password"
-							autocomplete="new-password"
-							placeholder="Minimum 12 characters"
-							bind:value={passwordNew}
-							disabled={passwordSaving}
-						/>
-						<CarbonTextInput
-							revealable
-							type="password"
-							label="Confirm new password"
-							autocomplete="new-password"
-							bind:value={passwordConfirm}
-							disabled={passwordSaving}
-						/>
-						{#if passwordError}
-							<p class="text-xs text-destructive-text">{passwordError}</p>
-						{/if}
-						{#if passwordDone}
-							<p class="text-xs text-success-text">Password changed.</p>
-						{/if}
-						<div class="flex items-center justify-end gap-3">
-							<CarbonButton
-								kind="secondary"
-								onclick={() => (profileDialogOpen = false)}
-								class="rounded-none"
-							>
-								Close
-							</CarbonButton>
-							<CarbonButton
-								kind="primary"
-								onclick={handleDialogPasswordChange}
-								disabled={passwordSaving}
-								class="rounded-none"
-							>
-								{#if passwordSaving}Updating…{:else}Update password{/if}
-							</CarbonButton>
-						</div>
-					</div>
-				{/if}
+				</div>
 			</div>
 		{:else}
 			<p class="text-sm text-muted-foreground">No signed-in user.</p>
@@ -613,14 +591,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 </div>
 
 <style>
-	/*
-	 * OSS-547: the public-demo banner publishes its fixed band as
-	 * --carbon-bottom-inset. Keep the reservation in the stylesheet rather than
-	 * an inline style so the server page's floating-save-bar rule can raise it
-	 * while that bar is mounted. Ordinary builds leave the token unset, so this
-	 * computes to 0px and adds no scroll padding.
-	 */
-	:global(#carbon-main) {
+	/* The demo banner reserves its measured band below the scrolling shell. */
+	:global(:where(#carbon-main)) {
+		margin-bottom: var(--carbon-bottom-inset, 0px);
 		scroll-padding-bottom: var(--carbon-bottom-inset, 0px);
 	}
 </style>

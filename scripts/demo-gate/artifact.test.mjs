@@ -30,7 +30,7 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const COMMIT = 'a'.repeat(40);
 const VERSION = 'public-demo-aaaaaaaaaaaa';
 const PROFILE = 'public-demo';
-const GATE_SCHEMA = 'carbon-panel-demo-gate/v1';
+const GATE_SCHEMA = 'carbon-panel-demo-gate/v2';
 
 function pythonBinary() {
   for (const candidate of [process.env.PYTHON, 'python3', 'python']) {
@@ -276,7 +276,7 @@ test('demo.json binds to the head, manifest profile and version.json', () => {
   try {
     writeDemoBuild(temporary);
     const result = readDemoStamp(temporary, {
-      manifest: { buildProfile: PROFILE },
+      manifest: { sourceCommit: COMMIT, buildProfile: PROFILE },
       head: COMMIT,
     });
     assert.deepEqual(result.issues, []);
@@ -291,7 +291,7 @@ test('demo.json binds to the head, manifest profile and version.json', () => {
 
 test('demo-stamp rejects missing demo.json, revision drift, version drift and profile drift', () => {
   const temporary = mkdtempSync(join(tmpdir(), 'demo-gate-stamp-fail-'));
-  const manifest = { buildProfile: PROFILE };
+  const manifest = { sourceCommit: COMMIT, buildProfile: PROFILE };
   try {
     writeDemoBuild(temporary);
     rmSync(join(temporary, 'demo.json'));
@@ -339,7 +339,7 @@ test('demo-stamp rejects missing demo.json, revision drift, version drift and pr
 
 test('demo-stamp requires a non-empty version on both identity surfaces', () => {
   const temporary = mkdtempSync(join(tmpdir(), 'demo-gate-version-missing-'));
-  const manifest = { buildProfile: PROFILE };
+  const manifest = { sourceCommit: COMMIT, buildProfile: PROFILE };
   try {
     writeDemoBuild(temporary);
     restamp(temporary, (stamp) => {
@@ -373,13 +373,13 @@ test('demo-stamp compares the version to demo-manifest.json when that field exis
   try {
     writeDemoBuild(temporary);
     const matches = readDemoStamp(temporary, {
-      manifest: { buildProfile: PROFILE, version: VERSION },
+      manifest: { sourceCommit: COMMIT, buildProfile: PROFILE, version: VERSION },
       head: COMMIT,
     });
     assert.deepEqual(matches.issues, []);
 
     const drift = readDemoStamp(temporary, {
-      manifest: { buildProfile: PROFILE, version: 'public-demo-other' },
+      manifest: { sourceCommit: COMMIT, buildProfile: PROFILE, version: 'public-demo-other' },
       head: COMMIT,
     });
     const driftText = drift.issues.join('; ');
@@ -388,7 +388,7 @@ test('demo-stamp compares the version to demo-manifest.json when that field exis
     assert.ok(driftText.includes('public-demo-other'), driftText);
 
     const empty = readDemoStamp(temporary, {
-      manifest: { buildProfile: PROFILE, version: '' },
+      manifest: { sourceCommit: COMMIT, buildProfile: PROFILE, version: '' },
       head: COMMIT,
     });
     assert.match(empty.issues.join('; '), /demo-manifest\.json version "" is present but is not a non-empty string/);

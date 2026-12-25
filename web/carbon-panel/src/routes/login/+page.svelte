@@ -10,6 +10,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { isPublicDemoSession, preparePanelSession } from '$lib/api/panel-session';
 	import { formatRpcError } from '$lib/api/rpc-error';
 	import { Code, ConnectError } from '@connectrpc/connect';
 	import { goto } from '$app/navigation';
@@ -20,18 +21,10 @@ one at https://mozilla.org/MPL/2.0/.
 	import { rpcClient } from '$lib/api/rpc-client';
 	import { silentCallOptions } from '$lib/api/rpc-client';
 	import { ValidateInviteRequestSchema } from '$lib/proto/carbonpanel/v1/auth_pb';
-	import { CarbonButton, CarbonTextInput, CarbonTabs, CarbonTag } from '$lib/components/carbon';
+	import { CarbonButton, CarbonTextInput, CarbonTabs } from '$lib/components/carbon';
 	import CarbonInactiveTabPanels from '$lib/components/carbon/CarbonInactiveTabPanels.svelte';
-	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { toast } from 'svelte-sonner';
 	import { Loader2, AlertCircle, TicketCheck, KeyRound, Shield } from '@lucide/svelte';
-
-	// The build-selected session seam is `production` in the ordinary Panel and
-	// `public-demo` in the isolated synthetic build. The public demo has no
-	// credential backend: its AuthService only answers status/session reads.
-	// Do not render a form that can only fail, and never issue login, register,
-	// invite or OIDC calls from this route.
-	const publicDemo = isPublicDemoSession();
 
 	let mode = $state<'login' | 'register'>('login');
 	let username = $state('');
@@ -86,14 +79,17 @@ one at https://mozilla.org/MPL/2.0/.
 	let invitePin = $state('');
 
 	onMount(() => {
-		if (publicDemo) return;
 		void initializeSignIn();
 	});
 
 	async function initializeSignIn() {
-		// Defence in depth: even a direct call cannot make the demo route probe
-		// or mutate real auth state.
-		if (publicDemo) return;
+		// The login child can mount before the layout installs the demo guard.
+		// Never process a real callback, invite or sign-in form in this profile.
+		if (isPublicDemoSession()) {
+			await preparePanelSession();
+			await goto(resolve('/'), { replaceState: true });
+			return;
+		}
 
 		const urlParams = new URLSearchParams(window.location.search);
 
@@ -371,11 +367,10 @@ one at https://mozilla.org/MPL/2.0/.
 </script>
 
 <svelte:head>
-	<title>{publicDemo ? 'Carbon Panel — Public demo' : 'Carbon Panel — Sign in'}</title>
+	<title>Carbon Panel — Sign in</title>
 </svelte:head>
 
 <main
-	data-testid="login-page"
 	class="flex min-h-screen items-center justify-center rounded-none bg-background p-4 font-sans text-foreground"
 >
 	<div
@@ -391,39 +386,92 @@ one at https://mozilla.org/MPL/2.0/.
 				/>
 				<h1 class="text-2xl font-semibold tracking-wide text-foreground">Carbon Panel</h1>
 			</div>
-			{#if publicDemo}
-				<p class="text-xs text-muted-foreground">Isolated synthetic demo session</p>
-			{:else if authStatus.firstUserSetup}
+			{#if authStatus.firstUserSetup}
 				<p class="text-xs text-muted-foreground">Create the initial administrator account.</p>
 			{:else}
 				<p class="text-xs text-muted-foreground">Minecraft server management</p>
 			{/if}
 		</div>
 
-		{#if publicDemo}
-			<div data-testid="public-demo-login-notice" class="space-y-4">
-				<div class="flex items-center justify-center gap-2">
-					<CarbonTag data-demo-login-badge type="blue" size="sm" style="text-transform: none">
-						Demo
-					</CarbonTag>
-					<span class="text-xs font-medium text-foreground">Public demo</span>
-				</div>
-				<p class="text-sm leading-relaxed text-muted-foreground">
-					This is an isolated synthetic public demo. Sign-in is disabled, and no real account,
-					controller, or Docker host is connected.
-				</p>
-				<p class="text-xs leading-relaxed text-muted-foreground">
-					You are browsing sample servers as a demo operator. Everything here stays in this tab and
-					resets when you reload.
-				</p>
-				<CarbonButton
-					class="w-full justify-center rounded-none"
-					data-testid="public-demo-login-continue"
-					onclick={() => goto(resolve('/servers'))}
+		{#if error}
+			{#key error}
+				<div
+					bind:this={errorBanner}
+					tabindex="-1"
+					role="alert"
+					class="motion-rise-in mb-6 flex items-start gap-2.5 rounded-none border-l-4 border-destructive bg-destructive/10 p-4 text-xs text-destructive-text"
 				>
-					Return to the demo servers
+					<AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />
+					<span>{error}</span>
+				</div>
+			{/key}
+		{/if}
+
+		{#if statusPending}
+			<p role="status" class="text-sm text-muted-foreground">Checking sign-in options…</p>
+		{:else if authStatus.firstUserSetup}
+			<!-- First User Setup Form -->
+			<form onsubmit={handleSubmit} class="space-y-4">
+				<CarbonTextInput
+					label="Admin username"
+					autocomplete="username"
+					placeholder="Choose admin username"
+					data-testid="auth-bootstrap-username"
+					bind:value={username}
+					required
+					disabled={loading}
+				/>
+				<CarbonTextInput
+					type="email"
+					autocomplete="email"
+					label="Email (optional)"
+					placeholder="admin@example.com"
+					bind:value={email}
+					disabled={loading}
+				/>
+				<CarbonTextInput
+					revealable
+					type="password"
+					label="Password"
+					autocomplete="new-password"
+					placeholder="Minimum 12 characters"
+					data-testid="auth-bootstrap-password"
+					bind:value={password}
+					required
+					disabled={loading}
+				/>
+				<CarbonTextInput
+					revealable
+					type="password"
+					label="Confirm password"
+					autocomplete="new-password"
+					placeholder="Repeat password"
+					data-testid="auth-bootstrap-password-confirm"
+					bind:value={confirmPassword}
+					required
+					disabled={loading}
+				/>
+
+				<div
+					class="rounded-none border-l-4 border-primary bg-background p-3.5 text-xs text-muted-foreground"
+				>
+					{#if oidcEnabled}
+						A local admin account is required for initial setup, even with SSO enabled, so the panel
+						stays manageable if the identity provider is unavailable.
+					{:else}
+						This account will have full administrator permissions.
+					{/if}
+				</div>
+
+				<CarbonButton
+					type="submit"
+					class="w-full justify-center rounded-none"
+					disabled={loading}
+					{loading}
+				>
+					{loading ? 'Creating admin account…' : 'Create admin account'}
 				</CarbonButton>
-			</div>
+			</form>
 		{:else if secondFactorChallenge}
 			<form
 				bind:this={secondFactorForm}
@@ -432,19 +480,6 @@ one at https://mozilla.org/MPL/2.0/.
 				aria-labelledby="second-factor-heading"
 				data-testid="auth-second-factor"
 			>
-				{#if error}
-					{#key error}
-						<div
-							bind:this={errorBanner}
-							tabindex="-1"
-							role="alert"
-							class="motion-rise-in mb-6 flex items-start gap-2.5 rounded-none border-l-4 border-destructive bg-destructive/10 p-4 text-xs text-destructive-text"
-						>
-							<AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />
-							<span>{error}</span>
-						</div>
-					{/key}
-				{/if}
 				<div class="space-y-1">
 					<h2 id="second-factor-heading" class="text-sm font-semibold text-foreground">
 						Two-factor authentication
@@ -509,314 +544,231 @@ one at https://mozilla.org/MPL/2.0/.
 				</div>
 			</form>
 		{:else}
-			{#if error}
-				{#key error}
-					<div
-						bind:this={errorBanner}
-						tabindex="-1"
-						role="alert"
-						class="motion-rise-in mb-6 flex items-start gap-2.5 rounded-none border-l-4 border-destructive bg-destructive/10 p-4 text-xs text-destructive-text"
-					>
-						<AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />
-						<span>{error}</span>
-					</div>
-				{/key}
+			{#if showAuthTabs}
+				<CarbonTabs idPrefix="auth" tabs={authTabs} bind:selectedTab={mode} class="mb-6" />
+				<CarbonInactiveTabPanels tabs={authTabs} selectedTab={mode} idPrefix="auth" />
 			{/if}
 
-			{#if statusPending}
-				<p role="status" class="text-sm text-muted-foreground">Checking sign-in options…</p>
-			{:else if authStatus.firstUserSetup}
-				<!-- First User Setup Form -->
-				<form onsubmit={handleSubmit} class="space-y-4">
-					<CarbonTextInput
-						label="Admin username"
-						autocomplete="username"
-						placeholder="Choose admin username"
-						data-testid="auth-bootstrap-username"
-						bind:value={username}
-						required
-						disabled={loading}
-					/>
-					<CarbonTextInput
-						type="email"
-						autocomplete="email"
-						label="Email (optional)"
-						placeholder="admin@example.com"
-						bind:value={email}
-						disabled={loading}
-					/>
-					<CarbonTextInput
-						revealable
-						type="password"
-						label="Password"
-						autocomplete="new-password"
-						placeholder="Minimum 12 characters"
-						data-testid="auth-bootstrap-password"
-						bind:value={password}
-						required
-						disabled={loading}
-					/>
-					<CarbonTextInput
-						revealable
-						type="password"
-						label="Confirm password"
-						autocomplete="new-password"
-						placeholder="Repeat password"
-						data-testid="auth-bootstrap-password-confirm"
-						bind:value={confirmPassword}
-						required
-						disabled={loading}
-					/>
-
-					<div
-						class="rounded-none border-l-4 border-primary bg-background p-3.5 text-xs text-muted-foreground"
-					>
-						{#if oidcEnabled}
-							A local admin account is required for initial setup, even with SSO enabled, so the
-							panel stays manageable if the identity provider is unavailable.
-						{:else}
-							This account will have full administrator permissions.
-						{/if}
-					</div>
-
-					<CarbonButton
-						type="submit"
-						class="w-full justify-center rounded-none"
-						disabled={loading}
-						{loading}
-					>
-						{loading ? 'Creating admin account…' : 'Create admin account'}
-					</CarbonButton>
-				</form>
-			{:else}
-				{#if showAuthTabs}
-					<CarbonTabs idPrefix="auth" tabs={authTabs} bind:selectedTab={mode} class="mb-6" />
-					<CarbonInactiveTabPanels tabs={authTabs} selectedTab={mode} idPrefix="auth" />
-				{/if}
-
-				{#if mode === 'login'}
-					<div
-						role={showAuthTabs ? 'tabpanel' : undefined}
-						id="auth-panel-login"
-						aria-labelledby={showAuthTabs ? 'auth-tab-login' : undefined}
-						class="focus-ring motion-fade-in space-y-4"
-						tabindex={showAuthTabs ? 0 : undefined}
-					>
-						{#if localAuthEnabled}
-							<form onsubmit={handleSubmit} class="space-y-4">
-								<CarbonTextInput
-									label="Username"
-									autocomplete="username"
-									placeholder="username"
-									data-testid="auth-login-username"
-									bind:value={username}
-									required
-									disabled={loading}
-								/>
-								<CarbonTextInput
-									revealable
-									type="password"
-									label="Password"
-									autocomplete="current-password"
-									placeholder="••••••••"
-									data-testid="auth-login-password"
-									bind:value={password}
-									required
-									disabled={loading}
-								/>
-								<CarbonButton
-									type="submit"
-									class="w-full justify-center rounded-none"
-									disabled={loading}
-									{loading}
-								>
-									{loading ? 'Signing in…' : 'Sign in'}
-								</CarbonButton>
-							</form>
-						{/if}
-
-						{#if oidcEnabled}
-							{#if localAuthEnabled}
-								<div class="relative my-6 text-center">
-									<div class="absolute inset-0 flex items-center">
-										<div class="w-full border-t border-border"></div>
-									</div>
-									<span
-										class="relative bg-card px-3 text-xs tracking-wider text-muted-foreground uppercase"
-									>
-										Or
-									</span>
-								</div>
-							{/if}
-							<CarbonButton
-								kind={localAuthEnabled ? 'tertiary' : 'primary'}
-								class="w-full justify-center rounded-none"
-								onclick={handleOIDCLogin}
-								disabled={loading}
-							>
-								<Shield class="h-4 w-4" />
-								Sign in with SSO
-							</CarbonButton>
-						{/if}
-					</div>
-				{:else}
-					<!-- Registration Form -->
-					<div
-						role={showAuthTabs ? 'tabpanel' : undefined}
-						id="auth-panel-register"
-						aria-labelledby={showAuthTabs ? 'auth-tab-register' : undefined}
-						class="focus-ring"
-						tabindex={showAuthTabs ? 0 : undefined}
-					>
-						<form onsubmit={handleSubmit} class="motion-fade-in space-y-4">
-							{#if inviteValid && inviteDescription}
-								<div
-									class="flex items-center gap-2 rounded-none border-l-4 border-success bg-success/15 p-3 text-xs text-success-text"
-								>
-									<TicketCheck class="h-4 w-4 shrink-0" />
-									<span>{inviteDescription}</span>
-								</div>
-							{/if}
+			{#if mode === 'login'}
+				<div
+					role={showAuthTabs ? 'tabpanel' : undefined}
+					id="auth-panel-login"
+					aria-labelledby={showAuthTabs ? 'auth-tab-login' : undefined}
+					class="focus-ring motion-fade-in space-y-4"
+					tabindex={showAuthTabs ? 0 : undefined}
+				>
+					{#if localAuthEnabled}
+						<form onsubmit={handleSubmit} class="space-y-4">
 							<CarbonTextInput
 								label="Username"
 								autocomplete="username"
-								placeholder="Choose a username"
+								placeholder="username"
+								data-testid="auth-login-username"
 								bind:value={username}
 								required
-								disabled={loading}
-							/>
-							<CarbonTextInput
-								type="email"
-								autocomplete="email"
-								label="Email (optional)"
-								placeholder="your@email.com"
-								bind:value={email}
 								disabled={loading}
 							/>
 							<CarbonTextInput
 								revealable
 								type="password"
 								label="Password"
-								autocomplete="new-password"
-								placeholder="Minimum 12 characters"
+								autocomplete="current-password"
+								placeholder="••••••••"
+								data-testid="auth-login-password"
 								bind:value={password}
 								required
 								disabled={loading}
 							/>
-							<CarbonTextInput
-								revealable
-								type="password"
-								label="Confirm password"
-								placeholder="Repeat password"
-								bind:value={confirmPassword}
-								required
-								disabled={loading}
-							/>
-							{#if inviteValid && inviteRequiresPin}
-								<CarbonTextInput
-									revealable
-									type="password"
-									label="Invite PIN"
-									autocomplete="off"
-									placeholder="PIN"
-									bind:value={invitePin}
-									required
-									disabled={loading}
-								/>
-							{/if}
 							<CarbonButton
 								type="submit"
 								class="w-full justify-center rounded-none"
 								disabled={loading}
+								{loading}
 							>
-								{#if loading}
-									<Loader2 class="h-4 w-4 animate-spin" />
-									Creating account…
-								{:else}
-									Create account
-								{/if}
+								{loading ? 'Signing in…' : 'Sign in'}
 							</CarbonButton>
 						</form>
-					</div>
-				{/if}
-			{/if}
+					{/if}
 
-			<!-- Recovery Drawer / Options -->
-			{#if showRecovery}
-				<div bind:this={recoveryPanel} class="mt-6 space-y-4 border-t border-border pt-6">
-					<div
-						class="rounded-none border-l-4 border-destructive bg-destructive/10 p-3.5 text-xs text-destructive-text"
-					>
-						<div class="mb-1 font-semibold">Warning: Destructive Reset</div>
-						This will reset panel authentication and delete all users, sessions, and invites. Server files
-						and data are preserved.
-					</div>
-					<CarbonTextInput
-						revealable
-						type="password"
-						label="Recovery Key"
-						autocomplete="off"
-						placeholder="Paste the recovery key"
-						bind:value={recoveryKey}
-						disabled={loading}
-					/>
-					<div class="flex items-center gap-2">
+					{#if oidcEnabled}
+						{#if localAuthEnabled}
+							<div class="relative my-6 text-center">
+								<div class="absolute inset-0 flex items-center">
+									<div class="w-full border-t border-border"></div>
+								</div>
+								<span
+									class="relative bg-card px-3 text-xs tracking-wider text-muted-foreground uppercase"
+								>
+									Or
+								</span>
+							</div>
+						{/if}
 						<CarbonButton
-							kind="secondary"
-							class="w-1/2 justify-center rounded-none"
-							onclick={() => toggleRecovery(false)}
+							kind={localAuthEnabled ? 'tertiary' : 'primary'}
+							class="w-full justify-center rounded-none"
+							onclick={handleOIDCLogin}
 							disabled={loading}
 						>
-							Cancel
+							<Shield class="h-4 w-4" />
+							Sign in with SSO
 						</CarbonButton>
+					{/if}
+				</div>
+			{:else}
+				<!-- Registration Form -->
+				<div
+					role={showAuthTabs ? 'tabpanel' : undefined}
+					id="auth-panel-register"
+					aria-labelledby={showAuthTabs ? 'auth-tab-register' : undefined}
+					class="focus-ring"
+					tabindex={showAuthTabs ? 0 : undefined}
+				>
+					<form onsubmit={handleSubmit} class="motion-fade-in space-y-4">
+						{#if inviteValid && inviteDescription}
+							<div
+								class="flex items-center gap-2 rounded-none border-l-4 border-success bg-success/15 p-3 text-xs text-success-text"
+							>
+								<TicketCheck class="h-4 w-4 shrink-0" />
+								<span>{inviteDescription}</span>
+							</div>
+						{/if}
+						<CarbonTextInput
+							label="Username"
+							autocomplete="username"
+							placeholder="Choose a username"
+							bind:value={username}
+							required
+							disabled={loading}
+						/>
+						<CarbonTextInput
+							type="email"
+							autocomplete="email"
+							label="Email (optional)"
+							placeholder="your@email.com"
+							bind:value={email}
+							disabled={loading}
+						/>
+						<CarbonTextInput
+							revealable
+							type="password"
+							label="Password"
+							autocomplete="new-password"
+							placeholder="Minimum 12 characters"
+							bind:value={password}
+							required
+							disabled={loading}
+						/>
+						<CarbonTextInput
+							revealable
+							type="password"
+							label="Confirm password"
+							placeholder="Repeat password"
+							bind:value={confirmPassword}
+							required
+							disabled={loading}
+						/>
+						{#if inviteValid && inviteRequiresPin}
+							<CarbonTextInput
+								revealable
+								type="password"
+								label="Invite PIN"
+								autocomplete="off"
+								placeholder="PIN"
+								bind:value={invitePin}
+								required
+								disabled={loading}
+							/>
+						{/if}
 						<CarbonButton
-							kind="danger"
-							class="w-1/2 justify-center rounded-none"
-							onclick={handleRecovery}
-							disabled={loading || !recoveryKey}
+							type="submit"
+							class="w-full justify-center rounded-none"
+							disabled={loading}
 						>
 							{#if loading}
 								<Loader2 class="h-4 w-4 animate-spin" />
-								Resetting…
+								Creating account…
 							{:else}
-								Reset panel
+								Create account
 							{/if}
 						</CarbonButton>
-					</div>
-				</div>
-			{:else if !statusPending && !authStatus.firstUserSetup}
-				<div class="mt-6 border-t border-border pt-4 text-center">
-					<button
-						type="button"
-						class="inline-flex min-h-6 cursor-pointer items-center gap-1.5 rounded-none px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
-						bind:this={recoveryTrigger}
-						onclick={() => toggleRecovery(true)}
-					>
-						<KeyRound class="h-3.5 w-3.5" />
-						Lost access? Use a recovery key
-					</button>
+					</form>
 				</div>
 			{/if}
+		{/if}
 
-			{#if $authStore.anonymousAccessEnabled}
-				<div class="relative my-4 text-center">
-					<div class="absolute inset-0 flex items-center">
-						<div class="w-full border-t border-border"></div>
-					</div>
-					<span
-						class="relative bg-card px-3 text-xs tracking-wider text-muted-foreground uppercase"
-					>
-						Or
-					</span>
-				</div>
-				<CarbonButton
-					kind="ghost"
-					class="w-full justify-center rounded-none"
-					onclick={() => goto(resolve('/'))}
+		<!-- Recovery Drawer / Options -->
+		{#if showRecovery}
+			<div bind:this={recoveryPanel} class="mt-6 space-y-4 border-t border-border pt-6">
+				<div
+					class="rounded-none border-l-4 border-destructive bg-destructive/10 p-3.5 text-xs text-destructive-text"
 				>
-					Continue as guest
-				</CarbonButton>
-			{/if}
+					<div class="mb-1 font-semibold">Warning: Destructive Reset</div>
+					This will reset panel authentication and delete all users, sessions, and invites. Server files
+					and data are preserved.
+				</div>
+				<CarbonTextInput
+					revealable
+					type="password"
+					label="Recovery Key"
+					autocomplete="off"
+					placeholder="Paste the recovery key"
+					bind:value={recoveryKey}
+					disabled={loading}
+				/>
+				<div class="flex items-center gap-2">
+					<CarbonButton
+						kind="secondary"
+						class="w-1/2 justify-center rounded-none"
+						onclick={() => toggleRecovery(false)}
+						disabled={loading}
+					>
+						Cancel
+					</CarbonButton>
+					<CarbonButton
+						kind="danger"
+						class="w-1/2 justify-center rounded-none"
+						onclick={handleRecovery}
+						disabled={loading || !recoveryKey}
+					>
+						{#if loading}
+							<Loader2 class="h-4 w-4 animate-spin" />
+							Resetting…
+						{:else}
+							Reset panel
+						{/if}
+					</CarbonButton>
+				</div>
+			</div>
+		{:else if !statusPending && !authStatus.firstUserSetup && !secondFactorChallenge}
+			<div class="mt-6 border-t border-border pt-4 text-center">
+				<button
+					type="button"
+					class="inline-flex min-h-6 cursor-pointer items-center gap-1.5 rounded-none px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+					bind:this={recoveryTrigger}
+					onclick={() => toggleRecovery(true)}
+				>
+					<KeyRound class="h-3.5 w-3.5" />
+					Lost access? Use a recovery key
+				</button>
+			</div>
+		{/if}
+
+		{#if $authStore.anonymousAccessEnabled}
+			<div class="relative my-4 text-center">
+				<div class="absolute inset-0 flex items-center">
+					<div class="w-full border-t border-border"></div>
+				</div>
+				<span class="relative bg-card px-3 text-xs tracking-wider text-muted-foreground uppercase">
+					Or
+				</span>
+			</div>
+			<CarbonButton
+				kind="ghost"
+				class="w-full justify-center rounded-none"
+				onclick={() => goto(resolve('/'))}
+			>
+				Continue as guest
+			</CarbonButton>
 		{/if}
 	</div>
 </main>

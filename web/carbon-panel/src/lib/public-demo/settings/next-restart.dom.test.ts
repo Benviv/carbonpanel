@@ -27,6 +27,8 @@ mock.module('$app/paths', () => ({
 	asset: (path: string) => path
 }));
 mock.module('$app/env', () => ({ browser: true }));
+let demoProfile = true;
+mock.module('$lib/api/panel-session', () => ({ isPublicDemoSession: () => demoProfile }));
 mock.module('$app/state', () => ({
 	page: { url: new URL('http://localhost/servers/demo-server-vanilla'), params: {}, data: {} }
 }));
@@ -209,4 +211,29 @@ test('restarting one server does not clear another server staged card', async ()
 		'the vanilla card clears only when Vanilla itself restarts'
 	);
 	assert.equal(get(scheduledBatch).open, false);
+});
+
+test('the ordinary profile ignores a synthetic lifecycle notification', async () => {
+	demoProfile = false;
+	try {
+		runtime.reset();
+		resetScheduledBatch();
+		await stage(
+			VANILLA,
+			'ordinary card waits for a normal refresh',
+			ConfigApplyWindow.NEXT_RESTART
+		);
+		const target = await mountCard(VANILLA);
+		await waitFor(
+			() => target.querySelector('[data-testid="scheduled-changes"]') !== null,
+			'the ordinary card loads normally'
+		);
+		await restart(VANILLA);
+		await flush(120);
+		assert.equal(get(scheduledBatch).open, true);
+		assert.ok(target.querySelector('[data-testid="scheduled-changes"]'));
+	} finally {
+		cleanup?.();
+		demoProfile = true;
+	}
 });

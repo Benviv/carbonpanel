@@ -33,12 +33,10 @@ export function wasRpcErrorToasted(error: unknown): boolean {
 }
 
 const recentErrorToasts = new Set<string>();
-
-// Rpc state
 let loggingOut = false;
 
 // Login auth interception. Exported for the interceptor contract test; the
-// transports below are its only production callers.
+// transport below is its only production caller.
 export const authInterceptor: Interceptor = (next) => async (req) => {
 	// Auth headers
 	const sessionRevision = authStore.getSessionRevision();
@@ -86,26 +84,13 @@ export const authInterceptor: Interceptor = (next) => async (req) => {
 				: new Error(message, { cause: error });
 
 		if (!isSilent && !onLoginPage) {
-			// Deduplicate the underlying refusal, not its rendered copy. Several
-			// distinct failures share one formatted message (Unimplemented always
-			// renders the same sentence), so keying on `message` would suppress a
-			// later, different refusal for three seconds and leave it tagged as
-			// already shown. Include the operation, transport code and raw server
-			// message so only a genuinely repeated refusal is deduplicated.
-			const operation = `${req.service.typeName}/${req.method.name}`;
-			const dedupeKey =
-				error instanceof ConnectError
-					? `${operation}:${error.code}:${error.rawMessage || message}`
-					: `${operation}:${message}`;
-			if (!recentErrorToasts.has(dedupeKey)) {
-				recentErrorToasts.add(dedupeKey);
+			if (!recentErrorToasts.has(message)) {
+				recentErrorToasts.add(message);
 				toast.error(message);
-				setTimeout(() => recentErrorToasts.delete(dedupeKey), 3000);
+				setTimeout(() => recentErrorToasts.delete(message), 3000);
 			}
 			// Tag the error so a caller that also reports failures does not show
-			// the same problem twice. A deduplicated repeat is still presented by
-			// the toast already on screen, so it stays tagged; a later distinct
-			// refusal has a different key, is toasted above, and is tagged there.
+			// the same problem twice.
 			(displayError as Error & { __rpcToasted?: boolean }).__rpcToasted = true;
 		}
 		throw displayError;

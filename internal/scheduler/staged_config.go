@@ -40,8 +40,13 @@ func (s *Scheduler) applyDueStagedConfigs(ctx context.Context) {
 		// ApplyBatch writes live files, config rows or module rows, so a denial
 		// leaves the batch staged instead of relying on the undo path.
 		return module.CheckHostExtensionProvisioning(ctx, s.store, moduleID, s.log)
-	}, s.storageResolver); err != nil && s.log != nil {
-		s.log.Error("Failed to apply a staged update batch: %v", err)
+	}, s.storageResolver); err != nil {
+		if errors.Is(err, staging.ErrCompensationIncomplete) && s.publicationRecoveryRetries == 0 {
+			s.schedulePublicationRecoveryRetry()
+		}
+		if s.log != nil {
+			s.log.Error("Failed to apply a staged update batch: %v", err)
+		}
 	}
 }
 

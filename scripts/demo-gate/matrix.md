@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 22
 - Services: 28
-- Generated methods: 264 (132 modeled, 132 unavailable, 0 pending)
+- Generated methods: 264 (133 modeled, 131 unavailable, 0 pending)
 
 ## Stages
 
@@ -268,7 +268,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `ServerService.CreateServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.createServer |
 | `ServerService.DeepSleepServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.deepSleepServer |
 | `ServerService.DeleteServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.deleteServer |
-| `ServerService.ExportServerArchive` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (archive, migration, update and MCLogs writes are outside the synthetic fleet) |
+| `ServerService.ExportServerArchive` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/register.ts#exportServerArchive — explicitly refuses archive export with FailedPrecondition |
 | `ServerService.GetNextAvailablePort` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.getNextAvailablePort |
 | `ServerService.GetServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.getServer |
 | `ServerService.GetServerLogs` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.getServerLogs |

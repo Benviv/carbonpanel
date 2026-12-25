@@ -10,6 +10,7 @@ package module
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -356,7 +357,7 @@ func (m *Manager) createAndStartModule(ctx context.Context, moduleID string, sta
 
 	// Update status to creating
 	module.Status = storage.ModuleStatusCreating
-	if err := m.store.UpdateModule(ctx, module); err != nil {
+	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
 		return fmt.Errorf("failed to update module status: %w", err)
 	}
 
@@ -377,7 +378,7 @@ func (m *Manager) createAndStartModule(ctx context.Context, moduleID string, sta
 	dockerCli, err := m.resolveDockerContext(ctx, module.NodeID)
 	if err != nil {
 		module.Status = storage.ModuleStatusError
-		if updateErr := m.store.UpdateModule(ctx, module); updateErr != nil {
+		if updateErr := m.store.UpdateModuleStartState(ctx, module); updateErr != nil {
 			m.logger.Error("Failed to mark module %s as errored: %v", module.Name, updateErr)
 		}
 		return fmt.Errorf("failed to create module %s: %w", module.Name, err)
@@ -387,14 +388,16 @@ func (m *Manager) createAndStartModule(ctx context.Context, moduleID string, sta
 	containerID, err := dockerCli.CreateModuleContainer(ctx, module, template, server, serverConfig, m.config, siblingModules)
 	if err != nil {
 		module.Status = storage.ModuleStatusError
-		m.store.UpdateModule(ctx, module)
+		if updateErr := m.store.UpdateModuleStartState(ctx, module); updateErr != nil {
+			m.logger.Error("Failed to mark module %s as errored: %v", module.Name, updateErr)
+		}
 		return fmt.Errorf("failed to create module container: %w", err)
 	}
 
 	// Update module with container ID
 	module.ContainerID = containerID
 	module.Status = storage.ModuleStatusStopped
-	if err := m.store.UpdateModule(ctx, module); err != nil {
+	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
 		if ctx.Err() != nil {
 			// Preserve the created container and its stopped state together
 			// when cancellation interrupted the initial write.
@@ -451,13 +454,14 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 	// Check if container still exists in Docker
 	_, err = dockerCli.GetContainerStatus(ctx, module.ContainerID)
 	if err != nil {
-		if ctx.Err() != nil {
+		// Any other error says nothing about whether the container exists.
+		if ctx.Err() != nil || !errdefs.IsNotFound(err) {
 			return fmt.Errorf("failed to inspect module container: %w", err)
 		}
 		// Container doesn't exist, recreate it
 		m.logger.Info("Container for module %s no longer exists, recreating", module.Name)
-		module.ContainerID = ""
-		if err := m.store.UpdateModule(ctx, module); err != nil {
+		forgetContainer(module)
+		if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
 			return fmt.Errorf("failed to clear module container ID: %w", err)
 		}
 		return m.createAndStartModule(ctx, moduleID, true)
@@ -488,7 +492,9 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 	// Start the container
 	if err := dockerCli.StartContainer(ctx, module.ContainerID); err != nil {
 		module.Status = storage.ModuleStatusError
-		m.store.UpdateModule(ctx, module)
+		if updateErr := m.store.UpdateModuleStartState(ctx, module); updateErr != nil {
+			m.logger.Error("Failed to mark module %s as errored: %v", module.Name, updateErr)
+		}
 		return fmt.Errorf("failed to start module container: %w", err)
 	}
 
@@ -880,6 +886,26 @@ func (m *Manager) StopModule(ctx context.Context, moduleID string) error {
 	return m.stopModule(ctx, moduleID)
 }
 
+// errStopUnconfirmed marks a stop after which the container runs, or may run.
+var errStopUnconfirmed = errors.New("the container was not confirmed as stopped")
+
+// observeStop reports what Docker says about a container after a stop that
+// failed. A container that is gone counts as stopped.
+func observeStop(ctx context.Context, cli *docker.Client, containerID string) (stopped, alive bool) {
+	status, err := cli.GetContainerStatus(ctx, containerID)
+	stopped = errdefs.IsNotFound(err) || err == nil && status == storage.StatusStopped
+	return stopped, err == nil && moduleContainerStatusAlive(status)
+}
+
+// forgetContainer clears the ID of a container that is gone. Without an ID,
+// nothing would settle the status "stopping" any more.
+func forgetContainer(module *storage.Module) {
+	module.ContainerID = ""
+	if module.Status == storage.ModuleStatusStopping {
+		module.Status = storage.ModuleStatusStopped
+	}
+}
+
 func (m *Manager) stopModule(ctx context.Context, moduleID string) error {
 	module, err := m.store.GetModule(ctx, moduleID)
 	if err != nil {
@@ -897,7 +923,7 @@ func (m *Manager) stopModule(ctx context.Context, moduleID string) error {
 
 	// Update status
 	module.Status = storage.ModuleStatusStopping
-	if err := m.store.UpdateModule(ctx, module); err != nil {
+	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
 		return fmt.Errorf("failed to update module status: %w", err)
 	}
 
@@ -918,17 +944,41 @@ func (m *Manager) stopModule(ctx context.Context, moduleID string) error {
 	}
 
 	// Stop the container
-	if _, err := dockerCli.StopContainer(ctx, module.ContainerID); err != nil {
-		m.logger.Error("Failed to stop module container: %v", err)
-	} else {
+	_, stopErr := dockerCli.StopContainer(ctx, module.ContainerID)
+	stopped := stopErr == nil
+	if stopErr != nil {
+		m.logger.Error("Failed to stop module container: %v", stopErr)
+		// The caller may have left before Docker answered, so look at the
+		// container. The client bounds this call. A daemon that let the final
+		// kill time out cannot tell either, so do not wait for it again.
+		if !errors.Is(stopErr, context.DeadlineExceeded) {
+			var alive bool
+			stopped, alive = observeStop(context.WithoutCancel(ctx), dockerCli, module.ContainerID)
+			if alive {
+				module.Status = storage.ModuleStatusRunning
+			}
+		}
+	}
+	if stopped {
+		module.Status = storage.ModuleStatusStopped
 		module.PendingStartContainerID = ""
 		m.initRuns.Delete(module.ID)
 	}
 
-	// Update status
-	module.Status = storage.ModuleStatusStopped
-	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
+	// Update status. If the container's state is unknown, it stays "stopping"
+	// until a status poll or reconciliation sees the container.
+	err = m.store.UpdateModuleStartState(ctx, module)
+	if err != nil && stopped && ctx.Err() != nil {
+		// Record a stop that happened even if the caller left meanwhile.
+		stateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		err = m.store.RecordModuleStopped(stateCtx, module.ID, module.ContainerID)
+	}
+	if err != nil {
 		return fmt.Errorf("failed to update module status: %w", err)
+	}
+	if !stopped {
+		return fmt.Errorf("%w: %w", errStopUnconfirmed, stopErr)
 	}
 
 	m.logger.Info("Stopped module: %s", module.Name)
@@ -946,13 +996,30 @@ func (m *Manager) RestartModule(ctx context.Context, moduleID string) error {
 		return err
 	}
 	defer transition.Release()
-	if err := m.stopModule(ctx, moduleID); err != nil {
-		return fmt.Errorf("failed to stop module: %w", err)
+	stopErr := m.stopModule(ctx, moduleID)
+	if stopErr != nil {
+		stopErr = fmt.Errorf("failed to stop module: %w", stopErr)
+		if !errors.Is(stopErr, errStopUnconfirmed) {
+			return stopErr
+		}
 	}
 
 	time.Sleep(1 * time.Second)
 
-	return m.startModule(ctx, moduleID)
+	if stopErr != nil {
+		// The container may have exited since, which makes this a restart. Read
+		// the module again: the first read did not hold the gate.
+		if module, err := m.store.GetModule(ctx, moduleID); err == nil {
+			if cli, err := m.resolveDocker(module.NodeID); err == nil {
+				if stopped, _ := observeStop(ctx, cli, module.ContainerID); stopped {
+					stopErr = nil
+				}
+			}
+		}
+	}
+
+	// Start also if it runs on: the stop removed the proxy route.
+	return errors.Join(stopErr, m.startModule(ctx, moduleID))
 }
 
 // RecreateModule recreates a module container under the server gate.
@@ -1030,8 +1097,12 @@ func (m *Manager) recreateModule(ctx context.Context, moduleID string) error {
 		if err := dockerCli.RemoveContainer(ctx, module.ContainerID); err != nil {
 			m.logger.Error("Failed to remove old module container: %v", err)
 		}
-		module.ContainerID = ""
-		m.store.UpdateModule(ctx, module)
+		forgetContainer(module)
+		// The status from before the stop lets reconciliation bring a running
+		// module back if the creation below does not get far.
+		if err := m.store.RecordModuleContainerRemoved(ctx, module.ID, module.Status); err != nil {
+			m.logger.Error("Failed to record the removed container of module %s: %v", module.Name, err)
+		}
 	}
 
 	// Create new container
@@ -1073,6 +1144,13 @@ func (m *Manager) deleteModule(ctx context.Context, moduleID string) error {
 	if module.Status == storage.ModuleStatusRunning && module.ContainerID != "" {
 		if err := m.stopModule(ctx, moduleID); err != nil {
 			m.logger.Error("Failed to stop module for deletion: %v", err)
+			// If the removal below works but reports an error, reconciliation
+			// must not take the module for one that runs and create it again.
+			if errors.Is(err, errStopUnconfirmed) {
+				if err := m.store.UpdateModuleStatus(ctx, module.ID, storage.ModuleStatusStopping); err != nil {
+					m.logger.Error("Failed to record the deletion of module %s: %v", module.Name, err)
+				}
+			}
 		}
 	}
 

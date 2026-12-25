@@ -14,6 +14,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 export const DEMO_MANIFEST_FILE = 'demo-manifest.json';
+export const DEMO_MANIFEST_SCHEMA = 'carbon-panel-demo-gate/v2';
 export const PUBLICATION_MANIFEST_FILE = 'public-demo-manifest.json';
 export const DEMO_STAMP_FILE = 'demo.json';
 export const DEMO_VERSION_FILE = 'version.json';
@@ -90,7 +91,7 @@ export function artifactFiles(root) {
 }
 
 /**
- * SHA-256 over sorted `path NUL bytes` records.
+ * SHA-256 over the schema and sorted JSON records of path, size and file SHA-256.
  *
  * Hashing excludes the explicit `manifestFiles` metadata list plus
  * `manifestFile`. The list is never inferred and never matches arbitrary JSON:
@@ -104,13 +105,12 @@ export function hashArtifact(
 ) {
   const excluded = new Set(manifestFiles);
   excluded.add(manifestFile);
-  const hash = createHash('sha256');
+  const hash = createHash('sha256').update(DEMO_MANIFEST_SCHEMA + '\n');
   for (const file of artifactFiles(root)) {
     if (excluded.has(file.relative)) continue;
-    hash.update(file.relative);
-    hash.update('\0');
-    hash.update(readFileSync(file.absolute));
-    hash.update('\0');
+    const bytes = readFileSync(file.absolute);
+    const fileDigest = createHash('sha256').update(bytes).digest('hex');
+    hash.update(JSON.stringify([file.relative, bytes.length, fileDigest]) + '\n');
   }
   return hash.digest('hex');
 }
@@ -144,10 +144,8 @@ function readIdentityJson(root, name) {
 
 /**
  * Bind the build stamp `demo.json` to the other identity surfaces. The manifest
- * records the commit and profile of the compiled bytes; demo.json is read by
- * the running app, so a stamp that disagrees with the manifest, the supplied
- * head or version.json would let the app publish an identity the gate never
- * verified. Every issue names the offending value so the failure is actionable.
+ * records the commit and profile of the compiled bytes. Require agreement
+ * with the supplied head and version.json before accepting that identity.
  */
 export function readDemoStamp(root, { manifest = null, head = null } = {}) {
   const stampRead = readIdentityJson(root, DEMO_STAMP_FILE);
@@ -160,7 +158,7 @@ export function readDemoStamp(root, { manifest = null, head = null } = {}) {
   const version = versionRead.value;
   if (stamp) {
     const revision = stamp.sourceRevision ?? '';
-    if (!COMMIT.test(revision)) {
+    if (typeof revision !== 'string' || !COMMIT.test(revision)) {
       issues.push(
         `demo.json.sourceRevision ${JSON.stringify(revision)} is not a 40-character lowercase git SHA`,
       );
@@ -170,6 +168,11 @@ export function readDemoStamp(root, { manifest = null, head = null } = {}) {
       );
     } else if (revision !== head) {
       issues.push(`demo.json.sourceRevision ${revision} does not match --head ${head}`);
+    }
+    if (manifest?.sourceCommit !== revision) {
+      issues.push(
+        `demo.json.sourceRevision ${revision} does not match demo-manifest.json sourceCommit ${manifest?.sourceCommit}`,
+      );
     }
 
     const profile = stamp.profile ?? '';
@@ -241,11 +244,16 @@ function isNonEmptyString(value) {
  * Validate the fields the gate needs. It intentionally ignores extra fields a
  * publishing workflow may add to the manifest.
  */
-export function validateManifest({ manifest, digest, buildProfiles }) {
+export function validateManifest({ manifest, digest, buildProfiles, head }) {
   const issues = [];
   if (!manifest || typeof manifest !== 'object') return ['manifest is missing or not an object'];
-  if (!COMMIT.test(manifest.sourceCommit ?? '')) {
+  if (manifest.schema !== DEMO_MANIFEST_SCHEMA) {
+    issues.push(`manifest schema must be ${DEMO_MANIFEST_SCHEMA}`);
+  }
+  if (typeof manifest.sourceCommit !== 'string' || !COMMIT.test(manifest.sourceCommit)) {
     issues.push('sourceCommit must be a 40-character lowercase git SHA');
+  } else if (head !== undefined && manifest.sourceCommit !== head) {
+    issues.push(`sourceCommit ${manifest.sourceCommit} does not match --head ${head}`);
   }
   if (!buildProfiles.includes(manifest.buildProfile)) {
     issues.push(`buildProfile must be one of ${buildProfiles.join(', ')}`);

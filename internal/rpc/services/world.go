@@ -831,6 +831,7 @@ func worldError(err error) error {
 	case errors.Is(err, worldlib.ErrTwoWriters), errors.Is(err, worldlib.ErrStaleGeneration),
 		errors.Is(err, worldlib.ErrBindRequestConflict), errors.Is(err, worldlib.ErrBindLevelUnknown),
 		errors.Is(err, operation.ErrAlreadyFailed), errors.Is(err, operation.ErrActiveDiscardResolve),
+		errors.Is(err, storage.ErrRestoreNotInterrupted),
 		errors.Is(err, worldlib.ErrUncertainOutcome), errors.Is(err, worldlib.ErrDiskBudget),
 		errors.Is(err, storage.ErrWorldRevisionBound), errors.Is(err, storage.ErrWorldBindingStale),
 		errors.Is(err, storage.ErrWorldRevisionImmutable):

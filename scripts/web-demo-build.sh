@@ -23,8 +23,18 @@ case "${CARBONPANEL_BUILD_PROFILE:-demo}" in
 		;;
 esac
 unset CARBONPANEL_PUBLIC_DEMO
-CARBONPANEL_DEMO_SOURCE="${CARBONPANEL_DEMO_SOURCE:-$(git rev-parse HEAD 2>/dev/null || printf unknown)}"
-export CARBONPANEL_DEMO_SOURCE
+if ! revision="$(git rev-parse --verify HEAD 2>/dev/null)" || ! [[ "$revision" =~ ^[0-9a-f]{40}$ ]]; then
+	echo "error: demo build requires a Git checkout with a full HEAD revision" >&2
+	exit 2
+fi
+if [[ "${CARBONPANEL_DEMO_SOURCE-$revision}" != "$revision" ]]; then
+	echo "error: CARBONPANEL_DEMO_SOURCE must match Git HEAD ($revision)" >&2
+	exit 2
+fi
+export CARBONPANEL_DEMO_SOURCE="$revision"
+# Resolve the version once, before Vite considers a local home-directory override.
+APP_VERSION="${APP_VERSION:-$(git describe --tags --always)}"
+export APP_VERSION
 
 MEM_KB="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || true)"
 if [ -n "$MEM_KB" ]; then
@@ -69,33 +79,35 @@ for attempt in $(seq 1 "$max_attempts"); do
 	rc=$?
 	set -e
 	if [ "$rc" -eq 0 ]; then
-		UI_VERSION="${APP_VERSION:-$(git describe --tags --always 2>/dev/null || printf dev)}"
-		printf '{"profile":"public-demo","sourceRevision":"%s","version":"%s","fixtureVersion":1}\n' \
-			"$CARBONPANEL_DEMO_SOURCE" "$UI_VERSION" > demo-build/demo.json
-		printf '{"version":"%s"}\n' "$UI_VERSION" > demo-build/version.json
+		test -s demo-build/index.html || { echo "error: missing demo shell" >&2; exit 1; }
 		# The map iframe needs a served same-origin document. The source asset
 		# lives under the demo package so the ordinary static build never emits
 		# or references it.
 		mkdir -p demo-build/demo/maps
 		cp src/lib/public-demo/content/assets/demo-world-map.svg demo-build/demo/maps/demo-world.svg
-		if printf '%s' "$CARBONPANEL_DEMO_SOURCE" | grep -Eq '^[0-9a-f]{40}$'; then
-			if command -v node >/dev/null 2>&1; then
-				node ../../scripts/demo-gate/write-manifest.mjs demo-build "$CARBONPANEL_DEMO_SOURCE" public-demo
-			else
-				bun ../../scripts/demo-gate/write-manifest.mjs demo-build "$CARBONPANEL_DEMO_SOURCE" public-demo
-			fi
-		fi
 		# Test modules are never part of the artifact; a copied test would leak
 		# the node:test harness into the public bundle. Monaco's TypeScript
 		# worker embeds the Node builtin module list (including `node:test`), so
 		# that third-party worker is excluded from this application assertion.
-		if grep -R -I -q --exclude='ts.worker-*.js' \
-			-e 'node:test' -e 'node:assert' -e '\.test\.ts' demo-build; then
-			echo "error: demo-build contains node:test/test-module identifiers" >&2
-			grep -R -I -l --exclude='ts.worker-*.js' \
-				-e 'node:test' -e 'node:assert' -e '\.test\.ts' demo-build >&2 || true
-			exit 1
+		scan=0
+		matches="$(LC_ALL=C grep -r -l -F -e 'node:test' -e 'node:assert' -e '.test.ts' demo-build)" || scan=$?
+		if [ "$scan" -gt 1 ]; then
+			echo "error: demo-build scan failed (grep status $scan)" >&2
+			exit "$scan"
 		fi
+		while IFS= read -r file; do
+			case "$file" in
+				''|*/ts.worker-*.js) continue ;;
+			esac
+			echo "error: demo-build contains node:test/test-module identifiers: $file" >&2
+			exit 1
+		done <<< "$matches"
+		if command -v node >/dev/null 2>&1; then
+			runtime=node
+		else
+			runtime=bun
+		fi
+		"$runtime" ../../scripts/demo-gate/write-manifest.mjs demo-build "$revision" public-demo --stamp
 		exit 0
 	fi
 	if [ "$rc" -ne 132 ] && [ "$rc" -ne 139 ]; then
