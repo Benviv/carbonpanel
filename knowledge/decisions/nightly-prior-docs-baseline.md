@@ -25,9 +25,9 @@ sources:
   deployment's exact commit, confirmed on `origin/main`, in a separate
   worktree, with the live Nightly and Stable identities, then compared with the
   live site.
-- A probe or rollback deployment serves bytes built from an earlier commit. An
-  expired one is never rebuilt and blocks the run. A failed rebuild or
-  comparison also blocks it, before any write.
+- A deployment that published a probe or rollback artifact serves bytes built
+  from an earlier commit. An expired one is never rebuilt and blocks the run. A
+  failed rebuild or comparison also blocks it, before any write.
 - A rebuilt baseline is a reconstruction and is never claimed exact. It is
   reported as a warning with `baseline_mode=reconstructed`.
 

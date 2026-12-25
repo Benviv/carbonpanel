@@ -127,8 +127,11 @@ enough — a docs-only rebuild can share it while serving different guide bytes.
 Only when that artifact is no longer retained may the gate reconstruct a baseline from
 the exact deployment SHA confirmed on `origin/main`, in a separate worktree;
 live state is re-qualified and all live bytes compared, and the result is
-reported as `reconstructed`, never as the original artifact. A missing or
-unverified baseline blocks the deployment. Management of these gates lives in
+reported as `reconstructed`, never as the original artifact. A deployment that
+published a probe or rollback artifact serves bytes built from an earlier
+commit, so once that artifact has expired it is refused before any rebuild. A
+missing or unverified baseline blocks the deployment. Management of these gates
+lives in
 `scripts/docs_publication_gate.py` and
 `scripts/test_docs_publication_gate.py`; the channel-promotion lane reuses the
 same successful-deployment identity and byte-qualified artifact check.
