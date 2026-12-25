@@ -1,0 +1,113 @@
+name: CodeQL Analysis
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Open PR number to scan at a pinned head
+        type: string
+      head:
+        description: Full head SHA required when scanning an existing PR
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pull_request || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, go, javascript-typescript, python]
+    steps:
+      - name: Resolve and verify the scan target
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pull_request }}
+          PR_HEAD: ${{ inputs.head }}
+        run: |
+          set -euo pipefail
+          ref="$GITHUB_REF"
+          sha="$GITHUB_SHA"
+          if [[ -n "$PR_NUMBER" || -n "$PR_HEAD" ]]; then
+            if ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && "$PR_HEAD" =~ ^[a-f0-9]{40}$ ]]; then
+              echo "::error::Provide both a positive PR number and a full lowercase head SHA."
+              exit 1
+            fi
+            observed="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq 'select(.state == "open") | .head.sha')"
+            if [[ "$observed" != "$PR_HEAD" ]]; then
+              echo "::error::The open PR head differs from the requested SHA."
+              exit 1
+            fi
+            ref="refs/pull/$PR_NUMBER/head"
+            sha="$PR_HEAD"
+          fi
+          printf 'ref=%s\nsha=%s\n' "$ref" "$sha" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.target.outputs.ref }}
+          persist-credentials: false
+
+      - name: Verify the checked-out revision
+        env:
+          EXPECTED_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$EXPECTED_SHA" ]]; then
+            echo "::error::The scan target changed before checkout."
+            exit 1
+          fi
+          echo "Scanning $EXPECTED_SHA"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.language == 'go'
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.language == 'go' && 'manual' || 'none' }}
+
+      - name: Compile Go without repository build scripts
+        if: matrix.language == 'go'
+        env:
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+        run: go build -mod=readonly ./...
+
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        id: analyze
+        with:
+          ref: ${{ steps.target.outputs.ref }}
+          sha: ${{ steps.target.outputs.sha }}
+          category: /language:${{ matrix.language }}
+          upload: ${{ vars.CODEQL_ADVANCED_PUBLISH == 'true' && 'always' || 'never' }}
+
+      - name: Preserve results from the migration rehearsal
+        if: vars.CODEQL_ADVANCED_PUBLISH != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codeql-${{ matrix.language }}
+          path: ${{ steps.analyze.outputs.sarif-output }}/*.sarif
+          if-no-files-found: error
+          retention-days: 7
