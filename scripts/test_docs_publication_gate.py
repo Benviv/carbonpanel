@@ -1200,8 +1200,8 @@ class WorkflowWiringTests(unittest.TestCase):
     def test_recovery_refuses_a_probe_or_rollback_before_any_rebuild(self):
         recover = self.text[self.text.index("id: recover"):
                             self.text.index("id: baseline_assert")]
-        refuse = recover.index(
-            'jq -r .artifact_name .website-build/pages-baseline.json)" != "github-pages" ]; then')
+        refuse = recover.index('if [ "$ARTIFACT_NAME" != "github-pages" ]; then')
+        self.assertLess(recover.index('if [ -z "$ARTIFACT_NAME" ]; then'), refuse)
         fetch = recover.index("git fetch origin main --no-tags")
         self.assertLess(refuse, fetch)
         self.assertIn("exit 1\n", recover[refuse:fetch])
@@ -1229,11 +1229,20 @@ class WorkflowWiringTests(unittest.TestCase):
             env = {**os.environ, "PATH": f"{work / 'bin'}{os.pathsep}{os.environ['PATH']}",
                    "CALLS": str(calls), "DEPLOY_SHA": "a" * 40,
                    "GITHUB_WORKSPACE": str(work), "GITHUB_OUTPUT": str(output)}
-            cases = [*gate.PAGES_DEPLOY_STEPS.items(), ("no baseline record", None)]
+            # A record with no usable artifact name is refused as a missing
+            # record, not as an expired artifact.
+            cases = [*gate.PAGES_DEPLOY_STEPS.items(), ("no baseline record", None),
+                     ("no artifact name", {}), ("null artifact name", {"artifact_name": None}),
+                     ("empty artifact name", {"artifact_name": ""})]
             for deploy_step, artifact in cases:
                 with self.subTest(deploy_step=deploy_step):
                     baseline.unlink(missing_ok=True)
-                    if artifact:
+                    if isinstance(artifact, dict):
+                        baseline.write_text(json.dumps(
+                            {"artifact_id": "", "deploy_step": "Deploy to GitHub Pages",
+                             **artifact}), encoding="utf-8")
+                        artifact = None
+                    elif artifact:
                         baseline.write_text(json.dumps(
                             {"artifact_id": "", "artifact_name": artifact,
                              "deploy_step": deploy_step}), encoding="utf-8")
@@ -1252,10 +1261,14 @@ class WorkflowWiringTests(unittest.TestCase):
                         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
                         self.assertEqual(ran, "")
                         self.assertEqual(written, "")
-                        self.assertIn("::error::the Pages artifact is no longer retained",
-                                      done.stdout)
                         if artifact:
+                            self.assertIn("::error::the Pages artifact is no longer retained",
+                                          done.stdout)
                             self.assertIn(deploy_step, done.stdout)
+                        else:
+                            self.assertIn("::error::the baseline deployment record is missing "
+                                          "or names no Pages artifact", done.stdout)
+                            self.assertNotIn("no longer retained", done.stdout)
 
     def test_live_read_creates_its_parent_directory(self):
         self.assertIn("mkdir -p .website-build", self.text)
