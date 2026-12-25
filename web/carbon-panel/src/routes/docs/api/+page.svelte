@@ -12,10 +12,17 @@ one at https://mozilla.org/MPL/2.0/.
 	import { onMount } from 'svelte';
 
 	import { asset } from '$app/paths';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { CarbonBreadcrumbs, CarbonTag, CarbonPageHeader } from '$lib/components/carbon';
 	import { theme as preferenceTheme } from '$lib/display-preferences.svelte';
 
-	let isLoading = $state(true);
+	import serviceCatalog from './service-catalog.json';
+
+	// The isolated public demo has no controller, so it cannot serve the spec the
+	// Scalar viewer reads. The ordinary product build must keep the viewer.
+	const publicDemo = isPublicDemoSession();
+
+	let isLoading = $state(!publicDemo);
 	let loadingProgress = $state(10);
 	let iframeElement: HTMLIFrameElement | null = $state(null);
 	// Scalar renders a standalone document, so it cannot inherit the app's CSS
@@ -92,6 +99,9 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 
 	onMount(() => {
+		// The public demo renders no viewer, so it also watches no load messages.
+		if (publicDemo) return;
+
 		// Simulate progress, but gets overridden by actual load state.
 		const progressInterval = setInterval(() => {
 			if (loadingProgress < 90) {
@@ -127,33 +137,20 @@ one at https://mozilla.org/MPL/2.0/.
 		};
 	});
 
-	// ConnectRPC service catalog. Method counts verified against
-	// proto/carbonpanel/v1/*.proto (package carbonpanel.v1, 155 methods total).
-	// The Scalar viewer below renders the live spec served from
-	// /api/v1/openapi.yaml (regenerated via `make gen`), so this catalog only
-	// mirrors service names + procedure roots, never method detail.
-	const connectServices: { name: string; methods: number; blurb: string }[] = [
-		{ name: 'AuthService', methods: 18, blurb: 'Session, OIDC, API keys' },
-		{ name: 'ServerService', methods: 15, blurb: 'Lifecycle, migrate, console' },
-		{ name: 'ModpackService', methods: 15, blurb: 'Index, import, versions' },
-		{ name: 'ModuleService', methods: 18, blurb: 'Sidecars, lifecycle hooks' },
-		{ name: 'FileService', methods: 16, blurb: 'Browse, edit, transfer' },
-		{ name: 'TaskService', methods: 12, blurb: 'Schedules, runs' },
-		{ name: 'ProxyService', methods: 12, blurb: 'Routing, virtual hosts' },
-		{ name: 'RoleService', methods: 10, blurb: 'RBAC roles' },
-		{ name: 'ModService', methods: 7, blurb: 'Mod install, versions' },
-		{ name: 'NodeService', methods: 6, blurb: 'Docker nodes, placement' },
-		{ name: 'ConfigService', methods: 8, blurb: 'Settings, config, credential validation' },
-		{ name: 'UserService', methods: 5, blurb: 'Users, profiles' },
-		{ name: 'SupportService', methods: 4, blurb: 'Diagnostics, bundles' },
-		{ name: 'UploadService', methods: 4, blurb: 'Upload sessions' },
-		{ name: 'MinecraftService', methods: 3, blurb: 'Versions, loaders' }
-	];
+	// ConnectRPC service catalog, generated from proto/carbonpanel/v1/*.proto by
+	// scripts/generate-docs-service-catalog.mjs. The counts include every service
+	// and RPC in the source contracts; the drift test fails if this fixture and
+	// the proto tree disagree. The Scalar viewer below renders the live spec
+	// served from /api/v1/openapi.yaml (regenerated via `make gen`), so this
+	// catalog only mirrors service names + procedure roots, never method detail.
+	const connectServices = serviceCatalog.services;
+	const serviceTotals = serviceCatalog.totals;
 
-	// Plain-REST endpoints that live outside the ConnectRPC services (and
-	// therefore outside the generated OpenAPI spec). Paths verified against
+	// Selected plain-REST routes registered beside the ConnectRPC services. This
+	// is a curated table, not an exhaustive route list; several rows are
+	// compatibility adapters for generated procedures. Paths verified against
 	// internal/rpc/server.go and internal/rpc/handlers/.
-	const restEndpoints: { method: string; path: string; blurb: string }[] = [
+	const restEndpointCatalog: { method: string; path: string; blurb: string }[] = [
 		{ method: 'GET', path: '/api/v1/openapi.yaml', blurb: 'Live OpenAPI spec backing this viewer' },
 		{
 			method: 'GET',
@@ -209,11 +206,27 @@ one at https://mozilla.org/MPL/2.0/.
 		{ method: 'GET', path: '/api/v1/auth/oidc/callback', blurb: 'OIDC sign-in callback' }
 	];
 
+	// Keep the catalog row, but do not call the demo a live spec consumer.
+	const restEndpoints = publicDemo
+		? restEndpointCatalog.map((endpoint) =>
+				endpoint.path === '/api/v1/openapi.yaml'
+					? {
+							...endpoint,
+							blurb: 'Generated spec endpoint; served by a running Carbon Panel controller'
+						}
+					: endpoint
+			)
+		: restEndpointCatalog;
+
 	function restTagType(method: string): 'green' | 'blue' | 'purple' | 'gray' {
 		if (method === 'GET') return 'green';
 		if (method === 'POST') return 'blue';
 		if (method === 'PUT' || method === 'PATCH' || method === 'DELETE') return 'purple';
 		return 'gray';
+	}
+
+	function methodCount(count: number): string {
+		return `${count} ${count === 1 ? 'method' : 'methods'}`;
 	}
 </script>
 
@@ -221,73 +234,113 @@ one at https://mozilla.org/MPL/2.0/.
 	<CarbonBreadcrumbs items={[{ label: 'Docs' }, { label: 'API Reference' }]} />
 
 	<!-- Carbon Page Header -->
-	<CarbonPageHeader title="API Reference" description="Generated from the service OpenAPI spec.">
+	<CarbonPageHeader
+		title="API Reference"
+		description={publicDemo
+			? 'Static ConnectRPC and REST catalog. The generated API reference needs a running Carbon Panel controller.'
+			: 'Generated from the service OpenAPI spec.'}
+	>
 		{#snippet tag()}
 			<CarbonTag type="blue" size="sm">ConnectRPC</CarbonTag>
-			<CarbonTag type="gray" size="sm">15 services · 155 methods</CarbonTag>
+			<CarbonTag type="gray" size="sm" data-testid="service-catalog-total">
+				{serviceTotals.services} services · {serviceTotals.methods} methods
+			</CarbonTag>
 		{/snippet}
 		{#snippet actions()}
-			<!-- eslint-disable svelte/no-navigation-without-resolve -- backend API endpoint, not a SvelteKit route; resolve() is inapplicable -->
-			<a
-				href="/api/v1/openapi.yaml"
-				class="mono-label-accent inline-flex h-8 items-center px-3 hover:bg-accent hover:text-foreground"
-			>
-				Open raw spec
-			</a>
-			<!-- eslint-enable svelte/no-navigation-without-resolve -->
+			{#if !publicDemo}
+				<!-- eslint-disable svelte/no-navigation-without-resolve -- backend API endpoint, not a SvelteKit route; resolve() is inapplicable -->
+				<a
+					href="/api/v1/openapi.yaml"
+					data-testid="open-raw-spec"
+					class="mono-label-accent inline-flex h-8 items-center px-3 hover:bg-accent hover:text-foreground"
+				>
+					Open raw spec
+				</a>
+				<!-- eslint-enable svelte/no-navigation-without-resolve -->
+			{/if}
 		{/snippet}
 	</CarbonPageHeader>
 
-	<!-- Carbon DataTable shell: interactive Scalar viewer -->
-	<div class="flex flex-col border border-border bg-card">
-		<div class="flex items-center justify-between border-b border-border bg-card p-4">
-			<div>
-				<h2 class="font-sans text-sm font-semibold tracking-wider text-foreground uppercase">
-					Interactive reference
-				</h2>
+	{#if publicDemo}
+		<!-- The isolated demo has no controller and no spec endpoint, so it must
+		not mount Scalar or imply that the viewer is live. -->
+		<div data-testid="public-demo-api-notice" class="flex flex-col border border-border bg-card">
+			<div class="border-b border-border bg-card p-4">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<h2 class="font-sans text-sm font-semibold tracking-wider text-foreground uppercase">
+						Generated API reference
+					</h2>
+					<CarbonTag type="gray" size="sm">Not available</CarbonTag>
+				</div>
 				<p class="mt-0.5 font-sans text-xs text-muted-foreground">
-					Scalar viewer · servers, modpacks, nodes, migration, Packwiz
+					Scalar viewer · requires a running Carbon Panel controller
 				</p>
 			</div>
-			<CarbonTag type={isLoading ? 'gray' : 'green'} size="sm">
-				{isLoading ? 'Loading' : 'Live'}
-			</CarbonTag>
+			<div class="space-y-3 p-4">
+				<p class="text-sm leading-relaxed text-foreground">
+					The generated API reference is served by a running Carbon Panel controller and is not
+					available in the isolated public demo.
+				</p>
+				<p class="text-xs leading-relaxed text-muted-foreground">
+					The service and REST catalogs below are static lists from the source tree. They are not a
+					live specification, and this demo makes no request for one.
+				</p>
+			</div>
 		</div>
+	{:else}
+		<!-- Carbon DataTable shell: interactive Scalar viewer -->
+		<div class="flex flex-col border border-border bg-card">
+			<div class="flex items-center justify-between border-b border-border bg-card p-4">
+				<div>
+					<h2 class="font-sans text-sm font-semibold tracking-wider text-foreground uppercase">
+						Interactive reference
+					</h2>
+					<p class="mt-0.5 font-sans text-xs text-muted-foreground">
+						Scalar viewer · servers, modpacks, nodes, migration, Packwiz
+					</p>
+				</div>
+				<CarbonTag type={isLoading ? 'gray' : 'green'} size="sm">
+					{isLoading ? 'Loading' : 'Live'}
+				</CarbonTag>
+			</div>
 
-		<!--
-			Height fix: the previous `h-full` / `flex-1` chain resolved against
-			auto-height ancestors (CarbonShell content wrapper), so the iframe
-			collapsed to its ~150px default. A viewport-relative height with a
-			minimum floor keeps the viewer filling available space without
-			touching the shared shell layout.
-		-->
-		<div class="relative h-[calc(100vh-20rem)] min-h-[420px] w-full overflow-hidden bg-background">
-			{#if isLoading}
-				<div class="absolute inset-0 z-10 flex items-center justify-center bg-background">
-					<div class="w-full max-w-md px-8">
-						<div class="mb-4 text-center">
-							<p class="mono-label">Loading API reference…</p>
-						</div>
-						<div class="h-1.5 w-full overflow-hidden bg-secondary">
-							<div
-								class="h-full bg-primary transition-all duration-300"
-								style="width: {loadingProgress}%"
-							></div>
+			<!--
+				Height fix: the previous `h-full` / `flex-1` chain resolved against
+				auto-height ancestors (CarbonShell content wrapper), so the iframe
+				collapsed to its ~150px default. A viewport-relative height with a
+				minimum floor keeps the viewer filling available space without
+				touching the shared shell layout.
+			-->
+			<div
+				class="relative h-[calc(100vh-20rem)] min-h-[420px] w-full overflow-hidden bg-background"
+			>
+				{#if isLoading}
+					<div class="absolute inset-0 z-10 flex items-center justify-center bg-background">
+						<div class="w-full max-w-md px-8">
+							<div class="mb-4 text-center">
+								<p class="mono-label">Loading API reference…</p>
+							</div>
+							<div class="h-1.5 w-full overflow-hidden bg-secondary">
+								<div
+									class="h-full bg-primary transition-all duration-300"
+									style="width: {loadingProgress}%"
+								></div>
+							</div>
 						</div>
 					</div>
-				</div>
-			{/if}
-			<iframe
-				bind:this={iframeElement}
-				id="openapispecs"
-				title="API reference"
-				class="absolute inset-0 h-full w-full border-0 {isLoading ? 'invisible' : ''}"
-				style="background: var(--background);"
-				referrerpolicy="same-origin"
-				sandbox="allow-scripts allow-same-origin"
-			></iframe>
+				{/if}
+				<iframe
+					bind:this={iframeElement}
+					id="openapispecs"
+					title="API reference"
+					class="absolute inset-0 h-full w-full border-0 {isLoading ? 'invisible' : ''}"
+					style="background: var(--background);"
+					referrerpolicy="same-origin"
+					sandbox="allow-scripts allow-same-origin"
+				></iframe>
+			</div>
 		</div>
-	</div>
+	{/if}
 
 	<!-- Carbon Structured List: ConnectRPC service catalog -->
 	<div class="flex flex-col border border-border bg-card">
@@ -296,7 +349,9 @@ one at https://mozilla.org/MPL/2.0/.
 				Service catalog
 			</h2>
 			<p class="mt-0.5 font-sans text-xs text-muted-foreground">
-				All ConnectRPC services in the live spec · procedure root
+				{publicDemo
+					? 'Static ConnectRPC service catalog generated from proto/carbonpanel/v1'
+					: 'All generated ConnectRPC services'} · procedure root
 				<span class="font-mono text-muted-foreground">
 					/carbonpanel.v1.&lt;Service&gt;/&lt;Method&gt;
 				</span>
@@ -304,10 +359,14 @@ one at https://mozilla.org/MPL/2.0/.
 		</div>
 		<div class="motion-stagger-fade grid gap-px bg-secondary sm:grid-cols-2 lg:grid-cols-3">
 			{#each connectServices as service (service.name)}
-				<div class="bg-card p-4 transition-colors hover:bg-accent">
+				<div
+					class="bg-card p-4 transition-colors hover:bg-accent"
+					data-testid="service-row"
+					data-service={service.name}
+				>
 					<div class="flex items-center justify-between gap-2">
 						<span class="truncate font-mono text-sm text-foreground">{service.name}</span>
-						<CarbonTag type="cyan" size="sm">{service.methods} methods</CarbonTag>
+						<CarbonTag type="cyan" size="sm">{methodCount(service.methods)}</CarbonTag>
 					</div>
 					<p class="mt-1 truncate font-mono text-xs text-muted-foreground">
 						/carbonpanel.v1.{service.name}/…
@@ -325,8 +384,8 @@ one at https://mozilla.org/MPL/2.0/.
 				Additional REST endpoints
 			</h2>
 			<p class="mt-0.5 font-sans text-xs text-muted-foreground">
-				Packwiz Studio, mod search, streaming transfers — served outside ConnectRPC, not in the
-				generated spec
+				Selected plain-REST routes registered beside ConnectRPC — Packwiz Studio, mod search,
+				streaming transfers, compatibility adapters; not an exhaustive route list
 			</p>
 		</div>
 		<div class="overflow-x-auto">

@@ -30,7 +30,12 @@ one at https://mozilla.org/MPL/2.0/.
 	import LogsSettings from '$lib/features/settings/logs-settings.svelte';
 	import ApiKeysSettings from '$lib/features/settings/api-keys-settings.svelte';
 	import { canReadSettings, canReadUsers, canReadRoles, authEnabled } from '$lib/stores/auth';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { page } from '$app/state';
+
+	// The demo build aliases panel-session, so this is the compile-time demo
+	// selector rather than a runtime flag. Production always gets false.
+	const demoMode = isPublicDemoSession();
 
 	let globalConfig = $state<ConfigCategory[]>([]);
 	let loading = $state(true);
@@ -117,7 +122,10 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 </script>
 
-<div class="min-h-full flex-1 space-y-6 bg-background text-foreground">
+<div
+	class="min-h-full flex-1 space-y-6 bg-background text-foreground"
+	data-testid="showcase-settings-content"
+>
 	<CarbonPageHeader
 		title="Settings"
 		description="Configure Carbon Panel and default server settings"
@@ -151,23 +159,23 @@ one at https://mozilla.org/MPL/2.0/.
 				</div>
 			{:else if activeTab === 'api-keys' && showSettings}
 				<div class="motion-fade-in space-y-4">
-					<ApiKeysSettings />
+					<ApiKeysSettings {demoMode} />
 				</div>
 			{:else if activeTab === 'routing' && showSettings}
 				<div class="motion-fade-in space-y-4">
-					<RoutingSettings />
+					<RoutingSettings {demoMode} />
 				</div>
 			{:else if activeTab === 'nodes' && showSettings}
 				<div class="motion-fade-in space-y-4">
-					<NodeSettings />
+					<NodeSettings {demoMode} />
 				</div>
 			{:else if activeTab === 'auth' && showSettings}
 				<div class="motion-fade-in space-y-4">
-					<AuthSettings />
+					<AuthSettings {demoMode} />
 				</div>
 			{:else if activeTab === 'logs' && showSettings}
 				<div class="motion-fade-in space-y-4">
-					<LogsSettings />
+					<LogsSettings {demoMode} />
 				</div>
 			{:else if activeTab === 'support' && showSettings}
 				<div class="motion-fade-in space-y-4">
@@ -175,11 +183,11 @@ one at https://mozilla.org/MPL/2.0/.
 				</div>
 			{:else if activeTab === 'users' && showUsers}
 				<div class="motion-fade-in space-y-4">
-					<UserSettings />
+					<UserSettings {demoMode} />
 				</div>
 			{:else if activeTab === 'roles' && showRoles}
 				<div class="motion-fade-in space-y-4">
-					<RoleSettings />
+					<RoleSettings {demoMode} />
 				</div>
 			{:else}
 				<CarbonErrorState

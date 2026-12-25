@@ -16,6 +16,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { create } from '@bufbuild/protobuf';
 	import { Code, ConnectError } from '@connectrpc/connect';
 	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { authStore, canUpdateSettings } from '$lib/stores/auth';
 	import { toast } from 'svelte-sonner';
 	import { UpdateAuthSettingsRequestSchema } from '$lib/proto/carbonpanel/v1/auth_pb';
@@ -30,6 +31,13 @@ one at https://mozilla.org/MPL/2.0/.
 		CarbonTextInput,
 		CarbonTile
 	} from '$lib/components/carbon';
+
+	interface Props {
+		/** The public demo has a synthetic session and no editable auth config. */
+		demoMode?: boolean;
+	}
+
+	let { demoMode = isPublicDemoSession() }: Props = $props();
 
 	let loading = $state(true);
 	let saving = $state(false);
@@ -222,6 +230,11 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	onMount(() => {
+		if (demoMode) {
+			// Avoid an auth-config RPC that can only fail in the public demo.
+			loading = false;
+			return;
+		}
 		const url = new URL(window.location.href);
 		const result = url.searchParams.get('oidc_link');
 		if (result !== null) {
@@ -249,7 +262,33 @@ one at https://mozilla.org/MPL/2.0/.
 	</p>
 {/if}
 
-{#if loading}
+{#if demoMode}
+	<CarbonTile class="rounded-none !border-border !bg-card !p-0">
+		<div class="border-b border-border px-5 py-4">
+			<div class="flex items-center gap-3">
+				<div
+					class="flex h-10 w-10 shrink-0 items-center justify-center border border-border bg-background"
+				>
+					<Shield class="h-5 w-5 text-accent-text" />
+				</div>
+				<div>
+					<h2 class="font-sans text-base font-semibold text-foreground">Authentication Settings</h2>
+					<p class="mt-0.5 font-sans text-xs text-muted-foreground">
+						Synthetic public-demo session
+					</p>
+				</div>
+			</div>
+		</div>
+		<div role="status" data-demo-readonly="auth" class="flex gap-3 p-5 text-muted-foreground">
+			<Shield class="mt-0.5 h-4 w-4 shrink-0 text-accent-text" />
+			<p class="text-sm leading-relaxed">
+				Authentication settings are not available in the public demo. This visitor uses a synthetic
+				signed-in session; local passwords, registration, invites, OIDC linking, recovery keys, and
+				API tokens are not configured or accepted here.
+			</p>
+		</div>
+	</CarbonTile>
+{:else if loading}
 	<div class="flex items-center justify-center py-16">
 		<CarbonInlineLoading description="Loading authentication settings…" />
 	</div>

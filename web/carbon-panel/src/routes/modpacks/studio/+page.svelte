@@ -42,6 +42,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { toast } from 'svelte-sonner';
 	import { CarbonErrorState } from '$lib/components/carbon';
 	import { apiFetch } from '$lib/api/fetch';
+	import { apiErrorMessage } from '$lib/api/response-error';
 	import {
 		DEFAULT_EXPORT_OPTIONS,
 		EXPORT_FORMATS,
@@ -162,7 +163,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		loadError = '';
 		try {
 			const res = await apiFetch('/api/v1/packwiz/packs');
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			if (!res.ok) throw new Error(await apiErrorMessage(res));
 			const data = await res.json();
 			packs = data.packs || [];
 		} catch (err) {
@@ -195,7 +196,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				})
 			});
 
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			if (!res.ok) throw new Error(await apiErrorMessage(res));
 			const created = await res.json();
 			toast.success(`Created modpack project "${created.name}"`);
 			createDialogOpen = false;
@@ -230,10 +231,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				body: fd
 			});
 
-			if (!res.ok) {
-				const txt = await res.text();
-				throw new Error(txt || `HTTP ${res.status}`);
-			}
+			if (!res.ok) throw new Error(await apiErrorMessage(res));
 
 			const imported = await res.json();
 			toast.success(`Imported "${imported.name}"`);
@@ -257,7 +255,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ name: `Copy of ${pack.name}` })
 			});
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			if (!res.ok) throw new Error(await apiErrorMessage(res));
 			const cloned = await res.json();
 			toast.success(`Duplicated "${pack.name}"`);
 			await loadPacks();
@@ -281,7 +279,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (!pack) return;
 		try {
 			const res = await apiFetch(`/api/v1/packwiz/packs/${pack.id}`, { method: 'DELETE' });
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			if (!res.ok) throw new Error(await apiErrorMessage(res));
 			toast.success(`Deleted modpack "${pack.name}"`);
 			packs = packs.filter((p) => p.id !== pack.id);
 		} catch (err) {
@@ -312,7 +310,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	<title>Modpack Studio - Carbon Panel</title>
 </svelte:head>
 
-<div class="h-full flex-1 space-y-6 rounded-none font-sans text-foreground">
+<div
+	class="h-full flex-1 space-y-6 rounded-none font-sans text-foreground"
+	data-testid="showcase-studio-content"
+>
 	<!-- Top Bar -->
 	<CarbonPageHeader
 		title="Modpack Studio"

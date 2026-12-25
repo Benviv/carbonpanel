@@ -117,7 +117,7 @@ SPDX-License-Identifier: MPL-2.0
 	}
 </script>
 
-<div class="space-y-6 font-sans text-foreground">
+<div class="space-y-6 font-sans text-foreground" data-testid="library-import-page">
 	<CarbonPageHeader
 		title="Import a world"
 		description="Import from a content API, or from a URL or file upload."

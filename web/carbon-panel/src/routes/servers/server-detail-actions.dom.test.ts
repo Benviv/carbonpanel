@@ -49,10 +49,14 @@ mock.module('$app/state', () => ({
 		state: {}
 	}
 }));
+const toastMessages = {
+	success: [] as string[],
+	error: [] as string[]
+};
 mock.module('svelte-sonner', () => ({
 	toast: {
-		success: () => {},
-		error: () => {},
+		success: (message: unknown) => toastMessages.success.push(String(message)),
+		error: (message: unknown) => toastMessages.error.push(String(message)),
 		info: () => {},
 		warning: () => {},
 		message: () => {},
@@ -162,6 +166,29 @@ const flush = async (ms = 80) => {
 let mounted: ReturnType<typeof mount> | null = null;
 let target: HTMLElement | null = null;
 
+const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+const originalExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
+
+function installClipboard(writeText: (text: string) => Promise<void>) {
+	Object.defineProperty(navigator, 'clipboard', {
+		configurable: true,
+		value: { writeText }
+	});
+	// The non-secure-context fallback must also fail so the failure case cannot
+	// pass by accidentally reporting a successful execCommand copy.
+	Object.defineProperty(document, 'execCommand', {
+		configurable: true,
+		value: () => false
+	});
+}
+
+function restoreClipboard() {
+	if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+	else Reflect.deleteProperty(navigator, 'clipboard');
+	if (originalExecCommand) Object.defineProperty(document, 'execCommand', originalExecCommand);
+	else Reflect.deleteProperty(document, 'execCommand');
+}
+
 async function mountPage() {
 	target = document.createElement('div');
 	document.body.appendChild(target);
@@ -179,6 +206,9 @@ afterEach(async () => {
 	target = null;
 	inFlight = null;
 	selectedActions.length = 0;
+	toastMessages.success.length = 0;
+	toastMessages.error.length = 0;
+	restoreClipboard();
 });
 
 after(() => {
@@ -263,4 +293,49 @@ test('completing the action clears the status and returns focus to the trigger',
 		root.querySelector('button[aria-label="More server actions"]'),
 		'the trigger takes focus back once it is enabled again'
 	);
+});
+
+test('Copy Address claims success only after the clipboard write resolves', async () => {
+	const writes: string[] = [];
+	let release!: () => void;
+	installClipboard(
+		(text) =>
+			new Promise<void>((resolve) => {
+				writes.push(text);
+				release = resolve;
+			})
+	);
+
+	const root = await mountPage();
+	await openMenu(root);
+	menuItem('Copy Address').click();
+	await flush();
+
+	assert.deepEqual(writes, ['localhost:25565'], 'the connection address is copied');
+	assert.deepEqual(
+		toastMessages.success,
+		[],
+		'no success toast may appear while the clipboard write is still pending'
+	);
+	assert.deepEqual(toastMessages.error, []);
+
+	release();
+	await flush();
+	assert.deepEqual(toastMessages.success, ['Address copied to clipboard']);
+	assert.deepEqual(toastMessages.error, []);
+});
+
+test('Copy Address reports failure and never claims success when access is denied', async () => {
+	installClipboard(async () => {
+		throw new DOMException('clipboard access denied', 'NotAllowedError');
+	});
+
+	const root = await mountPage();
+	await openMenu(root);
+	menuItem('Copy Address').click();
+	await flush();
+
+	assert.deepEqual(toastMessages.success, [], 'a denied copy must not claim success');
+	assert.equal(toastMessages.error.length, 1, 'the refusal is reported once');
+	assert.match(toastMessages.error[0] ?? '', /copy/i);
 });

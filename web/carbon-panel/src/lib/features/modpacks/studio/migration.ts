@@ -7,9 +7,10 @@
  * Packwiz Studio version-migration workflow: simulate or apply a move of a
  * pack to a target Minecraft version and mod loader. The route owns the form
  * state, toasts and the post-apply reload; this module owns the exact request
- * and the reported compatibility outcome. This is a mechanical move of the
- * existing behavior — no stricter validation is introduced.
+ * and the reported compatibility outcome. Failed responses surface their
+ * message instead of a raw status.
  */
+import { apiErrorMessage } from '$lib/api/response-error';
 
 /** One mod's compatibility outcome in a migration report. */
 export interface MigrationMod {
@@ -53,8 +54,8 @@ export const MIGRATION_FAILURE_MESSAGE = 'Version migration simulation failed';
 
 /**
  * Runs a migration simulation (`apply = false`) or applies it (`apply = true`)
- * and returns the compatibility report. Non-successful responses throw with the
- * same `HTTP <status>` message the route previously produced.
+ * and returns the compatibility report. Non-successful responses throw their
+ * message, falling back to the status only when the body is empty.
  */
 export async function runMigration(
 	request: MigrationRequest,
@@ -70,7 +71,7 @@ export async function runMigration(
 			apply
 		})
 	});
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 	return (await res.json()) as MigrationReport;
 }
 

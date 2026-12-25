@@ -77,14 +77,21 @@
 - [Plugin indexer seam](plugin-indexers.md) — Hangar and Modrinth plugin discovery behind a PluginIndexer registry, gated by one loader-capability predicate.
 - [Policy and schedule adapter boundaries](policy-schedule-adapter-boundaries.md) — Task definitions, backup policies and player access actions stay on their own surfaces until a typed planner has a durable destination, domain grant, concurrency key and inverse.
 - [Product integration gate re-baseline (OSS-365)](product-integration-gate.md) — The three product epics are accepted against current main, with merged-vs-qualified evidence kept distinct and unmeasurable renderer claims recorded as blockers rather than promotions.
+- [Protected public demo Worker rollout](public-demo-worker-rollout.md) — Promote a specific successful Nightly demo package through a protected Worker rollout.
 - [Provider HTTP credentials](provider-http-policy.md) — Provider credentials stay with the configured origin and never accompany keyless fallback or cross-origin redirects.
+- [Public demo browser gate](public-demo-browser-gate.md) — A disposable gate owns the demo coverage matrix, same-origin static request allowlist and atomic baseline/artifact/public eligibility.
 - [Public demo build profile](public-demo-build-profile.md) — The shared Panel app selects synthetic demo adapters only in a separate compile-time build.
+- [Public demo fleet honesty](public-demo-fleet-honesty.md) — The demo applies only fleet metadata, reports proxy not enabled, and leaves unsupported mutations typed Unimplemented.
+- [Public demo read-only content gating and stale-request fencing](public-demo-read-only-content-fencing.md) — Read-only demo content hides mutations and fences every listing by request and server so a stale response cannot own the view.
 - [Public demo runtime boundary](public-demo-runtime-boundary.md) — Demo runtime isolates sign-in, browser state, and preview interactions.
+- [Public demo runtime seams](public-demo-runtime-seams.md) — Non-RPC guard policies, canonical fixture IDs and typed refusals keep the public demo navigable but unable to reach a real origin.
+- [Public demo Studio REST](public-demo-studio-rest.md) — Studio serves deterministic local packwiz records and refuses unsupported provider actions instead of faking success.
 - [Public Docker log demultiplexer](public-log-demux.md) — Downstream consumers can decode Docker log frames independently of the Panel RPC package.
 - [Public roadmap aggregate boundary](public-roadmap.md) — Serve a reviewed static roadmap and refresh candidate totals and epic progress independently of site publication.
 - [Public runtime profile contract](public-runtime-profile.md) — Effective Docker runtime and storage checks are a public package so callers share one implementation.
 - [Publication gates run from the trusted dispatch revision](publication-gate-provenance.md) — Privileged release gates use trusted code with explicit candidate paths, and registry platform evidence has one strict validator.
 - [Pull request CI scope and publication queues](ci-scope-and-publication-queues.md) — Use exact merge-tree evidence to scope platform fixtures and reserve the shared deployment queue for eligible writers.
+- [Read-only public demo artifact](public-demo-artifact.md) — Exact-main, host-neutral demo packaging with an immutable manifest, live Nightly recheck and retained last-good rollback.
 - [README artwork and product captures](product-readme.md) — Separate the README's decorative brand artwork from accurate, focused captures of the current application.
 - [Release qualification uses the retained OCI archive](release-staging-artifact-contract.md) — The Compose upgrade matrix uses the original verified OCI digest from a trusted Stable staging run and supports older raw build contexts.
 - [Request and session limits](request-session-limits.md) — Upload sessions bind to their authenticated owner, the panel listener pins a header bound, and one command sender enforces length and rate limits.

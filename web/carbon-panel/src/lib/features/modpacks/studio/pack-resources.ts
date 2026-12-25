@@ -6,9 +6,11 @@
 /**
  * Packwiz Studio content-file workflows: override files and the raw pack.toml.
  * The route owns dialogs, flags and toasts; this module owns the exact URLs,
- * payloads and the byte-for-byte text/list results. Mechanical move only — no
- * stricter validation or new error semantics are introduced.
+ * payloads and the byte-for-byte text/list results. Failed responses surface
+ * their message through the shared response-error helper so a demo refusal
+ * never renders as raw JSON or an `HTTP <status>` token.
  */
+import { apiErrorMessage } from '$lib/api/response-error';
 
 /** Transport seam: the panel's real `apiFetch` satisfies this signature. */
 export type ApiFetch = (
@@ -24,10 +26,10 @@ export interface PackFileInfo {
 	category: string;
 }
 
-/** GET the override files of a pack. Throws `HTTP <status>` on a failed response. */
+/** GET the override files of a pack. Throws the response message on failure. */
 export async function fetchPackFiles(packId: string, apiFetch: ApiFetch): Promise<PackFileInfo[]> {
 	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/files`);
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 	const data = await res.json();
 	return data.files || [];
 }
@@ -44,10 +46,10 @@ export async function savePackFile(
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ path, content })
 	});
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 }
 
-/** DELETE an override file. Throws `HTTP <status>` on a failed response. */
+/** DELETE an override file. Throws the response message on failure. */
 export async function deletePackFile(
 	packId: string,
 	filePath: string,
@@ -57,7 +59,7 @@ export async function deletePackFile(
 		`/api/v1/packwiz/packs/${packId}/files?path=${encodeURIComponent(filePath)}`,
 		{ method: 'DELETE' }
 	);
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 }
 
 /**
@@ -89,8 +91,5 @@ export async function installDatapack(
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ datapack_id: datapackId, game_version: gameVersion, indexer })
 	});
-	if (!res.ok) {
-		const text = await res.text();
-		throw new Error(text || `HTTP ${res.status}`);
-	}
+	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 }

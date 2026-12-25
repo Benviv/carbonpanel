@@ -51,17 +51,24 @@ type FakeRequest = {
 	method: { name: string };
 };
 
-function fakeRequest(options: { silent?: boolean } = {}): FakeRequest {
+function fakeRequest(options: { silent?: boolean; method?: string } = {}): FakeRequest {
 	return {
 		header: new Headers(options.silent ? silentCallOptions.headers : undefined),
 		service: { typeName: 'carbonpanel.v1.TestService' },
-		method: { name: 'Probe' }
+		method: { name: options.method ?? 'Probe' }
 	};
 }
 
-async function failedCall(message: string, options: { silent?: boolean } = {}): Promise<unknown> {
+async function failedCall(
+	message: string,
+	options: {
+		silent?: boolean;
+		code?: ConstructorParameters<typeof ConnectError>[1];
+		method?: string;
+	} = {}
+): Promise<unknown> {
 	const next = async (): Promise<never> => {
-		throw new ConnectError(message, Code.FailedPrecondition);
+		throw new ConnectError(message, options.code ?? Code.FailedPrecondition);
 	};
 	const invokeInterceptor = authInterceptor(next as never) as (
 		request: FakeRequest
@@ -99,6 +106,46 @@ test('an identical failure inside the 3s window adds no toast but stays tagged',
 	jest.advanceTimersByTime(1);
 	await failedCall(message);
 	assert.deepEqual(errorToasts, [message, message], 'the message may toast again after 3s');
+});
+
+test('a later distinct refusal is not swallowed by an earlier dedupe', async () => {
+	jest.useFakeTimers();
+	// Unimplemented collapses every refusal to one rendered sentence, so these
+	// three failures look identical in the toast copy but are distinct actions.
+	const saveKeys = await failedCall('demo: saving provider API keys is unavailable', {
+		code: Code.Unimplemented
+	});
+	const deploy = await failedCall('demo: deploying a modpack is unavailable', {
+		code: Code.Unimplemented
+	});
+
+	assert.equal(errorToasts.length, 2, 'each distinct refusal must be announced');
+	assert.equal(wasRpcErrorToasted(saveKeys), true);
+	assert.equal(wasRpcErrorToasted(deploy), true);
+
+	const repeatedSave = await failedCall('demo: saving provider API keys is unavailable', {
+		code: Code.Unimplemented
+	});
+	assert.equal(errorToasts.length, 2, 'a genuinely repeated refusal stays deduped');
+	assert.equal(wasRpcErrorToasted(repeatedSave), true);
+
+	jest.advanceTimersByTime(3000);
+	await failedCall('demo: saving provider API keys is unavailable', { code: Code.Unimplemented });
+	assert.equal(errorToasts.length, 3, 'the repeated refusal may toast again after the window');
+});
+
+test('different operations with identical refusal copy are announced separately', async () => {
+	jest.useFakeTimers();
+	// Unimplemented renders one sentence for every operation, so only the
+	// operation identity distinguishes these refusals.
+	const message = 'demo: this operation is unavailable';
+
+	await failedCall(message, { code: Code.Unimplemented, method: 'SaveProviderKeys' });
+	await failedCall(message, { code: Code.Unimplemented, method: 'DeployModpack' });
+	assert.equal(errorToasts.length, 2, 'a second operation must not inherit the dedupe');
+
+	await failedCall(message, { code: Code.Unimplemented, method: 'SaveProviderKeys' });
+	assert.equal(errorToasts.length, 2, 'the same operation still dedupes inside the window');
 });
 
 test('silentCallOptions suppress the interceptor toast and leave the error untagged', async () => {

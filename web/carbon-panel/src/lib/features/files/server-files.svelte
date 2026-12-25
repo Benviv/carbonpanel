@@ -10,7 +10,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 <script lang="ts">
 	import { Progress } from '$lib/components/ui/progress';
-	import { CarbonButton, CarbonSpinner } from '$lib/components/carbon';
+	import { CarbonButton, CarbonErrorState, CarbonSpinner, CarbonTag } from '$lib/components/carbon';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
@@ -24,6 +24,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import { Folder, X, FilePlus, FolderPlus, Upload, RefreshCw, Search } from '@lucide/svelte';
 	import { rpcClient, silentCallOptions, wasRpcErrorToasted } from '$lib/api/rpc-client';
+	import { PANEL_TRANSPORT_KIND } from '$lib/api/panel-transport';
 	import { triggerStreamDownload } from '$lib/api/stream-download';
 	import { toast } from 'svelte-sonner';
 	import { CarbonConfirm } from '$lib/components/carbon';
@@ -43,13 +44,19 @@ one at https://mozilla.org/MPL/2.0/.
 	interface Props {
 		server: Server;
 		active?: boolean;
+		/** Explicit override for embedding and tests; defaults to the transport kind. */
+		readOnly?: boolean;
 	}
 
-	let { server, active = false }: Props = $props();
+	let { server, active = false, readOnly: readOnlyOverride }: Props = $props();
 
 	// --- File state ---
 	let files = $state<FileInfo[]>([]);
 	let loading = $state(true);
+	let loadError = $state('');
+	// The public demo only implements ListFiles/GetFile. Keep the read surface
+	// honest instead of offering write actions that would fail at the RPC.
+	const readOnly = readOnlyOverride ?? (PANEL_TRANSPORT_KIND as string) === 'public-demo';
 
 	// --- Upload state ---
 	let uploading = $state(false);
@@ -182,6 +189,7 @@ one at https://mozilla.org/MPL/2.0/.
 			extracting = false;
 			files = [];
 			loading = true;
+			loadError = '';
 			uploading = false;
 			expandedDirs = new SvelteSet();
 			selectedPaths = new SvelteSet();
@@ -208,6 +216,7 @@ one at https://mozilla.org/MPL/2.0/.
 		const isCurrent = () => request === requestNumber && server.id === serverId;
 		try {
 			loading = true;
+			loadError = '';
 			const response = await rpcClient.file.listFiles(
 				{
 					serverId,
@@ -224,8 +233,11 @@ one at https://mozilla.org/MPL/2.0/.
 		} catch (error) {
 			// An obsolete request must not toast or clear the current view, and the
 			// interceptor may already have surfaced this failure.
-			if (isCurrent() && !wasRpcErrorToasted(error)) {
-				toast.error('Failed to load files');
+			if (isCurrent()) {
+				loadError = error instanceof Error ? error.message : 'Failed to load files';
+				if (!wasRpcErrorToasted(error)) {
+					toast.error('Failed to load files');
+				}
 			}
 		} finally {
 			if (isCurrent()) loading = false;
@@ -264,7 +276,7 @@ one at https://mozilla.org/MPL/2.0/.
 			// Default click: navigate dirs or edit files
 			if (file.isDir) {
 				toggleExpand(file.path);
-			} else if (file.isEditable) {
+			} else if (file.isEditable && !readOnly) {
 				editFile(file);
 			}
 			selectedPaths = new SvelteSet();
@@ -351,7 +363,7 @@ one at https://mozilla.org/MPL/2.0/.
 			event.preventDefault();
 			const file = flatFiles[idx];
 			if (file?.isDir) toggleExpand(file.path);
-			else if (file?.isEditable) editFile(file);
+			else if (!readOnly && file?.isEditable) editFile(file);
 		} else if (event.key === ' ') {
 			event.preventDefault();
 			const file = flatFiles[idx];
@@ -360,7 +372,11 @@ one at https://mozilla.org/MPL/2.0/.
 			event.preventDefault();
 			handleSelectAll();
 		} else if (event.key === 'Delete' || event.key === 'Backspace') {
-			if (selectedPaths.size > 0) {
+			if (readOnly) {
+				// A read-only tree must not let Backspace navigate away or a
+				// Delete fire a browser default; the write action itself is gone.
+				event.preventDefault();
+			} else if (selectedPaths.size > 0) {
 				event.preventDefault();
 				bulkDelete();
 			}
@@ -385,7 +401,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 	// --- Drag and drop ---
 	function handleDragStart(file: FileInfo, event: DragEvent) {
-		if (!event.dataTransfer) return;
+		if (readOnly || !event.dataTransfer) return;
 		// If dragged file is not in selection, drag just that file
 		let paths: string[];
 		if (selectedPaths.has(file.path)) {
@@ -398,7 +414,7 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	function handleDragOver(file: FileInfo, event: DragEvent) {
-		if (!event.dataTransfer || !file.isDir) return;
+		if (readOnly || !event.dataTransfer || !file.isDir) return;
 		event.preventDefault();
 		event.dataTransfer.dropEffect = event.ctrlKey ? 'copy' : 'move';
 		dragOverPath = file.path;
@@ -410,6 +426,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 	async function handleDrop(file: FileInfo, event: DragEvent) {
 		event.preventDefault();
+		if (readOnly) return;
 		dragOverPath = '';
 		if (!event.dataTransfer || !file.isDir) return;
 
@@ -865,44 +882,48 @@ one at https://mozilla.org/MPL/2.0/.
 	{#snippet actions()}
 		<!-- The label span is hidden below the sm breakpoint, so each action
 		     keeps a stable accessible name and hover title at every width. -->
-		<CarbonButton
-			kind="secondary"
-			size="sm"
-			aria-label="New File"
-			title="New File"
-			onclick={() => {
-				dialogTargetPath = '';
-				newItemName = '';
-				showNewFileDialog = true;
-			}}
-		>
-			<FilePlus class="h-3.5 w-3.5" />
-			<span class="hidden sm:inline">New File</span>
-		</CarbonButton>
-		<CarbonButton
-			kind="secondary"
-			size="sm"
-			aria-label="New Folder"
-			title="New Folder"
-			onclick={() => {
-				dialogTargetPath = '';
-				newItemName = '';
-				showNewFolderDialog = true;
-			}}
-		>
-			<FolderPlus class="h-3.5 w-3.5" />
-			<span class="hidden sm:inline">New Folder</span>
-		</CarbonButton>
-		<CarbonButton
-			kind="secondary"
-			size="sm"
-			aria-label="Upload"
-			title="Upload"
-			onclick={() => triggerUpload('')}
-		>
-			<Upload class="h-3.5 w-3.5" />
-			<span class="hidden sm:inline">Upload</span>
-		</CarbonButton>
+		{#if readOnly}
+			<CarbonTag type="gray" size="sm">Read-only demo</CarbonTag>
+		{:else}
+			<CarbonButton
+				kind="secondary"
+				size="sm"
+				aria-label="New File"
+				title="New File"
+				onclick={() => {
+					dialogTargetPath = '';
+					newItemName = '';
+					showNewFileDialog = true;
+				}}
+			>
+				<FilePlus class="h-3.5 w-3.5" />
+				<span class="hidden sm:inline">New File</span>
+			</CarbonButton>
+			<CarbonButton
+				kind="secondary"
+				size="sm"
+				aria-label="New Folder"
+				title="New Folder"
+				onclick={() => {
+					dialogTargetPath = '';
+					newItemName = '';
+					showNewFolderDialog = true;
+				}}
+			>
+				<FolderPlus class="h-3.5 w-3.5" />
+				<span class="hidden sm:inline">New Folder</span>
+			</CarbonButton>
+			<CarbonButton
+				kind="secondary"
+				size="sm"
+				aria-label="Upload"
+				title="Upload"
+				onclick={() => triggerUpload('')}
+			>
+				<Upload class="h-3.5 w-3.5" />
+				<span class="hidden sm:inline">Upload</span>
+			</CarbonButton>
+		{/if}
 		<CarbonButton
 			kind="ghost"
 			size="sm"
@@ -976,6 +997,7 @@ one at https://mozilla.org/MPL/2.0/.
 	<FileBulkActions
 		selectedCount={selectedPaths.size}
 		canExtract={canExtractSelection}
+		{readOnly}
 		onClear={clearSelection}
 		onDelete={bulkDelete}
 		onDownload={bulkDownload}
@@ -989,20 +1011,35 @@ one at https://mozilla.org/MPL/2.0/.
 		<div class="flex flex-1 items-center justify-center py-8">
 			<CarbonSpinner size="md" label="Loading" description="Loading files…" />
 		</div>
+	{:else if loadError}
+		<!-- One honest failure state; never an error toast plus "empty folder". -->
+		<div class="p-6">
+			<CarbonErrorState
+				title="Couldn't load files"
+				message={loadError}
+				retryLabel="Retry"
+				onretry={loadFiles}
+			/>
+		</div>
 	{:else if files.length === 0}
 		<div class="flex flex-1 flex-col items-center justify-center text-muted-foreground">
 			<Folder class="mb-4 h-12 w-12" />
 			<p>This folder is empty</p>
-			<p class="mt-2 text-sm">Upload files or create a new file.</p>
-			<CarbonButton kind="primary" size="sm" onclick={() => triggerUpload('')} class="mt-4">
-				Upload files
-			</CarbonButton>
+			{#if readOnly}
+				<p class="mt-2 text-sm">No files are provided for this demo server.</p>
+			{:else}
+				<p class="mt-2 text-sm">Upload files or create a new file.</p>
+				<CarbonButton kind="primary" size="sm" onclick={() => triggerUpload('')} class="mt-4">
+					Upload files
+				</CarbonButton>
+			{/if}
 		</div>
 	{:else}
 		<!-- File tree -->
 		<FileTree
 			{flatFiles}
 			emptyLabel={filterText ? 'No files match the current filter' : 'This folder is empty'}
+			draggable={!readOnly}
 			{expandedDirs}
 			{selectedPaths}
 			{focusedPath}
@@ -1011,7 +1048,7 @@ one at https://mozilla.org/MPL/2.0/.
 			onSelect={handleSelect}
 			onCheckboxToggle={handleCheckboxToggle}
 			onSelectAll={handleSelectAll}
-			onContextMenu={handleContextMenu}
+			onContextMenu={readOnly ? () => {} : handleContextMenu}
 			onDragStart={handleDragStart}
 			onDragOver={handleDragOver}
 			onDragLeave={handleDragLeave}

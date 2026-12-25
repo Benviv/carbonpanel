@@ -1,0 +1,199 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Public demo Worker rollout
+
+on:
+  workflow_run:
+    workflows: ["Public demo artifact"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  qualify:
+    name: Qualify the exact packaged public demo
+    if: >-
+      vars.PUBLIC_DEMO_AUTOMATIC_ROLLOUT == 'true' &&
+      github.run_attempt == '1' &&
+      github.event.workflow_run.event == 'workflow_run' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      source: ${{ steps.package.outputs.source }}
+      package: ${{ steps.publication.outputs.current == 'true' && steps.package.outputs.id || '' }}
+      evidence: ${{ steps.evidence.outputs.id }}
+      environment_id: ${{ steps.protection.outputs.id }}
+      publication: ${{ steps.publication.outputs.artifact_id }}
+      publication_run: ${{ steps.publication.outputs.run_id }}
+    steps:
+      - name: Check out trusted gate code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Resolve the exact packaging attempt evidence
+        id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGING_RUN: ${{ github.event.workflow_run.id }}
+          PACKAGING_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          PACKAGING_WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+        run: |
+          workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/public-demo-artifact.yml" --jq '.id')
+          [[ "$workflow" =~ ^[1-9][0-9]*$ ]]
+          test "$workflow" = "$PACKAGING_WORKFLOW"
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGING_RUN/artifacts?per_page=100" \
+            > "$RUNNER_TEMP/packaging-artifacts.json"
+          id=$(jq -er --arg name "public-demo-preflight-$PACKAGING_RUN-$PACKAGING_ATTEMPT" '
+            [.[].artifacts[] | select(.name==$name and .expired==false)] |
+            if length==0 then ""
+            elif length==1 and (.[0].id|type)=="number" and .[0].id>0 then .[0].id
+            else error("ambiguous packaging evidence") end
+          ' "$RUNNER_TEMP/packaging-artifacts.json")
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          if [[ -z "$id" ]]; then echo "No preflight evidence from the completed attempt." >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Download the exact preflight evidence
+        if: steps.evidence.outputs.id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.evidence.outputs.id }}
+          path: ${{ runner.temp }}/rollout-evidence
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Select the package only for a promotion decision
+        id: package
+        if: steps.evidence.outputs.id != ''
+        run: |
+          result="$RUNNER_TEMP/rollout-evidence/decision.json"
+          jq -e '.schema=="carbon-panel-public-demo-preflight/v1"' "$result" > /dev/null
+          action=$(jq -er '.action' "$result")
+          if [[ "$action" == hold ]]; then
+            echo "Demo preflight held; no rollout was requested." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$action" == already-served ]]; then
+            echo "The exact demo candidate is serving; no rollout was requested." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          test "$action" = promote
+          sha=$(jq -er '.source_commit | select(test("^[0-9a-f]{40}$"))' "$result")
+          jq -e --arg sha "$sha" '.action=="promote" and .eligible==true and .candidate.source_commit==$sha and .rollback.receipt_checked==true' \
+            "$RUNNER_TEMP/rollout-evidence/promotion-verification.json" > /dev/null
+          id=$(jq -er --arg name "public-demo-$sha" '
+            [.[].artifacts[] | select(.name==$name and .expired==false)] |
+            if length==1 and (.[0].id|type)=="number" and .[0].id>0 then .[0].id
+            else error("missing or ambiguous qualified package") end
+          ' "$RUNNER_TEMP/packaging-artifacts.json")
+          { echo "id=$id"; echo "source=$sha"; } >> "$GITHUB_OUTPUT"
+      - name: Download the qualified package
+        if: steps.package.outputs.id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.package.outputs.id }}
+          path: ${{ runner.temp }}/rollout-package
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Verify the archive and packaged browser bytes
+        if: steps.package.outputs.id != ''
+        env:
+          SOURCE: ${{ steps.package.outputs.source }}
+        run: |
+          package="$RUNNER_TEMP/rollout-package"
+          archive="$package/public-demo-$SOURCE.zip"
+          manifest="$package/artifact/public-demo-manifest.json"
+          proof="$RUNNER_TEMP/rollout-evidence/promotion-verification.json"
+          python3 scripts/public_demo_artifact.py validate-archive \
+            --archive "$archive" --receipt "$package/public-demo-archive.json"
+          python3 scripts/public_demo_artifact.py validate \
+            --artifact "$package/artifact" --manifest "$manifest" --expect-source-commit "$SOURCE"
+          test "sha256:$(sha256sum "$archive" | cut -d' ' -f1)" = "$(jq -er '.candidate.archive_sha256' "$proof")"
+          test "sha256:$(sha256sum "$manifest" | cut -d' ' -f1)" = "$(jq -er '.candidate.manifest_sha256' "$proof")"
+      - name: Reconcile the eligible package with current Nightly
+        id: publication
+        if: steps.package.outputs.id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY_ID: ${{ github.event.repository.id }}
+        run: |
+          python3 -m scripts.public_demo_preflight reconcile-publication \
+            --manifest "$RUNNER_TEMP/rollout-package/artifact/public-demo-manifest.json" \
+            --repository "$GITHUB_REPOSITORY" --repository-id "$REPOSITORY_ID" >> "$GITHUB_OUTPUT"
+      - name: Download the immutable CD publication receipt
+        if: steps.publication.outputs.current == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.publication.outputs.artifact_id }}
+          path: ${{ runner.temp }}/cd-publication
+          run-id: ${{ steps.publication.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify the receipt against the packaged Nightly identity
+        if: steps.publication.outputs.current == 'true'
+        env:
+          SOURCE: ${{ steps.package.outputs.source }}
+          CD_RECEIPT: ${{ steps.publication.outputs.artifact_id }}
+          CD_RUN: ${{ steps.publication.outputs.run_id }}
+        run: |
+          manifest="$RUNNER_TEMP/rollout-package/artifact/public-demo-manifest.json"
+          digest=$(jq -er '.nightly_receipt.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$manifest")
+          python3 scripts/public_demo_artifact.py pin-channel-receipt \
+            --receipt "$RUNNER_TEMP/cd-publication/channel-receipt.json" --artifact-id "$CD_RECEIPT" \
+            --expect-commit "$SOURCE" --expect-digest "$digest" --expect-publication-run "$CD_RUN" \
+            --output "$RUNNER_TEMP/verified-cd-publication.json"
+      - name: Verify the environment requires review
+        id: protection
+        if: steps.publication.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/environments/public-demo" | jq -er '
+            select(any(.protection_rules[]; .type=="required_reviewers" and (.reviewers|length)>0)) |
+            .id | select(type=="number" and .>0)
+          ')
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.publication.outputs.current == 'true'
+        with:
+          node-version: '24.22.1'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: steps.publication.outputs.current == 'true'
+        with:
+          bun-version: '1.4.2'
+      - name: Gate the qualified browser bytes on a disposable origin
+        if: steps.publication.outputs.current == 'true'
+        env:
+          SOURCE: ${{ steps.package.outputs.source }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/rollout-browsers
+        run: |
+          node scripts/review/setup-browser.mjs --with-deps
+          node scripts/demo-gate/run.mjs --artifact "$RUNNER_TEMP/rollout-package/artifact" \
+            --head "$SOURCE" --target public --out "$RUNNER_TEMP/rollout-gate"
+      - name: Retain browser evidence
+        if: always() && steps.publication.outputs.current == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-demo-rollout-gate-${{ github.run_id }}
+          path: ${{ runner.temp }}/rollout-gate
+          if-no-files-found: warn
+          retention-days: 30
+
+  activate:
+    name: Serialize qualification and protected activation
+    needs: qualify
+    if: needs.qualify.result == 'success' && needs.qualify.outputs.package != '' && needs.qualify.outputs.environment_id != ''
+    concurrency:
+      group: public-demo-worker-rollout
+      queue: max
+    uses: ./.github/workflows/public-demo-serialized-activation.yml
+    with:
+      source: ${{ needs.qualify.outputs.source }}
+      package: ${{ needs.qualify.outputs.package }}
+      evidence: ${{ needs.qualify.outputs.evidence }}
+      environment_id: ${{ needs.qualify.outputs.environment_id }}
+      publication: ${{ needs.qualify.outputs.publication }}
+      publication_run: ${{ needs.qualify.outputs.publication_run }}

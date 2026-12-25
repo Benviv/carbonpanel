@@ -34,6 +34,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		CarbonTile
 	} from '$lib/components/carbon';
 	import { apiFetch } from '$lib/api/fetch';
+	import { apiErrorMessage } from '$lib/api/response-error';
+	import { actionErrorMessage } from '$lib/features/modpacks/studio/action-error';
 	import { uploadFile } from '$lib/utils/chunked-upload';
 	import { formatBytes } from '$lib/utils';
 
@@ -227,9 +229,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		return 'gray';
 	}
 
-	async function errorText(res: Response): Promise<string> {
-		const text = (await res.text()).trim();
-		return text || `HTTP ${res.status}`;
+	function errorText(res: Response): Promise<string> {
+		return apiErrorMessage(res, `HTTP ${res.status}`);
 	}
 
 	function openAdd(tab: 'modrinth' | 'url' | 'upload' = 'modrinth') {
@@ -268,7 +269,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			const data = await res.json();
 			searchResults = data.results ?? [];
 		} catch (err) {
-			searchError = err instanceof Error ? err.message : 'Search failed';
+			searchError = actionErrorMessage(err, 'Search failed');
 		} finally {
 			searching = false;
 		}
@@ -292,7 +293,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			versions = data.versions ?? [];
 			selectedVersionId = versions[0]?.id ?? '';
 		} catch (err) {
-			searchError = err instanceof Error ? err.message : 'Could not load versions';
+			searchError = actionErrorMessage(err, 'Could not load versions');
 		} finally {
 			loadingVersions = false;
 		}
@@ -329,7 +330,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			addOpen = false;
 			await onchanged();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : `Failed to add ${meta.singular}`);
+			toast.error(actionErrorMessage(err, `Failed to add ${meta.singular}`));
 		} finally {
 			installing = false;
 		}
@@ -364,7 +365,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			addOpen = false;
 			await onchanged();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : `Failed to add ${meta.singular}`);
+			toast.error(actionErrorMessage(err, `Failed to add ${meta.singular}`));
 		} finally {
 			installing = false;
 		}
@@ -403,7 +404,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			uploadTarget = null;
 			await onchanged();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Upload failed');
+			toast.error(actionErrorMessage(err, 'Upload failed'));
 		} finally {
 			uploading = false;
 		}
@@ -460,7 +461,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			editTarget = null;
 			await onchanged();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Update failed');
+			toast.error(actionErrorMessage(err, 'Update failed'));
 		} finally {
 			savingEdit = false;
 		}
@@ -481,7 +482,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			deleteTarget = null;
 			await onchanged();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Delete failed');
+			toast.error(actionErrorMessage(err, 'Delete failed'));
 		} finally {
 			deleting = false;
 		}
@@ -506,7 +507,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					: `Every ${meta.singular} is up to date`
 			);
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Update check failed');
+			toast.error(actionErrorMessage(err, 'Update check failed'));
 		} finally {
 			checkingUpdates = false;
 		}
@@ -536,7 +537,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			updates = { ...updates, [item.slug]: { ...update, update_available: false } };
 			await onchanged();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Update failed');
+			toast.error(actionErrorMessage(err, 'Update failed'));
 		} finally {
 			applyingUpdate = '';
 		}
@@ -556,7 +557,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			toast.success(`Datapacks now install into ${folder}`);
 			await onchanged();
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Could not move datapacks');
+			toast.error(actionErrorMessage(err, 'Could not move datapacks'));
 			folderDraft = datapackFolder;
 		} finally {
 			savingFolder = false;

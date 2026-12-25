@@ -23,6 +23,7 @@ one at https://mozilla.org/MPL/2.0/.
 		CarbonErrorState,
 		CarbonPageHeader
 	} from '$lib/components/carbon';
+	import CredentialUnavailableNotice from '$lib/components/carbon/CredentialUnavailableNotice.svelte';
 	import { toast } from 'svelte-sonner';
 	import {
 		User,
@@ -41,10 +42,12 @@ one at https://mozilla.org/MPL/2.0/.
 		KeyRound
 	} from '@lucide/svelte';
 	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { onMount } from 'svelte';
 	import type { ApiToken } from '$lib/proto/carbonpanel/v1/auth_pb';
 	import TwoFactorSettings from '$lib/features/profile/two-factor-settings.svelte';
 
+	const demoMode = isPublicDemoSession();
 	let user = $derived($currentUser);
 	let passwordForm = $state({
 		oldPassword: '',
@@ -235,7 +238,10 @@ one at https://mozilla.org/MPL/2.0/.
 	<title>Profile - Carbon Panel</title>
 </svelte:head>
 
-<div class="flex-1 space-y-6 rounded-none font-sans text-foreground">
+<div
+	class="flex-1 space-y-6 rounded-none font-sans text-foreground"
+	data-testid="showcase-profile-content"
+>
 	{#if !user}
 		<CarbonErrorState
 			title="Failed to load profile"
@@ -246,7 +252,9 @@ one at https://mozilla.org/MPL/2.0/.
 		<!-- Header -->
 		<CarbonPageHeader
 			title={user.username}
-			description="Manage account details, security, and API tokens"
+			description={demoMode
+				? 'Synthetic demo identity, account details, and security'
+				: 'Manage account details, security, and API tokens'}
 		>
 			{#snippet tag()}
 				<CarbonTag type={getRoleTagType(primaryRole)} size="md">{primaryRole}</CarbonTag>
@@ -382,10 +390,12 @@ one at https://mozilla.org/MPL/2.0/.
 						class="flex items-center justify-between rounded-none border border-border bg-background p-3"
 					>
 						<span class="text-xs text-muted-foreground">Active session provider</span>
-						<CarbonTag type="blue" size="sm">{providerLabel}</CarbonTag>
+						<CarbonTag type="blue" size="sm">{demoMode ? 'PUBLIC DEMO' : providerLabel}</CarbonTag>
 					</div>
 
-					{#if user.authProvider === 'local' || !user.authProvider}
+					{#if demoMode}
+						<CredentialUnavailableNotice />
+					{:else if user.authProvider === 'local' || !user.authProvider}
 						<div class="pt-2">
 							<h3 class="mb-3 text-sm font-semibold text-foreground">Change password</h3>
 							<form
@@ -459,10 +469,12 @@ one at https://mozilla.org/MPL/2.0/.
 
 		<!-- API Tokens Table in Carbon Tile -->
 		{#snippet tokenToolbar()}
-			<CarbonButton size="sm" class="rounded-none" onclick={() => (showCreateTokenDialog = true)}>
-				<Plus class="h-3.5 w-3.5" />
-				Create token
-			</CarbonButton>
+			{#if !demoMode}
+				<CarbonButton size="sm" class="rounded-none" onclick={() => (showCreateTokenDialog = true)}>
+					<Plus class="h-3.5 w-3.5" />
+					Create token
+				</CarbonButton>
+			{/if}
 		{/snippet}
 
 		{#snippet tokenHeader()}
@@ -489,7 +501,9 @@ one at https://mozilla.org/MPL/2.0/.
 		<CarbonTile class="overflow-hidden rounded-none p-0">
 			<CarbonDataTable
 				title="API tokens"
-				description="Programmatic bearer tokens that inherit this account's roles and permissions"
+				description={demoMode
+					? 'Synthetic demo session: API tokens are not available or created here'
+					: "Programmatic bearer tokens that inherit this account's roles and permissions"}
 				toolbar={tokenToolbar}
 				header={tokenHeader}
 				class="border-0"
@@ -516,10 +530,20 @@ one at https://mozilla.org/MPL/2.0/.
 					<tr>
 						<td colspan="5" class="py-12 text-center text-muted-foreground">
 							<KeyRound class="mx-auto mb-2 h-8 w-8 text-muted-foreground" />
-							<p class="text-sm font-medium text-muted-foreground">No API tokens</p>
-							<p class="mt-1 text-xs text-muted-foreground">
-								Create a token to call the Carbon Panel gRPC/Connect API.
-							</p>
+							{#if demoMode}
+								<p class="text-sm font-medium text-muted-foreground">
+									API tokens are not available in the public demo
+								</p>
+								<p class="mt-1 text-xs text-muted-foreground">
+									This synthetic session cannot create, list, or store API tokens, and no token or
+									secret is exposed here.
+								</p>
+							{:else}
+								<p class="text-sm font-medium text-muted-foreground">No API tokens</p>
+								<p class="mt-1 text-xs text-muted-foreground">
+									Create a token to call the Carbon Panel gRPC/Connect API.
+								</p>
+							{/if}
 						</td>
 					</tr>
 				{:else}

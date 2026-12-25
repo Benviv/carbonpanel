@@ -14,6 +14,7 @@ one at https://mozilla.org/MPL/2.0/.
 	interface Props {
 		selectedCount: number;
 		canExtract: boolean;
+		readOnly?: boolean;
 		onClear: () => void;
 		onDelete: () => void;
 		onDownload: () => void;
@@ -25,6 +26,7 @@ one at https://mozilla.org/MPL/2.0/.
 	let {
 		selectedCount,
 		canExtract,
+		readOnly = false,
 		onClear,
 		onDelete,
 		onDownload,
@@ -57,53 +59,57 @@ one at https://mozilla.org/MPL/2.0/.
 			</button>
 		</div>
 		<div class="flex items-center gap-1">
-			<button
-				type="button"
-				class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-none text-muted-foreground hover:bg-secondary hover:text-foreground"
-				onclick={onDownload}
-				title="Download selected"
-				aria-label="Download selected"
-			>
-				<Download class="h-3.5 w-3.5" />
-			</button>
-			<button
-				type="button"
-				class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-none text-muted-foreground hover:bg-secondary hover:text-foreground"
-				onclick={onMove}
-				title="Move selected"
-				aria-label="Move selected"
-			>
-				<FolderInput class="h-3.5 w-3.5" />
-			</button>
-			<button
-				type="button"
-				class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-none text-muted-foreground hover:bg-secondary hover:text-foreground"
-				onclick={onCompress}
-				title="Compress selected"
-				aria-label="Compress selected"
-			>
-				<Archive class="h-3.5 w-3.5" />
-			</button>
-			{#if canExtract}
+			{#if readOnly}
+				<span class="font-mono text-xs text-muted-foreground">Read-only demo</span>
+			{:else}
 				<button
 					type="button"
 					class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-none text-muted-foreground hover:bg-secondary hover:text-foreground"
-					onclick={onExtract}
-					title="Extract archive"
-					aria-label="Extract archive"
+					onclick={onDownload}
+					title="Download selected"
+					aria-label="Download selected"
 				>
-					<Package class="h-3.5 w-3.5" />
+					<Download class="h-3.5 w-3.5" />
+				</button>
+				<button
+					type="button"
+					class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-none text-muted-foreground hover:bg-secondary hover:text-foreground"
+					onclick={onMove}
+					title="Move selected"
+					aria-label="Move selected"
+				>
+					<FolderInput class="h-3.5 w-3.5" />
+				</button>
+				<button
+					type="button"
+					class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-none text-muted-foreground hover:bg-secondary hover:text-foreground"
+					onclick={onCompress}
+					title="Compress selected"
+					aria-label="Compress selected"
+				>
+					<Archive class="h-3.5 w-3.5" />
+				</button>
+				{#if canExtract}
+					<button
+						type="button"
+						class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-none text-muted-foreground hover:bg-secondary hover:text-foreground"
+						onclick={onExtract}
+						title="Extract archive"
+						aria-label="Extract archive"
+					>
+						<Package class="h-3.5 w-3.5" />
+					</button>
+				{/if}
+				<button
+					type="button"
+					class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-none text-destructive-text hover:bg-destructive/20"
+					onclick={onDelete}
+					title="Delete selected"
+					aria-label="Delete selected"
+				>
+					<Trash2 class="h-3.5 w-3.5" />
 				</button>
 			{/if}
-			<button
-				type="button"
-				class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-none text-destructive-text hover:bg-destructive/20"
-				onclick={onDelete}
-				title="Delete selected"
-				aria-label="Delete selected"
-			>
-				<Trash2 class="h-3.5 w-3.5" />
-			</button>
 		</div>
 	{:else}
 		<span class="font-mono text-xs text-muted-foreground">

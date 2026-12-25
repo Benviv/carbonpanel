@@ -130,12 +130,31 @@ describe('studio version migration', () => {
 		assert.equal(requests[0].url, '/api/v1/packwiz/packs/pack/with spaces/migrate');
 	});
 
-	test('throws with the HTTP status on a failed response', async () => {
+	test('throws the response message on a failed response', async () => {
 		const { apiFetch } = transport(() => new Response('no', { status: 409 }));
 
 		await assert.rejects(runMigration(request(), false, apiFetch), (err: unknown) => {
 			assert.ok(err instanceof Error);
-			assert.equal(err.message, 'HTTP 409');
+			assert.equal(err.message, 'no');
+			return true;
+		});
+	});
+
+	test('throws the demo sentence from a JSON refusal envelope', async () => {
+		const { apiFetch } = transport(
+			() =>
+				new Response(
+					JSON.stringify({
+						error: { message: 'Version migration is not available in the public demo.' }
+					}),
+					{ status: 501 }
+				)
+		);
+
+		await assert.rejects(runMigration(request(), false, apiFetch), (err: unknown) => {
+			assert.ok(err instanceof Error);
+			assert.equal(err.message, 'Version migration is not available in the public demo.');
+			assert.doesNotMatch(err.message, /HTTP\s*501|\[unimplemented\]/i);
 			return true;
 		});
 	});

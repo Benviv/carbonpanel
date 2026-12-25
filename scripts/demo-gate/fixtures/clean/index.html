@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en" data-carbon-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Demo gate clean fixture</title>
+  </head>
+  <body data-gate-fixture="clean">
+    <header>
+      <strong data-demo-badge>Demo</strong>
+      <a href="/servers/seed">Open seeded server</a>
+    </header>
+    <main id="carbon-main">
+      <h1>Gate fixture</h1>
+      <p>Writes: <output data-gate-writes>0</output></p>
+      <p>Fleet size: <output data-gate-fleet>0</output></p>
+      <button type="button" data-gate-write>Simulate write</button>
+    </main>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

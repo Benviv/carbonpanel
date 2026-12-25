@@ -97,7 +97,7 @@
 	const { introHtml, versions } = parseVersions(body);
 </script>
 
-<div class="space-y-4">
+<div class="space-y-4" data-testid="changelog-page">
 	<CarbonPageHeader title="Changelog" description={`Installed version: ${installedVersion}`} />
 	{#if introHtml.trim()}
 		<!-- eslint-disable-next-line svelte/no-at-html-tags -- changelog.md is trusted repository content, not user input -->

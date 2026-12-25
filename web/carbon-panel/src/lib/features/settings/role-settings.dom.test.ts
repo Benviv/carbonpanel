@@ -676,6 +676,30 @@ test('the role table and permission editor keep narrow-safe Carbon structure', a
 		);
 		assert.deepEqual(headers, ['Name', 'Description', 'Type', 'Default', 'Permissions', 'Actions']);
 
+		// Screen-reader-only default markers are absolutely positioned. Their
+		// table cell must be the containing block so the 736px-wide table's
+		// overflow wrapper can clip them; otherwise they anchor to the viewport
+		// and push the page to 464px at a 390px viewport.
+		const defaultHeaderIndex = headers.indexOf('Default');
+		for (const row of Array.from(roleTable.querySelectorAll('tbody tr'))) {
+			const cell = row.children[defaultHeaderIndex] as HTMLTableCellElement | undefined;
+			assert.ok(cell, 'each role row has a Default cell');
+			assert.ok(
+				cell.className.includes('relative'),
+				'the sr-only default marker is contained by its table cell'
+			);
+			assert.match(
+				cell.textContent?.trim() ?? '',
+				/^(Default|Not default)$/,
+				'the screen-reader text remains available'
+			);
+		}
+		const roleScroller = roleTable.parentElement;
+		assert.ok(
+			roleScroller?.className.includes('overflow-x-auto'),
+			'the role table keeps its horizontal scroll container'
+		);
+
 		const { content } = await openCreateDialog(view);
 		assert.ok(
 			(content.className ?? '').includes('max-h-[90vh]'),

@@ -13,7 +13,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { displayPreferences } from '$lib/display-preferences.svelte';
 
 	const { metricsExpanded } = displayPreferences;
-	import { onMount, tick, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { SvelteURL } from 'svelte/reactivity';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { triggerStreamDownload } from '$lib/api/stream-download';
@@ -72,6 +72,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import type { GetServerRoutingResponse } from '$lib/proto/carbonpanel/v1/proxy_pb';
 
 	import { enumToString } from '$lib/utils';
+	import { trackDeepLinkPanel } from '$lib/utils/deep-link-scroll';
 	import { formatBinaryBytes } from '$lib/utils/format-binary-bytes';
 	import { effectiveLoader, isModpackPlatform } from '$lib/utils/mod-loader';
 	import { copyToClipboard as copyText } from '$lib/utils/clipboard';
@@ -183,6 +184,73 @@ one at https://mozilla.org/MPL/2.0/.
 	let activeTab = $derived(
 		subViewTabs.find((tab) => tab.id === detailUrl.searchParams.get('tab'))?.id ?? 'overview'
 	);
+
+	// A direct `?tab=` link activates the panel, but the initial viewport starts
+	// at the page header, leaving a tall panel below the fold. Scroll the target
+	// into view exactly once after it mounts. Ordinary tab clicks keep the
+	// visitor's scroll position and focus untouched, and the URL state is
+	// unchanged.
+	const deepLinkTab = (() => {
+		const requested = detailUrl.searchParams.get('tab');
+		return requested && requested !== 'overview' && subViewTabs.some((tab) => tab.id === requested)
+			? requested
+			: null;
+	})();
+	let deepLinkScrollSettled = deepLinkTab === null;
+	let deepLinkStop: (() => void) | undefined;
+	let deepLinkDisposed = false;
+	onDestroy(() => {
+		deepLinkDisposed = true;
+		deepLinkStop?.();
+	});
+	$effect(() => {
+		if (deepLinkScrollSettled) {
+			// Data loading can re-run this effect while the helper is still settling
+			// the panel. Keep that helper alive; only a tab switch or teardown ends it.
+			if (activeTab !== deepLinkTab) {
+				deepLinkStop?.();
+				deepLinkStop = undefined;
+			}
+			return;
+		}
+		if (activeTab !== deepLinkTab) {
+			deepLinkScrollSettled = true;
+			return;
+		}
+		// The tab panel is only mounted once the scheduled-batch read settles
+		// (see the `scheduledBatchReady` gate below). If a slow RPC keeps that
+		// gate closed, starting the tracker now would burn its 1s mount retry
+		// and give up before the panel exists. Reading the derived here makes
+		// this effect re-run when the batch flips ready; the settled flag still
+		// guarantees a single tracker.
+		if (loading || !server || !scheduledBatchReady) return;
+		deepLinkScrollSettled = true;
+		// Teardown can arrive before the tick resolves (tab switch or SPA
+		// navigation), so the callback checks the component and tab first. The
+		// lookup also waits for the commit: the active tab's panel is not in the
+		// DOM yet on the effect pass that flips loading to false.
+		void tick().then(() => {
+			const startedAt = performance.now();
+			const startWhenReady = () => {
+				if (deepLinkDisposed || activeTab !== deepLinkTab) return;
+				const panel = document.getElementById(`server-detail-tabs-panel-${deepLinkTab}`);
+				if (!panel) {
+					if (performance.now() - startedAt < 1000) requestAnimationFrame(startWhenReady);
+					return;
+				}
+				// OSS-547: scroll the app's own scrollport, not the document. The shell is
+				// viewport-height, so letting scrollIntoView walk every ancestor can shift
+				// the whole shell off screen at narrow widths (the Players panel is taller
+				// than the phone viewport) and hides the first roster row entirely.
+				deepLinkStop = trackDeepLinkPanel({
+					panel,
+					scroller: document.getElementById('carbon-main'),
+					isActive: () => activeTab === deepLinkTab
+				});
+			};
+			startWhenReady();
+		});
+	});
 
 	// OSS-464: the editable sections (Overview → Server Settings, Configuration,
 	// Routing) stay mounted once visited so unsaved edits — and their registry
@@ -463,9 +531,13 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
-	function copyConnection(text: string) {
-		copyText(text);
-		toast.success('Address copied to clipboard');
+	async function copyConnection(text: string) {
+		const copied = await copyText(text);
+		if (copied) {
+			toast.success('Address copied to clipboard');
+		} else {
+			toast.error('Failed to copy address to clipboard');
+		}
 	}
 </script>
 
@@ -900,7 +972,7 @@ one at https://mozilla.org/MPL/2.0/.
 		<div
 			class="flex min-h-[28rem] flex-1 flex-col gap-4 {activeTab === 'mods'
 				? 'max-sm:min-h-[35rem]'
-				: ''}"
+				: ''} {activeTab === 'players' ? 'max-md:min-h-0 max-md:flex-none' : ''}"
 		>
 			<!-- Tab Bar -->
 			<CarbonTabs
@@ -965,7 +1037,7 @@ one at https://mozilla.org/MPL/2.0/.
 					role="tabpanel"
 					aria-labelledby="server-detail-tabs-tab-overview"
 					hidden={activeTab !== 'overview'}
-					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					class="server-detail-scroll-target focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
 					tabindex="0"
 				>
 					<div class="flex h-full min-h-0 flex-1 flex-col">
@@ -992,7 +1064,7 @@ one at https://mozilla.org/MPL/2.0/.
 					role="tabpanel"
 					aria-labelledby="server-detail-tabs-tab-configuration"
 					hidden={activeTab !== 'configuration'}
-					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					class="server-detail-scroll-target focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
 					tabindex="0"
 				>
 					<div class="flex h-full min-h-0 flex-1 flex-col">
@@ -1012,7 +1084,7 @@ one at https://mozilla.org/MPL/2.0/.
 					role="tabpanel"
 					aria-labelledby="server-detail-tabs-tab-routing"
 					hidden={activeTab !== 'routing'}
-					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					class="server-detail-scroll-target focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
 					tabindex="0"
 				>
 					<div class="flex h-full min-h-0 flex-1 flex-col">
@@ -1031,7 +1103,10 @@ one at https://mozilla.org/MPL/2.0/.
 					id={`server-detail-tabs-panel-${activeTab}`}
 					role="tabpanel"
 					aria-labelledby={`server-detail-tabs-tab-${activeTab}`}
-					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					class="server-detail-scroll-target focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden {activeTab ===
+					'players'
+						? 'max-md:flex-none max-md:overflow-visible'
+						: ''}"
 					tabindex="0"
 				>
 					<!--
@@ -1046,7 +1121,11 @@ one at https://mozilla.org/MPL/2.0/.
 							`svelte:boundary` contains the failure to this panel, keeps the rest
 							of the page interactive, and offers a retry instead of a dead tab.
 						-->
-					<div class="flex h-full min-h-0 flex-1 flex-col">
+					<div
+						class="flex h-full min-h-0 flex-1 flex-col {activeTab === 'players'
+							? 'max-md:h-auto max-md:flex-none'
+							: ''}"
+					>
 						<svelte:boundary>
 							{#if activeTab === 'console'}
 								<ServerConsole {server} active={activeTab === 'console'} />
@@ -1247,6 +1326,27 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	:global(html[data-carbon-floating-bar-visible] #carbon-main) {
-		scroll-padding-bottom: calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4));
+		scroll-padding-bottom: max(
+			var(--carbon-bottom-inset, 0px),
+			calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4))
+		);
+	}
+
+	/*
+	 * The tab bar is sticky at the top of #carbon-main's scrollport. A deep link
+	 * aligns its panel with `scrollIntoView({ block: 'start' })`, so reserve the
+	 * bar's full height (one --carbon-control-md control row plus its 1px bottom
+	 * border) as scroll margin. Without it the opaque bar covers the panel
+	 * header and title at short and mobile viewport heights.
+	 *
+	 * The panel is also the containing block for its absolutely positioned
+	 * descendants, notably the Players tab's `sr-only` live region. Every
+	 * ancestor is otherwise static, so that 1x1 node would resolve against the
+	 * initial containing block, escape #carbon-main's overflow clipping and add
+	 * its off-screen position to the document's scroll height (OSS-547).
+	 */
+	.server-detail-scroll-target {
+		position: relative;
+		scroll-margin-top: calc(var(--carbon-control-md) + 1px);
 	}
 </style>

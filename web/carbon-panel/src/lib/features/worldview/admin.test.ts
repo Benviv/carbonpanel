@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { adminActions, buildAdminRequest } from './admin';
+import { adminActions, buildAdminRequest, parseAdminDimension } from './admin';
 
 test('admin actions are permission-gated with explicit consequences', () => {
 	const denied = adminActions(false);
@@ -56,7 +56,39 @@ test('a teleport refuses a missing or unsupported dimension', () => {
 	assert.equal(buildAdminRequest(teleport, 'srv-1', { x: 1, z: 2 }, null), null);
 	assert.equal(buildAdminRequest(teleport, 'srv-1', { x: 1, z: 2 }, ''), null);
 	assert.equal(buildAdminRequest(teleport, 'srv-1', { x: 1, z: 2 }, 'moon'), null);
+	assert.equal(buildAdminRequest(teleport, 'srv-1', { x: 1, z: 2 }, 'minecraft:the_aether'), null);
 	assert.equal(buildAdminRequest(teleport, 'srv-1', null, 'end'), null);
+});
+
+test('world-status namespaced dimension ids are accepted teleport targets', () => {
+	const [teleport] = adminActions(true, 'minecraft:overworld');
+	assert.deepEqual(
+		buildAdminRequest(teleport, 'srv-1', { x: 128, z: -64 }, 'minecraft:overworld'),
+		{
+			serverId: 'srv-1',
+			command: '/execute at @s run tp @s 128 ~ -64'
+		}
+	);
+	assert.deepEqual(
+		buildAdminRequest(teleport, 'srv-1', { x: 245, z: -560 }, 'minecraft:the_nether'),
+		{
+			serverId: 'srv-1',
+			command: '/execute in minecraft:the_nether run tp @s 245 ~ -560'
+		}
+	);
+	assert.deepEqual(buildAdminRequest(teleport, 'srv-1', { x: 0, z: 0 }, 'minecraft:the_end'), {
+		serverId: 'srv-1',
+		command: '/execute in minecraft:the_end run tp @s 0 ~ 0'
+	});
+});
+
+test('dimension parsing tolerates case and surrounding whitespace', () => {
+	assert.equal(parseAdminDimension('  Minecraft:Overworld '), 'overworld');
+	assert.equal(parseAdminDimension('MINECRAFT:THE_NETHER'), 'nether');
+	assert.equal(parseAdminDimension('\tminecraft:the_end\n'), 'end');
+	assert.equal(parseAdminDimension(' Nether '), 'nether');
+	assert.equal(parseAdminDimension('End'), 'end');
+	assert.equal(parseAdminDimension('minecraft:the_aether'), null);
 });
 
 test('the teleport consequence names a non-Overworld dimension', () => {

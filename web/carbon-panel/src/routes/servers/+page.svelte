@@ -184,7 +184,10 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 </script>
 
-<div class="h-full flex-1 space-y-6 bg-background font-sans text-foreground">
+<div
+	class="h-full flex-1 space-y-6 bg-background font-sans text-foreground"
+	data-testid="showcase-servers-content"
+>
 	<CarbonPageHeader title="Servers" description="Manage, inspect, and deploy Minecraft servers">
 		{#snippet tag()}
 			<CarbonTag type="blue" size="sm">MANAGEMENT</CarbonTag>

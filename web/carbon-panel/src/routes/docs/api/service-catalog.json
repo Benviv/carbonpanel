@@ -1,0 +1,150 @@
+{
+	"generator": "scripts/generate-docs-service-catalog.mjs",
+	"source": "proto/carbonpanel/v1/*.proto",
+	"totals": {
+		"services": 28,
+		"methods": 264
+	},
+	"services": [
+		{
+			"name": "ActivityService",
+			"methods": 1,
+			"blurb": "Audit trail and activity history"
+		},
+		{
+			"name": "AuthService",
+			"methods": 24,
+			"blurb": "Sessions, OIDC, API keys"
+		},
+		{
+			"name": "BackupService",
+			"methods": 5,
+			"blurb": "On-demand server backups"
+		},
+		{
+			"name": "BlueprintService",
+			"methods": 2,
+			"blurb": "Server flavor blueprints"
+		},
+		{
+			"name": "ConfigService",
+			"methods": 8,
+			"blurb": "Settings, config, credential validation"
+		},
+		{
+			"name": "DatapackService",
+			"methods": 5,
+			"blurb": "World datapacks"
+		},
+		{
+			"name": "FileService",
+			"methods": 20,
+			"blurb": "Browse, edit, transfer"
+		},
+		{
+			"name": "MinecraftService",
+			"methods": 4,
+			"blurb": "Versions, loaders"
+		},
+		{
+			"name": "ModBrowseService",
+			"methods": 3,
+			"blurb": "Mod search and install"
+		},
+		{
+			"name": "ModService",
+			"methods": 7,
+			"blurb": "Server mod install, versions"
+		},
+		{
+			"name": "ModpackService",
+			"methods": 15,
+			"blurb": "Index, import, versions"
+		},
+		{
+			"name": "ModuleService",
+			"methods": 18,
+			"blurb": "Sidecars, lifecycle hooks"
+		},
+		{
+			"name": "NodeControlService",
+			"methods": 10,
+			"blurb": "Node enrollment and control"
+		},
+		{
+			"name": "NodeService",
+			"methods": 7,
+			"blurb": "Docker nodes, placement"
+		},
+		{
+			"name": "OperationService",
+			"methods": 3,
+			"blurb": "Tracked multi-step operations"
+		},
+		{
+			"name": "PackwizService",
+			"methods": 11,
+			"blurb": "Packwiz pack authoring and export"
+		},
+		{
+			"name": "PlayerService",
+			"methods": 17,
+			"blurb": "Player lookup and moderation"
+		},
+		{
+			"name": "ProxyService",
+			"methods": 13,
+			"blurb": "Routing, virtual hosts"
+		},
+		{
+			"name": "RoleService",
+			"methods": 10,
+			"blurb": "RBAC roles"
+		},
+		{
+			"name": "ServerService",
+			"methods": 21,
+			"blurb": "Lifecycle, migrate, console"
+		},
+		{
+			"name": "StagedConfigService",
+			"methods": 5,
+			"blurb": "Staged config drafts and apply"
+		},
+		{
+			"name": "SubuserService",
+			"methods": 3,
+			"blurb": "Per-server subuser grants"
+		},
+		{
+			"name": "SupportService",
+			"methods": 4,
+			"blurb": "Diagnostics, bundles"
+		},
+		{
+			"name": "TaskService",
+			"methods": 12,
+			"blurb": "Schedules, runs"
+		},
+		{
+			"name": "UploadService",
+			"methods": 4,
+			"blurb": "Chunked upload sessions"
+		},
+		{
+			"name": "UserService",
+			"methods": 7,
+			"blurb": "Users, profiles"
+		},
+		{
+			"name": "WorldService",
+			"methods": 18,
+			"blurb": "World library revisions and clones"
+		},
+		{
+			"name": "WorldViewService",
+			"methods": 7,
+			"blurb": "Read-only world map observation"
+		}
+	]
+}

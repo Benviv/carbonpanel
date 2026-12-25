@@ -6,9 +6,11 @@
 /**
  * Packwiz Studio maintenance workflows: update checking and re-index refresh.
  * The route owns flags and toasts; this module owns the exact requests and the
- * slug-keyed update map/count derivation. Mechanical move only — the previous
- * `updates || []` and `update_available` counting semantics are preserved.
+ * slug-keyed update map/count derivation. The previous `updates || []` and
+ * `update_available` counting semantics are preserved, and failed responses
+ * surface their message instead of a raw status.
  */
+import { apiErrorMessage } from '$lib/api/response-error';
 
 /** Transport seam: the panel's real `apiFetch` satisfies this signature. */
 export type ApiFetch = (
@@ -35,13 +37,13 @@ export interface PackUpdateResult {
 	availableCount: number;
 }
 
-/** GET available updates for a pack. Throws `HTTP <status>` on a failed response. */
+/** GET available updates for a pack. Throws the response message on failure. */
 export async function fetchPackUpdates(
 	packId: string,
 	apiFetch: ApiFetch
 ): Promise<PackUpdateResult> {
 	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/updates`);
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 	const data = await res.json();
 	const updates = data.updates || [];
 	const map: Record<string, ModUpdateInfo> = {};
@@ -53,8 +55,8 @@ export async function fetchPackUpdates(
 	return { updates: map, availableCount };
 }
 
-/** POST a re-index refresh. Throws `HTTP <status>` on a failed response. */
+/** POST a re-index refresh. Throws the response message on failure. */
 export async function refreshPack(packId: string, apiFetch: ApiFetch): Promise<void> {
 	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/refresh`, { method: 'POST' });
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 }

@@ -1,0 +1,334 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Serialized public demo activation
+
+on:
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        required: true
+      package:
+        type: string
+        required: true
+      evidence:
+        type: string
+        required: true
+      environment_id:
+        type: string
+        required: true
+      publication:
+        type: string
+        required: true
+      publication_run:
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  refresh:
+    name: Requalify against the currently served checkpoint
+    if: >-
+      github.event_name == 'workflow_run' && github.run_attempt == '1' &&
+      github.workflow_ref == format('{0}/.github/workflows/public-demo-worker-rollout.yml@refs/heads/main', github.repository) &&
+      vars.PUBLIC_DEMO_AUTOMATIC_ROLLOUT == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      evidence: ${{ steps.decision.outputs.action == 'unchanged' && inputs.evidence || steps.replacement.outputs.artifact-id }}
+      evidence_run: ${{ steps.decision.outputs.action == 'unchanged' && github.event.workflow_run.id || github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download the original package and decision by immutable ID
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.package }},${{ inputs.evidence }}
+          merge-multiple: false
+          path: ${{ runner.temp }}/pinned
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Check the original CD publication after waiting for the Worker
+        id: cd
+        env:
+          SOURCE: ${{ inputs.source }}
+          CD_ARTIFACT: ${{ inputs.publication }}
+          CD_RUN: ${{ inputs.publication_run }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY_ID: ${{ github.event.repository.id }}
+        run: |
+          result=$(python3 -m scripts.public_demo_preflight reconcile-publication \
+            --manifest "$RUNNER_TEMP/pinned/public-demo-$SOURCE/artifact/public-demo-manifest.json" \
+            --repository "$GITHUB_REPOSITORY" --repository-id "$REPOSITORY_ID")
+          if [[ "$result" == current=false ]]; then
+            echo "The queued Nightly was superseded." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          grep -Fxq 'current=true' <<< "$result"
+          grep -Fxq "artifact_id=$CD_ARTIFACT" <<< "$result"
+          grep -Fxq "run_id=$CD_RUN" <<< "$result"
+          echo 'current=true' >> "$GITHUB_OUTPUT"
+      - name: Find the served checkpoint after the preceding rollout
+        id: served
+        if: steps.cd.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY_ID: ${{ github.event.repository.id }}
+          SEED: ${{ vars.PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID }}
+        run: |
+          python3 -m scripts.public_demo_requalification discover --seed "$SEED" \
+            --repository "$GITHUB_REPOSITORY" --repository-id "$REPOSITORY_ID" \
+            --selection "$RUNNER_TEMP/served.json" >> "$GITHUB_OUTPUT"
+      - name: Download the deployed checkpoint
+        if: steps.served.outputs.id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.served.outputs.id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/deployed
+          run-id: ${{ steps.served.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Decide whether the packaged preflight needs replacement
+        id: decision
+        if: steps.served.outputs.id != ''
+        env:
+          SOURCE: ${{ inputs.source }}
+          CD_ARTIFACT: ${{ inputs.publication }}
+          CD_RUN: ${{ inputs.publication_run }}
+          PACKAGE_ID: ${{ inputs.package }}
+          EVIDENCE_ID: ${{ inputs.evidence }}
+          PACKAGING_RUN: ${{ github.event.workflow_run.id }}
+          PACKAGING_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          python3 -m scripts.public_demo_requalification requalify \
+            --source "$SOURCE" --cd-artifact "$CD_ARTIFACT" --cd-run "$CD_RUN" \
+            --package-id "$PACKAGE_ID" --evidence-id "$EVIDENCE_ID" \
+            --package "$RUNNER_TEMP/pinned/public-demo-$SOURCE" \
+            --evidence "$RUNNER_TEMP/pinned/public-demo-preflight-$PACKAGING_RUN-$PACKAGING_ATTEMPT" \
+            --selection "$RUNNER_TEMP/served.json" --retained "$RUNNER_TEMP/deployed" \
+            --output "$RUNNER_TEMP/requalified" >> "$GITHUB_OUTPUT"
+      - name: Retain revised evidence before requesting environment approval
+        id: replacement
+        if: steps.decision.outputs.action == 'requalified'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-demo-requalification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/requalified
+          if-no-files-found: error
+          retention-days: 90
+      - name: Record the preflight for the environment reviewer
+        if: always()
+        env:
+          ACTION: ${{ steps.decision.outputs.action }}
+          ORIGINAL: ${{ inputs.evidence }}
+          REPLACEMENT: ${{ steps.replacement.outputs.artifact-id }}
+          CHECKPOINT: ${{ steps.served.outputs.id }}
+        run: |
+          printf 'Preflight decision %s, original artifact %s, revised artifact %s, served checkpoint %s\n' \
+            "${ACTION:-hold}" "$ORIGINAL" "${REPLACEMENT:-none}" "${CHECKPOINT:-unavailable}" >> "$GITHUB_STEP_SUMMARY"
+
+  activate:
+    name: Activate the approved public demo Worker version
+    needs: refresh
+    if: needs.refresh.result == 'success' && needs.refresh.outputs.evidence != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: public-demo
+    steps:
+      - name: Check out trusted rollout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm an explicit approval for this deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVAL_ENVIRONMENT_ID: ${{ inputs.environment_id }}
+          TRUSTED_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          ROLLOUT_REPOSITORY_ID: ${{ github.event.repository.id }}
+          ROLLOUT_ENABLED: ${{ vars.PUBLIC_DEMO_AUTOMATIC_ROLLOUT }}
+          APPROVED_PACKAGE: ${{ inputs.package }}
+          APPROVED_EVIDENCE: ${{ needs.refresh.outputs.evidence }}
+          EVIDENCE_RUN: ${{ needs.refresh.outputs.evidence_run }}
+          PACKAGED_EVIDENCE: ${{ inputs.evidence }}
+          PACKAGING_RUN: ${{ github.event.workflow_run.id }}
+          CD_RECEIPT: ${{ inputs.publication }}
+          CD_RUN: ${{ inputs.publication_run }}
+        run: |
+          test "$ROLLOUT_ENABLED" = true
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" | \
+            jq -e --argjson id "$APPROVAL_ENVIRONMENT_ID" \
+              'any(.[]; .state=="approved" and any(.environments[]; .id==$id))' > /dev/null
+          mkdir -p "$RUNNER_TEMP/rollout-records"
+          jq -n --arg run "$GITHUB_RUN_ID" --arg packaging "$PACKAGING_RUN" \
+            --arg repo "$ROLLOUT_REPOSITORY_ID" --arg rev "$TRUSTED_WORKFLOW_SHA" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg package "$APPROVED_PACKAGE" --arg evidence "$APPROVED_EVIDENCE" \
+            --arg evidence_run "$EVIDENCE_RUN" --arg packaged_evidence "$PACKAGED_EVIDENCE" \
+            --arg cd_receipt "$CD_RECEIPT" --arg cd_run "$CD_RUN" \
+            --arg environment "$APPROVAL_ENVIRONMENT_ID" \
+            '{repository_id:$repo,workflow_sha:$rev,run_attempt:$attempt,rollout_run_id:$run,packaging_run_id:$packaging,package_artifact_id:$package,preflight_artifact_id:$evidence,preflight_run_id:$evidence_run,packaged_preflight_artifact_id:$packaged_evidence,approval_environment_id:$environment,cd_artifact_id:$cd_receipt,cd_run_id:$cd_run}' \
+            > "$RUNNER_TEMP/rollout-records/approved-inputs.json"
+      - name: Download the approved package and evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.package }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/approved-rollout/public-demo-${{ inputs.source }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Download the selected evidence for this approval
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.refresh.outputs.evidence }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/approved-evidence
+          run-id: ${{ needs.refresh.outputs.evidence_run }}
+          github-token: ${{ github.token }}
+      - name: Reconcile the approved CD publication after waiting
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY_ID: ${{ github.event.repository.id }}
+          SOURCE: ${{ inputs.source }}
+          CD_RECEIPT: ${{ inputs.publication }}
+          CD_RUN: ${{ inputs.publication_run }}
+        run: |
+          manifest="$RUNNER_TEMP/approved-rollout/public-demo-$SOURCE/artifact/public-demo-manifest.json"
+          resolved=$(python3 -m scripts.public_demo_preflight reconcile-publication \
+            --manifest "$manifest" --repository "$GITHUB_REPOSITORY" --repository-id "$REPOSITORY_ID")
+          if [[ "$resolved" == current=false ]]; then
+            echo 'hold=The approved CD publication no longer matches live Nightly.' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          grep -Fxq 'current=true' <<< "$resolved"
+          grep -Fxq "artifact_id=$CD_RECEIPT" <<< "$resolved"
+          grep -Fxq "run_id=$CD_RUN" <<< "$resolved"
+          echo 'eligible=true' >> "$GITHUB_OUTPUT"
+      - name: Re-resolve the currently served deployment checkpoint
+        id: retained
+        if: steps.current.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOOTSTRAP_ID: ${{ vars.PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID }}
+          REPOSITORY_ID: ${{ github.event.repository.id }}
+        run: |
+          python3 -m scripts.public_demo_preflight discover-checkpoint --bootstrap-id "$BOOTSTRAP_ID" \
+            --repository "$GITHUB_REPOSITORY" --repository-id "$REPOSITORY_ID" \
+            --output "$RUNNER_TEMP/rollout-records/checkpoint-selection.json" >> "$GITHUB_OUTPUT"
+      - name: Download the immutable retained checkpoint
+        if: steps.retained.outputs.id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.retained.outputs.id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/retained-rollout
+          run-id: ${{ steps.retained.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Prepare the verified version and activation intent
+        id: prepare
+        if: steps.retained.outputs.id != ''
+        env:
+          SOURCE: ${{ inputs.source }}
+          RETAINED_SOURCE: ${{ steps.retained.outputs.source }}
+          PUBLIC_DEMO_WORKERS_ACCOUNT_ID: ${{ vars.PUBLIC_DEMO_WORKERS_ACCOUNT_ID }}
+          PUBLIC_DEMO_WORKERS_TOKEN: ${{ secrets.PUBLIC_DEMO_WORKERS_TOKEN }}
+        run: |
+          python3 -m scripts.public_demo_worker_rollout --phase prepare \
+            --source-commit "$SOURCE" --retained-source "$RETAINED_SOURCE" \
+            --host-commit "$(git rev-parse HEAD)" --repository . \
+            --candidate "$RUNNER_TEMP/approved-rollout/public-demo-$SOURCE" \
+            --evidence "$RUNNER_TEMP/approved-evidence" \
+            --retained "$RUNNER_TEMP/retained-rollout" --scratch "$RUNNER_TEMP/rollout-records" \
+            --checkpoint-selection "$RUNNER_TEMP/rollout-records/checkpoint-selection.json" \
+            --checkpoint "$RUNNER_TEMP/next-checkpoint"
+          echo "action=$(jq -er '.action' "$RUNNER_TEMP/rollout-records/rollout.json")" >> "$GITHUB_OUTPUT"
+          if [[ $(jq -r .action "$RUNNER_TEMP/rollout-records/rollout.json") == prepared ]]; then
+            echo "marker=$(jq -er .intent "$RUNNER_TEMP/rollout-records/rollout.json")" >> "$GITHUB_OUTPUT"
+            name=$(python3 -m scripts.public_demo_pending_checkpoint intent-name \
+              --intent "$RUNNER_TEMP/next-checkpoint/activation-intent.json")
+            echo "intent_name=$name" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Retain the activation intent and candidate rollback bytes before switching
+        id: intent
+        if: steps.prepare.outputs.action == 'prepared'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.prepare.outputs.intent_name }}
+          path: ${{ runner.temp }}/next-checkpoint
+          if-no-files-found: error
+          retention-days: 90
+      - name: Read the retained intent by immutable artifact ID
+        if: steps.intent.outputs.artifact-id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.intent.outputs.artifact-id }}
+          path: ${{ runner.temp }}/retained-activation-intent
+          merge-multiple: true
+      - name: Record the immutable intent reference
+        if: steps.intent.outputs.artifact-id != ''
+        env:
+          INTENT_ARTIFACT: ${{ steps.intent.outputs.artifact-id }}
+          INTENT_DIGEST: ${{ steps.intent.outputs.artifact-digest }}
+          MARKER: ${{ steps.prepare.outputs.marker }}
+        run: |
+          printf 'Activation intent artifact %s, SHA-256 %s, transaction marker %s\n' \
+            "$INTENT_ARTIFACT" "$INTENT_DIGEST" "$MARKER" >> "$GITHUB_STEP_SUMMARY"
+      - name: Requalify and activate the durably recorded version
+        id: rollout
+        if: steps.intent.outputs.artifact-id != ''
+        env:
+          EXPECTED_MARKER: ${{ steps.prepare.outputs.marker }}
+          SOURCE: ${{ inputs.source }}
+          RETAINED_SOURCE: ${{ steps.retained.outputs.source }}
+          PUBLIC_DEMO_WORKERS_ACCOUNT_ID: ${{ vars.PUBLIC_DEMO_WORKERS_ACCOUNT_ID }}
+          PUBLIC_DEMO_WORKERS_TOKEN: ${{ secrets.PUBLIC_DEMO_WORKERS_TOKEN }}
+        run: |
+          python3 -m scripts.public_demo_worker_rollout --phase activate \
+            --intent "$RUNNER_TEMP/retained-activation-intent/activation-intent.json" --expected-marker "$EXPECTED_MARKER" \
+            --source-commit "$SOURCE" --retained-source "$RETAINED_SOURCE" \
+            --host-commit "$(git rev-parse HEAD)" --repository . \
+            --candidate "$RUNNER_TEMP/approved-rollout/public-demo-$SOURCE" \
+            --evidence "$RUNNER_TEMP/approved-evidence" \
+            --retained "$RUNNER_TEMP/retained-rollout" --scratch "$RUNNER_TEMP/rollout-records" \
+            --checkpoint-selection "$RUNNER_TEMP/rollout-records/checkpoint-selection.json" \
+            --checkpoint "$RUNNER_TEMP/next-checkpoint"
+          echo "action=$(jq -er '.action' "$RUNNER_TEMP/rollout-records/rollout.json")" >> "$GITHUB_OUTPUT"
+      - name: Retain the acknowledged deployment checkpoint
+        if: steps.rollout.outputs.action == 'promote'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-demo-last-good-${{ inputs.source }}
+          path: ${{ runner.temp }}/next-checkpoint
+          if-no-files-found: error
+          retention-days: 90
+      - name: Preserve the rollout outcome
+        if: always()
+        env:
+          HOLD_REASON: ${{ steps.current.outputs.hold || steps.retained.outputs.hold }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/rollout-records"
+          result="$RUNNER_TEMP/rollout-records/rollout.json"
+          if [[ ! -s "$result" ]]; then
+            if [[ -n "$HOLD_REASON" ]]; then
+              jq -n --arg reason "$HOLD_REASON" '{action:"hold", reason:$reason}' > "$result"
+            else
+              jq -n '{action:"error", reason:"Rollout stopped before activation evidence."}' > "$result"
+            fi
+          fi
+          record="$RUNNER_TEMP/next-checkpoint/promotion-record.json"
+          if [[ -f "$record" ]]; then cp "$record" "$RUNNER_TEMP/rollout-records/"; fi
+          jq -r '"Public demo Worker rollout — " + .action' "$result" >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain rollout and verification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-demo-worker-rollout-${{ github.run_id }}
+          path: ${{ runner.temp }}/rollout-records
+          if-no-files-found: error
+          retention-days: 90

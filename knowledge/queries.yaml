@@ -82,5 +82,11 @@
 - query: What exact bytes does SIG_CLAIM sign for node enrollment?
   expect: architecture/shared-enrollment-boundary
 
+- query: How does the public demo gate prove a build only makes same-origin static requests?
+  expect: decisions/public-demo-browser-gate
+
+- query: When is a public demo artifact eligible for promotion?
+  expect: decisions/public-demo-browser-gate
+
 - query: Which review questions should I ask of my own diff before opening a pull request?
   expect: workflows/review-lenses
