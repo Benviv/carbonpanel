@@ -43,6 +43,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { CarbonErrorState } from '$lib/components/carbon';
 	import { apiFetch } from '$lib/api/fetch';
 	import { apiErrorMessage } from '$lib/api/response-error';
+	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+	import { actionErrorMessage } from '$lib/features/modpacks/studio/action-error';
+	import type { PackSummary as ProtoPackSummary } from '$lib/proto/carbonpanel/v1/packwiz_pb';
 	import {
 		DEFAULT_EXPORT_OPTIONS,
 		EXPORT_FORMATS,
@@ -158,17 +161,29 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	let loadError = $state('');
 
+	function mapProtoPackSummary(summary: ProtoPackSummary): PackSummary {
+		return {
+			id: summary.id,
+			name: summary.name,
+			author: summary.author,
+			version: summary.version,
+			mc_version: summary.mcVersion,
+			mod_loader: summary.modLoader,
+			loader_version: summary.loaderVersion,
+			mod_count: summary.modCount,
+			updated_at: summary.updatedAt
+		};
+	}
+
 	async function loadPacks() {
 		loading = true;
 		loadError = '';
 		try {
-			const res = await apiFetch('/api/v1/packwiz/packs');
-			if (!res.ok) throw new Error(await apiErrorMessage(res));
-			const data = await res.json();
-			packs = data.packs || [];
+			const response = await rpcClient.packwiz.listPacks({}, silentCallOptions);
+			packs = response.packs.map(mapProtoPackSummary);
 		} catch (err) {
 			console.error('Failed to load packwiz projects:', err);
-			loadError = err instanceof Error ? err.message : 'Failed to load custom modpack projects';
+			loadError = actionErrorMessage(err, 'Failed to load custom modpack projects');
 			toast.error('Failed to load custom modpack projects');
 		} finally {
 			loading = false;
@@ -250,19 +265,17 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	async function clonePack(pack: PackSummary) {
 		try {
-			const res = await apiFetch(`/api/v1/packwiz/packs/${pack.id}/clone`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ name: `Copy of ${pack.name}` })
-			});
-			if (!res.ok) throw new Error(await apiErrorMessage(res));
-			const cloned = await res.json();
+			const response = await rpcClient.packwiz.clonePack(
+				{ packId: pack.id, name: `Copy of ${pack.name}` },
+				silentCallOptions
+			);
+			if (!response.pack) throw new Error('Failed to duplicate pack');
 			toast.success(`Duplicated "${pack.name}"`);
 			await loadPacks();
-			goto(resolve('/modpacks/studio/[id]', { id: cloned.id }));
+			goto(resolve('/modpacks/studio/[id]', { id: response.pack.id }));
 		} catch (err) {
 			console.error('Clone failed:', err);
-			toast.error((err instanceof Error ? err.message : undefined) || 'Failed to duplicate pack');
+			toast.error(actionErrorMessage(err, 'Failed to duplicate pack'));
 		}
 	}
 
@@ -278,13 +291,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		const pack = pendingDelete;
 		if (!pack) return;
 		try {
-			const res = await apiFetch(`/api/v1/packwiz/packs/${pack.id}`, { method: 'DELETE' });
-			if (!res.ok) throw new Error(await apiErrorMessage(res));
+			await rpcClient.packwiz.deletePack({ packId: pack.id }, silentCallOptions);
 			toast.success(`Deleted modpack "${pack.name}"`);
 			packs = packs.filter((p) => p.id !== pack.id);
 		} catch (err) {
 			console.error('Failed to delete pack:', err);
-			toast.error((err instanceof Error ? err.message : undefined) || 'Failed to delete modpack');
+			toast.error(actionErrorMessage(err, 'Failed to delete modpack'));
 		}
 	}
 

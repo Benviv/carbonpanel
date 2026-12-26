@@ -10,11 +10,11 @@
  * already in the pack are not reinstalled, cycles are guarded by a visited
  * set and the walk is depth-bounded. Unresolvable dependencies are skipped
  * without failing the whole workflow. Version lookup uses the generated
- * ModBrowse RPC; adding a resolved dependency still uses the Packwiz adapter.
+ * ModBrowse RPC; adding a resolved dependency uses PackwizService.AddPackMod.
  */
 
 import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
-import { mapModVersion } from './mod-actions';
+import { mapModVersion, toProtoPackMod, type ModItem } from './mod-actions';
 
 /** One dependency entry of a mod version payload (Modrinth/CurseForge shape). */
 export interface VersionDependency {
@@ -58,10 +58,7 @@ export interface DependencyInstallInput {
  * Installs the required (transitive) dependencies of a mod that was just
  * added to a pack and returns how many dependencies were added.
  */
-export async function installRequiredDependencies(
-	input: DependencyInstallInput,
-	apiFetch: ApiFetch
-): Promise<number> {
+export async function installRequiredDependencies(input: DependencyInstallInput): Promise<number> {
 	// Seed the visited set from the pack so installed mods (by platform id or
 	// slug) are never reinstalled, then visit the added mod's own subtree.
 	const visited = new Set<string>();
@@ -71,7 +68,7 @@ export async function installRequiredDependencies(
 		if (m.slug) visited.add(`slug:${m.slug.toLowerCase()}`);
 	}
 	visited.add(`${input.platform.toLowerCase()}:${input.id.toLowerCase()}`);
-	return resolveAndAddDependencies(input, input.deps, 0, visited, apiFetch);
+	return resolveAndAddDependencies(input, input.deps, 0, visited);
 }
 
 // Recursively installs required (transitive) dependencies of an added mod
@@ -81,8 +78,7 @@ async function resolveAndAddDependencies(
 	input: DependencyInstallInput,
 	deps: VersionDependency[],
 	depth: number,
-	visited: Set<string>,
-	apiFetch: ApiFetch
+	visited: Set<string>
 ): Promise<number> {
 	if (depth > 3) return 0;
 	let added = 0;
@@ -126,7 +122,7 @@ async function resolveAndAddDependencies(
 			const depSlug = depId.toLowerCase();
 			if (visited.has(`slug:${depSlug}`)) continue;
 			visited.add(`slug:${depSlug}`);
-			const depMod = {
+			const depMod: ModItem = {
 				slug: depSlug,
 				name: ver.name || ver.version_number || depSlug,
 				file_name: ver.file_name || ver.fileName || 'mod.jar',
@@ -138,20 +134,22 @@ async function resolveAndAddDependencies(
 				file_size: ver.file_size || ver.fileSize,
 				pinned: false
 			};
-			const addRes = await apiFetch(`/api/v1/packwiz/packs/${input.packId}/mods`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(depMod)
-			});
-			if (!addRes.ok) continue;
+			try {
+				await rpcClient.packwiz.addPackMod(
+					{
+						packId: input.packId,
+						mod: toProtoPackMod(depMod),
+						resolveDependencies: false,
+						loader: '',
+						mcVersion: ''
+					},
+					silentCallOptions
+				);
+			} catch {
+				continue;
+			}
 			added++;
-			added += await resolveAndAddDependencies(
-				input,
-				ver.dependencies || [],
-				depth + 1,
-				visited,
-				apiFetch
-			);
+			added += await resolveAndAddDependencies(input, ver.dependencies || [], depth + 1, visited);
 		} catch (err) {
 			console.warn(`Skipping unresolvable dependency ${depId}:`, err);
 		}

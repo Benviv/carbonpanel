@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/packwiz"
@@ -281,5 +282,36 @@ func TestBatchPackModsReportsPerEntryFailures(t *testing.T) {
 	if len(invalid.Msg.Results) != 1 || invalid.Msg.Results[0].Success ||
 		invalid.Msg.Results[0].ErrorCode != "invalid_action" {
 		t.Fatalf("unknown action result: %+v", invalid.Msg.Results)
+	}
+}
+
+// TestPackwizServiceFormatsUpdatedAtAsRFC3339Nano guards parity with the REST
+// adapter's encoding/json formatting of time.Time. Go's Time.String() emits
+// zone abbreviations and monotonic suffixes that JS Date cannot parse.
+func TestPackwizServiceFormatsUpdatedAtAsRFC3339Nano(t *testing.T) {
+	aedt := time.FixedZone("AEDT", 11*3600)
+	base := time.Date(2026, time.December, 1, 20, 0, 0, 123456700, aedt)
+	// Attach a monotonic clock reading the same way time.Now() does.
+	withMono := time.Now().Round(0)
+	wantBase := base.Format(time.RFC3339Nano)
+	wantMono := withMono.Format(time.RFC3339Nano)
+
+	gotPack := packToProto(&packwiz.Pack{ID: "p1", UpdatedAt: base})
+	if gotPack.UpdatedAt != wantBase {
+		t.Fatalf("packToProto UpdatedAt = %q, want %q", gotPack.UpdatedAt, wantBase)
+	}
+	if strings.Contains(gotPack.UpdatedAt, "AEDT") || strings.Contains(gotPack.UpdatedAt, " m=") {
+		t.Fatalf("packToProto UpdatedAt leaked Go debug format: %q", gotPack.UpdatedAt)
+	}
+
+	gotSummary := packSummaryToProto(packwiz.PackSummary{ID: "p1", UpdatedAt: withMono})
+	if gotSummary.UpdatedAt != wantMono {
+		t.Fatalf("packSummaryToProto UpdatedAt = %q, want %q", gotSummary.UpdatedAt, wantMono)
+	}
+	if strings.Contains(gotSummary.UpdatedAt, " m=") {
+		t.Fatalf("packSummaryToProto UpdatedAt leaked monotonic clock: %q", gotSummary.UpdatedAt)
+	}
+	if parsed, err := time.Parse(time.RFC3339Nano, gotSummary.UpdatedAt); err != nil || !parsed.Equal(withMono) {
+		t.Fatalf("packSummaryToProto UpdatedAt did not round-trip as RFC3339Nano: %q (%v)", gotSummary.UpdatedAt, err)
 	}
 }

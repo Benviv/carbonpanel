@@ -328,7 +328,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		loadError = '';
 		loading = true;
 		try {
-			const data = await fetchStudioPack(requestedPackId, apiFetch);
+			const data = await fetchStudioPack(requestedPackId);
 			if (!packLoadSequence.isCurrent(sequence) || packId !== requestedPackId) return;
 			pack = data;
 			loadedMCVersion = data?.mc_version || '';
@@ -394,7 +394,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (!pack) return;
 		const newSide = nextModSide(mod.side);
 		try {
-			await patchMod(packId!, mod.slug, newSide, mod.pinned ?? false, apiFetch);
+			await patchMod(packId!, mod.slug, newSide, mod.pinned ?? false);
 			mod.side = newSide;
 			toast.success(`Set ${mod.name} side to ${newSide}`);
 		} catch (err) {
@@ -407,7 +407,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (!pack) return;
 		const newPinned = !mod.pinned;
 		try {
-			await patchMod(packId!, mod.slug, mod.side, newPinned, apiFetch);
+			await patchMod(packId!, mod.slug, mod.side, newPinned);
 			mod.pinned = newPinned;
 			// Pinned mods are excluded from update checks and unpinning re-opens
 			// them, so either direction invalidates cached availability.
@@ -422,7 +422,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	async function removeMod(mod: ModItem) {
 		if (!pack) return;
 		try {
-			await removeModFromPack(packId!, mod.slug, apiFetch);
+			await removeModFromPack(packId!, mod.slug);
 			pack.mods = (pack.mods || []).filter((m) => m.slug !== mod.slug);
 			selectedSlugs = selectedSlugs.filter((s) => s !== mod.slug);
 			toast.success(`Removed ${mod.name} from modpack`);
@@ -435,7 +435,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	async function runBatchAction(action: 'set_side' | 'pin' | 'unpin' | 'remove', side?: string) {
 		if (!pack || selectedSlugs.length === 0) return;
 		try {
-			await batchModAction(packId!, action, selectedSlugs, side, apiFetch);
+			await batchModAction(packId!, action, selectedSlugs, side);
 			toast.success(`Batch action applied to ${selectedSlugs.length} mods`);
 			selectedSlugs = [];
 			await loadPack();
@@ -451,7 +451,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		const requestPackId = packId;
 		checkingUpdates = true;
 		try {
-			const { updates, availableCount } = await fetchPackUpdates(packId!, apiFetch);
+			const { updates, availableCount } = await fetchPackUpdates(packId!);
 			// Drop responses that belong to a previous pack or to results that
 			// were invalidated while this request was in flight.
 			if (!updateCheckSequence.isCurrent(seq) || requestPackId !== packId) return;
@@ -548,7 +548,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (!packId) return;
 		refreshing = true;
 		try {
-			await refreshPack(packId!, apiFetch);
+			await refreshPack(packId!);
 			toast.success('Packwiz index refreshed');
 			await loadPack();
 			await loadRawTomls();
@@ -677,25 +677,22 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		addingSlugs = { ...addingSlugs, [item.id]: side };
 		try {
 			const newMod = modFromSearch(item, selectedVer, side);
-			await postMod(request.packId, newMod, apiFetch);
+			await postMod(request.packId, newMod);
 
 			if (isCurrentModAdd(request)) toast.success(`Added ${item.title} (${side}) to the pack`);
 
 			// Keep dependency writes with the confirmed pack across route changes.
 			try {
-				const depCount = await installRequiredDependencies(
-					{
-						deps: selectedVer.dependencies || [],
-						platform: item.platform,
-						id: item.id,
-						side,
-						packId: request.packId,
-						modLoader: request.modLoader,
-						mcVersion: request.mcVersion,
-						existingMods
-					},
-					apiFetch
-				);
+				const depCount = await installRequiredDependencies({
+					deps: selectedVer.dependencies || [],
+					platform: item.platform,
+					id: item.id,
+					side,
+					packId: request.packId,
+					modLoader: request.modLoader,
+					mcVersion: request.mcVersion,
+					existingMods
+				});
 				if (depCount > 0 && isCurrentModAdd(request)) {
 					toast.success(
 						`Auto-installed ${depCount} required dependenc${depCount === 1 ? 'y' : 'ies'}`
@@ -736,17 +733,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 		addingUrlMod = true;
 		try {
-			const created = await postUrlMod(
-				packId!,
-				{
-					name: urlModName,
-					fileName: urlModFileName,
-					downloadUrl: urlModDownloadUrl,
-					side: urlModSide,
-					pinned: urlModPinned
-				},
-				apiFetch
-			);
+			const created = await postUrlMod(packId!, {
+				name: urlModName,
+				fileName: urlModFileName,
+				downloadUrl: urlModDownloadUrl,
+				side: urlModSide,
+				pinned: urlModPinned
+			});
 			toast.success(`Added custom mod "${created.name}" from URL`);
 			searchDrawerOpen = false;
 			urlModName = '';

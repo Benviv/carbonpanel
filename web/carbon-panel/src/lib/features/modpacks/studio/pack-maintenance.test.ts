@@ -1,38 +1,90 @@
 // SPDX-License-Identifier: MPL-2.0
-// Regression coverage for the extracted Studio maintenance workflows: the
-// update map is keyed by slug with the available count derived from
-// `update_available`, missing update arrays read as empty, and the refresh
-// request keeps its shape while failures surface the response message.
-import { describe, test } from 'node:test';
+// Regression coverage for the extracted Studio maintenance workflows:
+// PackwizService.CheckUpdates and RefreshPack calls, slug-keyed update map
+// with available count derived from `updateAvailable`, empty update lists,
+// silent call options and Connect error propagation.
+import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+// @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
+import { mock } from 'bun:test';
 
-import {
-	fetchPackUpdates,
-	refreshPack,
-	type ApiFetch,
-	type ModUpdateInfo
-} from './pack-maintenance';
+import type { ModUpdateInfo } from './pack-maintenance';
 
-interface RecordedRequest {
-	url: string;
-	init?: RequestInit;
+mock.module('$app/navigation', () => ({
+	goto: () => Promise.resolve(),
+	invalidateAll: () => Promise.resolve(),
+	onNavigate: () => {},
+	beforeNavigate: () => {},
+	afterNavigate: () => {},
+	pushState: () => {},
+	replaceState: () => {},
+	preloadData: () => Promise.resolve()
+}));
+mock.module('$app/paths', () => ({
+	resolve: (path: string) => path,
+	asset: (path: string) => path
+}));
+mock.module('$app/env', () => ({ browser: false }));
+mock.module('$app/state', () => ({
+	page: { url: new URL('http://localhost/'), params: {}, data: {} }
+}));
+mock.module('svelte-sonner', () => ({
+	toast: { error: () => {}, success: () => {}, info: () => {} }
+}));
+
+const { Code, ConnectError } = await import('@connectrpc/connect');
+const { rpcClient, silentCallOptions } = await import('$lib/api/rpc-client');
+const { fetchPackUpdates, refreshPack } = await import('./pack-maintenance');
+
+const originalPackwizClient = rpcClient.packwiz;
+
+interface MaintenanceClient {
+	checkUpdates: (
+		request: { packId: string; kind: string },
+		options?: unknown
+	) => Promise<{ updates: unknown[] }>;
+	refreshPack: (
+		request: { packId: string },
+		options?: unknown
+	) => Promise<{ success: boolean; message: string }>;
 }
 
-function transport(handler: (url: string, init?: RequestInit) => Response) {
-	const requests: RecordedRequest[] = [];
-	const apiFetch: ApiFetch = (input, init) => {
-		const url = typeof input === 'string' ? input : String(input);
-		requests.push({ url, init });
-		return handler(url, init);
+function stubPackwiz(overrides: Partial<MaintenanceClient> = {}) {
+	const stub: MaintenanceClient = {
+		checkUpdates: async () => {
+			throw new Error('unexpected checkUpdates call');
+		},
+		refreshPack: async () => {
+			throw new Error('unexpected refreshPack call');
+		},
+		...overrides
 	};
-	return { apiFetch, requests };
+	(rpcClient as unknown as { packwiz: MaintenanceClient }).packwiz = stub;
+	return stub;
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { 'Content-Type': 'application/json' }
-	});
+afterEach(() => {
+	(rpcClient as unknown as { packwiz: typeof originalPackwizClient }).packwiz =
+		originalPackwizClient;
+});
+
+function protoUpdate(overrides: Record<string, unknown> & { slug: string }) {
+	return {
+		name: overrides.slug,
+		kind: 'mod',
+		platform: 'modrinth',
+		currentVersionId: 'v1',
+		latestVersionId: 'v2',
+		latestFileName: 'mod.jar',
+		latestDownloadUrl: 'https://example.test/mod.jar',
+		latestHashFormat: '',
+		latestHash: '',
+		latestSha512: '',
+		changelog: '',
+		updateAvailable: false,
+		pinned: false,
+		...overrides
+	};
 }
 
 function update(overrides: Partial<ModUpdateInfo> & { slug: string }): ModUpdateInfo {
@@ -51,38 +103,68 @@ function update(overrides: Partial<ModUpdateInfo> & { slug: string }): ModUpdate
 
 describe('studio pack maintenance', () => {
 	test('keys updates by slug and counts only available updates', async () => {
-		const stale = update({ slug: 'stale', update_available: true });
-		const fresh = update({ slug: 'fresh', update_available: false });
-		const { apiFetch, requests } = transport(() => jsonResponse({ updates: [stale, fresh] }));
-		const result = await fetchPackUpdates('pack-1', apiFetch);
-		assert.deepEqual(result.updates, { stale, fresh });
+		const requests: Array<{ packId: string; kind: string }> = [];
+		const optionsSeen: unknown[] = [];
+		stubPackwiz({
+			checkUpdates: async (request, options) => {
+				requests.push(request);
+				optionsSeen.push(options);
+				return {
+					updates: [
+						protoUpdate({ slug: 'stale', updateAvailable: true }),
+						protoUpdate({ slug: 'fresh', updateAvailable: false })
+					]
+				};
+			}
+		});
+		const result = await fetchPackUpdates('pack-1');
+		assert.deepEqual(result.updates, {
+			stale: update({ slug: 'stale', update_available: true }),
+			fresh: update({ slug: 'fresh', update_available: false })
+		});
 		assert.equal(result.availableCount, 1);
-		assert.deepEqual(requests, [{ url: '/api/v1/packwiz/packs/pack-1/updates', init: undefined }]);
+		assert.deepEqual(requests, [{ packId: 'pack-1', kind: '' }]);
+		assert.deepEqual(optionsSeen, [silentCallOptions]);
 	});
 
-	test('treats a missing updates array as empty', async () => {
-		const { apiFetch } = transport(() => jsonResponse({}));
-		assert.deepEqual(await fetchPackUpdates('pack-1', apiFetch), {
+	test('treats an empty updates list as empty', async () => {
+		stubPackwiz({ checkUpdates: async () => ({ updates: [] }) });
+		assert.deepEqual(await fetchPackUpdates('pack-1'), {
 			updates: {},
 			availableCount: 0
 		});
 	});
 
-	test('surfaces the status when the update check fails', async () => {
-		const { apiFetch } = transport(() => jsonResponse({}, 500));
-		await assert.rejects(fetchPackUpdates('pack-1', apiFetch), /HTTP 500/);
+	test('propagates Connect errors when the update check fails', async () => {
+		stubPackwiz({
+			checkUpdates: async () => {
+				throw new ConnectError('pack not found', Code.NotFound);
+			}
+		});
+		await assert.rejects(fetchPackUpdates('pack-1'), /pack not found/);
 	});
 
-	test('posts a pack refresh with no body', async () => {
-		const { apiFetch, requests } = transport(() => jsonResponse({}));
-		await refreshPack('pack-1', apiFetch);
-		assert.deepEqual(requests, [
-			{ url: '/api/v1/packwiz/packs/pack-1/refresh', init: { method: 'POST' } }
-		]);
+	test('calls PackwizService.RefreshPack with silent options', async () => {
+		const requests: Array<{ packId: string }> = [];
+		const optionsSeen: unknown[] = [];
+		stubPackwiz({
+			refreshPack: async (request, options) => {
+				requests.push(request);
+				optionsSeen.push(options);
+				return { success: true, message: 'ok' };
+			}
+		});
+		await refreshPack('pack-1');
+		assert.deepEqual(requests, [{ packId: 'pack-1' }]);
+		assert.deepEqual(optionsSeen, [silentCallOptions]);
 	});
 
-	test('surfaces the status when refresh fails', async () => {
-		const { apiFetch } = transport(() => jsonResponse({}, 503));
-		await assert.rejects(refreshPack('pack-1', apiFetch), /HTTP 503/);
+	test('propagates Connect errors when refresh fails', async () => {
+		stubPackwiz({
+			refreshPack: async () => {
+				throw new ConnectError('refresh unavailable', Code.FailedPrecondition);
+			}
+		});
+		await assert.rejects(refreshPack('pack-1'), /refresh unavailable/);
 	});
 });

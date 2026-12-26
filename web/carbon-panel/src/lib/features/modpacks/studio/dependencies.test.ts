@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // Regression coverage for the extracted Studio dependency reconciliation
-// workflow: version lookup via generated ModBrowse RPCs, Packwiz install calls,
-// required-only filtering, already-installed skips, cycle and depth guards,
-// and best-effort failures.
+// workflow: version lookup via generated ModBrowse RPCs, dependency installs
+// via PackwizService.AddPackMod, required-only filtering, already-installed
+// skips, cycle and depth guards, and best-effort failures.
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
 
-import type {
-	ApiFetch,
-	DependencyInstallInput,
-	InstalledPackMod,
-	VersionDependency
-} from './dependencies';
+import type { DependencyInstallInput, InstalledPackMod, VersionDependency } from './dependencies';
 
 mock.module('$app/navigation', () => ({
 	goto: () => Promise.resolve(),
@@ -40,11 +35,6 @@ mock.module('svelte-sonner', () => ({
 const { rpcClient, silentCallOptions } = await import('$lib/api/rpc-client');
 const { installRequiredDependencies } = await import('./dependencies');
 
-interface RecordedRequest {
-	url: string;
-	init?: RequestInit;
-}
-
 interface BrowseRequest {
 	serverId: string;
 	project: string;
@@ -57,7 +47,16 @@ interface BrowseClient {
 	getModVersions: (request: BrowseRequest, options?: unknown) => Promise<{ versions: unknown[] }>;
 }
 
+interface AddModRequest {
+	packId: string;
+	mod: Record<string, unknown>;
+	resolveDependencies: boolean;
+	loader: string;
+	mcVersion: string;
+}
+
 const originalBrowseClient = rpcClient.modBrowse;
+const originalPackwizClient = rpcClient.packwiz;
 
 function stubVersions(
 	handler: (request: BrowseRequest) => { versions: unknown[] } | Promise<{ versions: unknown[] }>
@@ -75,20 +74,25 @@ function stubVersions(
 	return { requests, optionsSeen };
 }
 
+function stubInstalls(handler: (request: AddModRequest) => unknown | Promise<unknown>) {
+	const installs: AddModRequest[] = [];
+	const installOptions: unknown[] = [];
+	(rpcClient as unknown as { packwiz: Record<string, unknown> }).packwiz = {
+		addPackMod: async (request: AddModRequest, options?: unknown) => {
+			installs.push(request);
+			installOptions.push(options);
+			return handler(request);
+		}
+	};
+	return { installs, installOptions };
+}
+
 afterEach(() => {
 	(rpcClient as unknown as { modBrowse: typeof originalBrowseClient }).modBrowse =
 		originalBrowseClient;
+	(rpcClient as unknown as { packwiz: typeof originalPackwizClient }).packwiz =
+		originalPackwizClient;
 });
-
-function transport(handler: (url: string, init?: RequestInit) => Response) {
-	const requests: RecordedRequest[] = [];
-	const apiFetch: ApiFetch = (input, init) => {
-		const url = typeof input === 'string' ? input : String(input);
-		requests.push({ url, init });
-		return handler(url, init);
-	};
-	return { apiFetch, requests };
-}
 
 function fixture(overrides: Partial<DependencyInstallInput> = {}) {
 	const input: DependencyInstallInput = {
@@ -135,30 +139,50 @@ describe('studio dependency reconciliation', () => {
 			{ dependency_type: 'required' }
 		];
 		const { requests, optionsSeen } = stubVersions(() => ({ versions: [singleVersion()] }));
-		const { apiFetch, requests: installs } = transport(() => new Response('{}', { status: 200 }));
+		const { installs, installOptions } = stubInstalls(() => ({ success: true }));
 
-		const added = await installRequiredDependencies(fixture({ deps }), apiFetch);
+		const added = await installRequiredDependencies(fixture({ deps }));
 
 		assert.equal(added, 1);
 		assert.deepEqual(requests, [EXPECTED_VERSION_REQUEST]);
 		// Silent: the dependency walk skips failed lookups without a global toast.
 		assert.deepEqual(optionsSeen, [silentCallOptions]);
-		assert.equal(installs.length, 1);
-		assert.equal(installs[0].url, '/api/v1/packwiz/packs/pack-1/mods');
-		assert.equal(installs[0].init?.method, 'POST');
-		assert.deepEqual(installs[0].init?.headers, { 'Content-Type': 'application/json' });
-		assert.equal(
-			installs[0].init?.body,
-			'{"slug":"fapi","name":"Fabric API","file_name":"fabric-api-0.1.jar","side":"both","platform":"modrinth","project_id":"fapi","version_id":"v1","download_url":"https://dl/fabric-api-0.1.jar","file_size":42,"pinned":false}'
-		);
+		assert.deepEqual(installOptions, [silentCallOptions]);
+		assert.deepEqual(installs, [
+			{
+				packId: 'pack-1',
+				mod: {
+					slug: 'fapi',
+					name: 'Fabric API',
+					fileName: 'fabric-api-0.1.jar',
+					side: 'both',
+					platform: 'modrinth',
+					projectId: 'fapi',
+					versionId: 'v1',
+					downloadUrl: 'https://dl/fabric-api-0.1.jar',
+					fileSize: 42n,
+					pinned: false,
+					kind: '',
+					optional: false,
+					default: false,
+					optionDescription: '',
+					hash: '',
+					hashFormat: '',
+					sha512: ''
+				},
+				resolveDependencies: false,
+				loader: '',
+				mcVersion: ''
+			}
+		]);
 	});
 
 	test('missing dependency_type defaults to required', async () => {
 		const deps: VersionDependency[] = [{ project_id: 'fapi' }];
 		const { requests } = stubVersions(() => ({ versions: [singleVersion()] }));
-		const { apiFetch, requests: installs } = transport(() => new Response('{}', { status: 200 }));
+		const { installs } = stubInstalls(() => ({ success: true }));
 
-		const added = await installRequiredDependencies(fixture({ deps }), apiFetch);
+		const added = await installRequiredDependencies(fixture({ deps }));
 
 		assert.equal(added, 1);
 		assert.deepEqual(requests, [EXPECTED_VERSION_REQUEST]);
@@ -177,14 +201,11 @@ describe('studio dependency reconciliation', () => {
 		const { requests } = stubVersions(() => {
 			assert.fail('no version lookup may run for installed mods');
 		});
-		const { apiFetch, requests: installs } = transport(() => {
+		const { installs } = stubInstalls(() => {
 			assert.fail('no install may run for installed mods');
 		});
 
-		const added = await installRequiredDependencies(
-			fixture({ deps, existingMods: existing }),
-			apiFetch
-		);
+		const added = await installRequiredDependencies(fixture({ deps, existingMods: existing }));
 
 		assert.equal(added, 0);
 		assert.equal(requests.length, 0);
@@ -195,12 +216,9 @@ describe('studio dependency reconciliation', () => {
 		const deps: VersionDependency[] = [{ project_id: 'fapi', dependency_type: 'required' }];
 		const existing: InstalledPackMod[] = [{ slug: 'Fapi', project_id: 'other' }];
 		const { requests } = stubVersions(() => ({ versions: [singleVersion()] }));
-		const { apiFetch, requests: installs } = transport(() => new Response('{}'));
+		const { installs } = stubInstalls(() => ({ success: true }));
 
-		const added = await installRequiredDependencies(
-			fixture({ deps, existingMods: existing }),
-			apiFetch
-		);
+		const added = await installRequiredDependencies(fixture({ deps, existingMods: existing }));
 
 		assert.equal(added, 0);
 		assert.equal(requests.length, 1);
@@ -213,14 +231,11 @@ describe('studio dependency reconciliation', () => {
 		const { requests } = stubVersions(() => {
 			assert.fail('an existing mod without platform must still be seeded');
 		});
-		const { apiFetch, requests: installs } = transport(() => {
+		const { installs } = stubInstalls(() => {
 			assert.fail('an existing mod must not be installed again');
 		});
 
-		const added = await installRequiredDependencies(
-			fixture({ deps, existingMods: existing }),
-			apiFetch
-		);
+		const added = await installRequiredDependencies(fixture({ deps, existingMods: existing }));
 
 		assert.equal(added, 0);
 		assert.equal(requests.length, 0);
@@ -232,11 +247,11 @@ describe('studio dependency reconciliation', () => {
 		const { requests } = stubVersions(() => {
 			assert.fail('the added mod is visited before the walk');
 		});
-		const { apiFetch, requests: installs } = transport(() => {
+		const { installs } = stubInstalls(() => {
 			assert.fail('the added mod must not be installed again');
 		});
 
-		const added = await installRequiredDependencies(fixture({ deps }), apiFetch);
+		const added = await installRequiredDependencies(fixture({ deps }));
 
 		assert.equal(added, 0);
 		assert.equal(requests.length, 0);
@@ -254,9 +269,9 @@ describe('studio dependency reconciliation', () => {
 				})
 			]
 		}));
-		const { apiFetch, requests: installs } = transport(() => new Response('{}'));
+		const { installs } = stubInstalls(() => ({ success: true }));
 
-		const added = await installRequiredDependencies(fixture({ deps }), apiFetch);
+		const added = await installRequiredDependencies(fixture({ deps }));
 
 		assert.equal(added, 2);
 		assert.deepEqual(
@@ -278,9 +293,9 @@ describe('studio dependency reconciliation', () => {
 				]
 			};
 		});
-		const { apiFetch, requests: installs } = transport(() => new Response('{}'));
+		const { installs } = stubInstalls(() => ({ success: true }));
 
-		const added = await installRequiredDependencies(fixture({ deps }), apiFetch);
+		const added = await installRequiredDependencies(fixture({ deps }));
 
 		assert.equal(added, 4);
 		assert.equal(installs.length, 4);
@@ -296,9 +311,9 @@ describe('studio dependency reconciliation', () => {
 			if (request.project === 'broken') throw new Error('not found');
 			return { versions: [singleVersion()] };
 		});
-		const { apiFetch, requests: installs } = transport(() => new Response('{}'));
+		const { installs } = stubInstalls(() => ({ success: true }));
 
-		const added = await installRequiredDependencies(fixture({ deps }), apiFetch);
+		const added = await installRequiredDependencies(fixture({ deps }));
 
 		assert.equal(added, 1);
 		assert.deepEqual(
@@ -308,15 +323,15 @@ describe('studio dependency reconciliation', () => {
 		// Best-effort skips stay silent even when the lookup fails.
 		assert.deepEqual(optionsSeen, [silentCallOptions, silentCallOptions]);
 		assert.equal(installs.length, 1);
-		assert.match(installs[0].init?.body as string, /"slug":"jei"/);
+		assert.equal(installs[0].mod.slug, 'jei');
 	});
 
 	test('skips dependencies with no compatible versions', async () => {
 		const deps: VersionDependency[] = [{ project_id: 'fapi', dependency_type: 'required' }];
 		const { requests } = stubVersions(() => ({ versions: [] }));
-		const { apiFetch, requests: installs } = transport(() => new Response('{}'));
+		const { installs } = stubInstalls(() => ({ success: true }));
 
-		const added = await installRequiredDependencies(fixture({ deps }), apiFetch);
+		const added = await installRequiredDependencies(fixture({ deps }));
 
 		assert.equal(added, 0);
 		assert.deepEqual(requests, [EXPECTED_VERSION_REQUEST]);
@@ -329,13 +344,12 @@ describe('studio dependency reconciliation', () => {
 			{ project_id: 'jei', dependency_type: 'required' }
 		];
 		const { requests } = stubVersions(() => ({ versions: [singleVersion()] }));
-		const { apiFetch, requests: installs } = transport((url, init) => {
-			if (url.includes('/packwiz/packs/') && String(init?.body || '').includes('rejected'))
-				return new Response('nope', { status: 500 });
-			return new Response('{}', { status: 200 });
+		const { installs } = stubInstalls((request) => {
+			if (request.mod.slug === 'rejected') throw new Error('nope');
+			return { success: true };
 		});
 
-		const added = await installRequiredDependencies(fixture({ deps }), apiFetch);
+		const added = await installRequiredDependencies(fixture({ deps }));
 
 		assert.equal(added, 1);
 		assert.equal(requests.length, 2);

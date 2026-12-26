@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // Regression coverage for the extracted Studio mod management/catalog workflow:
-// side rotation, exact PATCH/DELETE/POST/URL payloads, the CurseForge id-vs-slug
-// lookup, generated ModBrowse request/mapping and the search error mapping.
+// side rotation, generated PackwizService mutation requests/mapping, the
+// CurseForge id-vs-slug lookup, generated ModBrowse request/mapping and the
+// search error mapping.
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
 
-import type { ApiFetch, ModItem, SearchModResult } from './mod-actions';
+import type { ModItem, SearchModResult } from './mod-actions';
 
 mock.module('$app/navigation', () => ({
 	goto: () => Promise.resolve(),
@@ -45,28 +46,6 @@ const {
 	searchOnlineMods
 } = await import('./mod-actions');
 
-interface RecordedRequest {
-	url: string;
-	init?: RequestInit;
-}
-
-function transport(handler: (url: string, init?: RequestInit) => Response) {
-	const requests: RecordedRequest[] = [];
-	const apiFetch: ApiFetch = (input, init) => {
-		const url = typeof input === 'string' ? input : String(input);
-		requests.push({ url, init });
-		return handler(url, init);
-	};
-	return { apiFetch, requests };
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { 'Content-Type': 'application/json' }
-	});
-}
-
 interface BrowseRequest {
 	serverId: string;
 	query?: string;
@@ -81,7 +60,19 @@ interface BrowseClient {
 	getModVersions: (request: BrowseRequest, options?: unknown) => Promise<{ versions: unknown[] }>;
 }
 
+interface PackwizClient {
+	addPackMod: (request: Record<string, unknown>, options?: unknown) => Promise<unknown>;
+	addUrlMod: (
+		request: Record<string, unknown>,
+		options?: unknown
+	) => Promise<{ mod?: { name: string } }>;
+	updatePackMod: (request: Record<string, unknown>, options?: unknown) => Promise<unknown>;
+	deletePackMod: (request: Record<string, unknown>, options?: unknown) => Promise<unknown>;
+	batchPackMods: (request: Record<string, unknown>, options?: unknown) => Promise<unknown>;
+}
+
 const originalBrowseClient = rpcClient.modBrowse;
+const originalPackwizClient = rpcClient.packwiz;
 
 function stubBrowse(overrides: Partial<BrowseClient> = {}): BrowseClient {
 	const stub: BrowseClient = {
@@ -97,9 +88,34 @@ function stubBrowse(overrides: Partial<BrowseClient> = {}): BrowseClient {
 	return stub;
 }
 
+function stubPackwiz(overrides: Partial<PackwizClient> = {}): PackwizClient {
+	const stub: PackwizClient = {
+		addPackMod: async () => {
+			throw new Error('unexpected addPackMod call');
+		},
+		addUrlMod: async () => {
+			throw new Error('unexpected addUrlMod call');
+		},
+		updatePackMod: async () => {
+			throw new Error('unexpected updatePackMod call');
+		},
+		deletePackMod: async () => {
+			throw new Error('unexpected deletePackMod call');
+		},
+		batchPackMods: async () => {
+			throw new Error('unexpected batchPackMods call');
+		},
+		...overrides
+	};
+	(rpcClient as unknown as { packwiz: PackwizClient }).packwiz = stub;
+	return stub;
+}
+
 afterEach(() => {
 	(rpcClient as unknown as { modBrowse: typeof originalBrowseClient }).modBrowse =
 		originalBrowseClient;
+	(rpcClient as unknown as { packwiz: typeof originalPackwizClient }).packwiz =
+		originalPackwizClient;
 });
 
 function item(overrides: Partial<SearchModResult> = {}): SearchModResult {
@@ -157,69 +173,73 @@ describe('studio mod management', () => {
 		assert.equal(nextModSide('unknown'), 'both');
 	});
 
-	test('patches side and pinned with the exact body', async () => {
-		const { apiFetch, requests } = transport(() => jsonResponse({}));
-		await patchMod('pack-1', 'qa-mod', 'server', true, apiFetch);
-		assert.deepEqual(requests, [
-			{
-				url: '/api/v1/packwiz/packs/pack-1/mods/qa-mod',
-				init: {
-					method: 'PATCH',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ side: 'server', pinned: true })
-				}
+	test('updates side and pinned via PackwizService.UpdatePackMod', async () => {
+		const requests: Record<string, unknown>[] = [];
+		const optionsSeen: unknown[] = [];
+		stubPackwiz({
+			updatePackMod: async (request, options) => {
+				requests.push(request);
+				optionsSeen.push(options);
+				return { success: true };
 			}
+		});
+		await patchMod('pack-1', 'qa-mod', 'server', true);
+		assert.deepEqual(requests, [
+			{ packId: 'pack-1', slug: 'qa-mod', side: 'server', pinned: true }
 		]);
+		assert.deepEqual(optionsSeen, [silentCallOptions]);
 	});
 
-	test('surfaces the status when patching fails', async () => {
-		const { apiFetch } = transport(() => jsonResponse({}, 409));
-		await assert.rejects(patchMod('pack-1', 'm', 'both', false, apiFetch), /HTTP 409/);
-	});
-
-	test('shows the demo sentence from a JSON refusal instead of the status', async () => {
-		const { apiFetch } = transport(() =>
-			jsonResponse(
-				{
-					error: {
-						code: 'public_demo_unavailable',
-						message: 'Changing mods in a Studio pack is not available in the public demo.'
-					}
-				},
-				501
-			)
-		);
-		await assert.rejects(patchMod('pack-1', 'm', 'both', false, apiFetch), (error: Error) => {
+	test('propagates Connect errors when updating a mod fails', async () => {
+		stubPackwiz({
+			updatePackMod: async () => {
+				throw new ConnectError(
+					'Changing mods in a Studio pack is not available in the public demo.',
+					Code.FailedPrecondition
+				);
+			}
+		});
+		await assert.rejects(patchMod('pack-1', 'm', 'both', false), (error: Error) => {
 			assert.equal(
 				error.message,
-				'Changing mods in a Studio pack is not available in the public demo.'
+				'[failed_precondition] Changing mods in a Studio pack is not available in the public demo.'
 			);
-			assert.doesNotMatch(error.message, /HTTP\s*501|\[unimplemented\]/i);
 			return true;
 		});
 	});
 
-	test('deletes a mod with no body', async () => {
-		const { apiFetch, requests } = transport(() => jsonResponse({}));
-		await removeModFromPack('pack-1', 'qa-mod', apiFetch);
-		assert.deepEqual(requests, [
-			{ url: '/api/v1/packwiz/packs/pack-1/mods/qa-mod', init: { method: 'DELETE' } }
-		]);
+	test('deletes a mod via PackwizService.DeletePackMod', async () => {
+		const requests: Record<string, unknown>[] = [];
+		const optionsSeen: unknown[] = [];
+		stubPackwiz({
+			deletePackMod: async (request, options) => {
+				requests.push(request);
+				optionsSeen.push(options);
+				return { success: true };
+			}
+		});
+		await removeModFromPack('pack-1', 'qa-mod');
+		assert.deepEqual(requests, [{ packId: 'pack-1', slug: 'qa-mod' }]);
+		assert.deepEqual(optionsSeen, [silentCallOptions]);
 	});
 
-	test('posts a batch action with slugs and optional side', async () => {
-		const { apiFetch, requests } = transport(() => jsonResponse({}));
-		await batchModAction('pack-1', 'set_side', ['a', 'b'], 'client', apiFetch);
-		assert.deepEqual(requests, [
-			{
-				url: '/api/v1/packwiz/packs/pack-1/mods/batch',
-				init: {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ action: 'set_side', slugs: ['a', 'b'], side: 'client' })
-				}
+	test('calls PackwizService.BatchPackMods with slugs and side fallback', async () => {
+		const requests: Record<string, unknown>[] = [];
+		const optionsSeen: unknown[] = [];
+		stubPackwiz({
+			batchPackMods: async (request, options) => {
+				requests.push(request);
+				optionsSeen.push(options);
+				return { success: true, count: 2, results: [] };
 			}
+		});
+		await batchModAction('pack-1', 'set_side', ['a', 'b'], 'client');
+		await batchModAction('pack-1', 'pin', ['a'], undefined);
+		assert.deepEqual(requests, [
+			{ packId: 'pack-1', action: 'set_side', slugs: ['a', 'b'], side: 'client' },
+			{ packId: 'pack-1', action: 'pin', slugs: ['a'], side: '' }
 		]);
+		assert.deepEqual(optionsSeen, [silentCallOptions, silentCallOptions]);
 	});
 
 	test('searches with trimmed query, lowercased loader and the none server', async () => {
@@ -393,73 +413,106 @@ describe('studio mod management', () => {
 		} satisfies ModItem);
 	});
 
-	test('posts a mapped mod with the exact body', async () => {
-		const { apiFetch, requests } = transport(() => jsonResponse({}));
-		const mod = modFromSearch(item(), { id: 'v1' }, 'both');
-		await addModToPack('pack-1', mod, apiFetch);
+	test('adds a mapped mod via PackwizService.AddPackMod with bigint fileSize', async () => {
+		const requests: Record<string, unknown>[] = [];
+		const optionsSeen: unknown[] = [];
+		stubPackwiz({
+			addPackMod: async (request, options) => {
+				requests.push(request);
+				optionsSeen.push(options);
+				return { success: true };
+			}
+		});
+		const mod = modFromSearch(item(), { id: 'v1', fileSize: 42 }, 'both');
+		await addModToPack('pack-1', mod);
 		assert.deepEqual(requests, [
 			{
-				url: '/api/v1/packwiz/packs/pack-1/mods',
-				init: {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({
-						slug: 'qa-mod',
-						name: 'QA Mod',
-						file_name: 'mod.jar',
-						side: 'both',
-						platform: 'modrinth',
-						project_id: 'proj-1',
-						version_id: 'v1',
-						download_url: '',
-						pinned: false
-					})
-				}
+				packId: 'pack-1',
+				mod: {
+					slug: 'qa-mod',
+					name: 'QA Mod',
+					fileName: 'mod.jar',
+					side: 'both',
+					platform: 'modrinth',
+					projectId: 'proj-1',
+					versionId: 'v1',
+					downloadUrl: '',
+					fileSize: 42n,
+					pinned: false,
+					kind: '',
+					optional: false,
+					default: false,
+					optionDescription: '',
+					hash: '',
+					hashFormat: '',
+					sha512: ''
+				},
+				resolveDependencies: false,
+				loader: '',
+				mcVersion: ''
 			}
 		]);
+		assert.deepEqual(optionsSeen, [silentCallOptions]);
 	});
 
 	test('adds a URL mod with trimmed fields and returns the created name', async () => {
-		const { apiFetch, requests } = transport(() => jsonResponse({ name: 'Custom' }));
-		const result = await addUrlMod(
-			'pack-1',
-			{
-				name: '  Custom  ',
-				fileName: '  custom.jar  ',
-				downloadUrl: '  https://example.test/custom.jar  ',
-				side: 'client',
-				pinned: true
-			},
-			apiFetch
-		);
+		const requests: Record<string, unknown>[] = [];
+		const optionsSeen: unknown[] = [];
+		stubPackwiz({
+			addUrlMod: async (request, options) => {
+				requests.push(request);
+				optionsSeen.push(options);
+				return { mod: { name: 'Custom' } };
+			}
+		});
+		const result = await addUrlMod('pack-1', {
+			name: '  Custom  ',
+			fileName: '  custom.jar  ',
+			downloadUrl: '  https://example.test/custom.jar  ',
+			side: 'client',
+			pinned: true
+		});
 		assert.deepEqual(result, { name: 'Custom' });
 		assert.deepEqual(requests, [
 			{
-				url: '/api/v1/packwiz/packs/pack-1/mods/url',
-				init: {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({
-						name: 'Custom',
-						file_name: 'custom.jar',
-						download_url: 'https://example.test/custom.jar',
-						side: 'client',
-						pinned: true
-					})
-				}
+				packId: 'pack-1',
+				name: 'Custom',
+				fileName: 'custom.jar',
+				downloadUrl: 'https://example.test/custom.jar',
+				side: 'client',
+				pinned: true
 			}
 		]);
+		assert.deepEqual(optionsSeen, [silentCallOptions]);
 	});
 
-	test('uses response text as the URL-mod error when present', async () => {
-		const { apiFetch } = transport(() => new Response('bad url', { status: 400 }));
+	test('fails cleanly when AddUrlMod omits the created mod or throws', async () => {
+		stubPackwiz({ addUrlMod: async () => ({ mod: undefined }) });
 		await assert.rejects(
-			addUrlMod(
-				'pack-1',
-				{ name: '', fileName: '', downloadUrl: 'x', side: 'both', pinned: false },
-				apiFetch
-			),
-			{ message: 'bad url' }
+			addUrlMod('pack-1', {
+				name: '',
+				fileName: '',
+				downloadUrl: 'x',
+				side: 'both',
+				pinned: false
+			}),
+			{ message: 'Failed to add direct URL mod' }
+		);
+
+		stubPackwiz({
+			addUrlMod: async () => {
+				throw new ConnectError('bad url', Code.InvalidArgument);
+			}
+		});
+		await assert.rejects(
+			addUrlMod('pack-1', {
+				name: '',
+				fileName: '',
+				downloadUrl: 'x',
+				side: 'both',
+				pinned: false
+			}),
+			/bad url/
 		);
 	});
 });

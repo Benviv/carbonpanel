@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/packwiz"
@@ -72,7 +73,7 @@ func packToProto(p *packwiz.Pack) *v1.Pack {
 	out := &v1.Pack{
 		Id: p.ID, Name: p.Name, Author: p.Author, Version: p.Version,
 		McVersion: p.MCVersion, ModLoader: p.ModLoader, LoaderVersion: p.LoaderVersion,
-		UpdatedAt: p.UpdatedAt.String(), Mods: items(p.Mods),
+		UpdatedAt: p.UpdatedAt.Format(time.RFC3339Nano), Mods: items(p.Mods),
 		Datapacks: items(p.Datapacks), Resourcepacks: items(p.ResourcePacks),
 		Shaderpacks: items(p.ShaderPacks), DatapackFolder: p.DatapackFolder,
 	}
@@ -90,7 +91,7 @@ func packSummaryToProto(p packwiz.PackSummary) *v1.PackSummary {
 	return &v1.PackSummary{
 		Id: p.ID, Name: p.Name, Author: p.Author, Version: p.Version,
 		McVersion: p.MCVersion, ModLoader: p.ModLoader, LoaderVersion: p.LoaderVersion,
-		ModCount: int32(p.ModCount), UpdatedAt: p.UpdatedAt.String(),
+		ModCount: int32(p.ModCount), UpdatedAt: p.UpdatedAt.Format(time.RFC3339Nano),
 	}
 }
 

@@ -151,7 +151,8 @@ function restoreDemoRoutes(): void {
 	registerPublicDemoStudio(runtime);
 }
 
-const { createClient, createRouterTransport } = await import('@connectrpc/connect');
+const { createClient, createRouterTransport, Code, ConnectError } =
+	await import('@connectrpc/connect');
 const { getPublicDemoRuntime } = await import('../runtime');
 await import('../boot');
 const { registerPublicDemoFleet } = await import('../fleet/register');
@@ -161,6 +162,7 @@ const { UploadService } = await import('$lib/proto/carbonpanel/v1/upload_pb');
 const { ServerService } = await import('$lib/proto/carbonpanel/v1/server_pb');
 const { ModpackService } = await import('$lib/proto/carbonpanel/v1/modpack_pb');
 const { MinecraftService } = await import('$lib/proto/carbonpanel/v1/minecraft_pb');
+const { PackwizService } = await import('$lib/proto/carbonpanel/v1/packwiz_pb');
 
 const runtime = getPublicDemoRuntime();
 registerPublicDemoFleet(runtime);
@@ -180,7 +182,8 @@ const services = {
 	upload: UploadService,
 	server: ServerService,
 	modpack: ModpackService,
-	minecraft: MinecraftService
+	minecraft: MinecraftService,
+	packwiz: PackwizService
 };
 const originals: Record<string, unknown> = {};
 for (const [key, service] of Object.entries(services)) {
@@ -549,16 +552,18 @@ test('update check failure keeps the demo sentence', { timeout: 20_000 }, async 
 		() => document.querySelector('[data-testid="showcase-mods-table"]') !== null,
 		'the mod table renders'
 	);
-	runtime.registerRestHandler('GET', '/api/v1/packwiz/packs/:id/updates', () =>
-		demoError(400, MISSING_PACK)
-	);
+	const packwizClient = rpcClient.packwiz as unknown as Record<string, unknown>;
+	const originalCheckUpdates = packwizClient.checkUpdates;
+	packwizClient.checkUpdates = async () => {
+		throw new ConnectError(MISSING_PACK, Code.NotFound);
+	};
 	try {
 		requireButton('Check Updates', target).click();
 		await waitFor(() => errorToasts.length > 0, 'the update check refusal toast renders');
 		assert.equal(errorToasts.at(-1), MISSING_PACK);
 		assert.doesNotMatch(errorToasts.join(' '), /HTTP\s*\d{3}|\[[a-z0-9_]+\]|unimplemented/i);
 	} finally {
-		restoreDemoRoutes();
+		packwizClient.checkUpdates = originalCheckUpdates;
 	}
 });
 
@@ -569,16 +574,18 @@ test('refresh failure keeps the demo sentence', { timeout: 20_000 }, async () =>
 		() => buttonByText('Run Refresh', target) !== undefined,
 		'the refresh action renders'
 	);
-	runtime.registerRestHandler('POST', '/api/v1/packwiz/packs/:id/refresh', () =>
-		demoError(400, MISSING_PACK)
-	);
+	const packwizClient = rpcClient.packwiz as unknown as Record<string, unknown>;
+	const originalRefreshPack = packwizClient.refreshPack;
+	packwizClient.refreshPack = async () => {
+		throw new ConnectError(MISSING_PACK, Code.NotFound);
+	};
 	try {
 		requireButton('Run Refresh', target).click();
 		await waitFor(() => errorToasts.length > 0, 'the refresh refusal toast renders');
 		assert.equal(errorToasts.at(-1), MISSING_PACK);
 		assert.doesNotMatch(errorToasts.join(' '), /HTTP\s*\d{3}|\[[a-z0-9_]+\]|unimplemented/i);
 	} finally {
-		restoreDemoRoutes();
+		packwizClient.refreshPack = originalRefreshPack;
 	}
 });
 

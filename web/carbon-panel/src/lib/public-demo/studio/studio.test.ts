@@ -576,3 +576,73 @@ test('Studio mod and datapack actions are sentence-shaped refusals with no mutat
 
 	assert.deepEqual(await readPack(runtime, 'sample'), sampleBefore);
 });
+
+test('registered PackwizService serves local pack lifecycle and refuses mod mutations', async () => {
+	const runtime = runtimeWithStudio();
+	const registration = runtime
+		.getServiceRegistrations()
+		.find((entry) => entry.service.typeName === 'carbonpanel.v1.PackwizService');
+	assert.ok(registration, 'the demo registers PackwizService');
+	const packwiz = registration.implementation as Record<string, (...args: unknown[]) => unknown>;
+
+	const listed = (await packwiz.listPacks({})) as {
+		packs: Array<{ id: string; mcVersion: string; modCount: number }>;
+	};
+	assert.deepEqual(
+		listed.packs.map((pack) => pack.id),
+		SEED_IDS
+	);
+
+	const got = (await packwiz.getPack({ packId: 'sample' })) as {
+		pack?: { id: string; mods: Array<{ slug: string }> };
+	};
+	assert.equal(got.pack?.id, 'sample');
+	assert.equal(got.pack?.mods.length, 2);
+
+	const cloned = (await packwiz.clonePack({ packId: 'sample', name: 'RPC Clone' })) as {
+		pack?: { id: string; name: string };
+	};
+	assert.equal(cloned.pack?.id, 'rpc-clone');
+	assert.equal(cloned.pack?.name, 'RPC Clone');
+
+	const refreshed = (await packwiz.refreshPack({ packId: 'rpc-clone' })) as { success: boolean };
+	assert.equal(refreshed.success, true);
+
+	const updates = (await packwiz.checkUpdates({ packId: 'rpc-clone', kind: '' })) as {
+		updates: unknown[];
+	};
+	assert.deepEqual(updates.updates, []);
+
+	const deleted = (await packwiz.deletePack({ packId: 'rpc-clone' })) as { success: boolean };
+	assert.equal(deleted.success, true);
+
+	for (const method of ['getPack', 'clonePack', 'refreshPack', 'checkUpdates', 'deletePack']) {
+		assert.throws(
+			() => packwiz[method]({ packId: 'not-in-demo' }),
+			(error: unknown) => {
+				assert.ok(error instanceof ConnectError, method);
+				assert.equal(error.code, Code.NotFound, method);
+				assert.equal(error.rawMessage, 'This modpack is not available in the public demo.', method);
+				return true;
+			}
+		);
+	}
+
+	for (const [method, expected] of [
+		['addPackMod', 'Adding mods to a Studio pack is not available in the public demo.'],
+		['addUrlMod', 'Adding mods to a Studio pack is not available in the public demo.'],
+		['updatePackMod', 'Changing mods in a Studio pack is not available in the public demo.'],
+		['deletePackMod', 'Changing mods in a Studio pack is not available in the public demo.'],
+		['batchPackMods', 'Changing mods in a Studio pack is not available in the public demo.']
+	] as const) {
+		assert.throws(
+			() => packwiz[method]({ packId: 'sample' }),
+			(error: unknown) => {
+				assert.ok(error instanceof ConnectError, method);
+				assert.equal(error.code, Code.FailedPrecondition, method);
+				assert.equal(error.rawMessage, expected, method);
+				return true;
+			}
+		);
+	}
+});

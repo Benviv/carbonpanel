@@ -4,17 +4,18 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 /**
- * Packwiz Studio metadata/content workflow: read a project, persist its
- * metadata/content through the same whole-pack PUT, characterise an MC-version
- * change and compute the content breakdown shown on the Studio export tab.
- *
- * This is a mechanical extraction. The GET/PUT URLs, methods, headers and body
- * are byte-for-byte the ones the route used before; the route keeps its form
- * state, migration routing, dialogs and toasts. Template defaults and instance
- * overrides are not merged here — this module only moves the Studio project
- * metadata/content seam.
+ * Packwiz Studio metadata/content workflow: read a project via the generated
+ * PackwizService.GetPack RPC, persist its metadata/content through the
+ * whole-pack HTTP PUT adapter, characterise an MC-version change and compute
+ * the content breakdown shown on the Studio export tab.
  */
 import { apiErrorMessage } from '$lib/api/response-error';
+import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+import type {
+	Pack as ProtoPack,
+	PackMod as ProtoPackMod
+} from '$lib/proto/carbonpanel/v1/packwiz_pb';
+import { protoInt64ToNumber } from './mod-actions';
 
 /** Transport seam: the panel's real `apiFetch` satisfies this signature. */
 export type ApiFetch = (
@@ -55,22 +56,75 @@ export interface StudioPack {
 	[k: string]: unknown;
 }
 
-/**
- * GET a Studio project. A missing `mods` array is normalised to `[]` exactly as
- * the route did; a falsy response body is returned unchanged. A non-OK response
- * throws the server's message when it supplied one, else `HTTP <status>`.
- */
-export async function fetchStudioPack(
-	packId: string,
-	apiFetch: ApiFetch
-): Promise<StudioPack | null> {
-	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}`);
-	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
-	const data = (await res.json()) as StudioPack | null;
-	if (data) {
-		data.mods = data.mods || [];
+/** Map a generated PackMod onto the Studio pack-mod shape with JSON-safe types. */
+export function mapProtoPackMod(mod: ProtoPackMod): StudioPackMod {
+	return {
+		slug: mod.slug,
+		name: mod.name,
+		file_name: mod.fileName,
+		side: (mod.side === 'client' || mod.side === 'server'
+			? mod.side
+			: 'both') as StudioPackMod['side'],
+		platform: mod.platform,
+		project_id: mod.projectId,
+		version_id: mod.versionId,
+		download_url: mod.downloadUrl,
+		file_size: protoInt64ToNumber(mod.fileSize),
+		pinned: mod.pinned,
+		optional: mod.optional,
+		default: mod.default,
+		...(mod.kind ? { kind: mod.kind } : {}),
+		...(mod.optionDescription ? { option_description: mod.optionDescription } : {}),
+		...(mod.hash ? { hash: mod.hash } : {}),
+		...(mod.hashFormat ? { hash_format: mod.hashFormat } : {}),
+		...(mod.sha512 ? { sha512: mod.sha512 } : {})
+	};
+}
+
+/** Parse the proto JSON-encoded `[options]` table back into an object for PUT. */
+export function parsePackOptions(raw: string): Record<string, unknown> | undefined {
+	if (!raw) return undefined;
+	try {
+		const parsed = JSON.parse(raw) as unknown;
+		if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+			return parsed as Record<string, unknown>;
+		}
+	} catch {
+		return undefined;
 	}
-	return data;
+	return undefined;
+}
+
+/** Map a generated Pack onto the Studio project shape. */
+export function mapProtoPack(pack: ProtoPack): StudioPack {
+	const options = parsePackOptions(pack.options);
+	return {
+		id: pack.id,
+		name: pack.name,
+		author: pack.author,
+		version: pack.version,
+		mc_version: pack.mcVersion,
+		mod_loader: pack.modLoader,
+		loader_version: pack.loaderVersion,
+		updated_at: pack.updatedAt,
+		mods: (pack.mods ?? []).map(mapProtoPackMod),
+		datapacks: (pack.datapacks ?? []).map(mapProtoPackMod),
+		resourcepacks: (pack.resourcepacks ?? []).map(mapProtoPackMod),
+		shaderpacks: (pack.shaderpacks ?? []).map(mapProtoPackMod),
+		...(pack.datapackFolder ? { datapack_folder: pack.datapackFolder } : {}),
+		...(options ? { options } : {})
+	};
+}
+
+/**
+ * Load a Studio project through the generated PackwizService.GetPack RPC.
+ * Empty proto strings for `datapack_folder` and `options` are omitted so the
+ * route's `'datapacks'` fallback and whole-pack PUT preserve REST semantics.
+ */
+export async function fetchStudioPack(packId: string): Promise<StudioPack | null> {
+	// Silent so the route keeps its single loadError + toast error path.
+	const response = await rpcClient.packwiz.getPack({ packId }, silentCallOptions);
+	return response.pack ? mapProtoPack(response.pack) : null;
 }
 
 /**
