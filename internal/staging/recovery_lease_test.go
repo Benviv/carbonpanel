@@ -65,3 +65,65 @@ func TestRetainedRecoveryLeaseKeepsOrdinaryWritesOut(t *testing.T) {
 	require.NotNil(t, shared)
 	shared.Release()
 }
+
+// TestRestoreDataPathAdoptsAKeptClaimAndKeepsItAgain covers a backup restore on
+// a server whose publication claim is kept for a recovery. The restore is not
+// refused by the kept claim, and when it ends the claim is kept as it was. A
+// second call of end changes nothing, also after the recovery has been resolved.
+func TestRestoreDataPathAdoptsAKeptClaimAndKeepsItAgain(t *testing.T) {
+	const serverID = "lease-restore-adopts"
+	t.Cleanup(func() { clearRetainedRecoveryLease(serverID) })
+	refused := func() error {
+		write, err := module.TryBeginServerDataWrite(serverID)
+		if err == nil {
+			write.Release()
+		}
+		return err
+	}
+	lease, err := module.TryBeginServerStagedPublication(serverID)
+	require.NoError(t, err)
+	retainRecoveryLease(serverID, lease)
+
+	end, err := BeginRestoreDataPath(serverID)
+	require.NoError(t, err, "a kept claim must not refuse the restore")
+	require.ErrorIs(t, refused(), module.ErrStagedPublication, "while the restore replaces the data")
+	end()
+	require.ErrorIs(t, refused(), module.ErrStagedPublication, "the claim must be kept again after the restore")
+
+	resolved, adopted, err := acquireRecoveryLease(serverID)
+	require.NoError(t, err)
+	require.True(t, adopted, "the recovery must find the claim the restore put back")
+	resolved.Release()
+	end()
+	require.NoError(t, refused(), "a second end must not keep a claim the recovery released")
+	fresh, adopted, err := acquireRecoveryLease(serverID)
+	require.NoError(t, err)
+	require.False(t, adopted, "a second end must not put the released claim back")
+	fresh.Release()
+}
+
+// TestRestoreDataPathTakesAndReleasesAFreshClaim covers a server with no kept
+// claim: a write in flight refuses the restore, the restore refuses a write
+// while it holds the path, and its end lets writes back in.
+func TestRestoreDataPathTakesAndReleasesAFreshClaim(t *testing.T) {
+	const serverID = "lease-restore-fresh"
+	t.Cleanup(func() { clearRetainedRecoveryLease(serverID) })
+	write, err := module.TryBeginServerDataWrite(serverID)
+	require.NoError(t, err)
+	_, err = BeginRestoreDataPath(serverID)
+	require.ErrorIs(t, err, module.ErrServerDataWrite)
+	write.Release()
+
+	end, err := BeginRestoreDataPath(serverID)
+	require.NoError(t, err)
+	_, err = module.TryBeginServerDataWrite(serverID)
+	require.ErrorIs(t, err, module.ErrStagedPublication)
+	end()
+	write, err = module.TryBeginServerDataWrite(serverID)
+	require.NoError(t, err, "the end of the restore must release a claim it took itself")
+	write.Release()
+	unkept, adopted, err := acquireRecoveryLease(serverID)
+	require.NoError(t, err)
+	require.False(t, adopted, "a claim the restore took itself must not be kept")
+	unkept.Release()
+}

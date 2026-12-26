@@ -42,6 +42,28 @@ func acquireRecoveryLease(serverID string) (*module.StagedPublication, bool, err
 	return lease, false, err
 }
 
+// BeginRestoreDataPath gives a backup restore the server's exclusive
+// publication claim while it replaces the data. A claim kept for a pending
+// recovery is adopted, and end keeps it again, so the writes it refuses stay
+// refused after the restore as they were before it. Otherwise the claim is a
+// fresh non-waiting one and end releases it. Only the first call of end acts.
+func BeginRestoreDataPath(serverID string) (end func(), err error) {
+	claim, adopted, err := acquireRecoveryLease(serverID)
+	if err != nil {
+		return nil, err
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			if adopted {
+				retainRecoveryLease(serverID, claim)
+				return
+			}
+			claim.Release()
+		})
+	}, nil
+}
+
 // retainRecoveryLease keeps an exclusive publication claim after a failed
 // attempt so ordinary writes stay refused until the recorded recovery resolves.
 func retainRecoveryLease(serverID string, lease *module.StagedPublication) {

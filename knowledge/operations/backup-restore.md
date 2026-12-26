@@ -44,7 +44,8 @@ sources:
 - RestoreBackup writes an Activity row for some outcomes, not for every attempt.
   It writes `backup.restore` after a restore completes. It writes
   `backup.restore.refused` with a stable reason when its own authorization check
-  fails, staged work is pending, a task is running or working on the server, the
+  fails, staged work is pending, a task is running or working on the server, a
+  panel file write, a staging step or a staged update holds its data path, the
   backup record is still marked `restoring`, a World Library binding is active,
   or another operation owns the server. Any other error writes no row, for
   example a backup or server that is not found, a check or storage lookup that

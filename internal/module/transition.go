@@ -22,9 +22,10 @@ var ErrModuleArchiveExport = errors.New("a server archive export is in progress"
 var ErrServerDataWrite = errors.New("a panel file write is in progress")
 
 // ErrStagedPublication reports that a staged update is applying to the
-// server's data path. An archive export must not claim stopped consistency and
-// a direct panel write must not start while the publication owns the tree.
-var ErrStagedPublication = errors.New("a staged update is applying to the server data path")
+// server's data path, or that a backup restore is replacing it. An archive
+// export must not claim stopped consistency and a direct panel write must not
+// start while either owns the tree.
+var ErrStagedPublication = errors.New("a staged update is applying to the server data path, or a backup restore is replacing it")
 
 // moduleGate serializes panel-driven module lifecycle operations and data-path
 // ownership for one server. An archive fence is exclusive with every mutation,
@@ -240,7 +241,8 @@ func TryBeginServerDataWrite(serverID string) (*DataWrite, error) {
 // StagedPublication is one exclusive claim on a server's data path while a
 // staged batch commits live files or rolls them back. Archive export and direct
 // panel writes are refused while it is held; module mutations stay admitted
-// because the publication may itself recreate a module.
+// because the publication may itself recreate a module. A backup restore takes
+// the same claim while it replaces the data, inside its journaled operation.
 type StagedPublication struct {
 	gate *moduleGate
 	once sync.Once

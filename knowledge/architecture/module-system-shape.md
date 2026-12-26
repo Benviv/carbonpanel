@@ -25,6 +25,8 @@ describe a server's desired configuration.
   their asynchronous workers, fail closed while it is held. The same gate also
   admits a staged publication, which excludes archive export and direct panel
   writes but not module mutations because publication may recreate a module.
+  A backup restore takes that publication claim while it replaces the data; it
+  adopts a claim kept for a failed publication and keeps it again afterwards.
   Create and update
   reserve the gate before acknowledging an asynchronous worker. A delayed init
   command and its optional restart take the same gate. Cross-server dependency

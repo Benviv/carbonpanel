@@ -30,6 +30,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/rbac"
 	s3uploader "github.com/athNdev/carbon-panel/internal/s3"
 	"github.com/athNdev/carbon-panel/internal/scheduler"
+	"github.com/athNdev/carbon-panel/internal/staging"
 	"github.com/athNdev/carbon-panel/internal/worldstore"
 	"github.com/athNdev/carbon-panel/pkg/files"
 	"github.com/athNdev/carbon-panel/pkg/logger"
@@ -313,6 +314,7 @@ func (s *BackupService) CreateBackup(ctx context.Context, req *connect.Request[v
 var (
 	ErrRestoreBlockedByOpenBatch        = errors.New("restore refused: the server has an open staged update batch")
 	ErrRestoreBlockedByRunningExecution = errors.New("restore refused: a task execution is running for the server")
+	ErrRestoreBlockedByDataWrite        = errors.New("restore refused: a panel file write or a staged update is in progress on the server")
 )
 
 // auditRestore records one activity row for an accepted or refused restore.
@@ -522,6 +524,11 @@ func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[
 			return nil, connect.NewError(connect.CodeFailedPrecondition,
 				fmt.Errorf("%w; wait for it to finish before restoring", ErrRestoreBlockedByRunningExecution))
 		}
+		if errors.Is(err, ErrRestoreBlockedByDataWrite) {
+			s.auditRestore(ctx, req, activity.EventBackupRestoreRefused, server.ID, rec.ID, "data_write_in_progress")
+			return nil, connect.NewError(connect.CodeFailedPrecondition,
+				fmt.Errorf("%w; wait for it to finish before restoring", ErrRestoreBlockedByDataWrite))
+		}
 		return nil, err
 	}
 	s.auditRestore(ctx, req, activity.EventBackupRestore, server.ID, rec.ID, "")
@@ -663,6 +670,18 @@ func (s *BackupService) restoreBackupNow(ctx context.Context, server *storage.Se
 		return nil, err
 	}
 	defer endReplacement()
+	// A staging step writes its file under the data root and then records its
+	// row, and holds a data-write claim across both. The batch check cannot see
+	// a step that is between the two. So the restore owns the data path as a
+	// staged publication does: a write in flight refuses the restore, and a
+	// write that asks for its claim before the data is replaced is refused.
+	// A claim kept for a failed publication is adopted and kept again after.
+	endDataPath, err := staging.BeginRestoreDataPath(server.ID)
+	if err != nil {
+		done(rec.Status)
+		return nil, fmt.Errorf("%w: %w", ErrRestoreBlockedByDataWrite, err)
+	}
+	defer endDataPath()
 	if wasRunning {
 		if _, err := dockerCli.StopContainer(ctx, server.ContainerID); err != nil {
 			done("failed")
@@ -752,6 +771,7 @@ func (s *BackupService) restoreBackupNow(ctx context.Context, server *storage.Se
 	}
 
 	endReplacement()
+	endDataPath()
 
 	// Recovery evidence, not just a checksum: report how the world data was
 	// verified and whether players can join the restored server (OSS-235).
