@@ -491,7 +491,8 @@ func (s *ModService) stageReviewedModUpdates(ctx context.Context, serverID strin
 		}
 		if preview.GetState() != "available" || preview.GetProjectId() == "" ||
 			preview.GetCandidateVersionId() != sel.GetCandidateVersionId() ||
-			!strings.EqualFold(preview.GetCandidateSha512(), sel.GetCandidateSha512()) {
+			!strings.EqualFold(preview.GetCandidateSha512(), sel.GetCandidateSha512()) ||
+			(preview.GetCandidateFilename() != "" && preview.GetCandidateFilename() != sel.GetCandidateFilename()) {
 			if strings.HasPrefix(preview.GetReason(), providerLookupPrefix) {
 				result.Outcome = "transient_download"
 				transient = errors.Join(transient, errors.New(preview.GetReason()))

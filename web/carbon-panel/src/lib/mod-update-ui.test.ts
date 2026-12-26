@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
 	buildUpdateSelections,
 	currentUpdateSelectionIds,
+	modSelectionKey,
 	pruneUpdateSelections,
 	updateCandidateFingerprint,
 	updateStateClass,
@@ -275,12 +276,23 @@ test('each preview state has the intended presentation treatment', () => {
 
 test('buildUpdateSelections preserves enabled state when present and omits it when absent', () => {
 	const fingerprint = updateCandidateFingerprint(available.updatePreview);
-	const enabledMod: ModLike = { ...available, id: 'mod-on', enabled: true };
-	const disabledMod: ModLike = { ...available, id: 'mod-off', enabled: false };
+	const enabledMod: ModLike = { ...available, id: 'shared-id', enabled: true };
+	const disabledMod: ModLike = { ...available, id: 'shared-id', enabled: false };
+	const enabledKey = modSelectionKey(enabledMod);
+	const disabledKey = modSelectionKey(disabledMod);
+	assert.notEqual(enabledKey, disabledKey, 'same-id active and disabled copies stay distinct');
+
+	// Selecting only the active copy must not select the disabled copy.
+	const onlyEnabled = buildUpdateSelections([enabledMod, disabledMod], [enabledKey], {
+		[enabledKey]: fingerprint
+	});
+	assert.equal(onlyEnabled.length, 1);
+	assert.equal(onlyEnabled[0].enabled, true);
+
 	const selections = buildUpdateSelections(
 		[enabledMod, disabledMod, available],
-		['mod-on', 'mod-off', 'mod-1'],
-		{ 'mod-on': fingerprint, 'mod-off': fingerprint, 'mod-1': fingerprint }
+		[enabledKey, disabledKey, 'mod-1'],
+		{ [enabledKey]: fingerprint, [disabledKey]: fingerprint, 'mod-1': fingerprint }
 	);
 	assert.equal(selections[0].enabled, true);
 	assert.equal(selections[1].enabled, false);

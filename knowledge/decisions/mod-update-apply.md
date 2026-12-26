@@ -7,6 +7,8 @@ owners: [oss-runtime]
 code_refs:
   - internal/rpc/services/mod_update_apply.go
   - internal/rpc/services/mod.go
+  - internal/rpc/services/stage_content.go
+  - internal/staging/apply.go
   - internal/db/staged_content.go
   - internal/db/staged_config.go
   - internal/db/models.go

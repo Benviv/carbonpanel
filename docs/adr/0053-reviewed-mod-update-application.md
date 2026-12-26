@@ -70,9 +70,8 @@ request.
 7. Downloads use the connection-guarded HTTP client shared with World Library
    imports. The fetcher and staging loop enforce per-file and total byte
    limits. Scheduled provider failures remain retryable after partial staging.
-   Directory scan and entry metadata errors other than missing paths fail the
-   run, while a per-file content read failure during the preview stays a
-   per-item refusal. All retry attempts share the execution's update budget.
+   A per-file content read failure during the preview stays a per-item refusal.
+   All retry attempts share the execution's update budget.
    Files that already have a staged row do not count as refusals.
 8. The complete window tuple (mode, timestamp, idle interval) is compared
    before any provider work or persistent write; a differing window on a batch
@@ -92,9 +91,7 @@ request.
    retarget resets the idle clock when the window changes. Config staging
    snapshots the live baseline after admission, in the same write transaction.
    Config and content admission also check the publish and discard journal
-   in their write transaction. A timed publisher rechecks its batch after
-   obtaining the journal, so a retarget between selection and ownership
-   waits for the new window. An open legacy batch can keep its pending cron rows while publishing due
+   in their write transaction. An open legacy batch can keep its pending cron rows while publishing due
    mod content: the publisher excludes cron config from base checks, rollback
    reconciliation and publication, then parks the remaining batch on next
    restart. Cron rows keep their own trigger and batch; this adds no cron

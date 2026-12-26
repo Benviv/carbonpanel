@@ -278,12 +278,12 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		}
 		if len(scheduledConfigs) > 0 {
 			// Keep pre-existing cron rows and their batch for their own
-			// trigger. Clean up the applied timed content before parking the
-			// batch as next_restart so a failed cleanup is not forfeited.
-			if len(content) > 0 {
-				if err := cleanupBatchRecovery(ctx, store, server, batch.ID, resolver); err != nil {
-					return false, err
-				}
+			// trigger. Clean up recovery unconditionally before parking the
+			// batch as next_restart so a retry after cleanup failure still
+			// removes .carbon-panel/undo/<batchID> even once content rows are
+			// already marked applied.
+			if err := cleanupBatchRecovery(ctx, store, server, batch.ID, resolver); err != nil {
+				return false, err
 			}
 			if _, err := store.SetOpenBatchWindow(ctx, server.ID, storage.UpdateWindowNextRestart, nil, 0); err != nil {
 				return false, err

@@ -37,6 +37,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import {
 		buildUpdateSelections,
 		currentUpdateSelectionIds,
+		modSelectionKey,
 		pruneUpdateSelections,
 		updateCandidateFingerprint,
 		updateStateClass
@@ -134,16 +135,17 @@ one at https://mozilla.org/MPL/2.0/.
 	function toggleUpdateSelection(mod: Mod) {
 		if (readOnly || mod.updatePreview?.state !== 'available') return;
 		selectionNotice = '';
-		if (selectedUpdates.includes(mod.id)) {
-			selectedUpdates = selectedUpdates.filter((selected) => selected !== mod.id);
+		const key = modSelectionKey(mod);
+		if (selectedUpdates.includes(key)) {
+			selectedUpdates = selectedUpdates.filter((selected) => selected !== key);
 			const fingerprints = { ...selectedUpdateFingerprints };
-			delete fingerprints[mod.id];
+			delete fingerprints[key];
 			selectedUpdateFingerprints = fingerprints;
 		} else {
-			selectedUpdates = [...selectedUpdates, mod.id];
+			selectedUpdates = [...selectedUpdates, key];
 			selectedUpdateFingerprints = {
 				...selectedUpdateFingerprints,
-				[mod.id]: updateCandidateFingerprint(mod.updatePreview)
+				[key]: updateCandidateFingerprint(mod.updatePreview)
 			};
 		}
 	}
@@ -170,6 +172,9 @@ one at https://mozilla.org/MPL/2.0/.
 			selectionNotice = '';
 			selectedUpdates = [];
 			selectedUpdateFingerprints = {};
+			updateWindow = 'next';
+			applyAtLocal = '';
+			idleMinutes = 15;
 			mods = [];
 			previewsSupplied = false;
 			loading = true;
@@ -205,7 +210,9 @@ one at https://mozilla.org/MPL/2.0/.
 		selectedUpdates = prune.kept;
 		selectedUpdateFingerprints = prune.fingerprints;
 		if (prune.changed.length > 0) {
-			const files = prune.changed.map((id) => mods.find((mod) => mod.id === id)?.fileName ?? id);
+			const files = prune.changed.map(
+				(key) => mods.find((mod) => modSelectionKey(mod) === key)?.fileName ?? key
+			);
 			selectionNotice = `Selection cleared for ${files.join(', ')}: the installed file or offered release changed; review and select it again.`;
 		}
 	});
@@ -231,7 +238,7 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 
 	function startUpdateCheck() {
-		if (checking || loading || uploading || !mods.length) return;
+		if (checking || loading || uploading || stagingUpdates || !mods.length) return;
 		void loadMods(true);
 	}
 
@@ -322,7 +329,7 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	async function stageSelectedUpdates() {
-		if (readOnly) return;
+		if (readOnly || checking || loading || uploading || stagingUpdates) return;
 		const selections = buildUpdateSelections(
 			mods,
 			currentSelectedUpdates,
@@ -361,14 +368,22 @@ one at https://mozilla.org/MPL/2.0/.
 			});
 			if (!isCurrent()) return;
 			const staged = response.stagedUpdates.filter((row) => row.outcome === 'staged').length;
-			const refused = response.stagedUpdates.length - staged;
+			const alreadyStaged = response.stagedUpdates.filter(
+				(row) => row.outcome === 'already_staged' || row.outcome === 'already_selected'
+			).length;
+			const retryable = response.stagedUpdates.filter((row) => row.outcome === 'retryable').length;
+			const refused = response.stagedUpdates.length - staged - alreadyStaged - retryable;
 			statusNumber++;
-			updateStatus = `Staged ${staged} update(s) for the pending batch${refused ? `; ${refused} refused and left untouched` : ''}.`;
+			const parts = [`Staged ${staged} update(s) for the pending batch`];
+			if (alreadyStaged) parts.push(`${alreadyStaged} already staged`);
+			if (retryable) parts.push(`${retryable} retryable`);
+			if (refused) parts.push(`${refused} refused and left untouched`);
+			updateStatus = `${parts.join('; ')}.`;
 			selectionNotice = '';
 			selectedUpdates = [];
 			selectedUpdateFingerprints = {};
 			if (staged > 0) {
-				toast.success(`${staged} mod update(s) staged`);
+				toast.success(`${staged} ${staged === 1 ? contentNoun : contentPlural} update(s) staged`);
 				// The refresh starts a newer request generation. End this
 				// stage's ownership before waiting so its finally does not
 				// reopen the button over the refresh.
@@ -379,7 +394,7 @@ one at https://mozilla.org/MPL/2.0/.
 			}
 		} catch (error) {
 			if (isCurrent() && !wasRpcErrorToasted(error))
-				toastStageOutcome('Failed to stage mod updates');
+				toastStageOutcome(`Failed to stage ${contentNoun} updates`);
 		} finally {
 			if (ownsStaging()) stagingUpdates = false;
 		}
@@ -674,7 +689,11 @@ one at https://mozilla.org/MPL/2.0/.
 				kind="primary"
 				size="sm"
 				class="w-full justify-center sm:w-auto"
-				disabled={stagingUpdates || currentSelectedUpdates.length === 0}
+				disabled={stagingUpdates ||
+					checking ||
+					loading ||
+					uploading ||
+					currentSelectedUpdates.length === 0}
 				onclick={stageSelectedUpdates}
 			>
 				Stage {currentSelectedUpdates.length} selected update{currentSelectedUpdates.length === 1
@@ -870,7 +889,7 @@ one at https://mozilla.org/MPL/2.0/.
 							</th>
 						</tr>
 					{/snippet}
-					{#each filteredMods as mod (mod.id)}
+					{#each filteredMods as mod (modSelectionKey(mod))}
 						<tr class="transition-colors hover:bg-secondary">
 							<td class="px-3 py-3 align-top">
 								<div class="flex min-w-0 flex-col gap-1">
@@ -988,7 +1007,8 @@ one at https://mozilla.org/MPL/2.0/.
 											>
 												<input
 													type="checkbox"
-													checked={currentSelectedUpdates.includes(mod.id)}
+													checked={currentSelectedUpdates.includes(modSelectionKey(mod))}
+													aria-label="Stage update for {mod.fileName}"
 													onchange={() => toggleUpdateSelection(mod)}
 													class="h-3.5 w-3.5 accent-primary"
 												/>

@@ -199,7 +199,8 @@ func stageModContentToBatch(ctx context.Context, store *storage.Store, server *s
 	defer func() { _ = acc.Close() }()
 	id := uuid.New().String()
 	stagePath := stagedContentRoot + "/" + id + "/" + base
-	if _, err := nodestorage.WriteFrom(ctx, acc, stagePath, bytes.NewReader(data), 64<<30); err != nil {
+	if _, err := nodestorage.WriteFrom(ctx, acc, stagePath, bytes.NewReader(data), maxModUpdateBytes); err != nil {
+		_ = acc.RemoveAll(stagedContentRoot + "/" + id)
 		return nil, err
 	}
 	row := &storage.StagedContentChange{

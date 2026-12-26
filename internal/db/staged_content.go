@@ -175,6 +175,8 @@ func (s *Store) PrepareReviewedContentBatch(ctx context.Context, serverID string
 }
 
 // SetOpenBatchWindow moves an open batch and its pending non-cron configs.
+// Callers must already hold batch admission/journal ownership; if no open
+// batch exists, ensureOpenBatch creates one.
 func (s *Store) SetOpenBatchWindow(ctx context.Context, serverID string, window UpdateWindow, applyAt *time.Time, idleMinutes int) (*ServerUpdateBatch, error) {
 	return s.setOpenBatchWindow(ctx, serverID, window, applyAt, idleMinutes, false)
 }
@@ -330,11 +332,11 @@ func validateStagedApprovedReleaseIdentity(row *StagedContentChange) error {
 // staged file first. A new batch uses the next-restart window and does not
 // retarget a batch that is already open.
 //
-// This is the unfenced seam: it joins whichever batch is open and keeps its
-// previous replace/refresh semantics, so staging the same live target again
-// (for example a second modpack update) adds the new row instead of being
-// refused. A caller that holds a reviewed batch identity must use
-// AddStagedContentExpectingRevision instead.
+// This is the unfenced seam: it joins whichever batch is open and keeps
+// replace/refresh semantics for repeated modpack stages (target "modpack"),
+// while still rejecting duplicate normalized targets for non-modpack rows and
+// refusing modpack/file batch mixes. A caller that holds a reviewed batch
+// identity must use AddStagedContentExpectingRevision instead.
 func (s *Store) AddStagedContent(ctx context.Context, row *StagedContentChange) (*StagedContentChange, error) {
 	return s.addStagedContent(ctx, row, nil, nil)
 }

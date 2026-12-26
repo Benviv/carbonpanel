@@ -29,6 +29,15 @@ export interface UpdateSelection {
 	candidateFilename: string;
 }
 
+// ListMods derives mod.id from serverId + fileName, so an active copy under
+// mods/ and a disabled copy under mods_disabled/ with the same filename share
+// mod.id. Key UI rows and selection state by id + enabled state when enabled
+// is present while preserving raw mod.id for fixtures that omit it.
+export function modSelectionKey(mod: Pick<ModLike, 'id' | 'enabled'>): string {
+	if (mod.enabled === undefined) return mod.id;
+	return `${mod.id}\u0000${mod.enabled ? 'enabled' : 'disabled'}`;
+}
+
 export function updateStateClass(state: string | undefined): string {
 	switch (state) {
 		case 'available':
@@ -61,14 +70,14 @@ export function updateCandidateFingerprint(preview?: UpdatePreviewLike | null): 
 // currently offered candidate is the one that was reviewed.
 export function currentUpdateSelectionIds(
 	mods: ModLike[],
-	selectedIds: string[],
+	selectedKeys: string[],
 	selectedFingerprints: Record<string, string>
 ): string[] {
-	const byId = new Map(mods.map((mod) => [mod.id, mod]));
-	return selectedIds.filter((id) => {
-		const recorded = selectedFingerprints[id];
+	const byKey = new Map(mods.map((mod) => [modSelectionKey(mod), mod]));
+	return selectedKeys.filter((key) => {
+		const recorded = selectedFingerprints[key];
 		if (recorded === undefined) return false;
-		const mod = byId.get(id);
+		const mod = byKey.get(key);
 		return (
 			mod?.updatePreview?.state === 'available' &&
 			updateCandidateFingerprint(mod.updatePreview) === recorded
@@ -78,13 +87,14 @@ export function currentUpdateSelectionIds(
 
 export function buildUpdateSelections(
 	mods: ModLike[],
-	selectedIds: string[],
+	selectedKeys: string[],
 	selectedFingerprints: Record<string, string>
 ): UpdateSelection[] {
 	return mods
 		.filter((mod) => {
-			if (!selectedIds.includes(mod.id) || mod.updatePreview?.state !== 'available') return false;
-			const recorded = selectedFingerprints[mod.id];
+			const key = modSelectionKey(mod);
+			if (!selectedKeys.includes(key) || mod.updatePreview?.state !== 'available') return false;
+			const recorded = selectedFingerprints[key];
 			return recorded !== undefined && updateCandidateFingerprint(mod.updatePreview) === recorded;
 		})
 		.map((mod) => ({
@@ -116,31 +126,31 @@ export interface UpdateSelectionPrune {
 // dropped and the recorded fingerprints are kept for the next check.
 export function pruneUpdateSelections(
 	mods: ModLike[],
-	selectedIds: string[],
+	selectedKeys: string[],
 	selectedFingerprints: Record<string, string>,
 	previewsSupplied: boolean
 ): UpdateSelectionPrune {
-	const byId = new Map(mods.map((mod) => [mod.id, mod]));
+	const byKey = new Map(mods.map((mod) => [modSelectionKey(mod), mod]));
 	const kept: string[] = [];
 	const fingerprints: Record<string, string> = {};
 	const changed: string[] = [];
 	const missing: string[] = [];
-	for (const id of selectedIds) {
-		const recorded = selectedFingerprints[id];
-		const mod = byId.get(id);
+	for (const key of selectedKeys) {
+		const recorded = selectedFingerprints[key];
+		const mod = byKey.get(key);
 		if (!mod || recorded === undefined) {
-			missing.push(id);
+			missing.push(key);
 			continue;
 		}
 		if (previewsSupplied) {
 			if (mod.updatePreview?.state !== 'available') continue;
 			if (updateCandidateFingerprint(mod.updatePreview) !== recorded) {
-				changed.push(id);
+				changed.push(key);
 				continue;
 			}
 		}
-		kept.push(id);
-		fingerprints[id] = recorded;
+		kept.push(key);
+		fingerprints[key] = recorded;
 	}
 	return { kept, fingerprints, changed, missing };
 }
