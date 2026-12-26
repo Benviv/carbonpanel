@@ -188,10 +188,10 @@ func beforeFirstQuery(t *testing.T, store *storage.Store, table string, fn func(
 	}
 }
 
-// TestRestoreRefusesBatchStagedBeforeOwnership stages config at the last moment
-// before the restore owns the server: just before the first read of the
-// transaction that records its operation. Only a batch check made after that
-// transaction can see the change.
+// TestRestoreRefusesBatchStagedBeforeOwnership stages config late, before the
+// restore owns the server: just before the first journal read of the call that
+// records its operation. Only a batch check made after that call can see the
+// change.
 func TestRestoreRefusesBatchStagedBeforeOwnership(t *testing.T) {
 	svc, store, serverID, serverDataDir := restoreFixture(t)
 	ctx := restoreContext(t)
@@ -234,8 +234,8 @@ func TestRestoreRefusesBatchStagedBeforeOwnership(t *testing.T) {
 	}
 }
 
-// TestRestoreRefusesContentStagedBeforeOwnership stages a mod at the same last
-// moment. The check before ownership finds no batch, so only the check made
+// TestRestoreRefusesContentStagedBeforeOwnership stages a mod at the same
+// point. The check before ownership finds no batch, so only the check made
 // once the restore owns the server keeps the staged file.
 func TestRestoreRefusesContentStagedBeforeOwnership(t *testing.T) {
 	svc, store, serverID, serverDataDir := restoreFixture(t)

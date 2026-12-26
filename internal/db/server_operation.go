@@ -67,7 +67,19 @@ func (s *Store) BeginServerOperation(ctx context.Context, serverID, nodeID, cont
 	}
 	var op ServerOperation
 	reused := false
+	// Only a request that is not in the journal at this read takes the writer
+	// lock. One that is there takes no lock, so it does not wait for a writer.
+	var recorded int64
+	if err := s.db.WithContext(ctx).Model(&ServerOperation{}).
+		Where("server_id = ? AND request_key = ?", serverID, key).Count(&recorded).Error; err != nil {
+		return &op, false, err
+	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if recorded == 0 {
+			if err := takeServerOperationWriterLock(tx, serverID, key); err != nil {
+				return err
+			}
+		}
 		lookupErr := tx.Where("server_id = ? AND request_key = ?", serverID, key).First(&op).Error
 		binding, bindErr := lookupNodeBinding(tx, nodeID)
 		if bindErr != nil {
@@ -93,6 +105,18 @@ func (s *Store) BeginServerOperation(ctx context.Context, serverID, nodeID, cont
 		return nil
 	})
 	return &op, reused, err
+}
+
+// takeServerOperationWriterLock takes SQLite's writer lock before a new
+// operation's lookup. A deferred transaction that reads first and inserts
+// later fails with "database is locked" when another connection writes in
+// between, and busy_timeout does not make it wait. The UPDATE changes nothing.
+// It matches no row, or the row of this request when the same request was
+// recorded since the caller looked; with no row it still starts the write
+// transaction.
+func takeServerOperationWriterLock(tx *gorm.DB, serverID, key string) error {
+	return tx.Model(&ServerOperation{}).Where("server_id = ? AND request_key = ?", serverID, key).
+		UpdateColumn("request_key", gorm.Expr("request_key")).Error
 }
 
 type nodeBinding struct {
