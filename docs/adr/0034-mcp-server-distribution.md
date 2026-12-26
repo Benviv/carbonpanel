@@ -70,7 +70,7 @@ cautions recorded in this ADR.
   Registry listing. The OCI image carries
   `io.modelcontextprotocol.server.name=io.github.athNdev/carbon-panel` on every
   platform image; that value is exactly the registry `server.json` `name`.
-  `github.com/athNdev/carbonpanel` is the canonical repository and its stable
+  `github.com/carbon-mine/carbonpanel` is the canonical repository and its stable
   repository id (`1369132627`) is recorded in `server.json`. The OCI package
   identifier contains the registry, version tag and digest in one canonical
   reference, as required by the official Registry.

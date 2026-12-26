@@ -31,14 +31,23 @@ content edits and the unauthenticated loader-version catalog also remain
 adapter-only: they need their own boundary or scope decision rather than a
 mechanical client switch. Legacy routes remain for the ADR 0012 window.
 
-Online mod browse is the second compatibility migration: generated
-`ModBrowseService` (SearchMods, GetModVersions, InstallMods) and the legacy
-`/api/v1/servers/{id}/mods/*` JSON routes share one `ModOnlineManager` operation.
-Browse/version lookup require mods/read and install requires mods/create, both
-on the global `*` object; a server-scoped grant cannot authorize global browse
-and Studio's `none` browse mode stays authorized. The console dialog uses the
-generated client; Studio callers still use the adapter during the deprecation
-window.
+Online mod browse is the second compatibility migration, and its REST adapter
+is now retired: generated `ModBrowseService` (`SearchMods`, `GetModVersions`,
+`InstallMods`) is the only transport, backed by `ModOnlineManager`. The legacy
+`/api/v1/servers/{id}/mods/search`, `/{slug}/versions` and `/install` routes
+stay mounted behind `handlers.DeprecatedModBrowseHandler`, returning `410 Gone`
+with a `Link: <successor>; rel="successor-version"` header and a JSON body
+naming the successor procedure without authenticating, reading the store, calling
+a provider or writing a mod (`Next` is never invoked). Browse/version lookup
+require `mods/read` and install requires `mods/create`, enforced via
+`ObjectIDField: "server_id"` on the request's `server_id`: empty `server_id`
+resolves to `*`, while the literal `"none"` sentinel matches only a global `*`
+policy (never a per-server grant), so per-server role and subuser grants apply
+only to their own server and Studio's `"none"` browse mode requires a global
+policy. First-party callers (`mod-browser-dialog.svelte`,
+`routes/servers/new/+page.svelte` install, Studio `studio/mod-actions.ts`
+search/version lookup and `studio/dependencies.ts` dependency version lookup)
+use generated `ModBrowseService`.
 
 Online mod installs stream to confined node-local staging. Completion publishes
 the whole JAR into the mapped mods directory, so an interrupted retry leaves the

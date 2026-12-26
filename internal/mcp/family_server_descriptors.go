@@ -278,7 +278,7 @@ func buildFamilyServerDescriptors() []FamilyServerToolDescriptor {
 		famDesc("TaskService", "get_task", "GetTask", "tasks/read[id]", ClassSafe, false, false,
 			"Get one scheduled task. Task config is redacted.", famIDArg("id", "exact task id")),
 		famDesc("TaskService", "create_task", "CreateTask", "tasks/create[server_id]", ClassReview, true, true,
-			"Create one bounded scheduled task. SCRIPT/WEBHOOK/MODPACK_UPDATE are refused. Requires confirm=true.",
+			"Create one bounded scheduled task. SCRIPT/WEBHOOK/MODPACK_UPDATE/MOD_UPDATE are refused. Requires confirm=true.",
 			famIDArg("server_id", "exact server id"), famTextArg("name", maxIDLen, true, "task name"),
 			famEnumArg("task_type", true, famSafeTaskTypes, "allowlisted task type"),
 			famEnumArg("schedule", true, []string{"cron", "interval", "once", "event"}, "schedule type"),
@@ -421,7 +421,8 @@ func buildFamilyServerDescriptors() []FamilyServerToolDescriptor {
 
 // famSafeTaskTypes is the allowlist for task creation and task-type edits.
 // SCRIPT, WEBHOOK and MODPACK_UPDATE can execute arbitrary code, reach external
-// endpoints or carry an auth_token, so they stay outside the agent catalog.
+// endpoints or carry an auth_token, and MOD_UPDATE triggers opt-in automated
+// mod updates, so they stay outside the agent catalog.
 var famSafeTaskTypes = []string{"command", "backup", "restart", "start", "stop", "chunky_pregen"}
 
 // famSafeConsoleCommands bounds ServerService/SendCommand to read-only and
