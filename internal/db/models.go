@@ -702,6 +702,12 @@ type ServerUpdateBatch struct {
 	IdleMinutes int        `json:"idle_minutes,omitempty" gorm:"column:idle_minutes"`
 	IdleSince   *time.Time `json:"idle_since,omitempty" gorm:"column:idle_since"`
 	Status      string     `json:"status" gorm:"not null;index"`
+	// SealedAt stops admission while a publication leaves durable applied rows
+	// without a confirmed lifecycle outcome. PublishedAt records acceptance of
+	// the batch's runtime publication so retries finish cleanup without
+	// republishing.
+	SealedAt    *time.Time `json:"sealed_at,omitempty" gorm:"column:sealed_at"`
+	PublishedAt *time.Time `json:"published_at,omitempty" gorm:"column:published_at"`
 	// Revision increments when the batch window changes. It is the optimistic
 	// token for schedule edits; legacy rows start at zero.
 	Revision  int64     `json:"revision" gorm:"not null;default:0;column:revision"`

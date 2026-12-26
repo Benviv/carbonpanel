@@ -603,6 +603,60 @@ func (s *Store) StagedConfigConflict(ctx context.Context, serverID, batchID stri
 	return nil
 }
 
+// ListNextRestartConfigSnapshot returns the on-restart config rows one restart
+// may act on. A non-empty batchID admits that owned batch plus legacy rows from
+// before batches existed. Applied rows newer than lastStarted are included so a
+// caller can roll a crashed attempt back when its container was never replaced.
+func (s *Store) ListNextRestartConfigSnapshot(ctx context.Context, serverID, batchID string, lastStarted *time.Time) ([]*StagedConfigChange, error) {
+	if serverID == "" {
+		return nil, errors.New("server id is required")
+	}
+	q := s.db.WithContext(ctx).
+		Where("server_id = ? AND apply_mode = ?", serverID, StagedApplyOnRestart)
+	if batchID != "" {
+		q = q.Where("batch_id = ? OR batch_id = '' OR batch_id IS NULL", batchID)
+	} else {
+		q = q.Where("batch_id = '' OR batch_id IS NULL")
+	}
+	if lastStarted == nil {
+		q = q.Where("status = ? OR status = ?", StagedStatusStaged, StagedStatusApplied)
+	} else {
+		q = q.Where(
+			"status = ? OR (status = ? AND (applied_at IS NULL OR applied_at > ?))",
+			StagedStatusStaged, StagedStatusApplied, *lastStarted,
+		)
+	}
+	var rows []*StagedConfigChange
+	err := q.Order("created_at asc").Find(&rows).Error
+	return rows, err
+}
+
+// ListPendingRestartStagedConfigs returns applied on-restart config rows newer
+// than lastStarted that still owe a container publication.
+func (s *Store) ListPendingRestartStagedConfigs(ctx context.Context, serverID string, lastStarted *time.Time) ([]*StagedConfigChange, error) {
+	if serverID == "" {
+		return nil, errors.New("server id is required")
+	}
+	q := s.db.WithContext(ctx).
+		Table("staged_config_changes AS c").
+		Select("c.*").
+		Joins("LEFT JOIN server_update_batches AS b ON b.id = c.batch_id").
+		Joins("LEFT JOIN server_update_publications AS p ON p.batch_id = c.batch_id").
+		Where("c.server_id = ? AND c.apply_mode = ? AND c.status = ? AND c.applied_at IS NOT NULL",
+			serverID, StagedApplyOnRestart, StagedStatusApplied).
+		Where(`c.batch_id = '' OR c.batch_id IS NULL OR b.published_at IS NULL
+			OR c.applied_at > b.published_at
+			OR (p.phase IN ? AND c.id NOT IN (
+				SELECT value FROM json_each(CASE WHEN COALESCE(p.applied_config_ids, '') = '' THEN '[]' ELSE p.applied_config_ids END)
+			))`, []PublicationPhase{PublicationVerified, PublicationCleaned})
+	if lastStarted != nil {
+		q = q.Where("c.applied_at > ?", *lastStarted)
+	}
+	var rows []*StagedConfigChange
+	err := q.Order("c.applied_at asc").Find(&rows).Error
+	return rows, err
+}
+
 // ListBatchConfig returns staged config rows still waiting in one batch, oldest first.
 func (s *Store) ListBatchConfig(ctx context.Context, batchID string) ([]*StagedConfigChange, error) {
 	var rows []*StagedConfigChange
