@@ -920,14 +920,15 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 		s.log.Info("Task %s: completed successfully", task.Name)
 	}
 
-	s.persistTerminalExecution(ctx, execution)
+	overwrittenByCancel := s.persistTerminalExecution(ctx, execution)
 
 	// Reaction chain (MINE-142): run enabled children in step order when the
 	// parent succeeded, or when it failed but allows continuation. A child
 	// failure aborts the rest of the chain unless that child allowed it.
 	// Each child runs through the normal path, so RequireOnline and retries
-	// apply per step.
-	if depth < maxChainDepth && (execErr == nil || task.ContinueOnFailure) {
+	// apply per step. If another writer cancelled the row before our terminal
+	// write landed, do not start follow-up steps.
+	if !overwrittenByCancel && depth < maxChainDepth && (execErr == nil || task.ContinueOnFailure) {
 		stopped, chainErr := s.runChildChain(ctx, task, trigger, eventType, eventData, depth)
 		s.recordChainStop(ctx, execution, stopped, chainErr)
 	}
@@ -1075,6 +1076,9 @@ func (s *Scheduler) forgetPendingExecution(executionID string) {
 // false when a cancellation won the handoff, in which case the worker must not
 // invoke the task executor.
 func (s *Scheduler) activateExecution(executionID string, cancel context.CancelFunc) bool {
+	if executionID == "" {
+		return false
+	}
 	s.executionMu.Lock()
 	defer s.executionMu.Unlock()
 	delete(s.pendingExecutions, executionID)
@@ -1133,10 +1137,12 @@ func (s *Scheduler) CancelExecution(executionID string) error {
 			}
 			if !updated {
 				current, getErr := s.store.GetTaskExecution(ctx, executionID)
-				if getErr != nil || current == nil {
-					s.log.Warn("Task execution %s: cancellation found no running row to update: %v", executionID, getErr)
-				} else {
-					s.log.Info("Task execution %s: cancellation kept the existing %s outcome", executionID, current.Status)
+				if s.log != nil {
+					if getErr != nil || current == nil {
+						s.log.Warn("Task execution %s: cancellation found no running row to update: %v", executionID, getErr)
+					} else {
+						s.log.Info("Task execution %s: cancellation kept the existing %s outcome", executionID, current.Status)
+					}
 				}
 				return fmt.Errorf("execution not found or already finished")
 			}
@@ -1160,24 +1166,58 @@ func newScheduledExecution(task *storage.ScheduledTask, now time.Time) *storage.
 }
 
 // persistTerminalExecution writes an outcome only while the durable row is
-// still running. A cancel that won the handoff keeps its cancelled outcome.
-// The write has its own bounded context because a manual run's RPC context can
-// be cancelled after the client disconnects while the row still needs its
-// terminal outcome.
-func (s *Scheduler) persistTerminalExecution(ctx context.Context, execution *storage.TaskExecution) {
+// still running, retrying briefly on transient storage failures under a bounded
+// context detached from caller cancellation. When another writer already moved
+// the row out of running, it re-reads and syncs execution to the stored row and
+// reports whether that other writer recorded a cancellation.
+func (s *Scheduler) persistTerminalExecution(ctx context.Context, execution *storage.TaskExecution) bool {
 	if execution == nil {
-		return
+		return false
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	updated, err := s.store.UpdateTaskExecutionIfRunning(writeCtx, execution)
-	if err != nil {
-		s.log.Error("Task execution %s: failed to record outcome: %v", execution.ID, err)
-		return
+	const maxAttempts = 3
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		updated, err := s.store.UpdateTaskExecutionIfRunning(writeCtx, execution)
+		if err == nil {
+			if !updated {
+				stored, getErr := s.store.GetTaskExecution(writeCtx, execution.ID)
+				if getErr != nil || stored == nil {
+					if s.log != nil {
+						s.log.Debug("Task execution %s: kept an outcome written by another writer (re-read failed: %v)", execution.ID, getErr)
+					}
+					return false
+				}
+				*execution = *stored
+				if s.log != nil {
+					s.log.Debug("Task execution %s: kept existing %s outcome", execution.ID, stored.Status)
+				}
+				return stored.Status == storage.ExecutionStatusCancelled
+			}
+			return false
+		}
+		lastErr = err
+		if attempt == maxAttempts-1 || writeCtx.Err() != nil {
+			break
+		}
+		if s.log != nil {
+			s.log.Warn("Task execution %s: terminal write failed (attempt %d), retrying: %v", execution.ID, attempt+1, lastErr)
+		}
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-timer.C:
+		case <-writeCtx.Done():
+			timer.Stop()
+		}
+		if writeCtx.Err() != nil {
+			break
+		}
 	}
-	if !updated {
-		s.log.Debug("Task execution %s: kept an outcome written by a cancellation", execution.ID)
+	if s.log != nil {
+		s.log.Error("Task execution %s: failed to record outcome after retries: %v", execution.ID, lastErr)
 	}
+	return false
 }
 
 // failClaimedExecution records a terminal failure for a slot claim that was
@@ -1188,8 +1228,8 @@ func (s *Scheduler) failClaimedExecution(ctx context.Context, execution *storage
 }
 
 // persistClaimedOutcome writes a terminal outcome for a claimed execution and
-// reports whether a pending cancellation won the handoff. A cancellation that
-// won is kept instead of the requested status. The write has its own bounded
+// reports whether a cancellation won (either via the pending handoff or by
+// another writer before the guarded update ran). The write has its own bounded
 // context so caller cancellation cannot abandon the claim, and it retries
 // briefly because storage may recover during the retry window. It is guarded on
 // the row still running, so a late write cannot overwrite an outcome another
@@ -1213,33 +1253,14 @@ func (s *Scheduler) persistClaimedOutcome(ctx context.Context, execution *storag
 		execution.Error = reason
 	}
 	execution.EndedAt = &now
-	execution.Duration = now.Sub(execution.StartedAt).Milliseconds()
-
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
-		updated, err := s.store.UpdateTaskExecutionIfRunning(writeCtx, execution)
-		if err == nil {
-			if !updated {
-				s.log.Debug("Task execution %s: kept an outcome written by a cancellation", execution.ID)
-			}
-			return cancelled
-		}
-		lastErr = err
-		if writeCtx.Err() != nil {
-			break
-		}
-		s.log.Warn("Task execution %s: terminal write failed (attempt %d), retrying: %v", execution.ID, attempt+1, lastErr)
-		timer := time.NewTimer(100 * time.Millisecond)
-		select {
-		case <-timer.C:
-		case <-writeCtx.Done():
-			timer.Stop()
-		}
+	if execution.StartedAt.IsZero() {
+		execution.Duration = 0
+	} else {
+		execution.Duration = now.Sub(execution.StartedAt).Milliseconds()
 	}
-	s.log.Error("Task execution %s: failed to record outcome after retries: %v", execution.ID, lastErr)
-	return cancelled
+
+	overwrittenByCancel := s.persistTerminalExecution(ctx, execution)
+	return cancelled || overwrittenByCancel
 }
 
 // updateNextRun calculates and updates the next run time for a task. It uses

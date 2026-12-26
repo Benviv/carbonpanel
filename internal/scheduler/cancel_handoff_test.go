@@ -367,7 +367,11 @@ func TestOrphanCancelKeepsOutcomeWrittenAfterRead(t *testing.T) {
 		if raced || tx.Statement.Schema == nil || tx.Statement.Schema.Table != "task_executions" {
 			return
 		}
-		if _, isStatusUpdate := tx.Statement.Dest.(map[string]any)["status"]; !isStatusUpdate {
+		dest, ok := tx.Statement.Dest.(map[string]any)
+		if !ok {
+			return
+		}
+		if _, isStatusUpdate := dest["status"]; !isStatusUpdate {
 			return
 		}
 		raced = true
@@ -384,4 +388,172 @@ func TestOrphanCancelKeepsOutcomeWrittenAfterRead(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, storage.ExecutionStatusCompleted, stored.Status)
 	require.Empty(t, stored.Error)
+}
+
+// If an orphan cancel wins after persistClaimedOutcome clears pendingExecutions
+// but before its guarded update runs, the re-read must sync the cancelled
+// outcome and suppress the offline-skip child chain.
+func TestOfflineSkipOrphanCancelAfterPendingClearSuppressesChildren(t *testing.T) {
+	s, store, ctx, task := newOfflineSkipFixture(t, "offline-skip-orphan-race")
+	task.IntervalSecs = 3600
+	child := &storage.ScheduledTask{
+		ID: "offline-skip-orphan-race-child", ServerID: task.ServerID, Name: "child",
+		TaskType: storage.TaskTypeCommand, Schedule: storage.ScheduleTypeInterval,
+		Status: storage.TaskStatusEnabled, ParentTaskID: &task.ID, StepOrder: 0,
+	}
+	require.NoError(t, store.CreateScheduledTask(ctx, child))
+
+	claim := newScheduledExecution(task, time.Now())
+	require.NoError(t, store.CreateTaskExecution(ctx, claim))
+
+	raced := false
+	const callbackName = "fixture:orphan-cancel-after-pending-clear"
+	require.NoError(t, store.DB().Callback().Update().Before("gorm:update").Register(callbackName, func(tx *gorm.DB) {
+		if raced || tx.Statement.Schema == nil || tx.Statement.Schema.Table != "task_executions" {
+			return
+		}
+		dest, ok := tx.Statement.Dest.(map[string]any)
+		if !ok || dest["status"] != storage.ExecutionStatusSkipped {
+			return
+		}
+		raced = true
+		s.executionMu.RLock()
+		stillPending := s.pendingExecutions[claim.ID]
+		s.executionMu.RUnlock()
+		require.False(t, stillPending, "pendingExecutions must be cleared before the guarded skip write")
+		// Run the competing cancellation on tx's connection so the single-connection
+		// in-memory SQLite pool cannot deadlock inside this hook.
+		ended := time.Now()
+		require.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Model(&storage.TaskExecution{}).
+			Where("id = ? AND status = ?", claim.ID, storage.ExecutionStatusRunning).
+			Updates(map[string]any{"status": storage.ExecutionStatusCancelled, "error": "execution cancelled", "ended_at": &ended}).Error)
+	}))
+	t.Cleanup(func() { _ = store.DB().Callback().Update().Remove(callbackName) })
+
+	execution, err := s.executeTaskClaimed(ctx, task, "manual", 0, nil, claim)
+	require.NoError(t, err)
+	require.True(t, raced, "the fixture must cancel after pendingExecutions was cleared")
+	require.NotNil(t, execution)
+	require.Equal(t, storage.ExecutionStatusCancelled, execution.Status)
+	require.Equal(t, "execution cancelled", execution.Error)
+	require.Zero(t, countExecutions(t, store, ctx, child.ID),
+		"an orphan cancel that beat the skip write must suppress child dispatch")
+
+	stored, err := store.GetTaskExecution(ctx, claim.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.ExecutionStatusCancelled, stored.Status)
+	require.Equal(t, "execution cancelled", stored.Error)
+	require.NotNil(t, stored.EndedAt)
+
+	reloaded, err := store.GetScheduledTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.NotNil(t, reloaded.NextRun, "a cancelled skip must still advance the schedule")
+}
+
+// A transient storage error on the cancel-before-start path must be retried so
+// the row does not remain running after CancelExecution returned nil.
+func TestCancelBeforeStartRetriesAfterStorageRecovery(t *testing.T) {
+	ctx := context.Background()
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &storage.Server{ID: "cancel-before-start-retry", Name: "cancel-before-start-retry", Status: storage.StatusRunning, ContainerID: "container-1"}
+	require.NoError(t, store.CreateServer(ctx, server))
+	task := &storage.ScheduledTask{
+		ID: "cancel-before-start-retry-task", ServerID: server.ID, Name: "cancel before start retry",
+		TaskType: storage.TaskTypeCommand, Schedule: storage.ScheduleTypeInterval,
+		Status: storage.TaskStatusEnabled, Config: `{"command":"say hi"}`,
+	}
+	require.NoError(t, store.CreateScheduledTask(ctx, task))
+
+	s := NewScheduler(store, nil, nil, nil, nil, logger.New())
+	sender := &countingCommandSender{}
+	s.sender = sender
+
+	claim := newScheduledExecution(task, time.Now())
+	require.NoError(t, store.CreateTaskExecution(ctx, claim))
+	s.registerPendingExecution(claim.ID)
+	require.NoError(t, s.CancelExecution(claim.ID))
+
+	failedOnce := false
+	const callbackName = "fixture:fail-first-cancel-before-start-write"
+	require.NoError(t, store.DB().Callback().Update().Before("gorm:update").Register(callbackName, func(tx *gorm.DB) {
+		if failedOnce || tx.Statement.Schema == nil || tx.Statement.Schema.Table != "task_executions" {
+			return
+		}
+		failedOnce = true
+		_ = tx.AddError(errors.New("storage unavailable"))
+	}))
+	t.Cleanup(func() { _ = store.DB().Callback().Update().Remove(callbackName) })
+
+	execution, err := s.executeTaskClaimed(ctx, task, "scheduled", 0, nil, claim)
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotNil(t, execution)
+	require.True(t, failedOnce, "the fixture must fail the first terminal write")
+	require.Zero(t, sender.calls, "the executor must not run after cancellation won the handoff")
+
+	stored, err := store.GetTaskExecution(ctx, claim.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.ExecutionStatusCancelled, stored.Status)
+	require.Equal(t, "execution cancelled", stored.Error)
+	require.NotNil(t, stored.EndedAt)
+	running, err := store.HasRunningExecution(ctx, task.ID)
+	require.NoError(t, err)
+	require.False(t, running, "a recovered cancel-before-start write must release the claim")
+}
+
+// On the normal claimed == nil path (executeTask), cancelling right after the
+// row is created and before activateExecution runs must win the handoff.
+func TestCancelDuringActiveCreateHandoffDoesNotRunExecutor(t *testing.T) {
+	ctx := context.Background()
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &storage.Server{ID: "active-create-handoff", Name: "active-create-handoff", Status: storage.StatusRunning, ContainerID: "container-1"}
+	require.NoError(t, store.CreateServer(ctx, server))
+	task := &storage.ScheduledTask{
+		ID: "active-create-handoff-task", ServerID: server.ID, Name: "active create handoff",
+		TaskType: storage.TaskTypeCommand, Schedule: storage.ScheduleTypeInterval,
+		Status: storage.TaskStatusEnabled, Config: `{"command":"say hi"}`,
+	}
+	require.NoError(t, store.CreateScheduledTask(ctx, task))
+
+	s := NewScheduler(store, nil, nil, nil, nil, logger.New())
+	sender := &countingCommandSender{}
+	s.sender = sender
+
+	cancelled := false
+	const callbackName = "fixture:cancel-after-execution-create"
+	require.NoError(t, store.DB().Callback().Create().After("gorm:create").Register(callbackName, func(tx *gorm.DB) {
+		if cancelled || tx.Statement.Schema == nil || tx.Statement.Schema.Table != "task_executions" {
+			return
+		}
+		exec, ok := tx.Statement.Dest.(*storage.TaskExecution)
+		if !ok || exec == nil || exec.TaskID != task.ID {
+			return
+		}
+		cancelled = true
+		require.NoError(t, s.CancelExecution(exec.ID))
+	}))
+	t.Cleanup(func() { _ = store.DB().Callback().Create().Remove(callbackName) })
+
+	execution, err := s.executeTask(ctx, task, "manual", 0, nil)
+	require.True(t, cancelled, "the fixture must cancel between create and activation")
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotNil(t, execution)
+	require.Zero(t, sender.calls, "the executor must not run after cancellation won the handoff")
+
+	stored, err := store.GetTaskExecution(ctx, execution.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.ExecutionStatusCancelled, stored.Status)
+	require.Equal(t, "execution cancelled", stored.Error)
+	require.NotNil(t, stored.EndedAt)
+	running, err := store.HasRunningExecution(ctx, task.ID)
+	require.NoError(t, err)
+	require.False(t, running)
+
+	s.executionMu.Lock()
+	_, pendingCancel := s.pendingCancellations[execution.ID]
+	_, pendingExec := s.pendingExecutions[execution.ID]
+	s.executionMu.Unlock()
+	require.False(t, pendingCancel, "a consumed cancellation must be cleared")
+	require.False(t, pendingExec, "the handoff must be forgotten")
 }
