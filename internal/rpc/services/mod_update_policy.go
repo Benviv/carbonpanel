@@ -40,11 +40,11 @@ func (s *ModService) StageAvailableUpdates(ctx context.Context, serverID string,
 			Reasons: []string{errModUpdateRunningSkipped.Error()},
 		}, nil
 	}
-	runtimeServer, err := s.reviewedModRuntimeServer(ctx, server)
-	if err != nil {
+	if err := refuseContentIO(ctx, s.store, server, "mod update staging"); err != nil {
 		return scheduler.ModUpdateStageReport{}, err
 	}
-	if err := refuseContentIO(ctx, s.store, server, "mod update staging"); err != nil {
+	runtimeServer, err := s.reviewedModRuntimeServer(ctx, server)
+	if err != nil {
 		return scheduler.ModUpdateStageReport{}, err
 	}
 	dataRoot, err := dataRootFor(ctx, s.store, server, false, s.storageResolver)
