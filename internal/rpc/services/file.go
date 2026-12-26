@@ -411,8 +411,8 @@ func (s *FileService) GetFile(ctx context.Context, req *connect.Request[v1.GetFi
 
 // beginDataWrite admits a direct or staged panel write to the server data path.
 // While it is held a stopped archive export cannot claim consistency; when an
-// export or staged publication already owns the path the write is refused
-// instead of racing it.
+// export, a staged publication or a backup restore already owns the path the
+// write is refused instead of racing it.
 func beginDataWrite(serverID string) (func(), error) {
 	write, err := module.TryBeginServerDataWrite(serverID)
 	if err == nil {
@@ -424,15 +424,14 @@ func beginDataWrite(serverID string) (func(), error) {
 			errors.New("a server archive export is in progress; retry after it finishes"))
 	case errors.Is(err, module.ErrStagedPublication):
 		return nil, connect.NewError(connect.CodeFailedPrecondition,
-			errors.New("a staged update is applying to this server; retry after it finishes"))
+			errors.New("a staged update is applying to this server, or a backup restore is replacing its data; retry after it finishes"))
 	default:
 		return nil, connect.NewError(connect.CodeAborted, err)
 	}
 }
 
-// beginServerDataWrite admits a direct panel write to the server data path.
-// While it is held a stopped archive export cannot claim consistency; when an
-// export already owns the path the write is refused instead of racing it.
+// beginServerDataWrite admits a direct or staged panel write to the server
+// data path, with the refusals of beginDataWrite.
 func (s *FileService) beginServerDataWrite(serverID string) (func(), error) {
 	return beginDataWrite(serverID)
 }

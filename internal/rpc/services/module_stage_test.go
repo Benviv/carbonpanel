@@ -16,6 +16,7 @@ import (
 
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 )
@@ -96,6 +97,40 @@ func TestUpdateModuleStageMapsBatchConflictToFailedPrecondition(t *testing.T) {
 	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err),
 		"a shared-batch conflict is a precondition failure")
 
+	rows, err := store.ListStagedContent(ctx, server.ID)
+	require.NoError(t, err)
+	require.Empty(t, rows, "the refused stage added no content row")
+}
+
+// A staged module change is refused before it writes while a staged update or a
+// backup restore owns the server's data path. That is a refusal to retry, not
+// an internal error.
+func TestUpdateModuleStageRefusedWhileTheDataPathIsOwned(t *testing.T) {
+	ctx := context.Background()
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+
+	server := &storage.Server{ID: "mod-stage-owned", Name: "mod-stage-owned", DataPath: t.TempDir(), Status: storage.StatusRunning}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.CreateModuleTemplate(ctx, &storage.ModuleTemplate{
+		ID: "tpl-owned", Name: "Baseline", DockerImage: "alpine:latest",
+	}))
+	require.NoError(t, store.DB().Create(&storage.Module{
+		ID: "map-owned", Name: "map", ServerID: server.ID, TemplateID: "tpl-owned", Status: "stopped", Config: "old",
+	}).Error)
+	owner, err := module.TryBeginServerStagedPublication(server.ID)
+	require.NoError(t, err)
+	t.Cleanup(owner.Release)
+
+	svc := NewModuleService(store, nil, nil, nil, nil, nil, nil, logger.New())
+	next := "new"
+	_, err = svc.UpdateModule(ctx, connect.NewRequest(&v1.UpdateModuleRequest{
+		Id:     "map-owned",
+		Config: &next,
+		Stage:  true,
+	}))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "refusal = %v", err)
+	require.Empty(t, stagedFiles(t, server.DataPath), "the refused stage wrote no file")
 	rows, err := store.ListStagedContent(ctx, server.ID)
 	require.NoError(t, err)
 	require.Empty(t, rows, "the refused stage added no content row")
