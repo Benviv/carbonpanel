@@ -19,8 +19,7 @@ get new audit rows in this slice.
   `internal/rpc/services/audit.go:writeAudit` and adds a focused test.
 - **Covered** means source already writes an activity row before this change.
   The row cites the existing helper; `—` in the test column means no
-  audit-specific test was found in this slice, or that `internal/docscheck`
-  cannot recognise the one that exists (A33), not that the action is untested.
+  audit-specific test was found in this slice, not that the action is untested.
 - **Deferred** is an explicit gap. The slice deliberately does not guess an
   event schema for these; they are follow-up work, not claimed coverage.
 - **Internal** marks a non-admin, bootstrap or high-frequency path that must
@@ -70,7 +69,7 @@ fails the check instead of skipping it.
 | A30 | Discard staged change | `internal/rpc/services/staged_config.go:DiscardStagedChange` | `server_config:create` on server | `none` | `none` | `—` | **Deferred** |
 | A31 | Create backup | `internal/rpc/services/backup.go:CreateBackup` | `backups:create` on server | `none` | `none` | `—` | **Deferred** |
 | A32 | Delete backup | `internal/rpc/services/backup.go:DeleteBackup` | `backups:delete` global | `none` | `none` | `—` | **Deferred** |
-| A33 | Restore backup | `internal/rpc/services/backup.go:RestoreBackup` | `backups:update` global | `backup.restore` / `backup.restore.refused` | `internal/rpc/services/backup.go:auditRestore` | `—` | **Covered** |
+| A33 | Restore backup | `internal/rpc/services/backup.go:RestoreBackup` | `backups:update` global | `backup.restore` / `backup.restore.refused` | `internal/rpc/services/backup.go:auditRestore` | `internal/rpc/services/backup_restore_gate_test.go:TestRestoreWritesAuditRows` | **Covered** |
 | A34 | Set backup lock | `internal/rpc/services/backup.go:SetBackupLocked` | `backups:update` global | `none` | `none` | `—` | **Deferred** |
 | A35 | Create scheduled task | `internal/rpc/services/task.go:CreateTask` | `tasks:create` on server | `none` | `none` | `—` | **Deferred** |
 | A36 | Update scheduled task | `internal/rpc/services/task.go:UpdateTask` | `tasks:update` on task | `none` | `none` | `—` | **Deferred** |
@@ -207,8 +206,7 @@ create/update/delete/TLS-clear (4).
   The covered restore row A33 differs: `RestoreBackup` records some refusals as
   `backup.restore.refused`. `TestRestoreWritesAuditRows` in
   `internal/rpc/services/backup_restore_gate_test.go` asserts one refused row
-  and one `backup.restore` row; the A33 test cell stays `—` because
-  `internal/docscheck` does not recognise that test's query helper.
+  and one `backup.restore` row, and the A33 test cell cites it.
 - No new event was invented for the deferred classes. Backup, task, module,
   proxy, config, content-catalog and world-lifecycle rows need a property
   schema reviewed for secrets (for example provider URLs, repository
