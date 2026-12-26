@@ -220,7 +220,7 @@ func restoreRecordedRecovery(ctx context.Context, acc nodestorage.Accessor, stor
 			continue
 		}
 		want := &undoEntry{Target: entry.Target, Size: entry.Size, SHA256: entry.SHA256}
-		if _, err := copyStream(ctx, acc, entry.Backup, entry.Target, want, entry.Size); err != nil {
+		if _, err := copyStream(ctx, acc, entry.Backup, entry.Target, want, "", false, entry.Size); err != nil {
 			return fmt.Errorf("recovery could not restore %q: %w", entry.Target, err)
 		}
 	}

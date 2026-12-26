@@ -1008,6 +1008,14 @@ func (s *Store) ApplyStagedRuntimeChange(ctx context.Context, id string) (*Stage
 		if diff == nil {
 			return fmt.Errorf("staged runtime payload must be a JSON object")
 		}
+		for key := range diff {
+			if key == RuntimeFieldMCVersion || key == RuntimeFieldModLoader || key == RuntimeFieldLoaderVersion || key == RuntimeFieldDockerImage {
+				if err := ensureNoStagedReviewedModCandidatesTx(tx, staged.ServerID); err != nil {
+					return err
+				}
+				break
+			}
+		}
 		var server Server
 		if err := tx.Where("id = ?", staged.ServerID).First(&server).Error; err != nil {
 			return fmt.Errorf("server not found")

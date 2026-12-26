@@ -161,6 +161,9 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		if err := stagedModuleConflict(ctx, store, server, content, resolver); err != nil {
 			return false, err
 		}
+		if err := requireReviewedModRuntimeConsistency(ctx, store, server, content); err != nil {
+			return false, err
+		}
 		if err := preflightStagedModules(ctx, store, server, content, preflight, resolver); err != nil {
 			return false, err
 		}
@@ -447,6 +450,9 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 	)
 	if len(content) > 0 {
 		if err := stagedModuleConflict(ctx, store, server, content, resolver); err != nil {
+			return nil, err
+		}
+		if err := requireReviewedModRuntimeConsistency(ctx, store, server, content); err != nil {
 			return nil, err
 		}
 		if err := preflightStagedModules(ctx, store, server, content, preflight, resolver); err != nil {
@@ -1221,6 +1227,40 @@ func compensationOutcome(cause, undoErr error) (bool, error) {
 		return false, cause
 	}
 	return true, errors.Join(cause, fmt.Errorf("%w: %w", ErrCompensationIncomplete, undoErr))
+}
+
+func requireReviewedModRuntimeConsistency(ctx context.Context, store *storage.Store, server *storage.Server, rows []storage.StagedContentChange) error {
+	var reviewed []storage.StagedContentChange
+	for _, row := range rows {
+		if row.Kind != storage.StagedKindMod || row.ExpectedLiveSha512 == "" {
+			continue
+		}
+		if err := store.RequireNoPendingReviewedModRuntimeChanges(ctx, server.ID, row.BatchID); err != nil {
+			return err
+		}
+		reviewed = append(reviewed, row)
+	}
+	if len(reviewed) == 0 {
+		return nil
+	}
+	loader, game, err := store.ReviewedModRuntimeTarget(ctx, server)
+	if err != nil {
+		if errors.Is(err, storage.ErrReviewedModRuntimeUnknown) {
+			return fmt.Errorf("%w: %v; review and stage the mod update again", storage.ErrStagedModRuntimeTargetChanged, err)
+		}
+		return err
+	}
+	for _, row := range reviewed {
+		if row.ReviewedRuntimeLoader == "" || row.ReviewedRuntimeVersion == "" {
+			return fmt.Errorf("%w: staged reviewed mod %s has no durable runtime target; review and stage the update again",
+				storage.ErrStagedModRuntimeTargetChanged, row.FileName)
+		}
+		if row.ReviewedRuntimeLoader != string(loader) || row.ReviewedRuntimeVersion != game {
+			return fmt.Errorf("%w: staged reviewed mod %s was reviewed for %s/%s but the effective target is %s/%s; review and stage the update again",
+				storage.ErrStagedModRuntimeTargetChanged, row.FileName, row.ReviewedRuntimeLoader, row.ReviewedRuntimeVersion, loader, game)
+		}
+	}
+	return nil
 }
 
 func undoApply(ctx context.Context, store *storage.Store, restore func() error, configs []*storage.StagedConfigChange, runtimes []*storage.StagedRuntimeChange, contentIDs []string, routings []*storage.StagedRoutingChange) error {

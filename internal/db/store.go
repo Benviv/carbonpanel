@@ -379,8 +379,36 @@ func (s *Store) UpdateServerConfig(ctx context.Context, config *ServerConfig) er
 	return s.db.WithContext(ctx).Save(config).Error
 }
 
+// takeServerConfigWriterLock takes SQLite's writer lock before a guard's reads.
+// A deferred transaction that reads first and writes later can lose the
+// snapshot upgrade to a concurrent commit and fail with SQLITE_BUSY_SNAPSHOT
+// ("database is locked"), which busy_timeout does not retry. The UPDATE matches
+// the row being saved at most and changes nothing; a zero-row UPDATE still
+// starts the write transaction when the legacy server has no config row yet.
+func takeServerConfigWriterLock(tx *gorm.DB, serverID string) error {
+	return tx.Model(&ServerConfig{}).Where("server_id = ?", serverID).
+		UpdateColumn("server_id", gorm.Expr("server_id")).Error
+}
+
+// saveServerConfigTx runs the reviewed-mod guard and the save inside the
+// caller's transaction. The caller must already hold the writer lock.
+func saveServerConfigTx(tx *gorm.DB, config *ServerConfig) error {
+	if err := ensureDirectRuntimeSaveAllowed(tx, config); err != nil {
+		return err
+	}
+	return tx.Save(config).Error
+}
+
 func (s *Store) SaveServerConfig(ctx context.Context, config *ServerConfig) error {
-	return s.db.WithContext(ctx).Save(config).Error
+	if config == nil || config.ServerID == "" {
+		return s.db.WithContext(ctx).Save(config).Error
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := takeServerConfigWriterLock(tx, config.ServerID); err != nil {
+			return err
+		}
+		return saveServerConfigTx(tx, config)
+	})
 }
 
 // SaveSyncedServerConfig updates only the fields propagated by global sync.
@@ -461,6 +489,19 @@ func (s *Store) ClearEphemeralConfigFields(ctx context.Context, serverID string)
 	return s.SaveServerConfig(ctx, config)
 }
 
+// applyServerFieldsToConfig mirrors the system fields that a server row owns.
+// SyncServerConfigWithServer writes them, and the UpdateServer preflight applies
+// the same projection to the proposed config so the effective targets it
+// compares match what the sync will persist.
+func applyServerFieldsToConfig(config *ServerConfig, server *Server) {
+	stringPtr := func(s string) *string { return &s }
+	intPtr := func(i int) *int { return &i }
+	config.Type = stringPtr(NormalizeModLoaderForType(server.ModLoader))
+	config.Version = stringPtr(server.MCVersion)
+	config.ServerPort = intPtr(server.Port)
+	config.MaxPlayers = intPtr(server.MaxPlayers)
+}
+
 // SyncServerConfigWithServer updates system fields in ServerConfig based on Server settings
 func (s *Store) SyncServerConfigWithServer(ctx context.Context, server *Server) error {
 	// Get or create config
@@ -473,12 +514,7 @@ func (s *Store) SyncServerConfigWithServer(ctx context.Context, server *Server) 
 		}
 	}
 
-	stringPtr := func(s string) *string { return &s }
-	intPtr := func(i int) *int { return &i }
-	config.Type = stringPtr(NormalizeModLoaderForType(server.ModLoader))
-	config.Version = stringPtr(server.MCVersion)
-	config.ServerPort = intPtr(server.Port)
-	config.MaxPlayers = intPtr(server.MaxPlayers)
+	applyServerFieldsToConfig(config, server)
 
 	return s.SaveServerConfig(ctx, config)
 }

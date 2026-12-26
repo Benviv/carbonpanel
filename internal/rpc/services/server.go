@@ -177,11 +177,16 @@ func (s *ServerService) checkStagedModuleConfinement(ctx context.Context, module
 }
 
 // stagedContentError preserves an authorization refusal raised by the staged
-// module recreate callback. Other staged-content failures stay internal.
+// module recreate callback or a reviewed-mod precondition refusal. Other
+// staged-content failures stay internal.
 func stagedContentError(err error) error {
 	var connectErr *connect.Error
 	if errors.As(err, &connectErr) {
 		return connectErr
+	}
+	if errors.Is(err, storage.ErrStagedModVersionChange) ||
+		errors.Is(err, storage.ErrStagedModRuntimeTargetChanged) {
+		return connect.NewError(connect.CodeFailedPrecondition, err)
 	}
 	return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to apply staged content: %w", err))
 }
@@ -2180,6 +2185,21 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 	}), nil
 }
 
+// preflightReviewedModRuntimeTarget refuses an UpdateServer that would move the
+// effective Docker runtime target while a reviewed mod candidate is staged. It
+// runs before the write phase, and CommitServerSettings re-runs the same check
+// inside its writer transaction so a concurrent admission still refuses it.
+func (s *ServerService) preflightReviewedModRuntimeTarget(ctx context.Context, current *storage.Server, currentConfig *storage.ServerConfig, proposed *storage.Server, proposedConfig *storage.ServerConfig) error {
+	err := s.store.RefuseReviewedModRuntimeChange(ctx, current, currentConfig, proposed, proposedConfig)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, storage.ErrStagedModVersionChange) {
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	}
+	return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to check the reviewed mod runtime target: %w", err))
+}
+
 // UpdateServer updates a server
 func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v1.UpdateServerRequest]) (*connect.Response[v1.UpdateServerResponse], error) {
 	transition, err := beginServerLifecycleTransition(req.Msg.Id)
@@ -2194,6 +2214,20 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
 	}
+	currentServer := *server
+	currentConfig, err := s.store.GetServerConfig(ctx, server.ID)
+	if err != nil {
+		if !errors.Is(err, storage.ErrServerConfigNotFound) {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get server configuration: %w", err))
+		}
+		currentConfig = nil
+	}
+	var proposedConfig *storage.ServerConfig
+	if currentConfig != nil {
+		cloned := *currentConfig
+		proposedConfig = &cloned
+	}
+	saveModpackConfig := false
 
 	var modpack *storage.IndexedModpack
 	if msg.ModpackId != "" {
@@ -2558,9 +2592,8 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 
 	// Handle modpack version update
 	if modpack != nil {
-		serverConfig, err := s.store.GetServerConfig(ctx, server.ID)
-		if err != nil {
-			s.log.Error("Failed to get server config: %v", err)
+		serverConfig := proposedConfig
+		if serverConfig == nil {
 			serverConfig = s.store.CreateDefaultServerConfig(server.ID)
 		}
 
@@ -2587,19 +2620,30 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 			configureModrinthModpack(serverConfig, modpack.IndexerID, version)
 		}
 
-		if err := s.store.UpdateServerConfig(ctx, serverConfig); err != nil {
-			s.log.Error("Failed to update server config with modpack settings: %v", err)
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save modpack configuration: %w", err))
-		}
+		proposedConfig = serverConfig
+		saveModpackConfig = true
+	}
+
+	if err := s.preflightReviewedModRuntimeTarget(ctx, &currentServer, currentConfig, server, proposedConfig); err != nil {
+		return nil, err
 	}
 
 	// Save server updates first, together with the container they still have to
-	// replace.
+	// replace, and re-verify the reviewed-mod runtime target atomically with
+	// any modpack config update inside one writer transaction.
 	if needsRecreation {
 		server.PendingRecreationContainerID = server.ContainerID
 	}
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.CommitServerSettings(ctx, storage.ServerSettingsCommit{
+		ServerID:       server.ID,
+		Proposed:       server,
+		ProposedConfig: proposedConfig,
+		SaveConfig:     saveModpackConfig,
+	}); err != nil {
 		s.log.Error("Failed to update server: %v", err)
+		if errors.Is(err, storage.ErrStagedModVersionChange) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
 	}
 	if capacityLockHeld {
