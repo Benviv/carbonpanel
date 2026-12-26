@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -25,6 +26,24 @@ var (
 	// a daemon identity that does not match the pinned daemon_id.
 	ErrNodeDaemonMismatch = errors.New("node daemon identity mismatch")
 )
+
+// GetNodeByEnrollmentID returns the node record associated with enrollmentID,
+// returning ErrNodeNotFound when enrollmentID is blank or no node matches.
+func (s *Store) GetNodeByEnrollmentID(ctx context.Context, enrollmentID string) (*Node, error) {
+	enrollmentID = strings.TrimSpace(enrollmentID)
+	if enrollmentID == "" {
+		return nil, ErrNodeNotFound
+	}
+	var node Node
+	err := s.db.WithContext(ctx).First(&node, "enrollment_id = ?", enrollmentID).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNodeNotFound
+		}
+		return nil, err
+	}
+	return &node, nil
+}
 
 // RecordNodeEnrollmentPending atomically records pending enrollment metadata
 // without overwriting unrelated node columns or an already-active enrollment.

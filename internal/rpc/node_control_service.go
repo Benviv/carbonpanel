@@ -100,6 +100,9 @@ func (s *Server) NodeControlHandler(ctx context.Context, cfg config.NodeControlC
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := validateNodeControlServerCert(serverCert, caCert, caKey); err != nil {
+		return nil, nil, err
+	}
 	topology := enroll.TopologyDirectTLS
 	if strings.TrimSpace(cfg.Topology) == "l4_passthrough" {
 		topology = enroll.TopologyL4PassThrough
@@ -163,12 +166,13 @@ func (s *Server) newNodeControlHandler(boundary *enroll.Boundary, authority *enr
 			http.Error(w, "Node control is unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		if r.URL.Path == conn.NodeControlServiceBeginEnrollmentChallengeProcedure && !limiter.allow(r.RemoteAddr, time.Now()) {
-			w.Header().Set("Cache-Control", "no-store")
-			http.Error(w, "enrollment challenge rate limit exceeded", http.StatusTooManyRequests)
+		w.Header().Set("Cache-Control", "no-store")
+		isBootstrap := r.URL.Path == conn.NodeControlServiceBeginEnrollmentChallengeProcedure ||
+			r.URL.Path == conn.NodeControlServiceClaimEnrollmentProcedure
+		if isBootstrap && !limiter.allow(r.RemoteAddr, time.Now()) {
+			http.Error(w, "enrollment rate limit exceeded", http.StatusTooManyRequests)
 			return
 		}
-		w.Header().Set("Cache-Control", "no-store")
 		ctx := context.WithValue(r.Context(), nodeEnrollmentTLSKey{}, r.TLS)
 		handler.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -209,6 +213,9 @@ func loadNodeControlCA(certFile, keyFile string) (*x509.Certificate, crypto.Sign
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("parse node control client CA certificate: %w", err)
 	}
+	if !caCert.BasicConstraintsValid || !caCert.IsCA || caCert.KeyUsage&x509.KeyUsageCertSign == 0 {
+		return nil, nil, nil, errors.New("node control client CA certificate must be a CA certificate with cert-sign usage")
+	}
 	keyBlock, keyRest := pem.Decode(keyPEM)
 	if keyBlock == nil {
 		return nil, nil, nil, errors.New("node control client CA key is not valid PEM")
@@ -227,6 +234,43 @@ func loadNodeControlCA(certFile, keyFile string) (*x509.Certificate, crypto.Sign
 	pool := x509.NewCertPool()
 	pool.AddCert(caCert)
 	return caCert, signer, pool, nil
+}
+
+func validateNodeControlServerCert(serverCert tls.Certificate, caCert *x509.Certificate, caKey crypto.Signer) error {
+	if len(serverCert.Certificate) == 0 || serverCert.PrivateKey == nil {
+		return errors.New("node control server TLS certificate and key are required")
+	}
+	if caCert == nil || caKey == nil {
+		return errors.New("node control client CA certificate and key are required")
+	}
+	caSPKI, err := x509.MarshalPKIXPublicKey(caKey.Public())
+	if err != nil {
+		return fmt.Errorf("marshal node control client CA public key: %w", err)
+	}
+	srvSigner, ok := serverCert.PrivateKey.(crypto.Signer)
+	if !ok {
+		return errors.New("node control server TLS key does not implement crypto.Signer")
+	}
+	srvKeySPKI, err := x509.MarshalPKIXPublicKey(srvSigner.Public())
+	if err != nil {
+		return fmt.Errorf("marshal node control server public key: %w", err)
+	}
+	if bytes.Equal(srvKeySPKI, caSPKI) || bytes.Equal(srvKeySPKI, caCert.RawSubjectPublicKeyInfo) {
+		return errors.New("node control server TLS key must not reuse the client CA key")
+	}
+	for i, der := range serverCert.Certificate {
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			return fmt.Errorf("parse node control server certificate[%d]: %w", i, err)
+		}
+		if bytes.Equal(cert.Raw, caCert.Raw) {
+			return errors.New("node control server TLS certificate must not reuse the client CA certificate")
+		}
+		if bytes.Equal(cert.RawSubjectPublicKeyInfo, caCert.RawSubjectPublicKeyInfo) || bytes.Equal(cert.RawSubjectPublicKeyInfo, caSPKI) {
+			return errors.New("node control server TLS certificate must not reuse the client CA public key")
+		}
+	}
+	return nil
 }
 
 func parsePrivateKey(der []byte) (any, error) {
@@ -287,15 +331,12 @@ func (s *nodeControlService) ClaimEnrollment(ctx context.Context, req *connect.R
 	// Pre-check that the node record matching the requested enrollment is
 	// eligible before consuming the one-time authority grant.
 	if enrollID := strings.TrimSpace(req.Msg.GetEnrollmentId()); enrollID != "" {
-		if nodes, listErr := s.store.ListNodes(ctx); listErr == nil {
-			for _, candidate := range nodes {
-				if candidate.EnrollmentID == enrollID {
-					if !candidate.Enabled || candidate.EndpointGeneration <= 0 {
-						return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("target node is not eligible for enrollment"))
-					}
-					break
-				}
-			}
+		candidate, getErr := s.store.GetNodeByEnrollmentID(ctx, enrollID)
+		if getErr != nil && !errors.Is(getErr, storage.ErrNodeNotFound) {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to verify target node eligibility"))
+		}
+		if getErr == nil && (!candidate.Enabled || candidate.EndpointGeneration <= 0) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("target node is not eligible for enrollment"))
 		}
 	}
 	reply, err := s.boundary.ClaimTLSEnrollment(ctx, enroll.Credential{Kind: enroll.CredentialBootstrap}, req.Msg, state)
