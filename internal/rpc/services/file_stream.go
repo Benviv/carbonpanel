@@ -252,7 +252,7 @@ func (s *FileService) OpenStream(ctx context.Context, req *connect.Request[v1.Op
 	}
 	server, err := s.store.GetServer(ctx, msg.GetServerId())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	if dsid := msg.GetDownloadSessionId(); dsid != "" {
 		return s.openStagedDownloadStream(ctx, owner, server, dsid, msg.GetTotalSize())

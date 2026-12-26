@@ -194,7 +194,7 @@ func (s *PlayerService) Stop() {
 func (s *PlayerService) server(ctx context.Context, id string) (*storage.Server, error) {
 	server, err := s.store.GetServer(ctx, id)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	return server, nil
 }

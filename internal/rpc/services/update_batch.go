@@ -27,7 +27,7 @@ import (
 // GetUpdateBatch returns the server's open staged batch and the items in it.
 func (s *ConfigService) GetUpdateBatch(ctx context.Context, req *connect.Request[v1.GetUpdateBatchRequest]) (*connect.Response[v1.GetUpdateBatchResponse], error) {
 	if _, err := s.store.GetServer(ctx, req.Msg.GetServerId()); err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	batch, err := s.store.OpenUpdateBatch(ctx, req.Msg.GetServerId())
 	if err != nil {
@@ -164,7 +164,7 @@ func batchResponse(ctx context.Context, store *storage.Store, batch *storage.Ser
 func (s *ConfigService) DiscardUpdateBatch(ctx context.Context, req *connect.Request[v1.DiscardUpdateBatchRequest]) (*connect.Response[v1.DiscardUpdateBatchResponse], error) {
 	server, err := s.store.GetServer(ctx, req.Msg.GetServerId())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	if req.Msg.GetItemId() == "" {
 		hasRuntime, err := s.openBatchHasRuntimeItems(ctx, server.ID)

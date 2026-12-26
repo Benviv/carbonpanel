@@ -275,7 +275,7 @@ func (s *BackupService) CreateBackup(ctx context.Context, req *connect.Request[v
 	msg := req.Msg
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	if err := s.authorizeServerBackup(ctx, server.ID, rbac.ActionCreate); err != nil {
 		return nil, err
@@ -410,7 +410,7 @@ func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[
 	defer s.liftWriteDeadline(ctx)()
 	server, err := s.store.GetServer(ctx, rec.ServerID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	// Refuse a server with staged work before resolving storage or recording an
 	// operation. The check that decides is repeated below, once the restore

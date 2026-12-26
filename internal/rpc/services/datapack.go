@@ -226,7 +226,7 @@ func (s *DatapackService) InstallDatapack(ctx context.Context, req *connect.Requ
 
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	if !msg.GetStage() {
@@ -394,7 +394,7 @@ func (s *DatapackService) UploadDatapack(ctx context.Context, req *connect.Reque
 
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	if !msg.GetStage() {
@@ -528,7 +528,7 @@ func (s *DatapackService) UploadDatapack(ctx context.Context, req *connect.Reque
 func (s *DatapackService) ListDatapacks(ctx context.Context, req *connect.Request[v1.ListDatapacksRequest]) (*connect.Response[v1.ListDatapacksResponse], error) {
 	server, err := s.store.GetServer(ctx, req.Msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	if err := refuseContentIO(ctx, s.store, server, "datapack listing"); err != nil {
@@ -572,7 +572,7 @@ func (s *DatapackService) DeleteDatapack(ctx context.Context, req *connect.Reque
 	msg := req.Msg
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	if err := refuseContentIO(ctx, s.store, server, "datapack delete"); err != nil {

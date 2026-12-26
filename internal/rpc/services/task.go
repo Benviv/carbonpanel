@@ -350,7 +350,7 @@ func (s *TaskService) CreateTask(ctx context.Context, req *connect.Request[v1.Cr
 	// Validate server exists
 	_, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	// Validate required fields

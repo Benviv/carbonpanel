@@ -1,0 +1,445 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+package services
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+
+	"github.com/athNdev/carbon-panel/internal/auth"
+	appconfig "github.com/athNdev/carbon-panel/internal/config"
+	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/rbac"
+	"github.com/athNdev/carbon-panel/pkg/download"
+	"github.com/athNdev/carbon-panel/pkg/logger"
+	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+)
+
+// storedServerID is the server every case stores. A handler that answers
+// "server not found" for it is wrong: only the read failed.
+const storedServerID = "srv-read-errors"
+
+// serverReadFixture is one store with one server, and the logger the service
+// under test is built with.
+type serverReadFixture struct {
+	store *storage.Store
+	log   *logger.Logger
+}
+
+func newServerReadFixture(t *testing.T) serverReadFixture {
+	t.Helper()
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	require.NoError(t, store.CreateServer(context.Background(), &storage.Server{
+		ID: storedServerID, Name: "read-errors", NodeID: "local", DataPath: t.TempDir(),
+		ModLoader: storage.ModLoaderVanilla, MCVersion: "1.21.1", Status: storage.StatusStopped,
+	}))
+	return serverReadFixture{store: store, log: logger.New()}
+}
+
+// failedServerReadLogs returns the lines that report a failed read.
+func (f serverReadFixture) failedServerReadLogs() []string {
+	var lines []string
+	for _, line := range f.log.GetRecentLogs() {
+		if strings.Contains(line, "Failed to get ") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// interruptReadsOf makes every store read of table end the way the database
+// driver ends a query that its context cut short: the context is over, and the
+// error is the driver's own, not the context's.
+func interruptReadsOf(t *testing.T, store *storage.Store, table string, cancel context.CancelFunc) *atomic.Int32 {
+	t.Helper()
+	var reads atomic.Int32
+	require.NoError(t, store.DB().Callback().Query().Before("gorm:query").Register("test:interrupt-read-"+table, func(tx *gorm.DB) {
+		if tx.Statement.Table == table {
+			reads.Add(1)
+			cancel()
+			_ = tx.AddError(errors.New("interrupted (9)"))
+		}
+	}))
+	return &reads
+}
+
+// serverReader is one place that reads the server row and answers its caller.
+type serverReader struct {
+	name string
+	// afterOtherRead marks a handler that reads another row before the server.
+	// A context that is already over is answered by that read, not this one.
+	afterOtherRead bool
+	// build makes the service and returns the call for one server ID.
+	build func(t *testing.T, f serverReadFixture) func(ctx context.Context, serverID string) error
+}
+
+// handler adapts one RPC to a serverReader call. msg builds the smallest
+// request that reaches the server read.
+func handler[Req, Res any](rpc func(context.Context, *connect.Request[Req]) (*connect.Response[Res], error), msg func(serverID string) *Req) func(context.Context, string) error {
+	return func(ctx context.Context, serverID string) error {
+		_, err := rpc(ctx, connect.NewRequest(msg(serverID)))
+		return err
+	}
+}
+
+func backupReaders() []serverReader {
+	build := func(t *testing.T, f serverReadFixture) *BackupService {
+		svc := NewBackupService(f.store, nil, nil, appconfig.S3Config{}, f.log)
+		enforcer, err := rbac.NewEnforcer(f.store.DB())
+		require.NoError(t, err)
+		_ = enforcer.SeedDefaultPolicies(false)
+		svc.SetEnforcer(enforcer)
+		return svc
+	}
+	return []serverReader{
+		{name: "BackupService.CreateBackup", build: func(t *testing.T, f serverReadFixture) func(context.Context, string) error {
+			return handler(build(t, f).CreateBackup, func(id string) *v1.CreateBackupRequest { return &v1.CreateBackupRequest{ServerId: id} })
+		}},
+		// RestoreBackup takes the server from the backup record, so each
+		// server ID has a record of its own.
+		{name: "BackupService.RestoreBackup", afterOtherRead: true, build: func(t *testing.T, f serverReadFixture) func(context.Context, string) error {
+			for _, id := range []string{storedServerID, "absent"} {
+				require.NoError(t, f.store.CreateBackupRecord(context.Background(), newBackupRecord("backup-of-"+id, id, "unused.zip")))
+			}
+			return handler(build(t, f).RestoreBackup, func(id string) *v1.RestoreBackupRequest { return &v1.RestoreBackupRequest{Id: "backup-of-" + id} })
+		}},
+	}
+}
+
+func configReaders() []serverReader {
+	build := func(f serverReadFixture) *ConfigService {
+		return NewConfigService(f.store, &appconfig.Config{}, nil, nil, f.log)
+	}
+	return []serverReader{
+		{name: "ConfigService.GetServerConfig", build: func(_ *testing.T, f serverReadFixture) func(context.Context, string) error {
+			return handler(build(f).GetServerConfig, func(id string) *v1.GetServerConfigRequest { return &v1.GetServerConfigRequest{ServerId: id} })
+		}},
+		{name: "ConfigService.UpdateServerConfig", build: func(_ *testing.T, f serverReadFixture) func(context.Context, string) error {
+			return handler(build(f).UpdateServerConfig, func(id string) *v1.UpdateServerConfigRequest { return &v1.UpdateServerConfigRequest{ServerId: id} })
+		}},
+		{name: "ConfigService.GetUpdateBatch", build: func(_ *testing.T, f serverReadFixture) func(context.Context, string) error {
+			return handler(build(f).GetUpdateBatch, func(id string) *v1.GetUpdateBatchRequest { return &v1.GetUpdateBatchRequest{ServerId: id} })
+		}},
+		{name: "ConfigService.DiscardUpdateBatch", build: func(_ *testing.T, f serverReadFixture) func(context.Context, string) error {
+			return handler(build(f).DiscardUpdateBatch, func(id string) *v1.DiscardUpdateBatchRequest { return &v1.DiscardUpdateBatchRequest{ServerId: id} })
+		}},
+	}
+}
+
+func datapackReaders() []serverReader {
+	build := func(f serverReadFixture) *DatapackService {
+		return NewDatapackService(f.store, &appconfig.Config{}, nil, f.log)
+	}
+	return []serverReader{
+		{name: "DatapackService.InstallDatapack", build: func(_ *testing.T, f serverReadFixture) func(context.Context, string) error {
+			return handler(build(f).InstallDatapack, func(id string) *v1.InstallDatapackRequest { return &v1.InstallDatapackRequest{ServerId: id} })
+		}},
+		{name: "DatapackService.UploadDatapack", build: func(_ *testing.T, f serverReadFixture) func(context.Context, string) error {
+			return handler(build(f).UploadDatapack, func(id string) *v1.UploadDatapackRequest {
+				return &v1.UploadDatapackRequest{ServerId: id, UploadSessionId: "upload"}
+			})
+		}},
+		{name: "DatapackService.ListDatapacks", build: func(_ *testing.T, f serverReadFixture) func(context.Context, string) error {
+			return handler(build(f).ListDatapacks, func(id string) *v1.ListDatapacksRequest { return &v1.ListDatapacksRequest{ServerId: id} })
+		}},
+		{name: "DatapackService.DeleteDatapack", build: func(_ *testing.T, f serverReadFixture) func(context.Context, string) error {
+			return handler(build(f).DeleteDatapack, func(id string) *v1.DeleteDatapackRequest { return &v1.DeleteDatapackRequest{ServerId: id} })
+		}},
+	}
+}
+
+// fileReaders leaves out SaveUploadedFile, which keeps its answer: see the
+// comment at its read.
+func fileReaders() []serverReader {
+	build := func(t *testing.T, f serverReadFixture) *FileService {
+		downloads := download.NewManager(t.TempDir(), time.Minute, f.log)
+		svc := NewFileService(f.store, nil, nil, downloads, f.log)
+		t.Cleanup(func() {
+			svc.Stop()
+			downloads.Stop()
+		})
+		return svc
+	}
+	file := func(name string, call func(svc *FileService) func(context.Context, string) error) serverReader {
+		return serverReader{name: "FileService." + name, build: func(t *testing.T, f serverReadFixture) func(context.Context, string) error {
+			return call(build(t, f))
+		}}
+	}
+	return []serverReader{
+		file("ListFiles", func(svc *FileService) func(context.Context, string) error {
+			return handler(svc.ListFiles, func(id string) *v1.ListFilesRequest { return &v1.ListFilesRequest{ServerId: id} })
+		}),
+		file("GetFile", func(svc *FileService) func(context.Context, string) error {
+			return handler(svc.GetFile, func(id string) *v1.GetFileRequest { return &v1.GetFileRequest{ServerId: id, Path: "a.txt"} })
+		}),
+		file("UpdateFile", func(svc *FileService) func(context.Context, string) error {
+			return handler(svc.UpdateFile, func(id string) *v1.UpdateFileRequest { return &v1.UpdateFileRequest{ServerId: id, Path: "a.txt"} })
+		}),
+		file("DeleteFile", func(svc *FileService) func(context.Context, string) error {
+			return handler(svc.DeleteFile, func(id string) *v1.DeleteFileRequest { return &v1.DeleteFileRequest{ServerId: id, Path: "a.txt"} })
+		}),
+		file("RenameFile", func(svc *FileService) func(context.Context, string) error {
+			return handler(svc.RenameFile, func(id string) *v1.RenameFileRequest {
+				return &v1.RenameFileRequest{ServerId: id, Path: "a.txt", NewName: "b.txt"}
+			})
+		}),
+		file("ExtractArchive", func(svc *FileService) func(context.Context, string) error {
+			return handler(svc.ExtractArchive, func(id string) *v1.ExtractArchiveRequest { return &v1.ExtractArchiveRequest{ServerId: id} })
+		}),
+		file("DownloadRemoteArchive", func(svc *FileService) func(context.Context, string) error {
+			return handler(svc.DownloadRemoteArchive, func(id string) *v1.DownloadRemoteArchiveRequest {
+				return &v1.DownloadRemoteArchiveRequest{ServerId: id, Url: "https://example.com/world.zip"}
+			})
+		}),
+		file("CreateFolder", func(svc *FileService) func(context.Context, string) error {
+			return handler(svc.CreateFolder, func(id string) *v1.CreateFolderRequest { return &v1.CreateFolderRequest{ServerId: id} })
+		}),
+		file("MoveFile", func(svc *FileService) func(context.Context, string) error {
+			return handler(svc.MoveFile, func(id string) *v1.MoveFileRequest { return &v1.MoveFileRequest{ServerId: id} })
+		}),
+		file("CopyFile", func(svc *FileService) func(context.Context, string) error {
+			return handler(svc.CopyFile, func(id string) *v1.CopyFileRequest { return &v1.CopyFileRequest{ServerId: id} })
+		}),
+		file("CreateArchive", func(svc *FileService) func(context.Context, string) error {
+			return handler(svc.CreateArchive, func(id string) *v1.CreateArchiveRequest { return &v1.CreateArchiveRequest{ServerId: id} })
+		}),
+		file("DownloadArchive", func(svc *FileService) func(context.Context, string) error {
+			return handler(svc.DownloadArchive, func(id string) *v1.DownloadArchiveRequest { return &v1.DownloadArchiveRequest{ServerId: id} })
+		}),
+		file("ExportWorld", func(svc *FileService) func(context.Context, string) error {
+			return handler(svc.ExportWorld, func(id string) *v1.ExportWorldRequest { return &v1.ExportWorldRequest{ServerId: id} })
+		}),
+		file("InitFileDownload", func(svc *FileService) func(context.Context, string) error {
+			return handler(svc.InitFileDownload, func(id string) *v1.InitFileDownloadRequest { return &v1.InitFileDownloadRequest{ServerId: id} })
+		}),
+		file("OpenStream", func(svc *FileService) func(context.Context, string) error {
+			return handler(svc.OpenStream, func(id string) *v1.OpenStreamRequest { return &v1.OpenStreamRequest{ServerId: id, Path: "a.txt"} })
+		}),
+	}
+}
+
+func modReaders() []serverReader {
+	mod := func(name string, call func(svc *ModService) func(context.Context, string) error) serverReader {
+		return serverReader{name: "ModService." + name, build: func(_ *testing.T, f serverReadFixture) func(context.Context, string) error {
+			return call(NewModService(f.store, nil, nil, f.log))
+		}}
+	}
+	return []serverReader{
+		mod("ListMods", func(svc *ModService) func(context.Context, string) error {
+			return handler(svc.ListMods, func(id string) *v1.ListModsRequest { return &v1.ListModsRequest{ServerId: id} })
+		}),
+		mod("GetMod", func(svc *ModService) func(context.Context, string) error {
+			return handler(svc.GetMod, func(id string) *v1.GetModRequest { return &v1.GetModRequest{ServerId: id} })
+		}),
+		mod("ImportUploadedMod", func(svc *ModService) func(context.Context, string) error {
+			return handler(svc.ImportUploadedMod, func(id string) *v1.ImportUploadedModRequest {
+				return &v1.ImportUploadedModRequest{ServerId: id, UploadSessionId: "upload"}
+			})
+		}),
+		// UpdateMod reads the server in two places: one for reviewed
+		// selections, one for a single mod.
+		mod("UpdateMod with selections", func(svc *ModService) func(context.Context, string) error {
+			return handler(svc.UpdateMod, func(id string) *v1.UpdateModRequest {
+				return &v1.UpdateModRequest{ServerId: id, UpdateSelections: []*v1.ModUpdateSelection{{ModId: "mod"}}}
+			})
+		}),
+		mod("UpdateMod", func(svc *ModService) func(context.Context, string) error {
+			return handler(svc.UpdateMod, func(id string) *v1.UpdateModRequest { return &v1.UpdateModRequest{ServerId: id} })
+		}),
+		mod("DeleteMod", func(svc *ModService) func(context.Context, string) error {
+			return handler(svc.DeleteMod, func(id string) *v1.DeleteModRequest { return &v1.DeleteModRequest{ServerId: id} })
+		}),
+		mod("GetFabricOptimizationStack", func(svc *ModService) func(context.Context, string) error {
+			return handler(svc.GetFabricOptimizationStack, func(id string) *v1.GetFabricOptimizationStackRequest {
+				return &v1.GetFabricOptimizationStackRequest{ServerId: id}
+			})
+		}),
+		mod("InstallFabricOptimizationStack", func(svc *ModService) func(context.Context, string) error {
+			return handler(svc.InstallFabricOptimizationStack, func(id string) *v1.InstallFabricOptimizationStackRequest {
+				return &v1.InstallFabricOptimizationStackRequest{ServerId: id}
+			})
+		}),
+	}
+}
+
+func taskAndPlayerReaders() []serverReader {
+	return []serverReader{
+		{name: "TaskService.CreateTask", build: func(_ *testing.T, f serverReadFixture) func(context.Context, string) error {
+			return handler(NewTaskService(f.store, nil, f.log).CreateTask, func(id string) *v1.CreateTaskRequest { return &v1.CreateTaskRequest{ServerId: id} })
+		}},
+		// The handlers of PlayerService that answer for a server read it
+		// through one method. Eight places call it; ListPlayers is one that
+		// returns its answer to the caller.
+		{name: "PlayerService.server", build: func(_ *testing.T, f serverReadFixture) func(context.Context, string) error {
+			svc := NewPlayerService(f.store, f.log, nil)
+			return func(ctx context.Context, serverID string) error {
+				_, err := svc.server(ctx, serverID)
+				return err
+			}
+		}},
+		{name: "PlayerService.ListPlayers", build: func(_ *testing.T, f serverReadFixture) func(context.Context, string) error {
+			return handler(NewPlayerService(f.store, f.log, nil).ListPlayers, func(id string) *v1.ListPlayersRequest { return &v1.ListPlayersRequest{ServerId: id} })
+		}},
+	}
+}
+
+// TestHandlersReportAFailedServerReadByItsCause covers every read of the
+// server row that is answered through serverReadError. A read that fails says
+// nothing about whether the server exists: only a missing row is NotFound, a
+// finished context keeps its own code, and an error of the store is logged
+// and reported as a failed read without its cause.
+func TestHandlersReportAFailedServerReadByItsCause(t *testing.T) {
+	var readers []serverReader
+	for _, group := range [][]serverReader{
+		backupReaders(), configReaders(), datapackReaders(), fileReaders(), modReaders(), taskAndPlayerReaders(),
+	} {
+		readers = append(readers, group...)
+	}
+	// Every case is called by an administrator: some handlers refuse a caller
+	// they cannot name before they read anything.
+	admin := func(ctx context.Context) context.Context {
+		return auth.WithUser(ctx, &auth.AuthenticatedUser{ID: "u-admin", Username: "admin", Roles: []string{"admin"}})
+	}
+	finished := []struct {
+		name string
+		err  error
+		want connect.Code
+	}{
+		{name: "cancelled", err: context.Canceled, want: connect.CodeCanceled},
+		{name: "deadline exceeded", err: context.DeadlineExceeded, want: connect.CodeDeadlineExceeded},
+	}
+	// over uses no hook. The store refuses a context that is already over, so
+	// the handler sees the store's own error for it.
+	over := []struct {
+		name string
+		ctx  func() (context.Context, context.CancelFunc)
+		want connect.Code
+	}{
+		{name: "context already cancelled", want: connect.CodeCanceled, ctx: func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx, cancel
+		}},
+		{name: "deadline already passed", want: connect.CodeDeadlineExceeded, ctx: func() (context.Context, context.CancelFunc) {
+			return context.WithDeadline(context.Background(), time.Now().Add(-time.Minute))
+		}},
+	}
+
+	for _, r := range readers {
+		t.Run(r.name+"/missing row", func(t *testing.T) {
+			f := newServerReadFixture(t)
+			call := r.build(t, f)
+
+			err := call(admin(context.Background()), "absent")
+			var rpcErr *connect.Error
+			require.ErrorAs(t, err, &rpcErr)
+			assert.Equal(t, connect.CodeNotFound, rpcErr.Code(), "error: %v", err)
+			assert.Equal(t, "server not found", rpcErr.Message())
+			assert.Empty(t, f.failedServerReadLogs(), "a missing row is not a failed read")
+		})
+		for _, c := range finished {
+			t.Run(r.name+"/"+c.name, func(t *testing.T) {
+				f := newServerReadFixture(t)
+				call := r.build(t, f)
+				reads := failReadsOf(t, f.store, "servers", c.err)
+
+				err := call(admin(context.Background()), storedServerID)
+				var rpcErr *connect.Error
+				require.ErrorAs(t, err, &rpcErr)
+				assert.Equal(t, c.want, rpcErr.Code(), "error: %v", err)
+				assert.Equal(t, c.err.Error(), rpcErr.Message())
+				assert.Equal(t, int32(1), reads.Load(), "the handler stops at the read that failed")
+				assert.Empty(t, f.failedServerReadLogs(), "a finished context is the caller's, not a fault to log")
+			})
+		}
+		t.Run(r.name+"/cancelled while the read runs", func(t *testing.T) {
+			f := newServerReadFixture(t)
+			call := r.build(t, f)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			reads := interruptReadsOf(t, f.store, "servers", cancel)
+
+			err := call(admin(ctx), storedServerID)
+			var rpcErr *connect.Error
+			require.ErrorAs(t, err, &rpcErr)
+			assert.Equal(t, connect.CodeCanceled, rpcErr.Code(), "error: %v", err)
+			assert.Equal(t, context.Canceled.Error(), rpcErr.Message())
+			assert.Equal(t, int32(1), reads.Load(), "the handler stops at the read that failed")
+			assert.Empty(t, f.failedServerReadLogs(), "a finished context is the caller's, not a fault to log")
+		})
+		for _, c := range over {
+			if r.afterOtherRead {
+				continue
+			}
+			t.Run(r.name+"/"+c.name, func(t *testing.T) {
+				f := newServerReadFixture(t)
+				call := r.build(t, f)
+				ctx, cancel := c.ctx()
+				defer cancel()
+
+				err := call(admin(ctx), storedServerID)
+				require.Error(t, err)
+				assert.Equal(t, c.want, connect.CodeOf(err), "error: %v", err)
+				assert.Empty(t, f.failedServerReadLogs(), "a finished context is the caller's, not a fault to log")
+			})
+		}
+		t.Run(r.name+"/database error", func(t *testing.T) {
+			f := newServerReadFixture(t)
+			call := r.build(t, f)
+			cause := errors.New("database is locked")
+			reads := failReadsOf(t, f.store, "servers", cause)
+
+			err := call(admin(context.Background()), storedServerID)
+			var rpcErr *connect.Error
+			require.ErrorAs(t, err, &rpcErr)
+			assert.Equal(t, connect.CodeInternal, rpcErr.Code(), "error: %v", err)
+			// The caller is told that the read failed, not that the server
+			// is missing, and does not see the store's own error.
+			assert.Equal(t, "failed to get server", rpcErr.Message())
+			assert.NotContains(t, err.Error(), cause.Error())
+			assert.Equal(t, int32(1), reads.Load(), "the handler stops at the read that failed")
+			// The cause goes to the log, once.
+			logged := f.failedServerReadLogs()
+			require.Len(t, logged, 1, "log: %v", f.log.GetRecentLogs())
+			assert.True(t, strings.HasSuffix(logged[0], "ERROR: Failed to get server: "+cause.Error()), "log: %s", logged[0])
+		})
+	}
+}
+
+// TestSaveUploadedFileKeepsItsAnswerForAFailedServerRead holds the one read of
+// this kind in file.go that is not answered through serverReadError. The MCP
+// upload commit keeps its staged bytes for another try only when this call
+// fails with a code that cannot mean "the save may have been written", and
+// NotFound is the one it gets today. Change the answer and the gateway together.
+func TestSaveUploadedFileKeepsItsAnswerForAFailedServerRead(t *testing.T) {
+	for _, cause := range []error{errors.New("database is locked"), context.Canceled, context.DeadlineExceeded} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			f := newServerReadFixture(t)
+			svc := NewFileService(f.store, nil, nil, nil, f.log)
+			t.Cleanup(svc.Stop)
+			reads := failReadsOf(t, f.store, "servers", cause)
+
+			_, err := svc.SaveUploadedFile(context.Background(), connect.NewRequest(&v1.SaveUploadedFileRequest{
+				ServerId: storedServerID, UploadSessionId: "upload",
+			}))
+			var rpcErr *connect.Error
+			require.ErrorAs(t, err, &rpcErr)
+			assert.Equal(t, connect.CodeNotFound, rpcErr.Code(), "error: %v", err)
+			assert.Equal(t, "server not found", rpcErr.Message())
+			assert.Equal(t, int32(1), reads.Load(), "the handler stops at the read that failed")
+		})
+	}
+}
