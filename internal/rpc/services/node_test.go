@@ -38,6 +38,13 @@ func setupTestStore(t *testing.T) *db.Store {
 	if err != nil {
 		t.Fatalf("failed to create sqlite store: %v", err)
 	}
+	// SQLite keeps a shared-cache in-memory database for as long as a
+	// connection to it is open, and this one is named after the test. Close
+	// the store when the test ends, or a second run in the same process
+	// (-count=2) opens the first run's database and finds its rows. Cleanups
+	// run last in, first out, so one a caller registers after this call can
+	// still use the store. Closing a store twice is not an error.
+	t.Cleanup(func() { _ = store.Close() })
 	return store
 }
 
