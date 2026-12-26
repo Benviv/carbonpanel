@@ -11,7 +11,7 @@ The fault harness provides a reusable Engine HTTP proxy and a guarded real-daemo
 | `drop-before` | Closes the client connection without forwarding the request | This attempt was not sent to the daemon through this proxy. |
 | `delay-before` | Waits before forwarding; caller cancellation aborts the attempt | A timed out attempt was not forwarded if cancellation happened during the delay. |
 | `drop-after` | Forwards the request, consumes the daemon response, then closes the client connection without a response | The operation may have committed; the client result is ambiguous. |
-| `delay-after` | Forwards the request and waits for its response, then delays response delivery | A client timeout during delivery is ambiguous because the daemon already replied. |
+| `delay-after` | Forwards the request, consumes the daemon response, holds the client for the delay or until the caller gives up, then closes the client connection without a response | The operation may have committed; the response is not delivered, so the client result is ambiguous. |
 | `pull-error-stream` | Preserves the HTTP response and appends a Docker JSON error frame to an image-pull progress stream | Exercises errors carried inside HTTP 200 stream bodies. |
 | `disconnect-once` | Drops the first matching request; later matching requests pass through | Lets a caller exercise reconnect behavior on a subsequent request. |
 
