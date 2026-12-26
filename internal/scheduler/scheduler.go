@@ -52,6 +52,42 @@ var ErrTaskAlreadyRunning = errors.New("task is already running")
 // disable a task.
 var errInvalidTaskSchedule = errors.New("invalid task schedule")
 
+// ModUpdateStageReport describes one execution attempt of the shared
+// automatic/scheduled mod-update planner.
+type ModUpdateStageReport struct {
+	Staged  int
+	Skipped int
+	Refused int
+	BatchID string
+	Reasons []string
+}
+
+// ModUpdatePlanner stages reviewed compatible releases. The concrete owner
+// lives in the RPC service layer; the scheduler keeps only this interface so
+// manual and scheduled updates use one operation without an import cycle or a
+// process-global provider. A nil planner fails closed.
+type ModUpdatePlanner interface {
+	StageAvailableUpdates(ctx context.Context, serverID string, cfg storage.ModUpdateTaskConfig) (ModUpdateStageReport, error)
+}
+
+// maxAutomaticModUpdatesPerRun bounds a single policy run. The value is also
+// used as an allocation capacity in the planner, so an oversized persisted
+// config must never reach it unchecked.
+const maxAutomaticModUpdatesPerRun = 50
+
+// DefaultModUpdatesPerRun is the budget used when a policy omits its limit.
+const DefaultModUpdatesPerRun = 10
+
+type modUpdateRunBudget struct {
+	staged    int
+	exhausted bool
+}
+
+// SetModUpdatePlanner supplies the shared manual/scheduled mod update planner.
+func (s *Scheduler) SetModUpdatePlanner(planner ModUpdatePlanner) {
+	s.modUpdatePlanner = planner
+}
+
 // A startup recovery pass that cannot observe the daemon leaves the staged
 // publication locked. The tick then retries at most this many times at this
 // spacing, so an unreachable node is reconciled without a restart but a
@@ -100,6 +136,10 @@ type Scheduler struct {
 	// Cron parser
 	cronParser cron.Parser
 
+	// now supplies the scheduler clock. Nil means time.Now; tests replace it so
+	// repeated cron advances are deterministic.
+	now func() time.Time
+
 	// Stats
 	lastCheck time.Time
 	nextCheck time.Time
@@ -133,6 +173,10 @@ type Scheduler struct {
 	// root so scheduled and RPC starts contend on the same node key. Nil fails
 	// closed at the acquire helper.
 	admission *serverruntime.AdmissionCoordinator
+
+	// modUpdatePlanner is injected at composition root. It is the same planner
+	// the manual review-and-apply RPC uses, so a schedule cannot fork policy.
+	modUpdatePlanner ModUpdatePlanner
 
 	// recoverPublications is the staged-publication recovery entry point used by
 	// the bounded retry. The counters are driven only by Start and the single
@@ -198,6 +242,7 @@ func NewScheduler(store *storage.Store, docker *docker.Client, sender *command.S
 		runningExecutions:   make(map[string]context.CancelFunc),
 		runningTasks:        make(map[string]bool),
 		cronParser:          cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
+		now:                 time.Now,
 		snapshotEngine:      snapEngine,
 		admission:           admission,
 		storageResolver:     cfg.StorageResolver,
@@ -561,11 +606,25 @@ func (s *Scheduler) checkAndRunDueTasks() {
 			continue
 		}
 
-		// Advance the schedule before dispatch. An invalid schedule definition
-		// may disable the task, but a transient persistence failure must leave
-		// it enabled and due for a later retry.
-		if err := s.updateNextRun(task); err != nil {
+		// Advance the schedule before dispatch. If it cannot be advanced the
+		// task must not run: a still-due row would otherwise be claimed again
+		// on every tick. An invalid schedule definition may disable the task,
+		// but a transient persistence failure must leave it enabled and due for
+		// a later retry.
+		//
+		// Every due mod policy, including recurring cron and interval slots,
+		// records its execution in the same durable write as the slot claim. An
+		// interruption before the async dispatch then leaves a recoverable
+		// running record instead of a silently consumed slot, and a failed
+		// insert leaves the slot due. An event-driven policy has no due slot.
+		var claim *storage.TaskExecution
+		if task.TaskType == storage.TaskTypeModUpdate && task.Schedule != storage.ScheduleTypeEvent {
+			claim = newScheduledExecution(task, s.currentTime())
+		}
+		if err := s.updateNextRun(task, claim); err != nil {
 			switch {
+			case errors.Is(err, storage.ErrModUpdateScheduleChanged):
+				s.log.Debug("Task %s: schedule changed while claiming its due slot", task.Name)
 			case errors.Is(err, errInvalidTaskSchedule):
 				s.log.Error("Task %s: invalid schedule, refusing dispatch: %v", task.Name, err)
 				if dbErr := s.disableInvalidSchedule(ctx, task); dbErr != nil {
@@ -578,14 +637,29 @@ func (s *Scheduler) checkAndRunDueTasks() {
 			continue
 		}
 
+		// A policy edit may win immediately after the atomic slot claim. Read
+		// the current revision before planning and refuse the stale snapshot.
+		if task.TaskType == storage.TaskTypeModUpdate {
+			claimedTask, err := s.revalidateModUpdateClaim(ctx, task)
+			if err != nil {
+				s.log.Error("Task %s: mod update policy changed after claiming its due slot, refusing dispatch: %v", task.Name, err)
+				if claim != nil {
+					s.failClaimedExecution(ctx, claim, "mod update policy changed after claiming its due slot; the stale policy was not dispatched")
+				}
+				s.releaseTask(task.ID)
+				continue
+			}
+			task = claimedTask
+		}
+
 		// Execute task asynchronously
 		s.wg.Add(1)
-		go func(t *storage.ScheduledTask) {
+		go func(t *storage.ScheduledTask, claimed *storage.TaskExecution) {
 			defer s.wg.Done()
 			defer s.releaseTask(t.ID)
 			// A scheduled run is owned by the scheduler, not by any caller.
-			_, _ = s.executeTask(context.Background(), t, "scheduled", v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_UNSPECIFIED, nil)
-		}(task)
+			_, _ = s.executeTaskWithClaim(context.Background(), t, "scheduled", v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_UNSPECIFIED, nil, claimed)
+		}(task, claim)
 	}
 }
 
@@ -701,7 +775,11 @@ func (s *Scheduler) executeTaskForEvent(ctx context.Context, task *storage.Sched
 // executeTask runs a single task. eventTrigger names the event that drove an
 // event-triggered run (empty for scheduled/manual runs).
 func (s *Scheduler) executeTask(ctx context.Context, task *storage.ScheduledTask, trigger string, eventType v1.TriggeredEventType, eventData map[string]any) (*storage.TaskExecution, error) {
-	return s.executeTaskAtDepth(ctx, task, trigger, eventType, eventData, 0)
+	return s.executeTaskAtDepth(ctx, task, trigger, eventType, eventData, 0, nil)
+}
+
+func (s *Scheduler) executeTaskWithClaim(ctx context.Context, task *storage.ScheduledTask, trigger string, eventType v1.TriggeredEventType, eventData map[string]any, claimed *storage.TaskExecution) (*storage.TaskExecution, error) {
+	return s.executeTaskAtDepth(ctx, task, trigger, eventType, eventData, 0, claimed)
 }
 
 // maxChainDepth caps reaction-chain nesting (MINE-142).
@@ -716,38 +794,53 @@ func recordContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 }
 
-func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.ScheduledTask, trigger string, eventType v1.TriggeredEventType, eventData map[string]any, depth int) (*storage.TaskExecution, error) {
+func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.ScheduledTask, trigger string, eventType v1.TriggeredEventType, eventData map[string]any, depth int, claimed *storage.TaskExecution) (*storage.TaskExecution, error) {
 
 	// Check if server exists
 	server, err := s.store.GetServer(ctx, task.ServerID)
 	if err != nil {
 		s.log.Error("Task %s: server not found: %v", task.Name, err)
-		return nil, err
+		if claimed != nil {
+			s.failClaimedExecution(ctx, claimed, "task execution could not start: server lookup failed")
+		}
+		return claimed, err
 	}
 
-	// Check if server is online (if required). Webhook tasks always fire â€”
+	// Check if server is online (if required). Webhook tasks always fire —
 	// they notify, they don't operate on the server, and most useful events
 	// (server_stop, server_restart) happen while the server is not running.
 	if task.RequireOnline && task.TaskType != storage.TaskTypeWebhook && server.Status != storage.StatusRunning {
 		s.log.Debug("Task %s: skipped (server offline)", task.Name)
 
-		// Create skipped execution record
-		execution := &storage.TaskExecution{
-			ID:        uuid.New().String(),
-			TaskID:    task.ID,
-			ServerID:  task.ServerID,
-			Status:    storage.ExecutionStatusSkipped,
-			StartedAt: time.Now(),
-			Trigger:   trigger,
-			Error:     "server offline",
-		}
+		execution := claimed
 		now := time.Now()
-		execution.EndedAt = &now
-		recordCtx, recorded := recordContext(ctx)
-		if err := s.store.CreateTaskExecution(recordCtx, execution); err != nil {
-			s.log.Error("Task %s: failed to record the skipped run: %v", task.Name, err)
+		if execution == nil {
+			execution = &storage.TaskExecution{
+				ID:        uuid.New().String(),
+				TaskID:    task.ID,
+				ServerID:  task.ServerID,
+				Status:    storage.ExecutionStatusSkipped,
+				StartedAt: now,
+				EndedAt:   &now,
+				Trigger:   trigger,
+				Error:     "server offline",
+			}
+			recordCtx, recorded := recordContext(ctx)
+			if err := s.store.CreateTaskExecution(recordCtx, execution); err != nil {
+				s.log.Error("Task %s: failed to record the skipped run: %v", task.Name, err)
+			}
+			recorded()
+		} else {
+			execution.Status = storage.ExecutionStatusSkipped
+			execution.Error = "server offline"
+			execution.EndedAt = &now
+			execution.Duration = now.Sub(execution.StartedAt).Milliseconds()
+			recordCtx, recorded := recordContext(ctx)
+			if err := s.store.UpdateTaskExecution(recordCtx, execution); err != nil {
+				s.log.Error("Task %s: failed to record the skipped run: %v", task.Name, err)
+			}
+			recorded()
 		}
-		recorded()
 
 		// Skipped steps still fan out to children (each child applies its
 		// own online gate), so chains degrade to per-step skip records.
@@ -758,7 +851,7 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 
 		// Update next run time if not already updated at dispatch
 		if trigger != "scheduled" {
-			if err := s.updateNextRun(task); err != nil {
+			if err := s.updateNextRun(task, nil); err != nil {
 				s.log.Error("Task %s: failed to advance schedule after skip: %v", task.Name, err)
 			}
 		}
@@ -766,17 +859,20 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 	}
 
 	// Create execution record
-	execution := &storage.TaskExecution{
-		ID:        uuid.New().String(),
-		TaskID:    task.ID,
-		ServerID:  task.ServerID,
-		Status:    storage.ExecutionStatusRunning,
-		StartedAt: time.Now(),
-		Trigger:   trigger,
-	}
-	if err := s.store.CreateTaskExecution(ctx, execution); err != nil {
-		s.log.Error("Task %s: failed to create execution record: %v", task.Name, err)
-		return nil, err
+	execution := claimed
+	if execution == nil {
+		execution = &storage.TaskExecution{
+			ID:        uuid.New().String(),
+			TaskID:    task.ID,
+			ServerID:  task.ServerID,
+			Status:    storage.ExecutionStatusRunning,
+			StartedAt: time.Now(),
+			Trigger:   trigger,
+		}
+		if err := s.store.CreateTaskExecution(ctx, execution); err != nil {
+			s.log.Error("Task %s: failed to create execution record: %v", task.Name, err)
+			return nil, err
+		}
 	}
 
 	// Create cancellable context with timeout
@@ -810,9 +906,16 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 		retries = 0
 	}
 
+	var modBudget modUpdateRunBudget
 	for attempt := 0; ; attempt++ {
-		output, execErr = s.runTaskType(execCtx, server, task, eventType, eventData)
-		if execErr == nil || attempt >= retries || execCtx.Err() != nil {
+		output, execErr = s.runTaskType(execCtx, server, task, eventType, eventData, execution.ID, &modBudget)
+		// A staged-batch conflict is an admission refusal owned by another
+		// lifecycle operation, not a transient planner failure; retrying the
+		// same slot would only repeat it.
+		if errors.Is(execErr, storage.ErrUpdateBatchConflict) {
+			break
+		}
+		if execErr == nil || attempt >= retries || execCtx.Err() != nil || modBudget.exhausted {
 			break
 		}
 
@@ -881,7 +984,7 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 
 	// Update next run time if not already updated at dispatch
 	if trigger != "scheduled" {
-		if err := s.updateNextRun(task); err != nil {
+		if err := s.updateNextRun(task, nil); err != nil {
 			s.log.Error("Task %s: failed to advance schedule after execution: %v", task.Name, err)
 		}
 	}
@@ -919,7 +1022,7 @@ func (s *Scheduler) runChildChain(ctx context.Context, parent *storage.Scheduled
 			case <-timer.C:
 			}
 		}
-		_, childErr := s.executeTaskAtDepth(ctx, child, trigger, eventType, eventData, depth+1)
+		_, childErr := s.executeTaskAtDepth(ctx, child, trigger, eventType, eventData, depth+1, nil)
 		if childErr != nil && !child.ContinueOnFailure {
 			s.log.Warn("Task %s: chain aborted at step %s: %v", parent.Name, child.Name, childErr)
 			return child.Name, nil
@@ -948,7 +1051,7 @@ func (s *Scheduler) recordChainStop(ctx context.Context, execution *storage.Task
 }
 
 // runTaskType dispatches a single execution attempt to the type-specific executor
-func (s *Scheduler) runTaskType(ctx context.Context, server *storage.Server, task *storage.ScheduledTask, eventType v1.TriggeredEventType, eventData map[string]any) (string, error) {
+func (s *Scheduler) runTaskType(ctx context.Context, server *storage.Server, task *storage.ScheduledTask, eventType v1.TriggeredEventType, eventData map[string]any, executionID string, modBudget *modUpdateRunBudget) (string, error) {
 	switch task.TaskType {
 	case storage.TaskTypeWebhook, storage.TaskTypeStart, storage.TaskTypeStop, storage.TaskTypeRestart, storage.TaskTypeBackup:
 		// A webhook does not touch the server, and the others need its lifecycle
@@ -977,6 +1080,8 @@ func (s *Scheduler) runTaskType(ctx context.Context, server *storage.Server, tas
 		return s.executeWebhookTask(ctx, server, task, eventType, eventData)
 	case storage.TaskTypeModpackUpdate:
 		return s.executeModpackUpdateTask(ctx, server, task)
+	case storage.TaskTypeModUpdate:
+		return s.executeModUpdateTask(ctx, server, task, executionID, modBudget)
 	case storage.TaskTypeChunkyPregen:
 		return s.executeChunkyPregen(ctx, server, task)
 	default:
@@ -1019,17 +1124,57 @@ func (s *Scheduler) CancelExecution(executionID string) error {
 	return fmt.Errorf("execution not found or already finished")
 }
 
+// newScheduledExecution builds the execution record that a scheduled dispatch
+// records with its due-slot claim. The row is inserted in the same transaction
+// as the claim, so it exists before asynchronous dispatch starts.
+func newScheduledExecution(task *storage.ScheduledTask, now time.Time) *storage.TaskExecution {
+	return &storage.TaskExecution{
+		ID:        uuid.New().String(),
+		TaskID:    task.ID,
+		ServerID:  task.ServerID,
+		Status:    storage.ExecutionStatusRunning,
+		StartedAt: now,
+		Trigger:   "scheduled",
+	}
+}
+
+// failClaimedExecution records a terminal failure for a slot claim that was
+// refused or could not start, so the consumed slot is never silent and no
+// execution stays stuck in running until the next process start.
+func (s *Scheduler) failClaimedExecution(ctx context.Context, execution *storage.TaskExecution, reason string) {
+	if execution == nil {
+		return
+	}
+	now := time.Now()
+	execution.Status = storage.ExecutionStatusFailed
+	execution.Error = reason
+	execution.EndedAt = &now
+	execution.Duration = now.Sub(execution.StartedAt).Milliseconds()
+	recordCtx, recorded := recordContext(ctx)
+	defer recorded()
+	if err := s.store.UpdateTaskExecution(recordCtx, execution); err != nil {
+		s.log.Error("Task execution %s: failed to record claim failure: %v", execution.ID, err)
+	}
+}
+
 // updateNextRun calculates and updates the next run time for a task. It uses
 // CalculateNextRun so dispatch and explicit recalculation honor the same
 // per-task timezone and cannot drift apart.
-func (s *Scheduler) updateNextRun(task *storage.ScheduledTask) error {
+func (s *Scheduler) updateNextRun(task *storage.ScheduledTask, execution *storage.TaskExecution) error {
 	ctx := context.Background()
-	now := time.Now()
-	advance := func(nextRun *time.Time) error {
+	now := s.currentTime()
+	advance := func(nextRun *time.Time, persistStatus storage.TaskStatus) error {
+		if task.TaskType == storage.TaskTypeModUpdate {
+			return s.store.AdvanceModUpdateSchedule(ctx, task, nextRun, now, persistStatus, execution)
+		}
 		return s.store.UpdateTaskNextRun(ctx, task.ID, nextRun, &now)
 	}
 	if task.Schedule == storage.ScheduleTypeOnce || task.Schedule == storage.ScheduleTypeEvent {
-		if err := advance(nil); err != nil {
+		persistStatus := storage.TaskStatus("")
+		if task.Schedule == storage.ScheduleTypeOnce && task.TaskType == storage.TaskTypeModUpdate {
+			persistStatus = storage.TaskStatusDisabled
+		}
+		if err := advance(nil, persistStatus); err != nil {
 			return fmt.Errorf("clear next run: %w", err)
 		}
 		if task.Schedule == storage.ScheduleTypeOnce {
@@ -1041,16 +1186,42 @@ func (s *Scheduler) updateNextRun(task *storage.ScheduledTask) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", errInvalidTaskSchedule, err)
 	}
-	if err := advance(nextRun); err != nil {
+	if err := advance(nextRun, ""); err != nil {
 		return fmt.Errorf("store next run: %w", err)
 	}
 	return nil
+}
+
+// revalidateModUpdateClaim re-reads a claimed policy task and refuses to
+// dispatch when a concurrent edit replaced its schedule, status or config.
+func (s *Scheduler) revalidateModUpdateClaim(ctx context.Context, claimed *storage.ScheduledTask) (*storage.ScheduledTask, error) {
+	current, err := s.store.GetScheduledTask(ctx, claimed.ID)
+	if err != nil {
+		return nil, err
+	}
+	if current.TaskType != claimed.TaskType || current.Status != claimed.Status || current.Config != claimed.Config || !sameScheduledTaskTiming(current, claimed) {
+		return nil, fmt.Errorf("%w: policy revision changed", storage.ErrModUpdateScheduleChanged)
+	}
+	return current, nil
+}
+
+func sameScheduledTaskTiming(a, b *storage.ScheduledTask) bool {
+	if a.Schedule != b.Schedule || a.CronExpr != b.CronExpr || a.Timezone != b.Timezone || a.IntervalSecs != b.IntervalSecs {
+		return false
+	}
+	if a.RunAt == nil || b.RunAt == nil {
+		return a.RunAt == nil && b.RunAt == nil
+	}
+	return a.RunAt.Equal(*b.RunAt)
 }
 
 // disableInvalidSchedule disables only the exact schedule state that failed
 // calculation. If an operator corrected the task in the meantime, the guarded
 // update matches no row and leaves the corrected schedule enabled.
 func (s *Scheduler) disableInvalidSchedule(ctx context.Context, task *storage.ScheduledTask) error {
+	if task.TaskType == storage.TaskTypeModUpdate {
+		return s.store.DisableInvalidModUpdateSchedule(ctx, task)
+	}
 	return s.store.DB().WithContext(ctx).Model(&storage.ScheduledTask{}).
 		Where("id = ? AND task_type = ? AND status = ? AND schedule = ?", task.ID, task.TaskType, task.Status, task.Schedule).
 		Where("COALESCE(cron_expr, '') = ? AND COALESCE(timezone, '') = ?", task.CronExpr, task.Timezone).
@@ -1746,9 +1917,16 @@ func (s *Scheduler) executeScriptTask(ctx context.Context, server *storage.Serve
 	return dockerCli.Exec(ctx, server.ContainerID, append(execCmd, config.Args...))
 }
 
+func (s *Scheduler) currentTime() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
 // CalculateNextRun calculates the next run time for a task based on its schedule
 func (s *Scheduler) CalculateNextRun(task *storage.ScheduledTask) (*time.Time, error) {
-	now := time.Now()
+	now := s.currentTime()
 
 	switch task.Schedule {
 	case storage.ScheduleTypeCron:
@@ -1787,6 +1965,12 @@ func (s *Scheduler) CalculateNextRun(task *storage.ScheduledTask) (*time.Time, e
 			}
 		}
 		next := schedule.Next(now)
+		if next.IsZero() {
+			// A parseable but impossible expression (for example 31 February)
+			// has no future occurrence. Storing the zero value would make the
+			// task look overdue forever, so treat it as a calculation failure.
+			return nil, fmt.Errorf("cron expression has no future occurrence")
+		}
 		return &next, nil
 
 	case storage.ScheduleTypeInterval:
@@ -1884,6 +2068,126 @@ func webhookEventName(t v1.TriggeredEventType) string {
 		return "player_leave"
 	default:
 		return "manual"
+	}
+}
+
+// ValidateModUpdateConfigJSON rejects a malformed policy before it is stored,
+// so a misconfigured schedule fails at create/update time rather than hours
+// later when the schedule first fires.
+func ValidateModUpdateConfigJSON(raw string) error {
+	_, err := ParseModUpdateConfigJSON(raw)
+	return err
+}
+
+// ParseModUpdateConfigJSON returns the validated policy used to create a task.
+func ParseModUpdateConfigJSON(raw string) (storage.ModUpdateTaskConfig, error) {
+	var cfg storage.ModUpdateTaskConfig
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return cfg, fmt.Errorf("invalid mod update policy: %w", err)
+	}
+	return cfg, ValidateModUpdateConfig(cfg)
+}
+
+// ValidateModUpdateConfig checks a decoded policy at the execution boundary.
+func ValidateModUpdateConfig(cfg storage.ModUpdateTaskConfig) error {
+	if cfg.MaxUpdatesPerRun < 0 || cfg.MaxUpdatesPerRun > maxAutomaticModUpdatesPerRun {
+		return fmt.Errorf("max_updates_per_run must be between 0 and %d", maxAutomaticModUpdatesPerRun)
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.Window)) {
+	case "", "next_restart":
+	case "idle":
+		if cfg.IdleMinutes <= 0 || cfg.IdleMinutes > 10080 {
+			return errors.New("idle_minutes must be between 1 and 10080 for the idle window")
+		}
+	default:
+		return fmt.Errorf("unknown apply window %q", cfg.Window)
+	}
+	return nil
+}
+
+// executeModUpdateTask runs an opt-in mod update policy through the shared
+// planner. It never publishes bytes itself: the existing journaled batch apply
+// remains the only path that writes the live mods directory.
+func (s *Scheduler) executeModUpdateTask(ctx context.Context, server *storage.Server, task *storage.ScheduledTask, executionID string, budget *modUpdateRunBudget) (string, error) {
+	if budget == nil {
+		budget = &modUpdateRunBudget{}
+	}
+	var cfg storage.ModUpdateTaskConfig
+	if task.Config != "" {
+		if err := json.Unmarshal([]byte(task.Config), &cfg); err != nil {
+			return "", fmt.Errorf("invalid mod update policy: %w", err)
+		}
+	}
+	if !cfg.Enabled {
+		return "mod update policy is disabled; nothing staged", nil
+	}
+	if err := ValidateModUpdateConfig(cfg); err != nil {
+		return "", fmt.Errorf("invalid mod update policy: %w", err)
+	}
+	if cfg.SkipWhenRunning && server.Status == storage.StatusRunning {
+		report := ModUpdateStageReport{
+			Skipped: 1,
+			Reasons: []string{"server is running; mod update policy skipped by running-server policy"},
+		}
+		s.auditModUpdateRun(server.ID, task.ID, executionID, report, nil)
+		return report.Reasons[0], nil
+	}
+	if s.modUpdatePlanner == nil {
+		return "", errors.New("mod update planner is not installed")
+	}
+	limit := cfg.MaxUpdatesPerRun
+	if limit == 0 {
+		limit = DefaultModUpdatesPerRun
+	}
+	cfg.MaxUpdatesPerRun = limit - budget.staged
+	report, err := s.modUpdatePlanner.StageAvailableUpdates(ctx, server.ID, cfg)
+	budget.staged += report.Staged
+	budget.exhausted = budget.staged >= limit
+	s.auditModUpdateRun(server.ID, task.ID, executionID, report, err)
+	output := fmt.Sprintf("staged %d compatible update(s); %d refused and left untouched", budget.staged, report.Refused)
+	if len(report.Reasons) > 0 {
+		shown := report.Reasons
+		if len(shown) > 3 {
+			shown = shown[:3]
+		}
+		output += "; reasons: " + strings.Join(shown, " | ")
+	}
+	return output, err
+}
+
+// auditModUpdateRun records a scheduled mod-update staging attempt with an
+// intentionally empty actor so system-triggered runs are never attributed to
+// the operator who last edited the policy.
+func (s *Scheduler) auditModUpdateRun(serverID, taskID, executionID string, report ModUpdateStageReport, err error) {
+	if s.store == nil || s.store.DB() == nil {
+		return
+	}
+	props := map[string]any{
+		"operation":    "scheduled_stage_updates",
+		"task_id":      taskID,
+		"execution_id": executionID,
+		"staged":       report.Staged,
+		"skipped":      report.Skipped,
+		"refused":      report.Refused,
+	}
+	if report.BatchID != "" {
+		props["batch_id"] = report.BatchID
+	}
+	if err != nil {
+		props["error"] = err.Error()
+	}
+	raw, marshalErr := json.Marshal(props)
+	if marshalErr != nil {
+		return
+	}
+	if auditErr := activity.Log(s.store.DB(), activity.Entry{
+		Event:      activity.EventModUpdate,
+		SubjectTyp: "server",
+		SubjectID:  serverID,
+		ServerID:   serverID,
+		Properties: string(raw),
+	}); auditErr != nil && s.log != nil {
+		s.log.Error("Audit log failed for scheduled mod update task %s: %v", taskID, auditErr)
 	}
 }
 

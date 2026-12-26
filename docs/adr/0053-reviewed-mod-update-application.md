@@ -114,6 +114,14 @@ request.
    stays due.
    Invalid current schedules are disabled. The planner is installed before the
    scheduler starts so cold boot sees the real implementation.
+11. Scheduled `mod_update` runs emit `activity.EventModUpdate` with empty
+   `ActorID` and `ActorName` (system actor, matching
+   `EventModuleHostExtensionProvisionDenied`), `SubjectTyp: "server"`,
+   `SubjectID` and `ServerID` set to the owning server ID, and properties
+   containing `"operation": "scheduled_stage_updates"`, `"task_id"`,
+   `"execution_id"`, `"batch_id"` (when staged), and `staged`, `skipped` and
+   `refused` counts. Scheduled runs never attribute actions to an operator who
+   previously edited the policy.
 
 ## Consequences
 

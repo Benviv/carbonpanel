@@ -35,6 +35,7 @@ const { mount, unmount, tick, flushSync } = await import('svelte');
 const { fromStore, writable } = await import('svelte/store');
 const { rpcClient } = await import('./api/rpc-client');
 const originalModClient = { ...rpcClient.mod };
+const originalTaskClient = { ...rpcClient.task };
 
 type ListModsRequest = { serverId: string; checkUpdates: boolean };
 type UpdateModResponse = { stagedUpdates: { outcome: string }[] };
@@ -44,8 +45,13 @@ Object.assign(rpcClient.mod, {
 	listMods: (request: ListModsRequest) => listMods(request),
 	updateMod: (request: unknown) => updateMod(request)
 });
+Object.assign(rpcClient.task, {
+	listTasks: async () => ({ tasks: [] }),
+	listTaskExecutions: async () => ({ executions: [] })
+});
 after(() => {
 	Object.assign(rpcClient.mod, originalModClient);
+	Object.assign(rpcClient.task, originalTaskClient);
 });
 
 const { default: ServerMods } = await import('./components/server-mods.svelte');

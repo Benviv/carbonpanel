@@ -2,9 +2,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+	buildPolicyConfig,
 	buildUpdateSelections,
 	currentUpdateSelectionIds,
+	DEFAULT_POLICY_STATE,
 	modSelectionKey,
+	policyFromPersistedTask,
+	policyScheduleStatusLabel,
 	pruneUpdateSelections,
 	updateCandidateFingerprint,
 	updateStateClass,
@@ -297,4 +301,113 @@ test('buildUpdateSelections preserves enabled state when present and omits it wh
 	assert.equal(selections[0].enabled, true);
 	assert.equal(selections[1].enabled, false);
 	assert.equal(Object.hasOwn(selections[2], 'enabled'), false);
+});
+
+test('a disabled first save reloads unchecked and idle duration is persisted', () => {
+	const disabled = policyFromPersistedTask(
+		{ config: JSON.stringify({ enabled: false, window: 'idle', idle_minutes: 30 }), status: 1 },
+		1
+	);
+	assert.equal(disabled.enabled, false, 'the persisted opt-in must beat task status');
+	assert.equal(disabled.window, 'idle');
+	assert.equal(disabled.idleMinutes, 30);
+	const fromConfig = buildPolicyConfig({ ...disabled, maxPerRun: disabled.maxPerRun });
+	const parsed = JSON.parse(fromConfig);
+	assert.deepEqual(parsed, {
+		enabled: false,
+		excluded_projects: [],
+		max_updates_per_run: 10,
+		window: 'idle',
+		idle_minutes: 30
+	});
+	assert.equal(
+		Object.hasOwn(parsed, 'skip_when_running'),
+		false,
+		'an untouched omitted setting must not be re-saved as an explicit true'
+	);
+	assert.deepEqual(policyFromPersistedTask(null, 1), DEFAULT_POLICY_STATE);
+});
+
+test('an omitted skip_when_running setting keeps its absent meaning', () => {
+	const persisted = { enabled: true };
+	const state = policyFromPersistedTask({ config: JSON.stringify(persisted), status: 1 }, 1);
+
+	assert.equal(state.skipWhenRunning, undefined, 'the absent setting must remain distinguishable');
+	assert.equal(state.skipWhenRunning === true, false, 'the effective stored value is false');
+
+	const roundTrip = JSON.parse(buildPolicyConfig(state));
+	assert.equal(roundTrip.enabled, true);
+	assert.equal(
+		Object.hasOwn(roundTrip, 'skip_when_running'),
+		false,
+		'saving must not turn the absent setting into an explicit true value'
+	);
+});
+
+test('an explicit skip_when_running choice survives a save round trip', () => {
+	for (const choice of [true, false]) {
+		const state = policyFromPersistedTask(
+			{ config: JSON.stringify({ enabled: true, skip_when_running: choice }), status: 1 },
+			1
+		);
+		assert.equal(state.skipWhenRunning, choice, 'an explicit stored value is loaded as-is');
+		const saved = JSON.parse(buildPolicyConfig(state));
+		assert.equal(saved.skip_when_running, choice, `an explicit ${choice} must still be persisted`);
+	}
+});
+
+test('an absent persisted max uses the scheduler default and round-trips it', () => {
+	const state = policyFromPersistedTask({ config: JSON.stringify({ enabled: true }) }, 0);
+	assert.equal(state.enabled, true);
+	assert.equal(state.maxPerRun, 10, 'the scheduler applies 10 when the field is absent');
+	const saved = JSON.parse(buildPolicyConfig(state));
+	assert.equal(
+		saved.max_updates_per_run,
+		10,
+		're-saving an absent field must keep the applied budget'
+	);
+});
+
+test('malformed persisted policy fails closed and legacy empty config stays unset', () => {
+	const statuses = { ENABLED: 1, DISABLED: 2, PAUSED: 3 };
+	const malformed = policyFromPersistedTask({ config: '{not-json', status: 1 }, 1);
+	assert.equal(malformed.enabled, false, 'task status is not evidence of an opt-in');
+	assert.equal(malformed.malformed, true);
+	assert.equal(
+		policyScheduleStatusLabel(1, statuses, malformed.malformed),
+		'Enabled (policy unreadable; opt-in off)'
+	);
+	assert.equal(policyScheduleStatusLabel(1, statuses, false), 'Enabled');
+	const nonObject = policyFromPersistedTask({ config: '[]', status: 1 }, 1);
+	assert.equal(nonObject.enabled, false);
+	assert.equal(nonObject.malformed, true);
+	const legacyEmpty = policyFromPersistedTask({ config: '', status: 1 }, 1);
+	assert.equal(legacyEmpty.enabled, false, 'an empty legacy config stays a valid unset policy');
+	assert.equal(legacyEmpty.malformed, undefined);
+	assert.equal(legacyEmpty.maxPerRun, 10);
+	const malformedSkip = policyFromPersistedTask(
+		{ config: JSON.stringify({ enabled: true, skip_when_running: 'yes' }), status: 1 },
+		1
+	);
+	assert.equal(
+		malformedSkip.skipWhenRunning,
+		true,
+		'a malformed value keeps the previous behaviour'
+	);
+	assert.equal(JSON.parse(buildPolicyConfig(malformedSkip)).skip_when_running, true);
+});
+
+test('policy config is opt-in, excludes blank IDs and bounds the batch', () => {
+	const config = JSON.parse(
+		buildPolicyConfig({
+			enabled: true,
+			excludedProjects: ' project-a, ,project-b ',
+			maxPerRun: 3,
+			skipWhenRunning: true
+		})
+	);
+	assert.deepEqual(config.excluded_projects, ['project-a', 'project-b']);
+	assert.equal(config.max_updates_per_run, 3);
+	assert.equal(config.skip_when_running, true);
+	assert.equal(config.window, 'next_restart');
 });

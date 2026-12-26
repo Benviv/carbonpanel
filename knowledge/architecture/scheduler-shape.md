@@ -55,6 +55,6 @@ streamed through the WebSocket hub.
   staging was refused or interrupted stays due without a new push. The commit of a
   clone without the mark (a Git setting that every new clone gets) or any trace of records counts as delivered by the tasks that exist at its first use.
 - Validate cron expressions before persisting them.
-- Scheduled start and restart verify live host memory and the configured node
-  limit before starting, stopping or recreating a container. Running/starting
-  memory reservations are counted once; unknown capacity refuses the action.
+- Scheduled start and restart verify live host memory and node limits before
+  starting, stopping or recreating a container (unknown capacity refuses).
+- Opt-in `mod_update` policies install `ModUpdatePlanner` before event/metrics/run-loop startup, claim due slots atomically with their execution row, fence stale edits, and emit system-attributed `activity.EventModUpdate` rows (empty `ActorID`/`ActorName`). See `decisions/mod-update-scheduling.md`.

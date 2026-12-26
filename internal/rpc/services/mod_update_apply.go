@@ -302,6 +302,11 @@ func allAlreadyStaged(results []stagedModUpdate) bool {
 	return true
 }
 
+// errModUpdateRunningSkipped reports a scheduled policy that decided at journal
+// admission not to stage because the server is running. It is a policy outcome,
+// not a failure, so the scheduler records a successful skip instead of retrying.
+var errModUpdateRunningSkipped = errors.New("server is running; mod update policy skipped by running-server policy")
+
 // modUpdateAdmission re-reads live server state under the operation journal
 // immediately before a reviewed batch is created or any staged row is written.
 // The scheduled running-server policy uses it so a stopped-to-running change
