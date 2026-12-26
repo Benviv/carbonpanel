@@ -64,6 +64,26 @@ func (s *packwizFixtureService) BatchPackMods(_ context.Context, _ *connect.Requ
 	s.calls++
 	return connect.NewResponse(&v1.BatchPackModsResponse{Success: true, Count: 1}), nil
 }
+func (s *packwizFixtureService) CreatePack(_ context.Context, _ *connect.Request[v1.CreatePackRequest]) (*connect.Response[v1.CreatePackResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.CreatePackResponse{Pack: &v1.Pack{Id: "p3"}}), nil
+}
+func (s *packwizFixtureService) UpdatePack(_ context.Context, _ *connect.Request[v1.UpdatePackRequest]) (*connect.Response[v1.UpdatePackResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.UpdatePackResponse{Success: true}), nil
+}
+func (s *packwizFixtureService) SetDatapackFolder(_ context.Context, _ *connect.Request[v1.SetDatapackFolderRequest]) (*connect.Response[v1.SetDatapackFolderResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.SetDatapackFolderResponse{Success: true, Folder: "world/datapacks"}), nil
+}
+func (s *packwizFixtureService) SetMcVersion(_ context.Context, _ *connect.Request[v1.SetMcVersionRequest]) (*connect.Response[v1.SetMcVersionResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.SetMcVersionResponse{Stale: &v1.StaleReport{PackId: "p1"}}), nil
+}
+func (s *packwizFixtureService) MigratePack(_ context.Context, _ *connect.Request[v1.MigratePackRequest]) (*connect.Response[v1.MigratePackResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.MigratePackResponse{Report: &v1.MigrationReport{PackId: "p1"}}), nil
+}
 
 // TestGeneratedPackwizAuthorizationMatchesCompatibilityScope exercises the real
 // authInterceptor with a generated client for every migrated method. The legacy
@@ -88,6 +108,11 @@ func TestGeneratedPackwizAuthorizationMatchesCompatibilityScope(t *testing.T) {
 		{"UpdatePackMod", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.UpdatePackMod(context.Background(), connect.NewRequest(&v1.UpdatePackModRequest{PackId: "p1", Slug: "m"})); return err }},
 		{"DeletePackMod", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.DeletePackMod(context.Background(), connect.NewRequest(&v1.DeletePackModRequest{PackId: "p1", Slug: "m"})); return err }},
 		{"BatchPackMods", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.BatchPackMods(context.Background(), connect.NewRequest(&v1.BatchPackModsRequest{PackId: "p1", Action: "pin", Slugs: []string{"m"}})); return err }},
+		{"CreatePack", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.CreatePack(context.Background(), connect.NewRequest(&v1.CreatePackRequest{Pack: &v1.Pack{Name: "p3"}})); return err }},
+		{"UpdatePack", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.UpdatePack(context.Background(), connect.NewRequest(&v1.UpdatePackRequest{PackId: "p1", Pack: &v1.Pack{Name: "p1"}})); return err }},
+		{"SetDatapackFolder", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.SetDatapackFolder(context.Background(), connect.NewRequest(&v1.SetDatapackFolderRequest{PackId: "p1", Folder: "datapacks"})); return err }},
+		{"SetMcVersion", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.SetMcVersion(context.Background(), connect.NewRequest(&v1.SetMcVersionRequest{PackId: "p1", TargetMc: "1.21.1"})); return err }},
+		{"MigratePack", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.MigratePack(context.Background(), connect.NewRequest(&v1.MigratePackRequest{PackId: "p1", TargetMc: "1.21.1"})); return err }},
 	}
 	type fixtureCase struct {
 		name        string

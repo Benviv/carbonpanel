@@ -70,6 +70,21 @@ const (
 	// PackwizServiceBatchPackModsProcedure is the fully-qualified name of the PackwizService's
 	// BatchPackMods RPC.
 	PackwizServiceBatchPackModsProcedure = "/carbonpanel.v1.PackwizService/BatchPackMods"
+	// PackwizServiceCreatePackProcedure is the fully-qualified name of the PackwizService's CreatePack
+	// RPC.
+	PackwizServiceCreatePackProcedure = "/carbonpanel.v1.PackwizService/CreatePack"
+	// PackwizServiceUpdatePackProcedure is the fully-qualified name of the PackwizService's UpdatePack
+	// RPC.
+	PackwizServiceUpdatePackProcedure = "/carbonpanel.v1.PackwizService/UpdatePack"
+	// PackwizServiceSetDatapackFolderProcedure is the fully-qualified name of the PackwizService's
+	// SetDatapackFolder RPC.
+	PackwizServiceSetDatapackFolderProcedure = "/carbonpanel.v1.PackwizService/SetDatapackFolder"
+	// PackwizServiceSetMcVersionProcedure is the fully-qualified name of the PackwizService's
+	// SetMcVersion RPC.
+	PackwizServiceSetMcVersionProcedure = "/carbonpanel.v1.PackwizService/SetMcVersion"
+	// PackwizServiceMigratePackProcedure is the fully-qualified name of the PackwizService's
+	// MigratePack RPC.
+	PackwizServiceMigratePackProcedure = "/carbonpanel.v1.PackwizService/MigratePack"
 )
 
 // PackwizServiceClient is a client for the carbonpanel.v1.PackwizService service.
@@ -96,6 +111,16 @@ type PackwizServiceClient interface {
 	DeletePackMod(context.Context, *connect.Request[v1.DeletePackModRequest]) (*connect.Response[v1.DeletePackModResponse], error)
 	// BatchPackMods applies one action to several mods in a pack.
 	BatchPackMods(context.Context, *connect.Request[v1.BatchPackModsRequest]) (*connect.Response[v1.BatchPackModsResponse], error)
+	// CreatePack creates a new Packwiz project.
+	CreatePack(context.Context, *connect.Request[v1.CreatePackRequest]) (*connect.Response[v1.CreatePackResponse], error)
+	// UpdatePack replaces a pack's metadata and content lists.
+	UpdatePack(context.Context, *connect.Request[v1.UpdatePackRequest]) (*connect.Response[v1.UpdatePackResponse], error)
+	// SetDatapackFolder moves datapack metadata to a new pack-relative folder.
+	SetDatapackFolder(context.Context, *connect.Request[v1.SetDatapackFolderRequest]) (*connect.Response[v1.SetDatapackFolderResponse], error)
+	// SetMcVersion previews or applies a Minecraft version change.
+	SetMcVersion(context.Context, *connect.Request[v1.SetMcVersionRequest]) (*connect.Response[v1.SetMcVersionResponse], error)
+	// MigratePack simulates or applies a Minecraft version and loader migration.
+	MigratePack(context.Context, *connect.Request[v1.MigratePackRequest]) (*connect.Response[v1.MigratePackResponse], error)
 }
 
 // NewPackwizServiceClient constructs a client for the carbonpanel.v1.PackwizService service. By
@@ -175,22 +200,57 @@ func NewPackwizServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(packwizServiceMethods.ByName("BatchPackMods")),
 			connect.WithClientOptions(opts...),
 		),
+		createPack: connect.NewClient[v1.CreatePackRequest, v1.CreatePackResponse](
+			httpClient,
+			baseURL+PackwizServiceCreatePackProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("CreatePack")),
+			connect.WithClientOptions(opts...),
+		),
+		updatePack: connect.NewClient[v1.UpdatePackRequest, v1.UpdatePackResponse](
+			httpClient,
+			baseURL+PackwizServiceUpdatePackProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("UpdatePack")),
+			connect.WithClientOptions(opts...),
+		),
+		setDatapackFolder: connect.NewClient[v1.SetDatapackFolderRequest, v1.SetDatapackFolderResponse](
+			httpClient,
+			baseURL+PackwizServiceSetDatapackFolderProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("SetDatapackFolder")),
+			connect.WithClientOptions(opts...),
+		),
+		setMcVersion: connect.NewClient[v1.SetMcVersionRequest, v1.SetMcVersionResponse](
+			httpClient,
+			baseURL+PackwizServiceSetMcVersionProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("SetMcVersion")),
+			connect.WithClientOptions(opts...),
+		),
+		migratePack: connect.NewClient[v1.MigratePackRequest, v1.MigratePackResponse](
+			httpClient,
+			baseURL+PackwizServiceMigratePackProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("MigratePack")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // packwizServiceClient implements PackwizServiceClient.
 type packwizServiceClient struct {
-	listPacks     *connect.Client[v1.ListPacksRequest, v1.ListPacksResponse]
-	getPack       *connect.Client[v1.GetPackRequest, v1.GetPackResponse]
-	clonePack     *connect.Client[v1.ClonePackRequest, v1.ClonePackResponse]
-	refreshPack   *connect.Client[v1.RefreshPackRequest, v1.RefreshPackResponse]
-	checkUpdates  *connect.Client[v1.CheckUpdatesRequest, v1.CheckUpdatesResponse]
-	deletePack    *connect.Client[v1.DeletePackRequest, v1.DeletePackResponse]
-	addPackMod    *connect.Client[v1.AddPackModRequest, v1.AddPackModResponse]
-	addUrlMod     *connect.Client[v1.AddUrlModRequest, v1.AddUrlModResponse]
-	updatePackMod *connect.Client[v1.UpdatePackModRequest, v1.UpdatePackModResponse]
-	deletePackMod *connect.Client[v1.DeletePackModRequest, v1.DeletePackModResponse]
-	batchPackMods *connect.Client[v1.BatchPackModsRequest, v1.BatchPackModsResponse]
+	listPacks         *connect.Client[v1.ListPacksRequest, v1.ListPacksResponse]
+	getPack           *connect.Client[v1.GetPackRequest, v1.GetPackResponse]
+	clonePack         *connect.Client[v1.ClonePackRequest, v1.ClonePackResponse]
+	refreshPack       *connect.Client[v1.RefreshPackRequest, v1.RefreshPackResponse]
+	checkUpdates      *connect.Client[v1.CheckUpdatesRequest, v1.CheckUpdatesResponse]
+	deletePack        *connect.Client[v1.DeletePackRequest, v1.DeletePackResponse]
+	addPackMod        *connect.Client[v1.AddPackModRequest, v1.AddPackModResponse]
+	addUrlMod         *connect.Client[v1.AddUrlModRequest, v1.AddUrlModResponse]
+	updatePackMod     *connect.Client[v1.UpdatePackModRequest, v1.UpdatePackModResponse]
+	deletePackMod     *connect.Client[v1.DeletePackModRequest, v1.DeletePackModResponse]
+	batchPackMods     *connect.Client[v1.BatchPackModsRequest, v1.BatchPackModsResponse]
+	createPack        *connect.Client[v1.CreatePackRequest, v1.CreatePackResponse]
+	updatePack        *connect.Client[v1.UpdatePackRequest, v1.UpdatePackResponse]
+	setDatapackFolder *connect.Client[v1.SetDatapackFolderRequest, v1.SetDatapackFolderResponse]
+	setMcVersion      *connect.Client[v1.SetMcVersionRequest, v1.SetMcVersionResponse]
+	migratePack       *connect.Client[v1.MigratePackRequest, v1.MigratePackResponse]
 }
 
 // ListPacks calls carbonpanel.v1.PackwizService.ListPacks.
@@ -248,6 +308,31 @@ func (c *packwizServiceClient) BatchPackMods(ctx context.Context, req *connect.R
 	return c.batchPackMods.CallUnary(ctx, req)
 }
 
+// CreatePack calls carbonpanel.v1.PackwizService.CreatePack.
+func (c *packwizServiceClient) CreatePack(ctx context.Context, req *connect.Request[v1.CreatePackRequest]) (*connect.Response[v1.CreatePackResponse], error) {
+	return c.createPack.CallUnary(ctx, req)
+}
+
+// UpdatePack calls carbonpanel.v1.PackwizService.UpdatePack.
+func (c *packwizServiceClient) UpdatePack(ctx context.Context, req *connect.Request[v1.UpdatePackRequest]) (*connect.Response[v1.UpdatePackResponse], error) {
+	return c.updatePack.CallUnary(ctx, req)
+}
+
+// SetDatapackFolder calls carbonpanel.v1.PackwizService.SetDatapackFolder.
+func (c *packwizServiceClient) SetDatapackFolder(ctx context.Context, req *connect.Request[v1.SetDatapackFolderRequest]) (*connect.Response[v1.SetDatapackFolderResponse], error) {
+	return c.setDatapackFolder.CallUnary(ctx, req)
+}
+
+// SetMcVersion calls carbonpanel.v1.PackwizService.SetMcVersion.
+func (c *packwizServiceClient) SetMcVersion(ctx context.Context, req *connect.Request[v1.SetMcVersionRequest]) (*connect.Response[v1.SetMcVersionResponse], error) {
+	return c.setMcVersion.CallUnary(ctx, req)
+}
+
+// MigratePack calls carbonpanel.v1.PackwizService.MigratePack.
+func (c *packwizServiceClient) MigratePack(ctx context.Context, req *connect.Request[v1.MigratePackRequest]) (*connect.Response[v1.MigratePackResponse], error) {
+	return c.migratePack.CallUnary(ctx, req)
+}
+
 // PackwizServiceHandler is an implementation of the carbonpanel.v1.PackwizService service.
 type PackwizServiceHandler interface {
 	// ListPacks lists available Packwiz projects.
@@ -272,6 +357,16 @@ type PackwizServiceHandler interface {
 	DeletePackMod(context.Context, *connect.Request[v1.DeletePackModRequest]) (*connect.Response[v1.DeletePackModResponse], error)
 	// BatchPackMods applies one action to several mods in a pack.
 	BatchPackMods(context.Context, *connect.Request[v1.BatchPackModsRequest]) (*connect.Response[v1.BatchPackModsResponse], error)
+	// CreatePack creates a new Packwiz project.
+	CreatePack(context.Context, *connect.Request[v1.CreatePackRequest]) (*connect.Response[v1.CreatePackResponse], error)
+	// UpdatePack replaces a pack's metadata and content lists.
+	UpdatePack(context.Context, *connect.Request[v1.UpdatePackRequest]) (*connect.Response[v1.UpdatePackResponse], error)
+	// SetDatapackFolder moves datapack metadata to a new pack-relative folder.
+	SetDatapackFolder(context.Context, *connect.Request[v1.SetDatapackFolderRequest]) (*connect.Response[v1.SetDatapackFolderResponse], error)
+	// SetMcVersion previews or applies a Minecraft version change.
+	SetMcVersion(context.Context, *connect.Request[v1.SetMcVersionRequest]) (*connect.Response[v1.SetMcVersionResponse], error)
+	// MigratePack simulates or applies a Minecraft version and loader migration.
+	MigratePack(context.Context, *connect.Request[v1.MigratePackRequest]) (*connect.Response[v1.MigratePackResponse], error)
 }
 
 // NewPackwizServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -347,6 +442,36 @@ func NewPackwizServiceHandler(svc PackwizServiceHandler, opts ...connect.Handler
 		connect.WithSchema(packwizServiceMethods.ByName("BatchPackMods")),
 		connect.WithHandlerOptions(opts...),
 	)
+	packwizServiceCreatePackHandler := connect.NewUnaryHandler(
+		PackwizServiceCreatePackProcedure,
+		svc.CreatePack,
+		connect.WithSchema(packwizServiceMethods.ByName("CreatePack")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceUpdatePackHandler := connect.NewUnaryHandler(
+		PackwizServiceUpdatePackProcedure,
+		svc.UpdatePack,
+		connect.WithSchema(packwizServiceMethods.ByName("UpdatePack")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceSetDatapackFolderHandler := connect.NewUnaryHandler(
+		PackwizServiceSetDatapackFolderProcedure,
+		svc.SetDatapackFolder,
+		connect.WithSchema(packwizServiceMethods.ByName("SetDatapackFolder")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceSetMcVersionHandler := connect.NewUnaryHandler(
+		PackwizServiceSetMcVersionProcedure,
+		svc.SetMcVersion,
+		connect.WithSchema(packwizServiceMethods.ByName("SetMcVersion")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceMigratePackHandler := connect.NewUnaryHandler(
+		PackwizServiceMigratePackProcedure,
+		svc.MigratePack,
+		connect.WithSchema(packwizServiceMethods.ByName("MigratePack")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/carbonpanel.v1.PackwizService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case PackwizServiceListPacksProcedure:
@@ -371,6 +496,16 @@ func NewPackwizServiceHandler(svc PackwizServiceHandler, opts ...connect.Handler
 			packwizServiceDeletePackModHandler.ServeHTTP(w, r)
 		case PackwizServiceBatchPackModsProcedure:
 			packwizServiceBatchPackModsHandler.ServeHTTP(w, r)
+		case PackwizServiceCreatePackProcedure:
+			packwizServiceCreatePackHandler.ServeHTTP(w, r)
+		case PackwizServiceUpdatePackProcedure:
+			packwizServiceUpdatePackHandler.ServeHTTP(w, r)
+		case PackwizServiceSetDatapackFolderProcedure:
+			packwizServiceSetDatapackFolderHandler.ServeHTTP(w, r)
+		case PackwizServiceSetMcVersionProcedure:
+			packwizServiceSetMcVersionHandler.ServeHTTP(w, r)
+		case PackwizServiceMigratePackProcedure:
+			packwizServiceMigratePackHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -422,4 +557,24 @@ func (UnimplementedPackwizServiceHandler) DeletePackMod(context.Context, *connec
 
 func (UnimplementedPackwizServiceHandler) BatchPackMods(context.Context, *connect.Request[v1.BatchPackModsRequest]) (*connect.Response[v1.BatchPackModsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.BatchPackMods is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) CreatePack(context.Context, *connect.Request[v1.CreatePackRequest]) (*connect.Response[v1.CreatePackResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.CreatePack is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) UpdatePack(context.Context, *connect.Request[v1.UpdatePackRequest]) (*connect.Response[v1.UpdatePackResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.UpdatePack is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) SetDatapackFolder(context.Context, *connect.Request[v1.SetDatapackFolderRequest]) (*connect.Response[v1.SetDatapackFolderResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.SetDatapackFolder is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) SetMcVersion(context.Context, *connect.Request[v1.SetMcVersionRequest]) (*connect.Response[v1.SetMcVersionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.SetMcVersion is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) MigratePack(context.Context, *connect.Request[v1.MigratePackRequest]) (*connect.Response[v1.MigratePackResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.MigratePack is not implemented"))
 }

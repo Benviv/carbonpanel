@@ -35,6 +35,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	} from '$lib/components/carbon';
 	import { apiFetch } from '$lib/api/fetch';
 	import { apiErrorMessage } from '$lib/api/response-error';
+	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 	import { actionErrorMessage } from '$lib/features/modpacks/studio/action-error';
 	import { uploadFile } from '$lib/utils/chunked-upload';
 	import { formatBytes } from '$lib/utils';
@@ -548,12 +549,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (!folder || folder === datapackFolder) return;
 		savingFolder = true;
 		try {
-			const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/datapack-folder`, {
-				method: 'PUT',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ folder })
-			});
-			if (!res.ok) throw new Error(await errorText(res));
+			await rpcClient.packwiz.setDatapackFolder({ packId, folder }, silentCallOptions);
 			toast.success(`Datapacks now install into ${folder}`);
 			await onchanged();
 		} catch (err) {

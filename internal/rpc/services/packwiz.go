@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -269,4 +270,147 @@ func (s *PackwizService) BatchPackMods(ctx context.Context, req *connect.Request
 		Count:   succeeded,
 		Results: results,
 	}), nil
+}
+
+func protoToPack(p *v1.Pack) (*packwiz.Pack, error) {
+	if p == nil {
+		return &packwiz.Pack{}, nil
+	}
+	items := func(list []*v1.PackMod) []packwiz.ModItem {
+		out := make([]packwiz.ModItem, 0, len(list))
+		for _, m := range list {
+			out = append(out, protoToPackMod(m))
+		}
+		return out
+	}
+	var options map[string]any
+	if p.Options != "" {
+		var raw any
+		if err := json.Unmarshal([]byte(p.Options), &raw); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid pack options JSON: %w", err))
+		}
+		obj, ok := raw.(map[string]any)
+		if !ok {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("pack options must be a JSON object"))
+		}
+		options = obj
+	}
+	return &packwiz.Pack{
+		ID: p.Id, Name: p.Name, Author: p.Author, Version: p.Version,
+		MCVersion: p.McVersion, ModLoader: p.ModLoader, LoaderVersion: p.LoaderVersion,
+		Mods: items(p.Mods), Datapacks: items(p.Datapacks),
+		ResourcePacks: items(p.Resourcepacks), ShaderPacks: items(p.Shaderpacks),
+		DatapackFolder: p.DatapackFolder, Options: options,
+	}, nil
+}
+
+func staleReportToProto(r *packwiz.StaleReport) *v1.StaleReport {
+	if r == nil {
+		return nil
+	}
+	mods := make([]*v1.StaleModInfo, 0, len(r.StaleMods))
+	for _, m := range r.StaleMods {
+		mods = append(mods, &v1.StaleModInfo{
+			Slug:             m.Slug,
+			Name:             m.Name,
+			Platform:         m.Platform,
+			CurrentVersionId: m.CurrentVersionID,
+			Reason:           m.Reason,
+		})
+	}
+	return &v1.StaleReport{
+		PackId:     r.PackID,
+		PreviousMc: r.PreviousMC,
+		NewMc:      r.NewMC,
+		StaleMods:  mods,
+		StaleCount: int32(r.StaleCount),
+	}
+}
+
+func migrationReportToProto(r *packwiz.MigrationReport) *v1.MigrationReport {
+	if r == nil {
+		return nil
+	}
+	mods := make([]*v1.MigrationModItem, 0, len(r.Mods))
+	for _, m := range r.Mods {
+		mods = append(mods, &v1.MigrationModItem{
+			Slug:              m.Slug,
+			Name:              m.Name,
+			Platform:          m.Platform,
+			CurrentVersionId:  m.CurrentVersionID,
+			TargetVersionId:   m.TargetVersionID,
+			TargetFileName:    m.TargetFileName,
+			TargetDownloadUrl: m.TargetDownloadURL,
+			Compatible:        m.Compatible,
+		})
+	}
+	return &v1.MigrationReport{
+		PackId:            r.PackID,
+		CurrentMc:         r.CurrentMC,
+		CurrentLoader:     r.CurrentLoader,
+		TargetMc:          r.TargetMC,
+		TargetLoader:      r.TargetLoader,
+		TotalMods:         int32(r.TotalMods),
+		CompatibleCount:   int32(r.CompatibleCount),
+		IncompatibleCount: int32(r.IncompatibleCount),
+		Mods:              mods,
+	}
+}
+
+// CreatePack creates a new Packwiz project.
+func (s *PackwizService) CreatePack(ctx context.Context, req *connect.Request[v1.CreatePackRequest]) (*connect.Response[v1.CreatePackResponse], error) {
+	pack, err := protoToPack(req.Msg.Pack)
+	if err != nil {
+		return nil, err
+	}
+	created, err := s.ops.Create(ctx, pack)
+	if err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.CreatePackResponse{Pack: packToProto(created)}), nil
+}
+
+// UpdatePack replaces a pack's metadata and content lists.
+func (s *PackwizService) UpdatePack(ctx context.Context, req *connect.Request[v1.UpdatePackRequest]) (*connect.Response[v1.UpdatePackResponse], error) {
+	if req.Msg.Pack == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("pack is required"))
+	}
+	pack, err := protoToPack(req.Msg.Pack)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ops.Update(ctx, req.Msg.PackId, pack); err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.UpdatePackResponse{Success: true}), nil
+}
+
+// SetDatapackFolder moves datapack metadata to a new pack-relative folder.
+func (s *PackwizService) SetDatapackFolder(ctx context.Context, req *connect.Request[v1.SetDatapackFolderRequest]) (*connect.Response[v1.SetDatapackFolderResponse], error) {
+	if err := s.ops.SetDatapackFolder(ctx, req.Msg.PackId, req.Msg.Folder); err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.SetDatapackFolderResponse{Success: true, Folder: req.Msg.Folder}), nil
+}
+
+// SetMcVersion previews or applies a Minecraft version change.
+func (s *PackwizService) SetMcVersion(ctx context.Context, req *connect.Request[v1.SetMcVersionRequest]) (*connect.Response[v1.SetMcVersionResponse], error) {
+	result, err := s.ops.SetMCVersion(ctx, req.Msg.PackId, req.Msg.TargetMc, req.Msg.Apply)
+	if err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.SetMcVersionResponse{
+		Stale:          staleReportToProto(result.Stale),
+		Migration:      migrationReportToProto(result.Migration),
+		MigrationError: result.MigrationError,
+	}), nil
+}
+
+// MigratePack simulates or applies a Minecraft version and loader migration.
+func (s *PackwizService) MigratePack(ctx context.Context, req *connect.Request[v1.MigratePackRequest]) (*connect.Response[v1.MigratePackResponse], error) {
+	report, err := s.ops.Migrate(ctx, req.Msg.PackId, req.Msg.TargetMc, req.Msg.TargetLoader, req.Msg.Apply)
+	if err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.MigratePackResponse{Report: migrationReportToProto(report)}), nil
 }

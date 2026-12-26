@@ -35,6 +35,7 @@ export interface DemoStudioPack {
 	resourcepacks: DemoStudioMod[];
 	shaderpacks: DemoStudioMod[];
 	datapack_folder?: string;
+	options?: Record<string, unknown>;
 }
 
 export const DEMO_STUDIO_SEED_TIME = '2026-12-01T09:00:00.000Z';

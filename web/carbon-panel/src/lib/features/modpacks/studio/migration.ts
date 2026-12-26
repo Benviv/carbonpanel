@@ -5,12 +5,14 @@
 
 /**
  * Packwiz Studio version-migration workflow: simulate or apply a move of a
- * pack to a target Minecraft version and mod loader. The route owns the form
- * state, toasts and the post-apply reload; this module owns the exact request
- * and the reported compatibility outcome. Failed responses surface their
- * message instead of a raw status.
+ * pack to a target Minecraft version and mod loader through generated
+ * `PackwizService.MigratePack`. The route owns the form state, toasts and the
+ * post-apply reload; this module owns the exact request and the reported
+ * compatibility outcome.
  */
-import { apiErrorMessage } from '$lib/api/response-error';
+import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+import type { MigrationReport as ProtoMigrationReport } from '$lib/proto/carbonpanel/v1/packwiz_pb';
+import { actionErrorMessage } from './action-error';
 
 /** One mod's compatibility outcome in a migration report. */
 export interface MigrationMod {
@@ -20,10 +22,11 @@ export interface MigrationMod {
 	current_version_id: string;
 	target_version_id?: string;
 	target_file_name?: string;
+	target_download_url?: string;
 	compatible: boolean;
 }
 
-/** Compatibility report returned by the migration simulation/apply endpoint. */
+/** Compatibility report returned by the migration simulation/apply RPC. */
 export interface MigrationReport {
 	pack_id: string;
 	current_mc: string;
@@ -43,39 +46,54 @@ export interface MigrationRequest {
 	targetLoader: string;
 }
 
-/** Transport seam: the panel's real `apiFetch` satisfies this signature. */
-export type ApiFetch = (
-	input: RequestInfo | URL,
-	init?: RequestInit
-) => Response | Promise<Response>;
-
 /** Fallback message used by the route when a migration failure has no message. */
 export const MIGRATION_FAILURE_MESSAGE = 'Version migration simulation failed';
 
+function mapProtoMigrationReport(report: ProtoMigrationReport): MigrationReport {
+	return {
+		pack_id: report.packId,
+		current_mc: report.currentMc,
+		current_loader: report.currentLoader,
+		target_mc: report.targetMc,
+		target_loader: report.targetLoader,
+		total_mods: report.totalMods,
+		compatible_count: report.compatibleCount,
+		incompatible_count: report.incompatibleCount,
+		mods: (report.mods ?? []).map((mod) => ({
+			slug: mod.slug,
+			name: mod.name,
+			platform: mod.platform,
+			current_version_id: mod.currentVersionId,
+			...(mod.targetVersionId ? { target_version_id: mod.targetVersionId } : {}),
+			...(mod.targetFileName ? { target_file_name: mod.targetFileName } : {}),
+			...(mod.targetDownloadUrl ? { target_download_url: mod.targetDownloadUrl } : {}),
+			compatible: mod.compatible
+		}))
+	};
+}
+
 /**
  * Runs a migration simulation (`apply = false`) or applies it (`apply = true`)
- * and returns the compatibility report. Non-successful responses throw their
- * message, falling back to the status only when the body is empty.
+ * via `PackwizService.MigratePack` and returns the compatibility report.
  */
 export async function runMigration(
 	request: MigrationRequest,
-	apply: boolean,
-	apiFetch: ApiFetch
+	apply: boolean
 ): Promise<MigrationReport> {
-	const res = await apiFetch(`/api/v1/packwiz/packs/${request.packId}/migrate`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({
-			target_mc: request.targetMc,
-			target_loader: request.targetLoader,
+	const response = await rpcClient.packwiz.migratePack(
+		{
+			packId: request.packId,
+			targetMc: request.targetMc,
+			targetLoader: request.targetLoader,
 			apply
-		})
-	});
-	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
-	return (await res.json()) as MigrationReport;
+		},
+		silentCallOptions
+	);
+	if (!response.report) throw new Error(MIGRATION_FAILURE_MESSAGE);
+	return mapProtoMigrationReport(response.report);
 }
 
 /** Resolves the error text the route shows for a failed migration run. */
 export function migrationErrorMessage(err: unknown): string {
-	return (err instanceof Error ? err.message : undefined) || MIGRATION_FAILURE_MESSAGE;
+	return actionErrorMessage(err, MIGRATION_FAILURE_MESSAGE);
 }

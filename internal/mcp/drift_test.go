@@ -103,8 +103,8 @@ func TestCoverageDriftGate(t *testing.T) {
 	// OSS-508 added ProxyService.StageServerRouting for staged routing changes.
 	// Local two-factor sign-in added six AuthService RPCs and
 	// UserService.ResetUserTwoFactor.
-	if len(mounted) != 254 {
-		t.Fatalf("expected 254 mounted RPCs, got %d", len(mounted))
+	if len(mounted) != 259 {
+		t.Fatalf("expected 259 mounted RPCs, got %d", len(mounted))
 	}
 
 	// Catalog is the declared table after exposure overrides are applied.

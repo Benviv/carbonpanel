@@ -122,6 +122,115 @@ func (o *PackwizOperations) Delete(ctx context.Context, packID string) error {
 	return nil
 }
 
+// Create creates a new pack project.
+func (o *PackwizOperations) Create(ctx context.Context, pack *packwiz.Pack) (*packwiz.Pack, error) {
+	if !o.Ready() {
+		return nil, packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	if pack == nil {
+		pack = &packwiz.Pack{}
+	}
+	created, err := o.manager.CreatePack(pack)
+	if err != nil {
+		return nil, packwizError(http.StatusInternalServerError, "failed to create pack: %v", err)
+	}
+	return created, nil
+}
+
+// Update replaces a pack's metadata and content lists.
+func (o *PackwizOperations) Update(ctx context.Context, packID string, pack *packwiz.Pack) error {
+	if !o.Ready() {
+		return packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	if pack == nil {
+		return packwizError(http.StatusBadRequest, "pack is required")
+	}
+	pack.ID = packID
+	if err := o.manager.UpdatePack(pack); err != nil {
+		return packwizError(http.StatusInternalServerError, "failed to update pack: %v", err)
+	}
+	return nil
+}
+
+// SetDatapackFolder moves datapack metadata to a new pack-relative folder and
+// records it in pack.toml.
+func (o *PackwizOperations) SetDatapackFolder(ctx context.Context, packID, folder string) error {
+	if !o.Ready() {
+		return packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	if err := o.manager.SetDatapackFolder(packID, folder); err != nil {
+		return packwizError(http.StatusBadRequest, "failed to set datapack folder: %v", err)
+	}
+	return nil
+}
+
+// SetMCVersionResult holds the stale-mod report and, when apply is true, the
+// follow-up migration simulation or soft simulation error.
+type SetMCVersionResult struct {
+	Stale          *packwiz.StaleReport
+	Migration      *packwiz.MigrationReport
+	MigrationError string
+}
+
+// SetMCVersion previews (apply=false) or applies (apply=true) a Minecraft
+// version change. When apply is true, stale marking succeeds even if the
+// follow-up migration simulation fails; that error is returned in MigrationError.
+func (o *PackwizOperations) SetMCVersion(ctx context.Context, packID, targetMC string, apply bool) (SetMCVersionResult, error) {
+	if !o.Ready() {
+		return SetMCVersionResult{}, packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	if targetMC == "" {
+		return SetMCVersionResult{}, packwizError(http.StatusBadRequest, "target_mc is required")
+	}
+	if !apply {
+		stale, err := o.manager.DryRunMCVersion(packID, targetMC)
+		if err != nil {
+			return SetMCVersionResult{}, packwizError(http.StatusInternalServerError, "failed to check MC version change: %v", err)
+		}
+		return SetMCVersionResult{Stale: stale}, nil
+	}
+	stale, err := o.manager.SetMCVersion(packID, targetMC)
+	if err != nil {
+		return SetMCVersionResult{}, packwizError(http.StatusInternalServerError, "failed to set MC version: %v", err)
+	}
+	pack, err := o.manager.GetPack(packID)
+	if err != nil {
+		return SetMCVersionResult{}, packwizError(http.StatusInternalServerError, "pack not found after MC version change")
+	}
+	migration, err := o.manager.SimulateMigrationContext(ctx, packID, targetMC, pack.ModLoader)
+	if err != nil {
+		// Stale marking succeeded; surface the simulation failure alongside.
+		return SetMCVersionResult{Stale: stale, MigrationError: err.Error()}, nil
+	}
+	return SetMCVersionResult{Stale: stale, Migration: migration}, nil
+}
+
+// Migrate simulates (apply=false) or applies (apply=true) a target Minecraft
+// version and mod loader migration. An empty targetLoader defaults to "fabric".
+func (o *PackwizOperations) Migrate(ctx context.Context, packID, targetMC, targetLoader string, apply bool) (*packwiz.MigrationReport, error) {
+	if !o.Ready() {
+		return nil, packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	if targetMC == "" {
+		return nil, packwizError(http.StatusBadRequest, "target_mc is required")
+	}
+	if targetLoader == "" {
+		targetLoader = "fabric"
+	}
+	if apply {
+		report, err := o.manager.ApplyMigration(packID, targetMC, targetLoader)
+		if err != nil {
+			return nil, packwizError(http.StatusInternalServerError, "failed to apply migration: %v", err)
+		}
+		return report, nil
+	}
+	report, err := o.manager.SimulateMigrationContext(ctx, packID, targetMC, targetLoader)
+	if err != nil {
+		return nil, packwizError(http.StatusInternalServerError, "failed to simulate migration: %v", err)
+	}
+	return report, nil
+}
+
 // AddModResult is the soft result of a dependency-aware mod add. A resolver
 // failure is not an operation failure: the requested mod was already installed,
 // so the compatibility adapter and generated service both report success plus

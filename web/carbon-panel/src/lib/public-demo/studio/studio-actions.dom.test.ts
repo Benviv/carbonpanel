@@ -533,16 +533,18 @@ async function mountStudioDetail(): Promise<HTMLElement> {
 
 test('metadata save failure keeps the demo sentence', { timeout: 20_000 }, async () => {
 	const target = await mountStudioDetail();
-	runtime.registerRestHandler('PUT', '/api/v1/packwiz/packs/:id', () =>
-		demoError(400, MISSING_PACK)
-	);
+	const packwizClient = rpcClient.packwiz as unknown as Record<string, unknown>;
+	const originalUpdatePack = packwizClient.updatePack;
+	packwizClient.updatePack = async () => {
+		throw new ConnectError(MISSING_PACK, Code.NotFound);
+	};
 	try {
 		requireButton('Save Settings', target).click();
 		await waitFor(() => errorToasts.length > 0, 'the metadata refusal toast renders');
 		assert.equal(errorToasts.at(-1), MISSING_PACK);
 		assert.doesNotMatch(errorToasts.join(' '), /HTTP\s*\d{3}|\[[a-z0-9_]+\]|unimplemented/i);
 	} finally {
-		restoreDemoRoutes();
+		packwizClient.updatePack = originalUpdatePack;
 	}
 });
 

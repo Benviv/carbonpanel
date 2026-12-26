@@ -359,7 +359,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				loadedLoaderVersion !== submitted.loader_version);
 		saving = true;
 		try {
-			await saveStudioPack(submitted.id, submitted, apiFetch);
+			await saveStudioPack(submitted.id, submitted);
 			if (!isCurrentSave()) return;
 			// The form can change while the saved request is in flight.
 			loadedMCVersion = submitted.mc_version;
@@ -526,8 +526,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		try {
 			const data = await runMigration(
 				{ packId: packId!, targetMc: migrateMC, targetLoader: migrateLoader },
-				apply,
-				apiFetch
+				apply
 			);
 			migrationReport = data;
 			if (apply) {

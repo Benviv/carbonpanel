@@ -3,14 +3,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// OSS-520 Studio adapter. Packwiz Studio's 11 control operations use generated
-// `PackwizService` RPCs, while adapter-only routes (create, update, import,
-// migrate, files, content, datapacks, loader versions, export, deploy, raw
-// `pack.toml`) remain on `/api/v1/packwiz/...`. Register both seams over the
-// per-runtime demo store so every mutation reads back locally and nothing here
-// contacts Modrinth, CurseForge or a real archive host. The generated
-// ModpackService gets a deterministic disabled indexer/sync so `/modpacks`
-// does not leak a transport refusal on load.
+// OSS-520 Studio adapter. Packwiz Studio's 16 control operations use generated
+// `PackwizService` RPCs, while adapter-only routes (import, files, content,
+// datapacks, loader versions, export, deploy, raw `pack.toml`) remain on
+// `/api/v1/packwiz/...`. Register both seams over the per-runtime demo store so
+// every mutation reads back locally and nothing here contacts Modrinth,
+// CurseForge or a real archive host. The generated ModpackService gets a
+// deterministic disabled indexer/sync so `/modpacks` does not leak a transport
+// refusal on load.
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import {
@@ -23,19 +23,34 @@ import {
 import {
 	CheckUpdatesResponseSchema,
 	ClonePackResponseSchema,
+	CreatePackResponseSchema,
 	DeletePackResponseSchema,
 	GetPackResponseSchema,
 	ListPacksResponseSchema,
+	MigratePackResponseSchema,
+	MigrationModItemSchema,
+	MigrationReportSchema,
 	PackModSchema,
 	PackSchema,
 	PackSummarySchema,
 	PackwizService,
 	RefreshPackResponseSchema,
+	SetDatapackFolderResponseSchema,
+	SetMcVersionResponseSchema,
+	StaleModInfoSchema,
+	StaleReportSchema,
+	UpdatePackResponseSchema,
 	type CheckUpdatesRequest,
 	type ClonePackRequest,
+	type CreatePackRequest,
 	type DeletePackRequest,
 	type GetPackRequest,
-	type RefreshPackRequest
+	type MigratePackRequest,
+	type PackMod as ProtoPackMod,
+	type RefreshPackRequest,
+	type SetDatapackFolderRequest,
+	type SetMcVersionRequest,
+	type UpdatePackRequest
 } from '$lib/proto/carbonpanel/v1/packwiz_pb';
 import { UploadService } from '$lib/proto/carbonpanel/v1/upload_pb';
 import { DEMO_MODPACK_ID } from '../fleet/minecraft';
@@ -165,8 +180,97 @@ function toProtoPack(pack: DemoStudioPack) {
 		datapacks: pack.datapacks.map(toProtoPackMod),
 		resourcepacks: pack.resourcepacks.map(toProtoPackMod),
 		shaderpacks: pack.shaderpacks.map(toProtoPackMod),
-		datapackFolder: pack.datapack_folder ?? ''
+		datapackFolder: pack.datapack_folder ?? '',
+		options: pack.options ? JSON.stringify(pack.options) : ''
 	});
+}
+
+function parseDemoOptions(raw: string): Record<string, unknown> | undefined {
+	if (!raw) return undefined;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		throw new ConnectError('Pack options could not be parsed as JSON.', Code.InvalidArgument);
+	}
+	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+		throw new ConnectError('Pack options must be a JSON object.', Code.InvalidArgument);
+	}
+	return parsed as Record<string, unknown>;
+}
+
+function toDemoStudioMod(mod: ProtoPackMod): DemoStudioMod {
+	const side = mod.side === 'client' || mod.side === 'server' ? mod.side : 'both';
+	return {
+		slug: mod.slug,
+		name: mod.name,
+		file_name: mod.fileName,
+		side,
+		platform: mod.platform,
+		project_id: mod.projectId,
+		version_id: mod.versionId,
+		download_url: mod.downloadUrl,
+		pinned: mod.pinned,
+		optional: mod.optional
+	};
+}
+
+function isVersionTracked(mod: DemoStudioMod): boolean {
+	if (mod.platform === 'curseforge') return true;
+	if (mod.platform === 'modrinth') return mod.project_id !== '';
+	return false;
+}
+
+function buildDemoStaleReport(pack: DemoStudioPack, targetMc: string) {
+	const staleMods =
+		pack.mc_version === targetMc
+			? []
+			: pack.mods.filter(isVersionTracked).map((mod) =>
+					create(StaleModInfoSchema, {
+						slug: mod.slug,
+						name: mod.name,
+						platform: mod.platform,
+						currentVersionId: mod.version_id,
+						reason: 'mc_version_changed'
+					})
+				);
+	return create(StaleReportSchema, {
+		packId: pack.id,
+		previousMc: pack.mc_version,
+		newMc: targetMc,
+		staleMods,
+		staleCount: staleMods.length
+	});
+}
+
+function buildDemoMigrationReport(pack: DemoStudioPack, targetMc: string, targetLoader: string) {
+	return create(MigrationReportSchema, {
+		packId: pack.id,
+		currentMc: pack.mc_version,
+		currentLoader: pack.mod_loader,
+		targetMc,
+		targetLoader,
+		totalMods: pack.mods.length,
+		compatibleCount: pack.mods.length,
+		incompatibleCount: 0,
+		mods: pack.mods.map((mod) =>
+			create(MigrationModItemSchema, {
+				slug: mod.slug,
+				name: mod.name,
+				platform: mod.platform,
+				currentVersionId: mod.version_id,
+				compatible: true
+			})
+		)
+	});
+}
+
+function isValidDemoFolder(folder: string): boolean {
+	if (!folder || folder.startsWith('/') || folder.startsWith('\\') || folder.includes('\0')) {
+		return false;
+	}
+	const parts = folder.split(/[/\\]+/);
+	return parts.every((part) => part !== '' && part !== '.' && part !== '..');
 }
 
 export function getDemoStudioStore(runtime: PublicDemoRuntime): DemoStudioStore {
@@ -524,6 +628,122 @@ export function registerPublicDemoStudio(runtime: PublicDemoRuntime): void {
 		},
 		batchPackMods() {
 			throw new ConnectError(MOD_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		},
+		createPack(request: CreatePackRequest) {
+			const input = request.pack;
+			const name = input?.name.trim() ?? '';
+			if (!name) {
+				throw new ConnectError(
+					'Enter a modpack name to create a demo project.',
+					Code.InvalidArgument
+				);
+			}
+			const options = parseDemoOptions(input?.options ?? '');
+			const created = store.create({
+				name,
+				author: input?.author ?? '',
+				version: input?.version ?? '',
+				mc_version: input?.mcVersion ?? '',
+				mod_loader: input?.modLoader ?? '',
+				loader_version: input?.loaderVersion ?? '',
+				options
+			});
+			const stored = store.get(created.id);
+			if (!stored) {
+				throw new ConnectError('The demo could not read back the saved modpack.', Code.Internal);
+			}
+			return create(CreatePackResponseSchema, { pack: toProtoPack(stored) });
+		},
+		updatePack(request: UpdatePackRequest) {
+			if (!store.has(request.packId)) throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			const input = request.pack;
+			if (!input) {
+				throw new ConnectError(
+					'The demo could not read the modpack settings.',
+					Code.InvalidArgument
+				);
+			}
+			const options = parseDemoOptions(input.options);
+			const updated = store.update(request.packId, {
+				name: input.name,
+				author: input.author,
+				version: input.version,
+				mc_version: input.mcVersion,
+				mod_loader: input.modLoader,
+				loader_version: input.loaderVersion,
+				mods: input.mods.map(toDemoStudioMod),
+				datapacks: input.datapacks.map(toDemoStudioMod),
+				resourcepacks: input.resourcepacks.map(toDemoStudioMod),
+				shaderpacks: input.shaderpacks.map(toDemoStudioMod),
+				...(input.datapackFolder ? { datapack_folder: input.datapackFolder } : {}),
+				options
+			});
+			if (!updated) throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			if (!store.get(request.packId)) {
+				throw new ConnectError('The demo could not read back the saved modpack.', Code.Internal);
+			}
+			return create(UpdatePackResponseSchema, { success: true });
+		},
+		setDatapackFolder(request: SetDatapackFolderRequest) {
+			if (!store.has(request.packId)) throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			const folder = request.folder.trim();
+			if (!isValidDemoFolder(folder)) {
+				throw new ConnectError(
+					'Enter a valid pack-relative datapack folder.',
+					Code.InvalidArgument
+				);
+			}
+			if (!store.update(request.packId, { datapack_folder: folder })) {
+				throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			}
+			return create(SetDatapackFolderResponseSchema, { success: true, folder });
+		},
+		setMcVersion(request: SetMcVersionRequest) {
+			const pack = store.get(request.packId);
+			if (!pack) throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			const targetMc = request.targetMc.trim();
+			if (!targetMc) {
+				throw new ConnectError('target_mc is required', Code.InvalidArgument);
+			}
+			const stale = buildDemoStaleReport(pack, targetMc);
+			if (!request.apply) {
+				return create(SetMcVersionResponseSchema, { stale });
+			}
+			store.update(request.packId, { mc_version: targetMc });
+			const stored = store.get(request.packId);
+			if (!stored) {
+				throw new ConnectError('The demo could not read back the updated modpack.', Code.Internal);
+			}
+			const migration = buildDemoMigrationReport(stored, targetMc, stored.mod_loader);
+			return create(SetMcVersionResponseSchema, { stale, migration });
+		},
+		migratePack(request: MigratePackRequest) {
+			const pack = store.get(request.packId);
+			if (!pack) throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			const targetMc = request.targetMc.trim();
+			if (!targetMc) {
+				throw new ConnectError('target_mc is required', Code.InvalidArgument);
+			}
+			const targetLoader = request.targetLoader.trim() || 'fabric';
+			let committed = pack;
+			if (request.apply) {
+				store.update(request.packId, {
+					mc_version: targetMc,
+					mod_loader: targetLoader,
+					loader_version: 'latest'
+				});
+				const stored = store.get(request.packId);
+				if (!stored) {
+					throw new ConnectError(
+						'The demo could not read back the migrated modpack.',
+						Code.Internal
+					);
+				}
+				committed = stored;
+			}
+			return create(MigratePackResponseSchema, {
+				report: buildDemoMigrationReport(committed, targetMc, targetLoader)
+			});
 		}
 	});
 

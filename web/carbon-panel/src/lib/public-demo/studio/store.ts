@@ -27,6 +27,7 @@ export interface DemoStudioCreateInput {
 	mc_version?: string;
 	mod_loader?: string;
 	loader_version?: string;
+	options?: Record<string, unknown>;
 }
 
 export interface DemoStudioFile {
@@ -119,7 +120,8 @@ export class DemoStudioStore {
 			datapacks: [],
 			resourcepacks: [],
 			shaderpacks: [],
-			datapack_folder: 'world/datapacks'
+			datapack_folder: 'world/datapacks',
+			...(input.options ? { options: clone(input.options) } : {})
 		};
 		this.packs.set(pack.id, pack);
 		return clone(pack);

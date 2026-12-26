@@ -334,3 +334,165 @@ func TestPackwizServiceFormatsUpdatedAtAsRFC3339Nano(t *testing.T) {
 		assertMatchesJSON("packSummaryToProto "+tc.name, packSummaryToProto(packwiz.PackSummary{ID: "p1", UpdatedAt: tc.ts}).UpdatedAt, tc.ts)
 	}
 }
+
+// TestPackwizServiceLifecycleAndOptionsParity covers CreatePack, UpdatePack
+// (including JSON options validation), SetDatapackFolder, SetMcVersion
+// (dry-run, apply, and soft migration_error), and MigratePack (dry-run,
+// apply, and required target_mc).
+func TestPackwizServiceLifecycleAndOptionsParity(t *testing.T) {
+	transport := packwizServiceFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.Path, "/version") {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body: io.NopCloser(strings.NewReader(`[
+					{"id":"v-new","files":[{"filename":"mod-new.jar","url":"https://cdn.example/mod-new.jar"}]}
+				]`)),
+				Header: make(http.Header),
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusNotFound,
+			Body:       io.NopCloser(strings.NewReader(`{}`)),
+			Header:     make(http.Header),
+		}, nil
+	})
+	mgr := packwiz.NewManager(t.TempDir(), logger.New(), packwiz.ManagerOptions{HTTPClient: &http.Client{Transport: transport}})
+	ops := handlers.NewPackwizOperations(mgr)
+	svc := NewPackwizService(ops)
+	ctx := context.Background()
+
+	created, err := svc.CreatePack(ctx, connect.NewRequest(&v1.CreatePackRequest{
+		Pack: &v1.Pack{
+			Name: "Lifecycle Pack", Author: "qa", Version: "1.0.0",
+			McVersion: "1.20.1", ModLoader: "fabric", LoaderVersion: "0.16.0",
+			Options: `{"acceptable-game-versions":["1.20.1"]}`,
+			Mods: []*v1.PackMod{{
+				Slug: "tracked", Name: "Tracked", FileName: "tracked.jar", Side: "both",
+				Platform: "modrinth", ProjectId: "proj-1", VersionId: "v-old",
+			}},
+		},
+	}))
+	if err != nil || created.Msg.Pack == nil || created.Msg.Pack.Id == "" {
+		t.Fatalf("CreatePack: %v %v", created, err)
+	}
+	packID := created.Msg.Pack.Id
+
+	// Malformed or non-object options JSON must fail InvalidArgument.
+	for _, badOptions := range []string{"{bad", "[]", `"str"`, "null", "42"} {
+		_, err = svc.CreatePack(ctx, connect.NewRequest(&v1.CreatePackRequest{
+			Pack: &v1.Pack{Name: "Bad", Options: badOptions},
+		}))
+		if connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Fatalf("CreatePack options=%q code=%v, want InvalidArgument", badOptions, connect.CodeOf(err))
+		}
+		_, err = svc.UpdatePack(ctx, connect.NewRequest(&v1.UpdatePackRequest{
+			PackId: packID,
+			Pack:   &v1.Pack{Name: "Bad", Options: badOptions},
+		}))
+		if connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Fatalf("UpdatePack options=%q code=%v, want InvalidArgument", badOptions, connect.CodeOf(err))
+		}
+	}
+
+	// Missing pack on UpdatePack must fail InvalidArgument rather than wiping the pack.
+	if _, err := svc.UpdatePack(ctx, connect.NewRequest(&v1.UpdatePackRequest{PackId: packID})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("UpdatePack nil pack code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+
+	// UpdatePack replaces metadata/options while keeping pack_id from the request field.
+	// Include a datapack so packwiz.writePackFiles persists [options] datapack-folder.
+	updatedPack := created.Msg.Pack
+	updatedPack.Id = "ignored-id"
+	updatedPack.Author = "updated-qa"
+	updatedPack.Options = `{"acceptable-game-versions":["1.20.1","1.20.4"]}`
+	updatedPack.Datapacks = []*v1.PackMod{{
+		Slug: "terralith", Name: "Terralith", FileName: "terralith.zip",
+		Side: "server", Platform: "modrinth", ProjectId: "dp-1", VersionId: "v-dp",
+		Kind: packwiz.ContentKindDatapack,
+	}}
+	if _, err := svc.UpdatePack(ctx, connect.NewRequest(&v1.UpdatePackRequest{PackId: packID, Pack: updatedPack})); err != nil {
+		t.Fatalf("UpdatePack: %v", err)
+	}
+	loaded, err := mgr.GetPack(packID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Author != "updated-qa" || loaded.Options["acceptable-game-versions"] == nil {
+		t.Fatalf("UpdatePack did not persist expected metadata/options: %+v", loaded)
+	}
+
+	// SetDatapackFolder moves datapack configuration through the shared op.
+	folderResp, err := svc.SetDatapackFolder(ctx, connect.NewRequest(&v1.SetDatapackFolderRequest{
+		PackId: packID, Folder: "config/openloader/data",
+	}))
+	if err != nil || !folderResp.Msg.Success || folderResp.Msg.Folder != "config/openloader/data" {
+		t.Fatalf("SetDatapackFolder: %v %v", folderResp, err)
+	}
+	if loaded, err = mgr.GetPack(packID); err != nil || loaded.DatapackFolder != "config/openloader/data" {
+		t.Fatalf("SetDatapackFolder did not persist: %+v %v", loaded, err)
+	}
+	if _, err := svc.SetDatapackFolder(ctx, connect.NewRequest(&v1.SetDatapackFolderRequest{PackId: packID, Folder: "../escape"})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("SetDatapackFolder traversal code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+
+	// SetMcVersion requires target_mc.
+	if _, err := svc.SetMcVersion(ctx, connect.NewRequest(&v1.SetMcVersionRequest{PackId: packID})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("SetMcVersion empty target_mc code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+
+	// Dry-run SetMcVersion reports stale mods without mutating the pack.
+	dryMC, err := svc.SetMcVersion(ctx, connect.NewRequest(&v1.SetMcVersionRequest{
+		PackId: packID, TargetMc: "1.21.1", Apply: false,
+	}))
+	if err != nil || dryMC.Msg.Stale == nil || dryMC.Msg.Stale.StaleCount != 1 || dryMC.Msg.Migration != nil {
+		t.Fatalf("SetMcVersion dry-run: %+v %v", dryMC, err)
+	}
+	if loaded, err = mgr.GetPack(packID); err != nil || loaded.MCVersion != "1.20.1" {
+		t.Fatalf("SetMcVersion dry-run mutated pack: %+v %v", loaded, err)
+	}
+
+	// Apply SetMcVersion writes the new version and attaches migration simulation.
+	applyMC, err := svc.SetMcVersion(ctx, connect.NewRequest(&v1.SetMcVersionRequest{
+		PackId: packID, TargetMc: "1.21.1", Apply: true,
+	}))
+	if err != nil || applyMC.Msg.Stale == nil || applyMC.Msg.Stale.NewMc != "1.21.1" || applyMC.Msg.Migration == nil || applyMC.Msg.Migration.CompatibleCount != 1 {
+		t.Fatalf("SetMcVersion apply: %+v %v", applyMC, err)
+	}
+
+	// Cancelled context after stale marking returns migration_error as a soft result.
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	softMC, err := svc.SetMcVersion(cancelCtx, connect.NewRequest(&v1.SetMcVersionRequest{
+		PackId: packID, TargetMc: "1.21.4", Apply: true,
+	}))
+	if err != nil || softMC.Msg.Stale == nil || softMC.Msg.Stale.NewMc != "1.21.4" || softMC.Msg.MigrationError == "" || softMC.Msg.Migration != nil {
+		t.Fatalf("SetMcVersion cancelled migration should be soft error: %+v %v", softMC, err)
+	}
+
+	// MigratePack requires target_mc.
+	if _, err := svc.MigratePack(ctx, connect.NewRequest(&v1.MigratePackRequest{PackId: packID})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("MigratePack empty target_mc code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+
+	// Dry-run MigratePack leaves pack unchanged.
+	sim, err := svc.MigratePack(ctx, connect.NewRequest(&v1.MigratePackRequest{
+		PackId: packID, TargetMc: "1.21.5", TargetLoader: "neoforge", Apply: false,
+	}))
+	if err != nil || sim.Msg.Report == nil || sim.Msg.Report.TargetMc != "1.21.5" || sim.Msg.Report.TargetLoader != "neoforge" || sim.Msg.Report.CompatibleCount != 1 {
+		t.Fatalf("MigratePack dry-run: %+v %v", sim, err)
+	}
+	if loaded, err = mgr.GetPack(packID); err != nil || loaded.MCVersion != "1.21.4" || loaded.ModLoader != "fabric" {
+		t.Fatalf("MigratePack dry-run mutated pack: %+v %v", loaded, err)
+	}
+
+	// Apply MigratePack persists new target MC/loader and compatible mod version.
+	applied, err := svc.MigratePack(ctx, connect.NewRequest(&v1.MigratePackRequest{
+		PackId: packID, TargetMc: "1.21.5", TargetLoader: "neoforge", Apply: true,
+	}))
+	if err != nil || applied.Msg.Report == nil || applied.Msg.Report.CompatibleCount != 1 {
+		t.Fatalf("MigratePack apply: %+v %v", applied, err)
+	}
+	if loaded, err = mgr.GetPack(packID); err != nil || loaded.MCVersion != "1.21.5" || loaded.ModLoader != "neoforge" || loaded.Mods[0].VersionID != "v-new" {
+		t.Fatalf("MigratePack apply did not persist: %+v %v", loaded, err)
+	}
+}

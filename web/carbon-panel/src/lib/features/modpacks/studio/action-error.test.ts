@@ -151,9 +151,9 @@ describe('studio action display copy', () => {
 	});
 
 	test('metadata save keeps the demo sentence', async () => {
-		const runtime = demoRuntime();
+		demoRuntime();
 		const message = await displayedError(
-			saveStudioPack('not-in-demo', pack(), demoApiFetch(runtime)),
+			saveStudioPack('not-in-demo', pack()),
 			'Failed to save modpack settings'
 		);
 		assert.equal(message, MISSING_PACK);

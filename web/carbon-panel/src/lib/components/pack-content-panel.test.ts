@@ -49,8 +49,8 @@ test('all three add sources are present', () => {
 	assert.ok(panel.includes('/content/upload'));
 });
 
-test('datapack folder is written through packwiz options', () => {
-	assert.ok(panel.includes('/datapack-folder'));
+test('datapack folder is written through generated PackwizService.SetDatapackFolder', () => {
+	assert.ok(panel.includes('setDatapackFolder'));
 	assert.ok(panel.includes('datapack-folder'));
 	assert.ok(panel.includes('moves existing datapack metadata'));
 });

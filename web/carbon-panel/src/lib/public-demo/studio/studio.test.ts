@@ -680,3 +680,157 @@ test('PackwizService respects reset and isolates state across runtimes', async (
 		(error: unknown) => error instanceof ConnectError && error.code === Code.NotFound
 	);
 });
+
+test('PackwizService covers create, update, datapack folder, mc version and migrate', async () => {
+	const runtime = runtimeWithStudio();
+	const registration = runtime
+		.getServiceRegistrations()
+		.find((entry) => entry.service.typeName === 'carbonpanel.v1.PackwizService');
+	assert.ok(registration, 'the demo registers PackwizService');
+	const packwiz = registration.implementation as Record<string, (...args: unknown[]) => unknown>;
+
+	const created = (await packwiz.createPack({
+		pack: {
+			name: 'RPC Created Pack',
+			author: 'Visitor',
+			version: '1.2.0',
+			mcVersion: '1.20.1',
+			modLoader: 'fabric',
+			loaderVersion: '0.16.0',
+			options: '{"acceptable-game-versions":["1.20.1"]}'
+		}
+	})) as { pack?: { id: string; name: string; options: string } };
+	assert.equal(created.pack?.id, 'rpc-created-pack');
+	assert.equal(created.pack?.options, '{"acceptable-game-versions":["1.20.1"]}');
+
+	for (const badOptions of ['{bad', '[]', '"str"', 'null']) {
+		assert.throws(
+			() => packwiz.createPack({ pack: { name: 'Bad', options: badOptions } }),
+			(error: unknown) => error instanceof ConnectError && error.code === Code.InvalidArgument
+		);
+	}
+
+	assert.throws(
+		() => packwiz.createPack({ pack: { name: '   ' } }),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.InvalidArgument
+	);
+
+	const updated = (await packwiz.updatePack({
+		packId: 'rpc-created-pack',
+		pack: {
+			id: 'ignored',
+			name: 'RPC Updated Pack',
+			author: 'Visitor 2',
+			version: '1.3.0',
+			mcVersion: '1.20.1',
+			modLoader: 'fabric',
+			loaderVersion: '0.16.9',
+			mods: [
+				{
+					slug: 'sodium',
+					name: 'Sodium',
+					fileName: 'sodium.jar',
+					side: 'client',
+					platform: 'modrinth',
+					projectId: 'AANobbMI',
+					versionId: 'v1',
+					downloadUrl: '',
+					pinned: false,
+					optional: false
+				}
+			],
+			datapacks: [],
+			resourcepacks: [],
+			shaderpacks: [],
+			datapackFolder: 'world/datapacks',
+			options: '{"acceptable-game-versions":["1.20.1","1.20.4"]}'
+		}
+	})) as { success: boolean };
+	assert.equal(updated.success, true);
+
+	assert.throws(
+		() => packwiz.updatePack({ packId: 'not-in-demo', pack: { name: 'x', options: '' } }),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.NotFound
+	);
+	assert.throws(
+		() => packwiz.updatePack({ packId: 'rpc-created-pack', pack: { name: 'x', options: '[]' } }),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.InvalidArgument
+	);
+
+	const folder = (await packwiz.setDatapackFolder({
+		packId: 'rpc-created-pack',
+		folder: 'config/openloader/data'
+	})) as { success: boolean; folder: string };
+	assert.equal(folder.success, true);
+	assert.equal(folder.folder, 'config/openloader/data');
+	assert.throws(
+		() => packwiz.setDatapackFolder({ packId: 'rpc-created-pack', folder: '../escape' }),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.InvalidArgument
+	);
+	assert.throws(
+		() => packwiz.setDatapackFolder({ packId: 'not-in-demo', folder: 'datapacks' }),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.NotFound
+	);
+
+	const dryMc = (await packwiz.setMcVersion({
+		packId: 'rpc-created-pack',
+		targetMc: '1.21.1',
+		apply: false
+	})) as { stale?: { staleCount: number }; migration?: unknown };
+	assert.equal(dryMc.stale?.staleCount, 1);
+	assert.equal(dryMc.migration, undefined);
+
+	const appliedMc = (await packwiz.setMcVersion({
+		packId: 'rpc-created-pack',
+		targetMc: '1.21.1',
+		apply: true
+	})) as { stale?: { newMc: string }; migration?: { targetMc: string; compatibleCount: number } };
+	assert.equal(appliedMc.stale?.newMc, '1.21.1');
+	assert.equal(appliedMc.migration?.targetMc, '1.21.1');
+	assert.equal(appliedMc.migration?.compatibleCount, 1);
+
+	const dryMigrate = (await packwiz.migratePack({
+		packId: 'rpc-created-pack',
+		targetMc: '1.21.4',
+		targetLoader: 'neoforge',
+		apply: false
+	})) as { report?: { currentMc: string; targetMc: string; targetLoader: string } };
+	assert.equal(dryMigrate.report?.currentMc, '1.21.1');
+	assert.equal(dryMigrate.report?.targetMc, '1.21.4');
+	assert.equal(dryMigrate.report?.targetLoader, 'neoforge');
+
+	const appliedMigrate = (await packwiz.migratePack({
+		packId: 'rpc-created-pack',
+		targetMc: '1.21.4',
+		targetLoader: 'neoforge',
+		apply: true
+	})) as { report?: { currentMc: string; currentLoader: string } };
+	assert.equal(appliedMigrate.report?.currentMc, '1.21.4');
+	assert.equal(appliedMigrate.report?.currentLoader, 'neoforge');
+	assert.throws(
+		() =>
+			packwiz.migratePack({
+				packId: 'not-in-demo',
+				targetMc: '1.21.4',
+				targetLoader: '',
+				apply: false
+			}),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.NotFound
+	);
+	assert.throws(
+		() =>
+			packwiz.migratePack({
+				packId: 'rpc-created-pack',
+				targetMc: '',
+				targetLoader: '',
+				apply: false
+			}),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.InvalidArgument
+	);
+
+	runtime.reset();
+	assert.throws(
+		() => packwiz.getPack({ packId: 'rpc-created-pack' }),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.NotFound
+	);
+});
