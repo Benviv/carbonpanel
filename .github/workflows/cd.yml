@@ -554,7 +554,7 @@ jobs:
 
       - name: Set up Node
         if: steps.pinned.outputs.stable == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.22.1'
       - name: Set up Bun
@@ -839,7 +839,7 @@ jobs:
       - name: Upload the full canonical stage artifact with the candidate probe
         id: probe_upload
         if: steps.markers.outcome == 'success'
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           name: github-pages-nightly-probe
           retention-days: 90
@@ -1023,7 +1023,7 @@ jobs:
       - name: Upload the final canonical artifact
         id: final_upload
         if: steps.browser_ui.outcome == 'success'
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           retention-days: 90
           path: .website-build/site
@@ -1187,7 +1187,7 @@ jobs:
       - name: Upload the exact prior docs bytes as a distinct Pages artifact
         id: rollback_docs
         if: always() && steps.rollback.outcome == 'success'
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           name: github-pages-prior
           retention-days: 90
@@ -1254,7 +1254,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: python3 -m unittest scripts.test_nightly_recovery -v
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.22.1'
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -1295,7 +1295,7 @@ jobs:
           persist-credentials: false
       - name: Set up Node for the Pages plan
         if: inputs.recovery == 'prepare'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.22.1'
       - name: Set up Bun for the Pages plan
@@ -1410,7 +1410,7 @@ jobs:
       - name: Upload the Pages tree bound to the requested post-state
         id: recovery_upload
         if: contains(fromJSON('["stage","docs","restore-docs"]'), inputs.recovery)
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: .nightly-recovery/${{ steps.decision.outputs.pages_tree }}
           include-hidden-files: true

@@ -44,7 +44,7 @@ try {
     }],
     server: { host: '127.0.0.1', port: 0, hmr: false, fs: { allow: [project, fixture, cache] } },
     optimizeDeps: { include: ['svelte', 'monaco-editor', 'bits-ui', 'svelte-sonner',
-      '@lucide/svelte', '@lucide/svelte/icons/x', 'tailwind-merge'] }
+      '@lucide/svelte', '@lucide/svelte/icons/x', 'tailwind-merge', 'clsx'] }
   };
   const production = process.argv.includes('--production');
   if (production) {
