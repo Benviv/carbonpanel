@@ -2,6 +2,7 @@
 package rpc
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +33,7 @@ import (
 	conn "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1/carbonpanelv1connect"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"gorm.io/gorm"
 )
 
 func writeNodeControlTestPKI(t *testing.T) config.NodeControlConfig {
@@ -873,4 +876,317 @@ func TestNodeControlL4PassThroughAndClaimFailClosed(t *testing.T) {
 	if strings.Contains(strings.ToLower(err.Error()), "closed") {
 		t.Fatalf("ClaimEnrollment with DB failure leaked raw DB error: %q", err.Error())
 	}
+}
+
+func TestNodeControlEnrollmentTOCTOUAndRollback(t *testing.T) {
+	ctx := t.Context()
+	const password = "NodeControlTOCTOU123!"
+	dbPath := filepath.Join(t.TempDir(), "node-control-toctou.db")
+	store, err := storage.NewSQLiteStore(&config.Config{
+		Database: config.DatabaseConfig{Path: dbPath, AutoMigrate: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	racerStore, err := storage.NewSQLiteStore(&config.Config{
+		Database: config.DatabaseConfig{Path: dbPath, AutoMigrate: false, MaxConnections: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = racerStore.Close() })
+
+	enforcer, err := rbac.NewEnforcer(store.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := enforcer.SeedDefaultPolicies(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := enforcer.SetPermissionsForRole("user", []rbac.Permission{
+		{Resource: rbac.ResourceNodes, Action: rbac.ActionCreate, ObjectID: "*"},
+		{Resource: rbac.ResourceNodes, Action: rbac.ActionUpdate, ObjectID: "*"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := auth.NewManager(store, enforcer, &config.AuthConfig{
+		Local: config.LocalConfig{Enabled: true}, AnonymousAccess: true, SessionTimeout: 300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator, err := manager.CreateLocalUser(ctx, "nc-toctou-op", "", password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AssignRole(ctx, operator.ID, "user", "local"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, token, _, err := manager.Login(ctx, operator.Username, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ncCfg := writeNodeControlTestPKI(t)
+	caCert, caKey, caPool, err := loadNodeControlCA(ncCfg.ClientCAFile, ncCfg.ClientCAKeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverCert, err := tls.LoadX509KeyPair(ncCfg.ServerCertFile, ncCfg.ServerKeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority, err := enroll.NewProductionAuthority(ctx, enroll.AuthorityConfig{
+		Topology:           enroll.TopologyDirectTLS,
+		SigningCertificate: caCert,
+		SigningKey:         caKey,
+		Store:              store.NodeEnrollmentStateStore(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundary := &enroll.Boundary{Authority: authority}
+	panel := &Server{store: store, authManager: manager, enforcer: enforcer}
+	handler := panel.newNodeControlHandler(boundary, authority)
+	srv := httptest.NewUnstartedServer(handler)
+	srv.TLS = &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{serverCert},
+		ClientAuth:   tls.VerifyClientCertIfGiven,
+		ClientCAs:    caPool,
+		NextProtos:   []string{"h2", "http/1.1"},
+	}
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	srvPEM, err := os.ReadFile(ncCfg.ServerCertFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(srvPEM) {
+		t.Fatal("failed to trust test serving certificate")
+	}
+	bootstrap := conn.NewNodeControlServiceClient(&http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig:   &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13},
+			ForceAttemptHTTP2: true,
+		},
+	}, srv.URL)
+
+	var hookMu sync.Mutex
+	var queryHook func(sql string)
+	const cbName = "test:node_control_toctou_hook"
+	if err := store.DB().Callback().Query().After("gorm:query").Register(cbName, func(tx *gorm.DB) {
+		if tx.Statement == nil || tx.Statement.Table != "nodes" {
+			return
+		}
+		sqlText := tx.Statement.SQL.String()
+		hookMu.Lock()
+		fn := queryHook
+		hookMu.Unlock()
+		if fn != nil {
+			fn(sqlText)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = store.DB().Callback().Query().Remove(cbName)
+	})
+	setHook := func(fn func(sql string)) {
+		hookMu.Lock()
+		queryHook = fn
+		hookMu.Unlock()
+	}
+
+	provisionPending := func(t *testing.T, nodeID string) (*enroll.NodeBundle, *v1.CreateEnrollmentRequest, string, *v1.ClaimEnrollmentRequest) {
+		t.Helper()
+		if err := store.CreateNode(ctx, &storage.Node{
+			ID: nodeID, Name: nodeID, Host: "agent://" + nodeID,
+			EndpointGeneration: 1, Enabled: true, Status: storage.NodeStatusOffline,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		bundle, createMsg, err := enroll.GenerateNodeBundle(t.TempDir(), nodeID, nodeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		createReq := connect.NewRequest(createMsg)
+		createReq.Header().Set("Authorization", "Bearer "+token)
+		created, err := bootstrap.CreateEnrollment(ctx, createReq)
+		if err != nil {
+			t.Fatalf("CreateEnrollment(%s) failed: %v", nodeID, err)
+		}
+		enrollID := created.Msg.GetEnrollment().GetEnrollmentId()
+		challenge, err := bootstrap.BeginEnrollmentChallenge(ctx, connect.NewRequest(&v1.BeginEnrollmentChallengeRequest{EnrollmentId: enrollID}))
+		if err != nil {
+			t.Fatalf("BeginEnrollmentChallenge(%s) failed: %v", nodeID, err)
+		}
+		claimMsg, err := bundle.BuildClaim(enrollID, challenge.Msg, createMsg.GetRequiredCapabilities())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bundle, createMsg, enrollID, claimMsg
+	}
+
+	// Non-pending enrollment_state must be rejected with FailedPrecondition before consuming the grant.
+	t.Run("non-pending state rejected", func(t *testing.T) {
+		const nodeID = "toctou-non-pending"
+		_, _, enrollID, claimMsg := provisionPending(t, nodeID)
+		revBefore, snapBefore, err := store.NodeEnrollmentStateStore().Load(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, badState := range []string{"legacy", "revoked", "active"} {
+			if err := store.DB().Model(&storage.Node{}).Where("id = ?", nodeID).Update("enrollment_state", badState).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := bootstrap.ClaimEnrollment(ctx, connect.NewRequest(proto.CloneOf(claimMsg))); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+				t.Fatalf("state=%q returned %v, want FailedPrecondition", badState, err)
+			}
+			revAfter, snapAfter, err := store.NodeEnrollmentStateStore().Load(ctx)
+			if err != nil || revAfter != revBefore || !bytes.Equal(snapAfter, snapBefore) {
+				t.Fatalf("state=%q mutated authority state: rev %d->%d err=%v", badState, revBefore, revAfter, err)
+			}
+		}
+		if view, err := authority.EnrollmentView(enrollID); err != nil || view.GetState() != v1.NodeEnrollmentState_NODE_ENROLLMENT_STATE_PENDING {
+			t.Fatalf("grant was consumed: view=%v err=%v", view, err)
+		}
+	})
+
+	// Interleaved cross-connection changes between GetNodeByEnrollmentID and ActivateNodeEnrollment
+	// must fail closed AND roll back node_enrollment_authority_state.
+	for _, tc := range []struct {
+		name    string
+		nodeID  string
+		updates map[string]any
+	}{
+		{"endpoint generation bump", "toctou-gen", map[string]any{"endpoint_generation": 2}},
+		{"node disabled", "toctou-disable", map[string]any{"enabled": false}},
+		{"enrollment superseded", "toctou-supersede", map[string]any{"enrollment_id": "superseded-enrollment"}},
+		{"enrollment revoked", "toctou-revoke", map[string]any{"enrollment_state": "revoked"}},
+	} {
+		t.Run("claim race/"+tc.name, func(t *testing.T) {
+			_, _, enrollID, claimMsg := provisionPending(t, tc.nodeID)
+			revBefore, snapBefore, err := store.NodeEnrollmentStateStore().Load(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fired := false
+			setHook(func(sqlText string) {
+				if !strings.Contains(sqlText, "enrollment_id") || fired {
+					return
+				}
+				fired = true
+				if uErr := racerStore.DB().Model(&storage.Node{}).Where("id = ?", tc.nodeID).Updates(tc.updates).Error; uErr != nil {
+					t.Errorf("concurrent update failed: %v", uErr)
+				}
+			})
+			defer setHook(nil)
+
+			_, claimErr := bootstrap.ClaimEnrollment(ctx, connect.NewRequest(claimMsg))
+			if !fired {
+				t.Fatal("query hook did not fire")
+			}
+			if connect.CodeOf(claimErr) != connect.CodeFailedPrecondition {
+				t.Fatalf("ClaimEnrollment returned %v, want FailedPrecondition", claimErr)
+			}
+			revAfter, snapAfter, err := store.NodeEnrollmentStateStore().Load(ctx)
+			if err != nil || revAfter != revBefore || !bytes.Equal(snapAfter, snapBefore) {
+				t.Fatalf("authority state not rolled back: rev %d->%d err=%v", revBefore, revAfter, err)
+			}
+			if view, err := authority.EnrollmentView(enrollID); err != nil || view.GetState() != v1.NodeEnrollmentState_NODE_ENROLLMENT_STATE_PENDING {
+				t.Fatalf("grant not pending after rollback: view=%v err=%v", view, err)
+			}
+			node, err := store.GetNode(ctx, tc.nodeID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if node.EnrollmentState == "active" || node.CredentialGeneration != 0 {
+				t.Fatalf("node was erroneously activated: %+v", node)
+			}
+		})
+	}
+
+	// CreateEnrollment rolls back authority state if endpoint_generation bumps before RecordNodeEnrollmentPending.
+	t.Run("create race rolls back authority state", func(t *testing.T) {
+		const nodeID = "toctou-create-race"
+		if err := store.CreateNode(ctx, &storage.Node{
+			ID: nodeID, Name: nodeID, Host: "agent://" + nodeID,
+			EndpointGeneration: 1, Enabled: true, Status: storage.NodeStatusOffline,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, createMsg, err := enroll.GenerateNodeBundle(t.TempDir(), nodeID, nodeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		revBefore, snapBefore, err := store.NodeEnrollmentStateStore().Load(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fired := false
+		setHook(func(sqlText string) {
+			if strings.Contains(sqlText, "enrollment_id") || fired {
+				return
+			}
+			fired = true
+			if uErr := racerStore.DB().Model(&storage.Node{}).Where("id = ?", nodeID).Update("endpoint_generation", 2).Error; uErr != nil {
+				t.Errorf("concurrent create race update failed: %v", uErr)
+			}
+		})
+		defer setHook(nil)
+
+		createReq := connect.NewRequest(createMsg)
+		createReq.Header().Set("Authorization", "Bearer "+token)
+		_, createErr := bootstrap.CreateEnrollment(ctx, createReq)
+		if !fired {
+			t.Fatal("create query hook did not fire")
+		}
+		if connect.CodeOf(createErr) != connect.CodeFailedPrecondition {
+			t.Fatalf("CreateEnrollment returned %v, want FailedPrecondition", createErr)
+		}
+		revAfter, snapAfter, err := store.NodeEnrollmentStateStore().Load(ctx)
+		if err != nil || revAfter != revBefore || !bytes.Equal(snapAfter, snapBefore) {
+			t.Fatalf("CreateEnrollment did not roll back authority state: rev %d->%d err=%v", revBefore, revAfter, err)
+		}
+	})
+
+	// RevokeCredential rolls back authority revocation when the node row is missing.
+	t.Run("revoke missing node rolls back authority revocation", func(t *testing.T) {
+		const nodeID = "toctou-revoke-rollback"
+		_, _, _, claimMsg := provisionPending(t, nodeID)
+		claimed, err := bootstrap.ClaimEnrollment(ctx, connect.NewRequest(claimMsg))
+		if err != nil {
+			t.Fatalf("ClaimEnrollment failed: %v", err)
+		}
+		cert, err := x509.ParseCertificate(claimed.Msg.GetEnrolledClientCertificateDer())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.DB().Delete(&storage.Node{}, "id = ?", nodeID).Error; err != nil {
+			t.Fatal(err)
+		}
+		revBefore, snapBefore, err := store.NodeEnrollmentStateStore().Load(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		revokeReq := connect.NewRequest(&v1.RevokeCredentialRequest{
+			NodeId: nodeID, ConfirmationPhrase: "REVOKE " + nodeID,
+		})
+		revokeReq.Header().Set("Authorization", "Bearer "+token)
+		if _, err := bootstrap.RevokeCredential(ctx, revokeReq); connect.CodeOf(err) != connect.CodeNotFound {
+			t.Fatalf("RevokeCredential returned %v, want NotFound", err)
+		}
+		revAfter, snapAfter, err := store.NodeEnrollmentStateStore().Load(ctx)
+		if err != nil || revAfter != revBefore || !bytes.Equal(snapAfter, snapBefore) {
+			t.Fatalf("RevokeCredential did not roll back authority state: rev %d->%d err=%v", revBefore, revAfter, err)
+		}
+		if _, err := authority.NodeCredentialForCertificateContext(ctx, cert); err != nil {
+			t.Fatalf("rolled-back revocation deactivated cert: %v", err)
+		}
+	})
 }

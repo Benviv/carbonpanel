@@ -34,7 +34,7 @@ func (s *Store) NodeEnrollmentStateStore() *NodeEnrollmentStateStore {
 
 func (s *NodeEnrollmentStateStore) Load(ctx context.Context) (revision int64, snapshot []byte, err error) {
 	var state nodeEnrollmentAuthorityState
-	if err := s.db.WithContext(ctx).Take(&state, nodeEnrollmentAuthorityID).Error; err != nil {
+	if err := connWithNodeControlTx(ctx, s.db).Take(&state, nodeEnrollmentAuthorityID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return 0, nil, nil
 		}
@@ -48,7 +48,7 @@ func (s *NodeEnrollmentStateStore) Commit(ctx context.Context, expectedRevision 
 		return 0, errors.New("invalid node enrollment state commit")
 	}
 	next := expectedRevision + 1
-	query := s.db.WithContext(ctx)
+	query := connWithNodeControlTx(ctx, s.db)
 	var result *gorm.DB
 	if expectedRevision == 0 {
 		result = query.Clauses(clause.OnConflict{DoNothing: true}).Create(&nodeEnrollmentAuthorityState{

@@ -14,6 +14,58 @@ import (
 	"gorm.io/gorm"
 )
 
+type nodeControlTxKey struct{}
+
+type nodeControlTxValue struct {
+	root *gorm.DB
+	tx   *gorm.DB
+}
+
+func nodeControlTxFor(ctx context.Context, root *gorm.DB) *gorm.DB {
+	if ctx == nil || root == nil {
+		return nil
+	}
+	v, ok := ctx.Value(nodeControlTxKey{}).(nodeControlTxValue)
+	if !ok || v.root != root {
+		return nil
+	}
+	return v.tx
+}
+
+func connWithNodeControlTx(ctx context.Context, root *gorm.DB) *gorm.DB {
+	if tx := nodeControlTxFor(ctx, root); tx != nil {
+		return tx.WithContext(ctx)
+	}
+	return root.WithContext(ctx)
+}
+
+func (s *Store) conn(ctx context.Context) *gorm.DB {
+	return connWithNodeControlTx(ctx, s.db)
+}
+
+// InNodeControlTx executes fn inside a single SQLite transaction shared through
+// ctx by NodeEnrollmentStateStore and node control store methods. When ctx
+// already carries a transaction for this store, fn reuses it without starting
+// a nested transaction.
+func (s *Store) InNodeControlTx(ctx context.Context, fn func(txCtx context.Context) error) error {
+	if nodeControlTxFor(ctx, s.db) != nil {
+		return fn(ctx)
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		txCtx := context.WithValue(ctx, nodeControlTxKey{}, nodeControlTxValue{root: s.db, tx: tx})
+		return fn(txCtx)
+	})
+}
+
+func isNodeEnrollmentIDUniqueViolation(err error) bool {
+	if !isUniqueViolation(err) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unique constraint failed: nodes.enrollment_id") ||
+		strings.Contains(msg, nodeEnrollmentIDUniqueIndexName)
+}
+
 const managedNodeTransport = "managed_agent"
 
 var (
@@ -56,15 +108,22 @@ func (s *Store) GetNodeByEnrollmentID(ctx context.Context, enrollmentID string) 
 
 // RecordNodeEnrollmentPending atomically records pending enrollment metadata
 // without overwriting unrelated node columns or an already-active enrollment.
-func (s *Store) RecordNodeEnrollmentPending(ctx context.Context, nodeID, enrollmentID string, expiresAt *time.Time) error {
-	res := s.db.WithContext(ctx).Model(&Node{}).
-		Where("id = ? AND enabled = ? AND endpoint_generation > 0 AND enrollment_state <> ?", nodeID, true, "active").
+func (s *Store) RecordNodeEnrollmentPending(ctx context.Context, nodeID, enrollmentID string, expectedEndpointGen int64, expiresAt *time.Time) error {
+	if expectedEndpointGen <= 0 {
+		return ErrNodeEnrollmentConflict
+	}
+	res := s.conn(ctx).Model(&Node{}).
+		Where("id = ? AND enabled = ? AND endpoint_generation = ? AND endpoint_generation > 0 AND enrollment_state <> ?",
+			nodeID, true, expectedEndpointGen, "active").
 		Updates(map[string]any{
 			"enrollment_state":      "pending",
 			"enrollment_id":         enrollmentID,
 			"enrollment_expires_at": expiresAt,
 		})
 	if res.Error != nil {
+		if isNodeEnrollmentIDUniqueViolation(res.Error) {
+			return ErrDuplicateNodeEnrollmentID
+		}
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
@@ -73,45 +132,40 @@ func (s *Store) RecordNodeEnrollmentPending(ctx context.Context, nodeID, enrollm
 	return nil
 }
 
-// ActivateNodeEnrollment atomically transitions an eligible node to an active
-// managed_agent identity and clears any pending enrollment expiry without
-// clobbering unrelated columns.
-func (s *Store) ActivateNodeEnrollment(ctx context.Context, nodeID, enrollmentID string, credGen int64, keyFingerprint string) (int64, error) {
-	var endpointGen int64
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&Node{}).
-			Where("id = ? AND enabled = ? AND endpoint_generation > 0", nodeID, true).
-			Updates(map[string]any{
-				"transport":             managedNodeTransport,
-				"enrollment_state":      "active",
-				"enrollment_id":         enrollmentID,
-				"enrollment_expires_at": nil,
-				"credential_generation": credGen,
-				"key_fingerprint":       keyFingerprint,
-			})
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return ErrNodeEnrollmentConflict
-		}
-		var node Node
-		if err := tx.Select("endpoint_generation").Where("id = ?", nodeID).First(&node).Error; err != nil {
-			return err
-		}
-		endpointGen = node.EndpointGeneration
-		return nil
-	})
-	if err != nil {
-		return 0, err
+// ActivateNodeEnrollment atomically transitions an eligible pending node to an
+// active managed_agent identity and clears any pending enrollment expiry
+// without clobbering unrelated columns.
+func (s *Store) ActivateNodeEnrollment(ctx context.Context, nodeID, enrollmentID string, expectedEndpointGen, credGen int64, keyFingerprint string) (int64, error) {
+	if expectedEndpointGen <= 0 {
+		return 0, ErrNodeEnrollmentConflict
 	}
-	return endpointGen, nil
+	res := s.conn(ctx).Model(&Node{}).
+		Where("id = ? AND enabled = ? AND endpoint_generation = ? AND endpoint_generation > 0 AND enrollment_id = ? AND enrollment_state = ?",
+			nodeID, true, expectedEndpointGen, enrollmentID, "pending").
+		Updates(map[string]any{
+			"transport":             managedNodeTransport,
+			"enrollment_state":      "active",
+			"enrollment_id":         enrollmentID,
+			"enrollment_expires_at": nil,
+			"credential_generation": credGen,
+			"key_fingerprint":       keyFingerprint,
+		})
+	if res.Error != nil {
+		if isNodeEnrollmentIDUniqueViolation(res.Error) {
+			return 0, ErrDuplicateNodeEnrollmentID
+		}
+		return 0, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return 0, ErrNodeEnrollmentConflict
+	}
+	return expectedEndpointGen, nil
 }
 
 // RevokeNodeEnrollment atomically marks a node's enrollment revoked and takes
 // it offline without clobbering unrelated columns.
 func (s *Store) RevokeNodeEnrollment(ctx context.Context, nodeID string) error {
-	res := s.db.WithContext(ctx).Model(&Node{}).
+	res := s.conn(ctx).Model(&Node{}).
 		Where("id = ?", nodeID).
 		Updates(map[string]any{
 			"enrollment_state":      "revoked",

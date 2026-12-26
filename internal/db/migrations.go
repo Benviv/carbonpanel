@@ -219,7 +219,66 @@ func migrations() []*gormigrate.Migration {
 				return nil
 			},
 		},
+		{
+			ID: nodeEnrollmentIDUniqueIndexMigrationID,
+			Migrate: func(tx *gorm.DB) error {
+				return applyNodeEnrollmentIDUniqueIndex(tx)
+			},
+			Rollback: func(tx *gorm.DB) error {
+				return rollbackNodeEnrollmentIDUniqueIndex(tx)
+			},
+		},
 	}
+}
+
+const (
+	nodeEnrollmentIDUniqueIndexMigrationID = "20261227_001_node_enrollment_id_unique_index"
+	nodeEnrollmentIDUniqueIndexName        = "idx_nodes_enrollment_id"
+)
+
+// applyNodeEnrollmentIDUniqueIndex enforces uniqueness of non-empty
+// nodes.enrollment_id values while allowing legacy nodes to share ''. It fails
+// closed when duplicate non-empty values already exist instead of discarding or
+// picking a row silently.
+func applyNodeEnrollmentIDUniqueIndex(tx *gorm.DB) error {
+	type duplicateRow struct {
+		EnrollmentID string
+		NodeIDs      string
+		Count        int64
+	}
+	var duplicates []duplicateRow
+	if err := tx.Raw(`
+		SELECT enrollment_id, GROUP_CONCAT(id, ',') AS node_ids, COUNT(*) AS count
+		FROM (
+			SELECT id, enrollment_id
+			FROM nodes
+			WHERE enrollment_id <> ''
+			ORDER BY enrollment_id, id
+		)
+		GROUP BY enrollment_id
+		HAVING COUNT(*) > 1
+		ORDER BY enrollment_id
+	`).Scan(&duplicates).Error; err != nil {
+		return fmt.Errorf("check duplicate node enrollment IDs: %w", err)
+	}
+	if len(duplicates) > 0 {
+		parts := make([]string, 0, len(duplicates))
+		for _, dup := range duplicates {
+			parts = append(parts, fmt.Sprintf("%q (nodes: %s)", dup.EnrollmentID, dup.NodeIDs))
+		}
+		return fmt.Errorf("duplicate non-empty nodes.enrollment_id values must be resolved before migration: %s", strings.Join(parts, ", "))
+	}
+	if err := tx.Exec("CREATE UNIQUE INDEX IF NOT EXISTS " + nodeEnrollmentIDUniqueIndexName + " ON nodes(enrollment_id) WHERE enrollment_id <> ''").Error; err != nil {
+		return fmt.Errorf("create unique index %s: %w", nodeEnrollmentIDUniqueIndexName, err)
+	}
+	return nil
+}
+
+func rollbackNodeEnrollmentIDUniqueIndex(tx *gorm.DB) error {
+	if err := tx.Exec("DROP INDEX IF EXISTS " + nodeEnrollmentIDUniqueIndexName).Error; err != nil {
+		return fmt.Errorf("drop unique index %s: %w", nodeEnrollmentIDUniqueIndexName, err)
+	}
+	return nil
 }
 
 const playerLastSeenObservationMigrationID = "20261123_001_player_last_seen_observation"

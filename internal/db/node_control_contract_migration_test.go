@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/athNdev/carbon-panel/internal/config"
@@ -129,5 +130,129 @@ func TestNodeControlContractFreshInstallDefaults(t *testing.T) {
 	}
 	if stored.Transport != NodeTransportLegacy || stored.EnrollmentState != NodeEnrollmentStateLegacy {
 		t.Fatalf("stored node is not legacy: %+v", stored)
+	}
+}
+
+func nodeEnrollmentIDUniqueIndexMigration(t *testing.T) *gormigrate.Migration {
+	t.Helper()
+	for _, migration := range migrations() {
+		if migration.ID == nodeEnrollmentIDUniqueIndexMigrationID {
+			return migration
+		}
+	}
+	t.Fatalf("migration %s is not registered", nodeEnrollmentIDUniqueIndexMigrationID)
+	return nil
+}
+
+func TestNodeEnrollmentIDUniqueIndexMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "node-enrollment-unique.db")
+	store, err := NewSQLiteStore(&config.Config{Database: config.DatabaseConfig{
+		Path:           path,
+		AutoMigrate:    false,
+		MaxConnections: 2,
+	}})
+	if err != nil {
+		t.Fatalf("owned store failed: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	gdb := store.DB()
+
+	if err := gdb.Exec(`CREATE TABLE nodes (
+		id text PRIMARY KEY,
+		enrollment_id text NOT NULL DEFAULT ''
+	)`).Error; err != nil {
+		t.Fatalf("nodes fixture failed: %v", err)
+	}
+	if err := gdb.Exec(`INSERT INTO nodes (id, enrollment_id) VALUES
+		('legacy-1', ''),
+		('legacy-2', ''),
+		('enrolled-1', 'enr-1')`).Error; err != nil {
+		t.Fatalf("seed rows failed: %v", err)
+	}
+
+	migration := nodeEnrollmentIDUniqueIndexMigration(t)
+	if err := migration.Migrate(gdb); err != nil {
+		t.Fatalf("apply failed: %v", err)
+	}
+	// Idempotent re-apply succeeds.
+	if err := migration.Migrate(gdb); err != nil {
+		t.Fatalf("idempotent re-apply failed: %v", err)
+	}
+
+	// Multiple empty enrollment_id rows remain allowed.
+	if err := gdb.Exec(`INSERT INTO nodes (id, enrollment_id) VALUES ('legacy-3', '')`).Error; err != nil {
+		t.Fatalf("third empty enrollment_id failed: %v", err)
+	}
+	// Duplicate non-empty enrollment_id is rejected by the partial unique index.
+	err = gdb.Exec(`INSERT INTO nodes (id, enrollment_id) VALUES ('dup-1', 'enr-1')`).Error
+	if err == nil || !isNodeEnrollmentIDUniqueViolation(err) {
+		t.Fatalf("duplicate non-empty insert error = %v, want node enrollment_id unique violation", err)
+	}
+
+	if err := migration.Rollback(gdb); err != nil {
+		t.Fatalf("rollback failed: %v", err)
+	}
+	var idxCount int64
+	if err := gdb.Raw(`SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, nodeEnrollmentIDUniqueIndexName).Scan(&idxCount).Error; err != nil {
+		t.Fatalf("index check failed: %v", err)
+	}
+	if idxCount != 0 {
+		t.Fatalf("index %s still present after rollback", nodeEnrollmentIDUniqueIndexName)
+	}
+	var rowCount int64
+	if err := gdb.Raw(`SELECT count(*) FROM nodes`).Scan(&rowCount).Error; err != nil {
+		t.Fatalf("row count failed: %v", err)
+	}
+	if rowCount != 4 {
+		t.Fatalf("rollback altered node rows: got %d, want 4", rowCount)
+	}
+	if err := gdb.Exec(`INSERT INTO nodes (id, enrollment_id) VALUES ('dup-after-rollback', 'enr-1')`).Error; err != nil {
+		t.Fatalf("insert after rollback failed: %v", err)
+	}
+}
+
+func TestNodeEnrollmentIDUniqueIndexMigrationFailsOnDuplicates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "node-enrollment-dups.db")
+	store, err := NewSQLiteStore(&config.Config{Database: config.DatabaseConfig{
+		Path:           path,
+		AutoMigrate:    false,
+		MaxConnections: 2,
+	}})
+	if err != nil {
+		t.Fatalf("owned store failed: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	gdb := store.DB()
+
+	if err := gdb.Exec(`CREATE TABLE nodes (
+		id text PRIMARY KEY,
+		enrollment_id text NOT NULL DEFAULT ''
+	)`).Error; err != nil {
+		t.Fatalf("nodes fixture failed: %v", err)
+	}
+	if err := gdb.Exec(`INSERT INTO nodes (id, enrollment_id) VALUES
+		('node-b', 'enr-conflict'),
+		('node-a', 'enr-conflict'),
+		('legacy-1', ''),
+		('legacy-2', '')`).Error; err != nil {
+		t.Fatalf("seed rows failed: %v", err)
+	}
+
+	migration := nodeEnrollmentIDUniqueIndexMigration(t)
+	err = migration.Migrate(gdb)
+	if err == nil {
+		t.Fatal("expected migration to fail closed on duplicate non-empty enrollment_id rows")
+	}
+	for _, want := range []string{"enr-conflict", "node-a", "node-b"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("migration error %q missing %q", err.Error(), want)
+		}
+	}
+	var idxCount int64
+	if err := gdb.Raw(`SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, nodeEnrollmentIDUniqueIndexName).Scan(&idxCount).Error; err != nil {
+		t.Fatalf("index check failed: %v", err)
+	}
+	if idxCount != 0 {
+		t.Fatalf("failed migration created index %s", nodeEnrollmentIDUniqueIndexName)
 	}
 }
