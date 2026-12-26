@@ -11,9 +11,11 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -32,11 +34,48 @@ import (
 )
 
 const (
-	nodeControlMaxMessageBytes = 256 << 10
-	nodeControlSessionTTL      = 30 * time.Second
-	nodeControlHeartbeat       = 5 * time.Second
-	managedAgentTransport      = "managed_agent"
+	nodeControlMaxMessageBytes        = 256 << 10
+	nodeControlSessionTTL             = 30 * time.Second
+	nodeControlHeartbeat              = 5 * time.Second
+	managedAgentTransport             = "managed_agent"
+	nodeControlChallengeWindow        = time.Minute
+	nodeControlChallengePerIPLimit    = 10
+	nodeControlChallengeGlobalLimit   = 60
+	nodeControlChallengeTrackedIPsMax = 4096
 )
+
+type challengeRateLimiter struct {
+	mu      sync.Mutex
+	window  time.Time
+	global  int
+	perHost map[string]int
+}
+
+func (l *challengeRateLimiter) allow(remoteAddr string, now time.Time) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.window.IsZero() || now.Sub(l.window) >= nodeControlChallengeWindow {
+		l.window = now
+		l.global = 0
+		l.perHost = make(map[string]int)
+	}
+	if l.global >= nodeControlChallengeGlobalLimit {
+		return false
+	}
+	if l.perHost[host] >= nodeControlChallengePerIPLimit {
+		return false
+	}
+	if _, ok := l.perHost[host]; !ok && len(l.perHost) >= nodeControlChallengeTrackedIPsMax {
+		return false
+	}
+	l.global++
+	l.perHost[host]++
+	return true
+}
 
 // nodeControlService serves the complete 10-RPC NodeControlService exclusively
 // on a dedicated direct TLS 1.3 / mTLS listener. It is never mounted on the
@@ -99,6 +138,7 @@ func (s *Server) newNodeControlHandler(boundary *enroll.Boundary, authority *enr
 		connect.WithReadMaxBytes(nodeControlMaxMessageBytes),
 		connect.WithSendMaxBytes(nodeControlMaxMessageBytes),
 	)
+	limiter := &challengeRateLimiter{}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case conn.NodeControlServiceCreateEnrollmentProcedure,
@@ -123,6 +163,11 @@ func (s *Server) newNodeControlHandler(boundary *enroll.Boundary, authority *enr
 			http.Error(w, "Node control is unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		if r.URL.Path == conn.NodeControlServiceBeginEnrollmentChallengeProcedure && !limiter.allow(r.RemoteAddr, time.Now()) {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "enrollment challenge rate limit exceeded", http.StatusTooManyRequests)
+			return
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		ctx := context.WithValue(r.Context(), nodeEnrollmentTLSKey{}, r.TLS)
 		handler.ServeHTTP(w, r.WithContext(ctx))
@@ -130,6 +175,21 @@ func (s *Server) newNodeControlHandler(boundary *enroll.Boundary, authority *enr
 }
 
 func loadNodeControlCA(certFile, keyFile string) (*x509.Certificate, crypto.Signer, *x509.CertPool, error) {
+	for _, f := range []struct {
+		name string
+		path string
+	}{
+		{"node control client CA certificate", certFile},
+		{"node control client CA key", keyFile},
+	} {
+		info, err := os.Stat(f.path)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("stat %s: %w", f.name, err)
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return nil, nil, nil, fmt.Errorf("%s must be a non-empty regular file", f.name)
+		}
+	}
 	certPEM, err := os.ReadFile(certFile)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("read node control client CA certificate: %w", err)
@@ -138,17 +198,23 @@ func loadNodeControlCA(certFile, keyFile string) (*x509.Certificate, crypto.Sign
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("read node control client CA key: %w", err)
 	}
-	block, _ := pem.Decode(certPEM)
+	block, rest := pem.Decode(certPEM)
 	if block == nil {
 		return nil, nil, nil, errors.New("node control client CA certificate is not valid PEM")
+	}
+	if len(bytes.TrimSpace(rest)) != 0 {
+		return nil, nil, nil, errors.New("node control client CA certificate file must contain exactly one PEM block")
 	}
 	caCert, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("parse node control client CA certificate: %w", err)
 	}
-	keyBlock, _ := pem.Decode(keyPEM)
+	keyBlock, keyRest := pem.Decode(keyPEM)
 	if keyBlock == nil {
 		return nil, nil, nil, errors.New("node control client CA key is not valid PEM")
+	}
+	if len(bytes.TrimSpace(keyRest)) != 0 {
+		return nil, nil, nil, errors.New("node control client CA key file must contain exactly one PEM block")
 	}
 	parsedKey, err := parsePrivateKey(keyBlock.Bytes)
 	if err != nil {
@@ -159,9 +225,7 @@ func loadNodeControlCA(certFile, keyFile string) (*x509.Certificate, crypto.Sign
 		return nil, nil, nil, errors.New("node control client CA key does not implement crypto.Signer")
 	}
 	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(certPEM) {
-		return nil, nil, nil, errors.New("failed to append node control client CA certificate to pool")
-	}
+	pool.AddCert(caCert)
 	return caCert, signer, pool, nil
 }
 
@@ -180,24 +244,35 @@ func (s *nodeControlService) CreateEnrollment(ctx context.Context, req *connect.
 		return nil, err
 	}
 	node, err := s.store.GetNode(ctx, req.Msg.GetNodeId())
-	if err != nil || node == nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("target node not found"))
+	if err != nil {
+		if errors.Is(err, storage.ErrNodeNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("target node not found"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to load target node"))
+	}
+	if !node.Enabled {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("target node is disabled"))
 	}
 	if node.EndpointGeneration <= 0 {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("node has invalid endpoint generation"))
+	}
+	if node.EnrollmentState == "active" {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("node already has an active enrollment; revoke it first"))
 	}
 	reply, err := s.boundary.CreateEnrollment(ctx, enroll.Credential{Kind: enroll.CredentialOperator}, req.Msg)
 	if err != nil {
 		return nodeEnrollmentResponse(reply, err)
 	}
 	if enrollment := reply.GetEnrollment(); enrollment != nil {
-		node.EnrollmentState = "pending"
-		node.EnrollmentID = enrollment.GetEnrollmentId()
+		var expiresAt *time.Time
 		if exp := enrollment.GetExpiresAt(); exp != nil && exp.IsValid() {
 			t := exp.AsTime()
-			node.EnrollmentExpiresAt = &t
+			expiresAt = &t
 		}
-		if err := s.store.UpdateNode(ctx, node); err != nil {
+		if err := s.store.RecordNodeEnrollmentPending(ctx, node.ID, enrollment.GetEnrollmentId(), expiresAt); err != nil {
+			if errors.Is(err, storage.ErrNodeEnrollmentConflict) {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("node enrollment state changed concurrently"))
+			}
 			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to persist enrollment metadata"))
 		}
 	}
@@ -209,6 +284,20 @@ func (s *nodeControlService) ClaimEnrollment(ctx context.Context, req *connect.R
 	if err != nil {
 		return nil, err
 	}
+	// Pre-check that the node record matching the requested enrollment is
+	// eligible before consuming the one-time authority grant.
+	if enrollID := strings.TrimSpace(req.Msg.GetEnrollmentId()); enrollID != "" {
+		if nodes, listErr := s.store.ListNodes(ctx); listErr == nil {
+			for _, candidate := range nodes {
+				if candidate.EnrollmentID == enrollID {
+					if !candidate.Enabled || candidate.EndpointGeneration <= 0 {
+						return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("target node is not eligible for enrollment"))
+					}
+					break
+				}
+			}
+		}
+	}
 	reply, err := s.boundary.ClaimTLSEnrollment(ctx, enroll.Credential{Kind: enroll.CredentialBootstrap}, req.Msg, state)
 	if err != nil {
 		return nodeEnrollmentResponse(reply, err)
@@ -216,18 +305,20 @@ func (s *nodeControlService) ClaimEnrollment(ctx context.Context, req *connect.R
 	if reply == nil || reply.Identity == nil {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("enrollment returned no node identity"))
 	}
-	node, err := s.store.GetNode(ctx, reply.Identity.GetNodeId())
-	if err != nil || node == nil || node.EndpointGeneration <= 0 {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("enrolled node record missing or invalid"))
-	}
-	reply.Identity.EndpointGeneration = node.EndpointGeneration
-	node.Transport = managedAgentTransport
-	node.EnrollmentState = "active"
-	node.CredentialGeneration = reply.GetCredentialGeneration()
-	node.KeyFingerprint = reply.Identity.GetKeyFingerprint()
-	if err := s.store.UpdateNode(ctx, node); err != nil {
+	endpointGen, err := s.store.ActivateNodeEnrollment(
+		ctx,
+		reply.Identity.GetNodeId(),
+		req.Msg.GetEnrollmentId(),
+		reply.GetCredentialGeneration(),
+		reply.Identity.GetKeyFingerprint(),
+	)
+	if err != nil {
+		if errors.Is(err, storage.ErrNodeEnrollmentConflict) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("enrolled node record missing or ineligible"))
+		}
 		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to persist active node identity"))
 	}
+	reply.Identity.EndpointGeneration = endpointGen
 	return connect.NewResponse(reply), nil
 }
 
@@ -239,10 +330,11 @@ func (s *nodeControlService) RevokeCredential(ctx context.Context, req *connect.
 	if err != nil {
 		return nodeEnrollmentResponse(reply, err)
 	}
-	if node, getErr := s.store.GetNode(ctx, req.Msg.GetNodeId()); getErr == nil && node != nil {
-		node.EnrollmentState = "revoked"
-		node.Status = storage.NodeStatusOffline
-		_ = s.store.UpdateNode(ctx, node)
+	if err := s.store.RevokeNodeEnrollment(ctx, req.Msg.GetNodeId()); err != nil {
+		if errors.Is(err, storage.ErrNodeNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("target node not found"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, errors.New("credential revoked in authority, but failed to persist node revocation state"))
 	}
 	return connect.NewResponse(reply), nil
 }
@@ -263,8 +355,14 @@ func (s *nodeControlService) requireEnrolledNode(ctx context.Context, objectID, 
 		return enroll.Credential{}, nil, connect.NewError(connect.CodePermissionDenied, errors.New("node scope refused"))
 	}
 	node, err := s.store.GetNode(ctx, cred.NodeID)
-	if err != nil || node == nil {
-		return enroll.Credential{}, nil, connect.NewError(connect.CodePermissionDenied, errors.New("enrolled node record not found"))
+	if err != nil {
+		if errors.Is(err, storage.ErrNodeNotFound) {
+			return enroll.Credential{}, nil, connect.NewError(connect.CodePermissionDenied, errors.New("enrolled node record not found"))
+		}
+		return enroll.Credential{}, nil, connect.NewError(connect.CodeInternal, errors.New("failed to load enrolled node record"))
+	}
+	if !node.Enabled || node.Transport != managedAgentTransport || node.EnrollmentState != "active" {
+		return enroll.Credential{}, nil, connect.NewError(connect.CodePermissionDenied, errors.New("node is not an active enabled managed agent"))
 	}
 	return cred, node, nil
 }
@@ -276,6 +374,9 @@ func validateNodeEnvelope(cred enroll.Credential, node *storage.Node, envelope *
 		envelope.GetCredentialGeneration() != cred.CredentialGeneration ||
 		envelope.GetDeadline() == nil || envelope.GetDeadline().CheckValid() != nil {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("report envelope does not match the enrolled node"))
+	}
+	if !envelope.GetDeadline().AsTime().After(time.Now()) {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("report envelope deadline expired"))
 	}
 	hash, err := enroll.ReportHash(report)
 	if err != nil || !bytes.Equal(hash, envelope.GetRequestHash()) {
@@ -300,9 +401,6 @@ func (s *nodeControlService) OpenControlSession(ctx context.Context, req *connec
 	if err != nil {
 		return nil, err
 	}
-	if node.Transport != managedAgentTransport || node.EnrollmentState != "active" {
-		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("node is not an active managed agent"))
-	}
 	daemonID := strings.TrimSpace(req.Msg.GetIdentity().GetDaemonId())
 	if daemonID == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("daemon_id is required"))
@@ -310,11 +408,11 @@ func (s *nodeControlService) OpenControlSession(ctx context.Context, req *connec
 	if node.DaemonID != "" && node.DaemonID != daemonID {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("session requests a different daemon"))
 	}
-	if node.DaemonID == "" {
-		node.DaemonID = daemonID
-		if err := s.store.UpdateNode(ctx, node); err != nil {
-			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to pin node daemon identity"))
+	if err := s.store.PinNodeDaemon(ctx, node.ID, daemonID); err != nil {
+		if errors.Is(err, storage.ErrNodeDaemonMismatch) {
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("session requests a different daemon"))
 		}
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to pin node daemon identity"))
 	}
 	return connect.NewResponse(&v1.OpenControlSessionResponse{
 		Session: &v1.ControlSession{
@@ -338,12 +436,14 @@ func (s *nodeControlService) ReportPreflight(ctx context.Context, req *connect.R
 		return nil, err
 	}
 	if caps := req.Msg.GetEnvelope().GetCapabilitySnapshot(); caps != nil {
-		node.ProtocolVersion = caps.GetProtocolVersion()
-		if raw, mErr := protojson.Marshal(caps); mErr == nil {
-			node.CapabilitiesJSON = string(raw)
-			node.CapabilityOwner = managedAgentTransport
+		raw, mErr := protojson.Marshal(caps)
+		if mErr != nil || !json.Valid(raw) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid preflight capability snapshot"))
 		}
-		if err := s.store.UpdateNode(ctx, node); err != nil {
+		if err := s.store.RecordNodePreflight(ctx, node.ID, caps.GetProtocolVersion(), string(raw), managedAgentTransport); err != nil {
+			if errors.Is(err, storage.ErrNodeEnrollmentConflict) {
+				return nil, connect.NewError(connect.CodePermissionDenied, errors.New("node is no longer an active enabled managed agent"))
+			}
 			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to persist node preflight metadata"))
 		}
 	}
@@ -360,27 +460,31 @@ func (s *nodeControlService) ReportHealth(ctx context.Context, req *connect.Requ
 		return nil, err
 	}
 	report := req.Msg.GetReport()
-	if node.DaemonID != "" && report.GetDaemonId() != "" && node.DaemonID != report.GetDaemonId() {
+	daemonID := strings.TrimSpace(report.GetDaemonId())
+	if daemonID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("daemon_id is required"))
+	}
+	if node.DaemonID == "" {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("control session must pin daemon_id before health reporting"))
+	}
+	if node.DaemonID != daemonID {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("health report daemon mismatch"))
 	}
-	if node.DaemonID == "" && strings.TrimSpace(report.GetDaemonId()) != "" {
-		node.DaemonID = strings.TrimSpace(report.GetDaemonId())
-	}
-	now := time.Now().UTC()
-	node.LastHeartbeat = &now
-	if report.GetReachable() {
-		node.Status = storage.NodeStatusOnline
-	} else {
-		node.Status = storage.NodeStatusOffline
-	}
+	var protoVersion int32
+	var capsJSON, capOwner string
 	if caps := report.GetCapabilities(); caps != nil {
-		node.ProtocolVersion = caps.GetProtocolVersion()
-		if raw, mErr := protojson.Marshal(caps); mErr == nil && json.Valid(raw) {
-			node.CapabilitiesJSON = string(raw)
-			node.CapabilityOwner = managedAgentTransport
+		raw, mErr := protojson.Marshal(caps)
+		if mErr != nil || !json.Valid(raw) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid health capability snapshot"))
 		}
+		protoVersion = caps.GetProtocolVersion()
+		capsJSON = string(raw)
+		capOwner = managedAgentTransport
 	}
-	if err := s.store.UpdateNode(ctx, node); err != nil {
+	if err := s.store.RecordNodeHealth(ctx, node.ID, daemonID, report.GetReachable(), time.Now().UTC(), protoVersion, capsJSON, capOwner); err != nil {
+		if errors.Is(err, storage.ErrNodeDaemonMismatch) {
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("health report daemon or state mismatch"))
+		}
 		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to persist node health"))
 	}
 	return connect.NewResponse(&v1.ReportHealthResponse{Result: result}), nil

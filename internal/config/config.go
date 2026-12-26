@@ -14,9 +14,11 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -445,6 +447,11 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("server.user_agent", "CarbonPanel/1.0 (github.com/carbon-mine/carbonpanel)")
 	v.SetDefault("server.trust_proxy", false)
 	v.SetDefault("node_control.enabled", false)
+	v.SetDefault("node_control.listen_addr", "")
+	v.SetDefault("node_control.server_cert_file", "")
+	v.SetDefault("node_control.server_key_file", "")
+	v.SetDefault("node_control.client_ca_file", "")
+	v.SetDefault("node_control.client_ca_key_file", "")
 	v.SetDefault("node_control.topology", "direct_tls")
 	v.SetDefault("server.allowed_origins", []string{})
 
@@ -723,54 +730,102 @@ func validateConfig(cfg *Config) error {
 		}
 	}
 
-	if err := validateNodeControlConfig(cfg.Server, cfg.NodeControl); err != nil {
+	if err := validateNodeControlConfig(cfg.Server, cfg.Proxy, &cfg.NodeControl); err != nil {
 		return err
 	}
 
 	return nil
 }
 
-func validateNodeControlConfig(srv ServerConfig, nc NodeControlConfig) error {
-	if !nc.Enabled {
+func validateNodeControlConfig(srv ServerConfig, proxy ProxyConfig, nc *NodeControlConfig) error {
+	if nc == nil || !nc.Enabled {
 		return nil
 	}
-	addr := strings.TrimSpace(nc.ListenAddr)
-	if addr == "" {
+	nc.ListenAddr = strings.TrimSpace(nc.ListenAddr)
+	nc.Topology = strings.TrimSpace(nc.Topology)
+	if nc.Topology == "" {
+		nc.Topology = "direct_tls"
+	}
+	nc.ServerCertFile = strings.TrimSpace(nc.ServerCertFile)
+	nc.ServerKeyFile = strings.TrimSpace(nc.ServerKeyFile)
+	nc.ClientCAFile = strings.TrimSpace(nc.ClientCAFile)
+	nc.ClientCAKeyFile = strings.TrimSpace(nc.ClientCAKeyFile)
+
+	if nc.ListenAddr == "" {
 		return errors.New("node_control.listen_addr is required when node_control is enabled")
 	}
-	host, portStr, err := net.SplitHostPort(addr)
+	host, portStr, err := net.SplitHostPort(nc.ListenAddr)
 	if err != nil {
-		return fmt.Errorf("node_control.listen_addr %q is invalid: %w", addr, err)
+		return fmt.Errorf("node_control.listen_addr %q is invalid: %w", nc.ListenAddr, err)
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port < 1 || port > 65535 {
 		return fmt.Errorf("node_control.listen_addr port must be between 1 and 65535, got %q", portStr)
 	}
-	if portStr == strings.TrimSpace(srv.Port) && (host == srv.Host || host == "" || srv.Host == "" || host == "0.0.0.0" || srv.Host == "0.0.0.0" || host == "::" || srv.Host == "::") {
-		return fmt.Errorf("node_control.listen_addr %q collides with main panel server port %s", addr, srv.Port)
+	if srvPort, pErr := strconv.Atoi(strings.TrimSpace(srv.Port)); pErr == nil && port == srvPort && hostsMayCollide(host, srv.Host) {
+		return fmt.Errorf("node_control.listen_addr %q collides with main panel server port %d", nc.ListenAddr, srvPort)
 	}
-	switch strings.TrimSpace(nc.Topology) {
-	case "", "direct_tls", "l4_passthrough":
+	if proxy.ListenPort == port && hostsMayCollide(host, proxy.BindHost) {
+		return fmt.Errorf("node_control.listen_addr %q collides with proxy listen_port %d", nc.ListenAddr, proxy.ListenPort)
+	}
+	for _, pp := range proxy.ListenPorts {
+		if pp == port && hostsMayCollide(host, proxy.BindHost) {
+			return fmt.Errorf("node_control.listen_addr %q collides with proxy listen_ports entry %d", nc.ListenAddr, pp)
+		}
+	}
+	switch nc.Topology {
+	case "direct_tls", "l4_passthrough":
 	default:
 		return fmt.Errorf("node_control.topology must be direct_tls or l4_passthrough, got %q", nc.Topology)
 	}
 	for _, item := range []struct {
-		name string
-		path string
+		name  string
+		path  string
+		isKey bool
 	}{
-		{"node_control.server_cert_file", nc.ServerCertFile},
-		{"node_control.server_key_file", nc.ServerKeyFile},
-		{"node_control.client_ca_file", nc.ClientCAFile},
-		{"node_control.client_ca_key_file", nc.ClientCAKeyFile},
+		{"node_control.server_cert_file", nc.ServerCertFile, false},
+		{"node_control.server_key_file", nc.ServerKeyFile, true},
+		{"node_control.client_ca_file", nc.ClientCAFile, false},
+		{"node_control.client_ca_key_file", nc.ClientCAKeyFile, true},
 	} {
-		if err := requireRegularFile(item.name, item.path); err != nil {
+		if err := requireRegularFile(item.name, item.path, item.isKey); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func requireRegularFile(name, path string) error {
+func hostsMayCollide(a, b string) bool {
+	na := normalizeBindHost(a)
+	nb := normalizeBindHost(b)
+	if na == "" || nb == "" || na == "0.0.0.0" || nb == "0.0.0.0" || na == "::" || nb == "::" {
+		return true
+	}
+	return na == nb
+}
+
+func normalizeBindHost(raw string) string {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(raw), "[]"))
+	if h == "" {
+		return ""
+	}
+	if h == "localhost" {
+		return "127.0.0.1"
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		addr = addr.Unmap()
+		if addr.IsUnspecified() {
+			return "0.0.0.0"
+		}
+		if addr.IsLoopback() {
+			return "127.0.0.1"
+		}
+		return addr.String()
+	}
+	return h
+}
+
+func requireRegularFile(name, path string, isPrivateKey bool) error {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
 		return fmt.Errorf("%s is required when node_control is enabled", name)
@@ -781,6 +836,9 @@ func requireRegularFile(name, path string) error {
 	}
 	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return fmt.Errorf("%s %q must be a non-empty regular file", name, trimmed)
+	}
+	if isPrivateKey && runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("%s %q must not be group- or world-accessible (mode %04o)", name, trimmed, info.Mode().Perm())
 	}
 	return nil
 }

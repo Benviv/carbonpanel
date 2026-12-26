@@ -302,6 +302,19 @@ func TestNodeControlHandlerEndToEndAndFailClosed(t *testing.T) {
 	})); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("mismatched daemon health returned %v", err)
 	}
+	emptyDaemonHealth := &v1.NodeHealthReport{NodeId: nodeID, Reachable: true, DaemonId: ""}
+	if _, err := nodeClient.ReportHealth(ctx, connect.NewRequest(&v1.ReportHealthRequest{
+		Report: emptyDaemonHealth, Envelope: makeEnvelope("op-hlth-empty", emptyDaemonHealth, caps),
+	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("empty daemon health returned %v, want InvalidArgument", err)
+	}
+	expiredEnv := makeEnvelope("op-hlth-exp", health, caps)
+	expiredEnv.Deadline = timestamppb.New(time.Now().Add(-time.Second))
+	if _, err := nodeClient.ReportHealth(ctx, connect.NewRequest(&v1.ReportHealthRequest{
+		Report: health, Envelope: expiredEnv,
+	})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("expired envelope health returned %v, want PermissionDenied", err)
+	}
 
 	// AckOperation fails closed until a queue is mounted; DispatchOperation is operator-only and routed=false.
 	if _, err := nodeClient.AckOperation(ctx, connect.NewRequest(&v1.AckOperationRequest{
@@ -349,5 +362,55 @@ func TestNodeControlHandlerEndToEndAndFailClosed(t *testing.T) {
 	}, rebuiltSrv.URL)
 	if _, err := rebuiltNodeClient.NegotiateVersion(ctx, connect.NewRequest(&v1.NegotiateVersionRequest{NodeId: nodeID})); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("revoked cert after authority rebuild returned %v, want PermissionDenied", err)
+	}
+}
+
+func TestNodeControlSecurityHardening(t *testing.T) {
+	ncCfg := writeNodeControlTestPKI(t)
+	// Multi-cert CA bundle must be rejected so tls.ClientCAs never trusts extra certs.
+	caPEM, err := os.ReadFile(ncCfg.ClientCAFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	multiCAPath := filepath.Join(t.TempDir(), "multi-ca.crt")
+	if err := os.WriteFile(multiCAPath, append(append([]byte{}, caPEM...), caPEM...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := loadNodeControlCA(multiCAPath, ncCfg.ClientCAKeyFile); err == nil {
+		t.Fatal("expected multi-PEM client CA file to be rejected")
+	}
+
+	// Unknown paths return 404, TLS 1.2 is refused with 403, and valid paths set Cache-Control: no-store.
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	panel := &Server{store: store}
+	handler, _, err := panel.NodeControlHandler(t.Context(), ncCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notFoundRec := httptest.NewRecorder()
+	notFoundReq := httptest.NewRequest(http.MethodPost, "/unknown.Service/Call", nil)
+	handler.ServeHTTP(notFoundRec, notFoundReq)
+	if notFoundRec.Code != http.StatusNotFound {
+		t.Fatalf("unknown path returned %d, want 404", notFoundRec.Code)
+	}
+	tls12Rec := httptest.NewRecorder()
+	tls12Req := httptest.NewRequest(http.MethodPost, conn.NodeControlServiceNegotiateVersionProcedure, nil)
+	tls12Req.TLS = &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS12}
+	handler.ServeHTTP(tls12Rec, tls12Req)
+	if tls12Rec.Code != http.StatusForbidden {
+		t.Fatalf("TLS 1.2 returned %d, want 403", tls12Rec.Code)
+	}
+
+	// Challenge rate limiter enforces per-IP limit before hitting SQLite.
+	limiter := &challengeRateLimiter{}
+	now := time.Now()
+	for i := range nodeControlChallengePerIPLimit {
+		if !limiter.allow("192.0.2.10:12345", now) {
+			t.Fatalf("request %d unexpectedly rate limited", i)
+		}
+	}
+	if limiter.allow("192.0.2.10:12346", now) {
+		t.Fatal("expected per-IP challenge rate limit to trigger")
 	}
 }
