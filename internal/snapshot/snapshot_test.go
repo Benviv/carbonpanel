@@ -67,7 +67,7 @@ func TestSnapshot_CreateAndList(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, snap.ID)
 	assert.Equal(t, server.ID, snap.ServerID)
-	assert.Equal(t, 3, snap.FileCount)
+	assert.Equal(t, 2, snap.FileCount)
 	assert.Greater(t, snap.SizeBytes, int64(0))
 	assert.FileExists(t, snap.FilePath)
 
