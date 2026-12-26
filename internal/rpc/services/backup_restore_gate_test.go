@@ -6,6 +6,7 @@
 package services
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -16,14 +17,17 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/activity"
+	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/staging"
+	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"gorm.io/gorm"
 )
 
 // TestRestoreRefusedWhileOpenBatchExists pins the staged-batch gate: a restore
-// may not swap data while the owning server has reviewed config or runtime
-// work that the swap would invalidate.
+// may not swap data while the owning server has reviewed config, content or
+// runtime work that the swap would invalidate.
 func TestRestoreRefusedWhileOpenBatchExists(t *testing.T) {
 	svc, store, serverID, serverDataDir := restoreFixture(t)
 	ctx := restoreContext(t)
@@ -46,6 +50,126 @@ func TestRestoreRefusedWhileOpenBatchExists(t *testing.T) {
 	rec, getErr := store.GetBackupRecord(ctx, "b-open-batch")
 	if getErr != nil || rec.Status != "complete" {
 		t.Fatalf("backup record changed on refusal: %+v, %v", rec, getErr)
+	}
+}
+
+// TestRestoreRefusedWhileBatchHoldsOnlyContent pins the same gate for staged
+// content. Its files wait under .carbon-panel/staged in the data a restore
+// replaces, so a restore would remove them and leave rows that still say staged.
+func TestRestoreRefusedWhileBatchHoldsOnlyContent(t *testing.T) {
+	stagers := map[string]func(context.Context, *storage.Store, *storage.Server) (*storage.StagedContentChange, error){
+		"mod": func(ctx context.Context, store *storage.Store, server *storage.Server) (*storage.StagedContentChange, error) {
+			return stageContentBytes(ctx, store, server, nil, storage.StagedKindMod, storage.StagedActionReplace, "mods/example.jar", "example.jar", []byte("jar"))
+		},
+		"modpack": func(ctx context.Context, store *storage.Store, server *storage.Server) (*storage.StagedContentChange, error) {
+			src := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(src, "config"), 0o755); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(filepath.Join(src, "config", "pack.toml"), []byte("version = 2\n"), 0o644); err != nil {
+				return nil, err
+			}
+			return staging.StageModpackTree(ctx, store, server, src, "modpack")
+		},
+		// A staged delete has no file of its own, but it was reviewed against the
+		// data the restore would replace.
+		"delete": func(ctx context.Context, store *storage.Store, server *storage.Server) (*storage.StagedContentChange, error) {
+			return stageContentBytes(ctx, store, server, nil, storage.StagedKindFile, storage.StagedActionDelete, "ops.json", "ops.json", nil)
+		},
+	}
+	for name, stage := range stagers {
+		t.Run(name, func(t *testing.T) {
+			svc, store, serverID, serverDataDir := restoreFixture(t)
+			ctx := restoreContext(t)
+			server, err := store.GetServer(ctx, serverID)
+			if err != nil {
+				t.Fatalf("get server: %v", err)
+			}
+			row, err := stage(ctx, store, server)
+			if err != nil {
+				t.Fatalf("stage content: %v", err)
+			}
+			restoreBackupRecord(t, store, ctx, "b-content-batch", serverID, "motd=Restored\n")
+
+			_, err = svc.RestoreBackup(ctx, connect.NewRequest(&v1.RestoreBackupRequest{Id: "b-content-batch"}))
+			if connect.CodeOf(err) != connect.CodeFailedPrecondition || !errors.Is(err, ErrRestoreBlockedByOpenBatch) {
+				t.Fatalf("restore error = %v; want ErrRestoreBlockedByOpenBatch as CodeFailedPrecondition", err)
+			}
+			if _, statErr := os.Stat(filepath.Join(serverDataDir, "server.properties")); !os.IsNotExist(statErr) {
+				t.Fatalf("restore mutated data despite refusal: %v", statErr)
+			}
+			if row.StagePath != "" {
+				if _, statErr := os.Stat(filepath.Join(serverDataDir, filepath.FromSlash(row.StagePath))); statErr != nil {
+					t.Fatalf("staged files after refusal: %v", statErr)
+				}
+			}
+			kept, getErr := store.GetStagedContent(ctx, row.ID)
+			if getErr != nil || kept.Status != storage.StagedStatusStaged {
+				t.Fatalf("staged content after refusal = %+v, %v; want it still staged", kept, getErr)
+			}
+			rec, getErr := store.GetBackupRecord(ctx, "b-content-batch")
+			if getErr != nil || rec.Status != "complete" {
+				t.Fatalf("backup record changed on refusal: %+v, %v", rec, getErr)
+			}
+			if err := store.AssertNoServerOperation(ctx, serverID); err != nil {
+				t.Fatalf("refused restore kept the server: %v", err)
+			}
+			refused := restoreAuditRows(t, store, serverID, activity.EventBackupRestoreRefused)
+			if len(refused) != 1 || decodeRestoreAuditProps(t, refused[0])["reason"] != "open_staged_batch" {
+				t.Fatalf("refused rows = %+v; want one open_staged_batch row", refused)
+			}
+		})
+	}
+}
+
+// TestRestoreAllowedAfterDiscardingContentWithoutFiles starts from what a
+// restore used to leave behind: a content row that still says staged, with its
+// files gone. That batch refuses a restore like any other. Discarding it needs
+// no staged file, and the restore then goes through.
+func TestRestoreAllowedAfterDiscardingContentWithoutFiles(t *testing.T) {
+	svc, store, serverID, serverDataDir := restoreFixture(t)
+	ctx := restoreContext(t)
+	server, err := store.GetServer(ctx, serverID)
+	if err != nil {
+		t.Fatalf("get server: %v", err)
+	}
+	row, err := stageContentBytes(ctx, store, server, nil, storage.StagedKindMod, storage.StagedActionReplace, "mods/example.jar", "example.jar", []byte("jar"))
+	if err != nil {
+		t.Fatalf("stage content: %v", err)
+	}
+	if err := os.RemoveAll(filepath.Join(serverDataDir, ".carbon-panel")); err != nil {
+		t.Fatalf("remove staged files: %v", err)
+	}
+	restoreBackupRecord(t, store, ctx, "b-stale-content", serverID, "motd=Restored\n")
+
+	_, err = svc.RestoreBackup(ctx, connect.NewRequest(&v1.RestoreBackupRequest{Id: "b-stale-content"}))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition || !errors.Is(err, ErrRestoreBlockedByOpenBatch) {
+		t.Fatalf("restore error = %v; want ErrRestoreBlockedByOpenBatch as CodeFailedPrecondition", err)
+	}
+
+	batch, err := store.OpenUpdateBatch(ctx, serverID)
+	if err != nil || batch == nil {
+		t.Fatalf("open batch = %+v, %v; want the batch that holds the row", batch, err)
+	}
+	batches := NewConfigService(store, &config.Config{}, nil, nil, logger.New())
+	if _, err := batches.DiscardUpdateBatch(ctx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{
+		ServerId:              serverID,
+		ExpectedBatchId:       batch.ID,
+		ExpectedBatchRevision: batch.Revision,
+	})); err != nil {
+		t.Fatalf("discard the batch: %v", err)
+	}
+	discarded, getErr := store.GetStagedContent(ctx, row.ID)
+	if getErr != nil || discarded.Status != storage.StagedStatusDiscarded {
+		t.Fatalf("content after discard = %+v, %v; want it discarded", discarded, getErr)
+	}
+
+	resp, err := svc.RestoreBackup(ctx, connect.NewRequest(&v1.RestoreBackupRequest{Id: "b-stale-content"}))
+	if err != nil || !resp.Msg.Success {
+		t.Fatalf("restore after discard failed: %v %+v", err, resp)
+	}
+	if got, readErr := os.ReadFile(filepath.Join(serverDataDir, "server.properties")); readErr != nil || string(got) != "motd=Restored\n" {
+		t.Fatalf("restored content = %q, err = %v", got, readErr)
 	}
 }
 
@@ -107,6 +231,50 @@ func TestRestoreRefusesBatchStagedBeforeOwnership(t *testing.T) {
 	refused := restoreAuditRows(t, store, serverID, activity.EventBackupRestoreRefused)
 	if len(refused) != 1 || decodeRestoreAuditProps(t, refused[0])["reason"] != "open_staged_batch" {
 		t.Fatalf("refused rows = %+v; want one open_staged_batch row", refused)
+	}
+}
+
+// TestRestoreRefusesContentStagedBeforeOwnership stages a mod at the same last
+// moment. The check before ownership finds no batch, so only the check made
+// once the restore owns the server keeps the staged file.
+func TestRestoreRefusesContentStagedBeforeOwnership(t *testing.T) {
+	svc, store, serverID, serverDataDir := restoreFixture(t)
+	ctx := restoreContext(t)
+	server, err := store.GetServer(ctx, serverID)
+	if err != nil {
+		t.Fatalf("get server: %v", err)
+	}
+	restoreBackupRecord(t, store, ctx, "b-late-content", serverID, "motd=Restored\n")
+
+	var staged *storage.StagedContentChange
+	stageErr := errors.New("the restore never recorded its operation")
+	beforeFirstQuery(t, store, "server_operations", func() {
+		if err := store.AssertNoServerOperation(ctx, serverID); err != nil {
+			stageErr = err
+			return
+		}
+		staged, stageErr = stageContentBytes(ctx, store, server, nil, storage.StagedKindMod, storage.StagedActionReplace, "mods/example.jar", "example.jar", []byte("jar"))
+	})
+
+	_, err = svc.RestoreBackup(ctx, connect.NewRequest(&v1.RestoreBackupRequest{Id: "b-late-content"}))
+	if stageErr != nil {
+		t.Fatalf("stage content before ownership: %v", stageErr)
+	}
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition || !errors.Is(err, ErrRestoreBlockedByOpenBatch) {
+		t.Fatalf("restore error = %v; want ErrRestoreBlockedByOpenBatch as CodeFailedPrecondition", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(serverDataDir, "server.properties")); !os.IsNotExist(statErr) {
+		t.Fatalf("restore mutated data despite refusal: %v", statErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(serverDataDir, filepath.FromSlash(staged.StagePath))); statErr != nil {
+		t.Fatalf("staged file after refusal: %v", statErr)
+	}
+	kept, getErr := store.GetStagedContent(ctx, staged.ID)
+	if getErr != nil || kept.Status != storage.StagedStatusStaged {
+		t.Fatalf("staged content after refusal = %+v, %v; want it still staged", kept, getErr)
+	}
+	if err := store.AssertNoServerOperation(ctx, serverID); err != nil {
+		t.Fatalf("refused restore kept the server: %v", err)
 	}
 }
 

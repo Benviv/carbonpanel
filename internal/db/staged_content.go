@@ -761,9 +761,10 @@ func (s *Store) OpenUpdateBatch(ctx context.Context, serverID string) (*ServerUp
 }
 
 // HasPendingStagedBatch reports whether the server's open update batch still
-// holds staged config or runtime work. A backup restore replaces the server's
-// data outside that batch, so callers must refuse while this is true instead of
-// silently invalidating reviewed work.
+// holds staged config, content or runtime work. A backup restore replaces the
+// server's data outside that batch, and with it the staged content files kept
+// in that data, so callers must refuse while this is true instead of silently
+// invalidating reviewed work.
 func (s *Store) HasPendingStagedBatch(ctx context.Context, serverID string) (bool, error) {
 	tx := s.db.WithContext(ctx)
 	batch, err := openUpdateBatch(tx, serverID)
@@ -773,6 +774,10 @@ func (s *Store) HasPendingStagedBatch(ctx context.Context, serverID string) (boo
 	config, err := hasBatchConfig(tx, batch.ID)
 	if err != nil || config {
 		return config, err
+	}
+	content, err := hasBatchContent(tx, batch.ID)
+	if err != nil || content {
+		return content, err
 	}
 	return hasPendingBatchRuntime(tx, batch.ID)
 }
