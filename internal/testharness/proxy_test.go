@@ -142,6 +142,40 @@ func TestDelayAfterMutationTimeoutIsAmbiguous(t *testing.T) {
 	}
 }
 
+// TestDelayAfterDropsConnectionWhenWaitEnds pins the end of the delay-after
+// wait. The caller stays for far longer than the rule's delay, so the wait ends
+// by itself: the daemon has the mutation, the proxy has held the caller for the
+// delay, and the caller gets a broken connection, not the daemon's response.
+func TestDelayAfterDropsConnectionWhenWaitEnds(t *testing.T) {
+	const delay = 50 * time.Millisecond
+	var mutations atomic.Int32
+	_, proxy := newTestProxy(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mutations.Add(1)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"Id":"created"}`)
+	}), Rule{Method: http.MethodPost, PathPrefix: "/v1.56/containers/create", Kind: DelayAfter, Delay: delay})
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	start := time.Now()
+	resp, err := client.Post(proxy.URL()+"/v1.56/containers/create", "application/json", strings.NewReader(`{}`))
+	held := time.Since(start)
+	if err == nil {
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Fatalf("caller received status %d and body %q after the wait; want a broken connection", resp.StatusCode, body)
+	}
+	var timeout interface{ Timeout() bool }
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		t.Fatalf("caller error = %v; the caller's own deadline ended the exchange, not the proxy", err)
+	}
+	if held < delay {
+		t.Fatalf("exchange ended after %v, before the rule's %v delay", held, delay)
+	}
+	if got := mutations.Load(); got != 1 {
+		t.Fatalf("upstream mutation count = %d, want 1 despite caller error", got)
+	}
+}
+
 func TestPullErrorStreamAppendsDockerErrorFrame(t *testing.T) {
 	_, proxy := newTestProxy(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
