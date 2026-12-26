@@ -138,6 +138,7 @@ type Scheduler struct {
 
 	// Held while the commit of a legacy modpack clone is kept.
 	legacyModpackLocks sync.Map // clone directory -> *sync.Mutex
+	modpackCloneTurns  sync.Map // clone directory -> chan struct{}, full while a run has its turn
 
 	// Cron parser
 	cronParser cron.Parser
@@ -2456,6 +2457,15 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		gitURL = strings.Replace(gitURL, "https://", fmt.Sprintf("https://oauth2:%s@", cfg.AuthToken), 1)
 	}
 
+	// Every modpack task of the server uses this clone. No other run of them uses it
+	// from before this run looks for the clone until its files are staged or copied.
+	// Only a rollback after a restart, see below, can still take the clone away.
+	endTurn, err := s.takeModpackCloneTurn(ctx, cacheDir)
+	if err != nil {
+		return "This attempt fetched, staged and copied nothing: it ended before its turn on the server's modpack clone", err
+	}
+	defer endTurn()
+
 	var hasUpdates bool
 	var updateSummary string
 	var currentHash string
@@ -2624,6 +2634,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		if err := recordDeliveredModpack(ctx, cacheDir, task.ID, remoteHash); err != nil {
 			s.log.Warn("ModpackTask %s: this commit will be staged again if the task is switched to staging: %v", task.Name, err)
 		}
+		// A restart does not use the clone, and its countdown can be long. A rollback
+		// after it still replaces the data folder, clone included, outside any turn.
+		endTurn()
 
 		// Check if maintenance window or immediate restart is triggered
 		shouldRestartNow := cfg.RestartImmediately
