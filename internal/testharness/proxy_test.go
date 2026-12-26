@@ -118,14 +118,24 @@ func TestDelayAfterMutationTimeoutIsAmbiguous(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("mutation did not reach the daemon")
 	}
+	// The daemon has answered by now. A proxy that passed the answer on would
+	// only need to copy it over loopback, so the caller waits far longer than
+	// that copy can take before it gives up; a short wait could end first and
+	// be mistaken for the hold.
 	select {
 	case err := <-done:
 		t.Fatalf("request ended with %v before the caller timed out; the proxy did not hold the response", err)
-	case <-time.After(40 * time.Millisecond):
+	case <-time.After(500 * time.Millisecond):
 		giveUp()
 	}
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("caller error = %v, want context.Canceled from the caller giving up", err)
+	}
+	// The proxy must stop waiting once the caller has left, not sit out the
+	// rule's minute. Close waits for running handlers and reports those that
+	// outlast its two seconds.
+	if err := proxy.Close(); err != nil {
+		t.Fatalf("proxy still held the request after the caller left: %v", err)
 	}
 	if got := mutations.Load(); got != 1 {
 		t.Fatalf("upstream mutation count = %d, want 1", got)
