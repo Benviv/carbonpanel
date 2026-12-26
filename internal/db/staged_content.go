@@ -7,8 +7,11 @@ package db
 
 import (
 	"context"
+	"crypto/sha512"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 
@@ -16,6 +19,121 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// NormalizedStagedTarget matches the publication-time target identity: case,
+// separator and trailing-separator aliases name the same live file.
+func NormalizedStagedTarget(value string) string {
+	return strings.TrimSuffix(strings.ToLower(path.Clean(strings.ReplaceAll(value, "\\", "/"))), "/")
+}
+
+// ensureStagedModApprovalAdmission enforces durable operator approval on
+// reviewed mod replacements. A reviewed row must carry the SHA-512 its staged
+// bytes were verified against when it was admitted; a legacy row without that
+// durable proof is refused instead of deriving approval from a mutable sidecar.
+func ensureStagedModApprovalAdmission(row *StagedContentChange) error {
+	if row == nil || row.Kind != StagedKindMod || row.ExpectedLiveSha512 == "" {
+		return nil
+	}
+	if !validSHA512Hex(row.ApprovedSha512) {
+		if row.ApprovedSha512 == "" {
+			return ErrStagedModApprovalMissing
+		}
+		return ErrStagedModApprovalInvalid
+	}
+	row.ApprovedSha512 = strings.ToLower(row.ApprovedSha512)
+	return validateStagedApprovedReleaseIdentity(row)
+}
+
+// ensureReviewedModRuntimeAdmission refuses a reviewed mod row while the same
+// batch already carries a pending runtime configuration change the review was
+// not verified against. It also records the normalized effective runtime
+// target on the row, or refuses a caller-supplied target that no longer
+// matches, so publication can revalidate the exact target the candidate was
+// verified against.
+func ensureReviewedModRuntimeAdmission(tx *gorm.DB, row *StagedContentChange, batchID string) error {
+	if row == nil || row.Kind != StagedKindMod || row.ExpectedLiveSha512 == "" {
+		return nil
+	}
+	if err := requireNoPendingReviewedModRuntimeChanges(tx, row.ServerID, batchID); err != nil {
+		return err
+	}
+	loader, game, err := reviewedRuntimeTargetTx(tx, row.ServerID)
+	if err != nil {
+		if errors.Is(err, ErrReviewedModRuntimeUnknown) {
+			return fmt.Errorf("%w: %v; review the update when the Docker runtime target is known", ErrStagedModRuntimeTargetChanged, err)
+		}
+		return err
+	}
+	if row.ReviewedRuntimeLoader != "" || row.ReviewedRuntimeVersion != "" {
+		if row.ReviewedRuntimeLoader != string(loader) || row.ReviewedRuntimeVersion != game {
+			return fmt.Errorf("%w: candidate was reviewed for %s/%s but the effective target is %s/%s; review the update again",
+				ErrStagedModRuntimeTargetChanged, row.ReviewedRuntimeLoader, row.ReviewedRuntimeVersion, loader, game)
+		}
+		return nil
+	}
+	row.ReviewedRuntimeLoader = string(loader)
+	row.ReviewedRuntimeVersion = game
+	return nil
+}
+
+// hasStagedReviewedModCandidates reports whether the server has a staged
+// reviewed mod replacement whose live digest precondition identifies a provider
+// candidate.
+func hasStagedReviewedModCandidates(tx *gorm.DB, serverID string) (bool, error) {
+	var rows []StagedContentChange
+	if err := tx.Select("expected_live_sha512").
+		Where("server_id = ? AND kind = ? AND status = ?", serverID, StagedKindMod, StagedStatusStaged).
+		Find(&rows).Error; err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		if row.ExpectedLiveSha512 != "" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// HasStagedReviewedModCandidates reports whether a reviewed mod replacement is
+// staged for the server. Callers use it before changing the Docker runtime
+// target, which would invalidate the review context.
+func (s *Store) HasStagedReviewedModCandidates(ctx context.Context, serverID string) (bool, error) {
+	return hasStagedReviewedModCandidates(s.db.WithContext(ctx), serverID)
+}
+
+func ensureNoStagedReviewedModCandidatesTx(tx *gorm.DB, serverID string) error {
+	has, err := hasStagedReviewedModCandidates(tx, serverID)
+	if err != nil {
+		return err
+	}
+	if has {
+		return ErrStagedModVersionChange
+	}
+	return nil
+}
+
+func validSHA512Hex(value string) bool {
+	raw, err := hex.DecodeString(value)
+	return err == nil && len(raw) == sha512.Size
+}
+
+func validateStagedApprovedReleaseIdentity(row *StagedContentChange) error {
+	if row == nil {
+		return ErrStagedModApprovalIdentityMissing
+	}
+	row.ApprovedProvider = strings.ToLower(strings.TrimSpace(row.ApprovedProvider))
+	row.ApprovedProjectID = strings.TrimSpace(row.ApprovedProjectID)
+	row.ApprovedVersionID = strings.TrimSpace(row.ApprovedVersionID)
+	row.ApprovedFilename = strings.TrimSpace(row.ApprovedFilename)
+	if row.ApprovedProvider == "" || row.ApprovedProjectID == "" || row.ApprovedVersionID == "" || row.ApprovedFilename == "" {
+		return ErrStagedModApprovalIdentityMissing
+	}
+	if strings.ContainsAny(row.ApprovedFilename, "/\\") ||
+		!strings.HasSuffix(strings.ToLower(row.ApprovedFilename), ".jar") {
+		return fmt.Errorf("%w: approved filename %q is not a bare JAR name", ErrStagedModApprovalInvalid, row.ApprovedFilename)
+	}
+	return nil
+}
 
 // AddStagedContent joins the server's one open batch and records a content
 // edit. It does not copy bytes or touch the live tree; the caller writes the
@@ -100,6 +218,12 @@ func (s *Store) addStagedContent(ctx context.Context, row *StagedContentChange, 
 		}
 		row.BatchID = batch.ID
 		row.Status = StagedStatusStaged
+		if err := ensureStagedModApprovalAdmission(row); err != nil {
+			return err
+		}
+		if err := ensureReviewedModRuntimeAdmission(tx, row, batch.ID); err != nil {
+			return err
+		}
 		return tx.Create(row).Error
 	})
 	if err != nil {
