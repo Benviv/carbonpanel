@@ -22,6 +22,107 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// NewOpenAPIHandler returns an http.HandlerFunc that serves the OpenAPI spec.
+// Strips unmounted services and Connect noise, and sets per-op security.
+// When isAuthEnabled returns false, security schemes are removed entirely.
+func NewOpenAPIHandler(log *logger.Logger, isAuthEnabled func() bool) http.HandlerFunc {
+	var (
+		once         sync.Once
+		authEnabled  []byte
+		authDisabled []byte
+	)
+
+	return func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() {
+			var raw []byte
+			if buildFS, err := web.BuildFS(); err == nil {
+				raw, _ = fs.ReadFile(buildFS, "schemav1.yaml")
+			}
+			if len(raw) == 0 {
+				for _, fallbackPath := range []string{
+					"web/carbon-panel/static/schemav1.yaml",
+					"static/schemav1.yaml",
+					"/workspace/carbon-panel/web/carbon-panel/static/schemav1.yaml",
+				} {
+					if data, err := os.ReadFile(fallbackPath); err == nil && len(data) > 0 {
+						raw = data
+						break
+					}
+				}
+			}
+			if len(raw) == 0 {
+				log.Error("Failed to read OpenAPI spec from build or static directory")
+				return
+			}
+
+			var doc map[string]any
+			if err := yaml.Unmarshal(raw, &doc); err != nil {
+				log.Error("Failed to parse OpenAPI spec: %v", err)
+				authEnabled = raw
+				authDisabled = raw
+				return
+			}
+
+			sanitizeOpenAPIDoc(doc)
+
+			enabled, err := yaml.Marshal(doc)
+			if err != nil {
+				log.Error("Failed to marshal auth-enabled OpenAPI spec: %v", err)
+				authEnabled = raw
+			} else {
+				authEnabled = enabled
+			}
+
+			// Build auth-disabled variant: strip all security fields
+			delete(doc, "security")
+
+			if components, ok := doc["components"].(map[string]any); ok {
+				delete(components, "securitySchemes")
+			}
+
+			if paths, ok := doc["paths"].(map[string]any); ok {
+				for _, pathItem := range paths {
+					if methods, ok := pathItem.(map[string]any); ok {
+						for _, methodVal := range methods {
+							if op, ok := methodVal.(map[string]any); ok {
+								delete(op, "security")
+							}
+						}
+					}
+				}
+			}
+
+			stripped, err := yaml.Marshal(doc)
+			if err != nil {
+				log.Error("Failed to marshal stripped OpenAPI spec: %v", err)
+				authDisabled = raw
+			} else {
+				authDisabled = stripped
+			}
+		})
+
+		var spec []byte
+		if isAuthEnabled() {
+			spec = authEnabled
+		} else {
+			spec = authDisabled
+		}
+
+		if spec == nil {
+			// The spec is missing (no embedded build and no static fallback).
+			// Report it as not-found rather than a 500 so probes and clients can
+			// distinguish "not deployed" from "server error".
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			http.Error(w, "OpenAPI spec is not available in this build", http.StatusNotFound)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/yaml")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(spec)
+	}
+}
+
 const openapiComponentRefPrefix = "#/components/"
 
 type componentRef struct {
@@ -224,107 +325,5 @@ func collectComponentRefs(node any, visit func(componentRef)) {
 		for _, item := range v {
 			collectComponentRefs(item, visit)
 		}
-	}
-}
-
-// NewOpenAPIHandler returns an http.HandlerFunc that serves the OpenAPI spec.
-// Strips unmounted panel services and Connect protocol noise, and injects
-// per-operation security overrides.
-// When isAuthEnabled returns false, security schemes are removed entirely.
-func NewOpenAPIHandler(log *logger.Logger, isAuthEnabled func() bool) http.HandlerFunc {
-	var (
-		once         sync.Once
-		authEnabled  []byte
-		authDisabled []byte
-	)
-
-	return func(w http.ResponseWriter, r *http.Request) {
-		once.Do(func() {
-			var raw []byte
-			if buildFS, err := web.BuildFS(); err == nil {
-				raw, _ = fs.ReadFile(buildFS, "schemav1.yaml")
-			}
-			if len(raw) == 0 {
-				for _, fallbackPath := range []string{
-					"web/carbon-panel/static/schemav1.yaml",
-					"static/schemav1.yaml",
-					"/workspace/carbon-panel/web/carbon-panel/static/schemav1.yaml",
-				} {
-					if data, err := os.ReadFile(fallbackPath); err == nil && len(data) > 0 {
-						raw = data
-						break
-					}
-				}
-			}
-			if len(raw) == 0 {
-				log.Error("Failed to read OpenAPI spec from build or static directory")
-				return
-			}
-
-			var doc map[string]any
-			if err := yaml.Unmarshal(raw, &doc); err != nil {
-				log.Error("Failed to parse OpenAPI spec: %v", err)
-				authEnabled = raw
-				authDisabled = raw
-				return
-			}
-
-			sanitizeOpenAPIDoc(doc)
-
-			enabled, err := yaml.Marshal(doc)
-			if err != nil {
-				log.Error("Failed to marshal auth-enabled OpenAPI spec: %v", err)
-				authEnabled = raw
-			} else {
-				authEnabled = enabled
-			}
-
-			// Build auth-disabled variant: strip all security fields
-			delete(doc, "security")
-
-			if components, ok := doc["components"].(map[string]any); ok {
-				delete(components, "securitySchemes")
-			}
-
-			if paths, ok := doc["paths"].(map[string]any); ok {
-				for _, pathItem := range paths {
-					if methods, ok := pathItem.(map[string]any); ok {
-						for _, methodVal := range methods {
-							if op, ok := methodVal.(map[string]any); ok {
-								delete(op, "security")
-							}
-						}
-					}
-				}
-			}
-
-			stripped, err := yaml.Marshal(doc)
-			if err != nil {
-				log.Error("Failed to marshal stripped OpenAPI spec: %v", err)
-				authDisabled = raw
-			} else {
-				authDisabled = stripped
-			}
-		})
-
-		var spec []byte
-		if isAuthEnabled() {
-			spec = authEnabled
-		} else {
-			spec = authDisabled
-		}
-
-		if spec == nil {
-			// The spec is missing (no embedded build and no static fallback).
-			// Report it as not-found rather than a 500 so probes and clients can
-			// distinguish "not deployed" from "server error".
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			http.Error(w, "OpenAPI spec is not available in this build", http.StatusNotFound)
-			return
-		}
-
-		w.Header().Set("Content-Type", "application/yaml")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Write(spec)
 	}
 }
