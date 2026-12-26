@@ -32,6 +32,7 @@ one at https://mozilla.org/MPL/2.0/.
 		isFocused: boolean;
 		isDragOver: boolean;
 		hasSelection: boolean;
+		draggable?: boolean;
 		onToggleExpand: (path: string) => void;
 		onSelect: (file: FileInfo, event: MouseEvent) => void;
 		onCheckboxToggle: (file: FileInfo) => void;
@@ -50,6 +51,7 @@ one at https://mozilla.org/MPL/2.0/.
 		isFocused,
 		isDragOver,
 		hasSelection,
+		draggable = true,
 		onToggleExpand,
 		onSelect,
 		onCheckboxToggle,
@@ -141,7 +143,7 @@ one at https://mozilla.org/MPL/2.0/.
 			? 'bg-card'
 			: 'bg-background hover:bg-secondary'}
 		{isDragOver && file.isDir ? 'bg-primary/20 ring-1 ring-[var(--ring)]' : ''}"
-	draggable="true"
+	{draggable}
 	data-path={file.path}
 	onclick={(e) => {
 		// Move real focus to the tree so arrow keys work right after a click.
@@ -153,10 +155,10 @@ one at https://mozilla.org/MPL/2.0/.
 		e.preventDefault();
 		onContextMenu(file, e);
 	}}
-	ondragstart={(e) => onDragStart(file, e)}
-	ondragover={(e) => onDragOver(file, e)}
-	ondragleave={() => onDragLeave()}
-	ondrop={(e) => onDrop(file, e)}
+	ondragstart={(e) => draggable && onDragStart(file, e)}
+	ondragover={(e) => draggable && onDragOver(file, e)}
+	ondragleave={() => draggable && onDragLeave()}
+	ondrop={(e) => draggable && onDrop(file, e)}
 	role="treeitem"
 	aria-selected={isSelected}
 	aria-expanded={file.isDir ? isExpanded : undefined}

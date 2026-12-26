@@ -28,6 +28,14 @@ mock.module('$app/state', () => ({
 	page: { url: new URL('http://localhost/'), params: {}, data: {} }
 }));
 
+// The public-demo profile is a build-time alias in production; here it is a
+// switch so the demo-only single-signal path can be exercised next to the
+// ordinary product behavior.
+let demoSession = false;
+mock.module('$lib/api/panel-session', () => ({
+	isPublicDemoSession: () => demoSession
+}));
+
 const errorToasts: string[] = [];
 mock.module('svelte-sonner', () => ({
 	toast: {
@@ -302,6 +310,98 @@ test('a tagged command failure adds no component toast but announces once', asyn
 		assert.match(alertText(ui.target), /Failed to execute command: Command rejected\./);
 	} finally {
 		ui.unmount();
+	}
+});
+
+test('the public demo keeps one mclo.gs refusal signal instead of toast plus alert', async () => {
+	errorToasts.length = 0;
+	demoSession = true;
+	stubServerClient({
+		uploadToMCLogs: async () => {
+			throw taggedError(
+				'Uploading logs to mclo.gs is unavailable in the public demo; no log leaves this tab.'
+			);
+		}
+	});
+	const ui = mountUi();
+	try {
+		await flush();
+		(ui.target.querySelector('[aria-label="Upload logs to mclo.gs"]') as HTMLElement).click();
+		await flush();
+		assert.deepEqual(errorToasts, [], 'the transport toast remains the only toast');
+		assert.equal(
+			alertText(ui.target),
+			'',
+			'the demo must not mirror the refusal into a second assertive signal'
+		);
+	} finally {
+		ui.unmount();
+		demoSession = false;
+	}
+});
+
+test('an untagged demo refusal uses the durable alert without a competing toast', async () => {
+	errorToasts.length = 0;
+	demoSession = true;
+	stubServerClient({
+		uploadToMCLogs: async () => {
+			throw new Error('Upload failed before the transport could report it.');
+		}
+	});
+	const ui = mountUi();
+	try {
+		await flush();
+		(ui.target.querySelector('[aria-label="Upload logs to mclo.gs"]') as HTMLElement).click();
+		await flush();
+		assert.deepEqual(errorToasts, [], 'the demo does not add a toast beside the alert');
+		assert.match(alertText(ui.target), /Upload failed before the transport could report it/);
+	} finally {
+		ui.unmount();
+		demoSession = false;
+	}
+});
+
+test('a tagged demo refusal clears the previous untagged announcement', async () => {
+	errorToasts.length = 0;
+	demoSession = true;
+	let attempts = 0;
+	stubServerClient({
+		uploadToMCLogs: async () => {
+			attempts += 1;
+			if (attempts === 1) {
+				throw new Error('Upload failed before the transport could report it.');
+			}
+			throw taggedError(
+				'Uploading logs to mclo.gs is unavailable in the public demo; no log leaves this tab.'
+			);
+		}
+	});
+	const ui = mountUi();
+	try {
+		await flush();
+		const upload = ui.target.querySelector(
+			'[aria-label="Upload logs to mclo.gs"]'
+		) as HTMLButtonElement;
+		upload.click();
+		await flush();
+		assert.match(
+			alertText(ui.target),
+			/Upload failed before the transport could report it/,
+			'the untagged refusal is announced inline'
+		);
+
+		assert.equal(upload.disabled, false, 'a rejected upload re-enables the control');
+		upload.click();
+		await flush();
+		assert.equal(
+			alertText(ui.target),
+			'',
+			'a suppressed tagged refusal clears the stale announcement instead of leaving it behind'
+		);
+		assert.deepEqual(errorToasts, [], 'the demo adds no toast for a tagged refusal');
+	} finally {
+		ui.unmount();
+		demoSession = false;
 	}
 });
 

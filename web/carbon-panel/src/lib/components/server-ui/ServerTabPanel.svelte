@@ -25,6 +25,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		 * whose controls can sit under the bar opt in.
 		 */
 		reserveFloatingBar?: boolean;
+		/**
+		 * Let the panel size to its content below the md breakpoint instead of
+		 * filling the remaining column. The serving page must also release its
+		 * flex/min-height chain at that width so the page, not a nested
+		 * scrollport, owns the scroll.
+		 */
+		narrowNatural?: boolean;
 		chip?: Snippet;
 		actions?: Snippet;
 		toolbar?: Snippet;
@@ -38,6 +45,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		mode = 'fill',
 		fill = true,
 		reserveFloatingBar = false,
+		narrowNatural = false,
 		chip,
 		actions,
 		toolbar,
@@ -77,6 +85,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	data-server-tab-panel
 	data-mode={mode}
 	data-reserve-floating-bar={reserveFloatingBar ? 'true' : undefined}
+	data-narrow-natural={narrowNatural ? 'true' : undefined}
 	class="server-tab-panel {fill ? 'tab-fill' : ''} {reserveFloatingBar
 		? 'server-tab-panel--reserve-floating-bar'
 		: ''} {className}"
@@ -124,5 +133,23 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	.server-tab-bar-clearance {
 		block-size: calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4));
+	}
+
+	/*
+	 * On a phone the page already scrolls. A panel that keeps its fill policy
+	 * there gets whatever height is left after the runtime cards, and its
+	 * header and toolbar can consume all of it before the first row. Let the
+	 * narrow panel size to its content so the page scroll reaches every row.
+	 */
+	@media (width < 48rem) {
+		.server-tab-panel[data-narrow-natural] {
+			flex: none;
+			height: auto;
+		}
+
+		.server-tab-panel[data-narrow-natural] .server-tab-body {
+			flex: none;
+			overflow: visible;
+		}
 	}
 </style>

@@ -16,6 +16,7 @@ one at https://mozilla.org/MPL/2.0/.
 	interface Props {
 		flatFiles: FileInfo[];
 		emptyLabel?: string;
+		draggable?: boolean;
 		expandedDirs: Set<string>;
 		selectedPaths: Set<string>;
 		focusedPath: string;
@@ -36,6 +37,7 @@ one at https://mozilla.org/MPL/2.0/.
 	let {
 		flatFiles,
 		emptyLabel = 'This folder is empty',
+		draggable = true,
 		expandedDirs,
 		selectedPaths,
 		focusedPath,
@@ -108,6 +110,7 @@ one at https://mozilla.org/MPL/2.0/.
 			isFocused={focusedPath === file.path}
 			isDragOver={dragOverPath === file.path}
 			{hasSelection}
+			{draggable}
 			{onToggleExpand}
 			{onSelect}
 			{onCheckboxToggle}

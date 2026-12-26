@@ -90,3 +90,8 @@ updates:
       security-e2e-bun:
         applies-to: "security-updates"
         patterns: ["*"]
+    # Keep Playwright aligned with the pinned CI container image (docs/dependency-security-review.md).
+    # v1.66.1-resolute and v1.66.1-noble both dropped unzip and python3.
+    ignore:
+      - dependency-name: "playwright"
+        versions: [">1.61.0"]

@@ -139,8 +139,192 @@ func validateStagedConfigFields(config *ServerConfig, changes map[string]any) er
 	return nil
 }
 
+// ValidateUpdateWindow checks an apply window before any bytes are staged, so
+// an invalid at_time/idle request cannot leave an open batch behind.
+func ValidateUpdateWindow(window UpdateWindow, applyAt *time.Time, idleMinutes int) error {
+	_, err := modeForWindow(window, applyAt, idleMinutes)
+	return err
+}
+
+// StagedConfigConflictForIDs validates only the config rows this operation will
+// actually publish. An independently scheduled row in the same batch owns a
+// different base and must not block a due mod update.
+func (s *Store) StagedConfigConflictForIDs(ctx context.Context, serverID string, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	var rows []StagedConfigChange
+	if err := s.db.WithContext(ctx).
+		Where("server_id = ? AND id IN ? AND status = ?", serverID, ids, StagedStatusStaged).
+		Find(&rows).Error; err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	live := &ServerConfig{}
+	err := s.db.WithContext(ctx).Where("server_id = ?", serverID).First(live).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		live = s.CreateDefaultServerConfig(serverID)
+	} else if err != nil {
+		return err
+	}
+	base, err := ServerConfigToMap(live)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		if err := stagedConfigStillMatches(base, rows[i].BasePayload); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ErrStagedConfigMoved is returned when a live field changed after it was staged.
 var ErrStagedConfigMoved = errors.New("staged config field changed since it was recorded")
+
+func configChangesReviewedModRuntime(changes map[string]any) bool {
+	for key := range changes {
+		switch key {
+		case "type", "version", "forgeInstaller", "forgeInstallerUrl", "customJarExec",
+			"versionFromModrinthProjects", "modrinthProjects", "modrinthProjectsDefaultVersionType",
+			"cfPageUrl", "cfSlug", "cfFileId", "cfFilenameMatcher", "cfModpackZip",
+			"modrinthModpack", "modrinthVersion", "modrinthModpackVersionType", "modrinthLoader":
+			return true
+		}
+	}
+	return false
+}
+
+// ensureDirectRuntimeSaveAllowed closes the non-staged SaveServerConfig window
+// under a staged reviewed mod. A runtime-relevant diff is refused unless the
+// effective Docker target is provably unchanged; otherwise a direct save could
+// move the loader or game version after the candidate was reviewed.
+func ensureDirectRuntimeSaveAllowed(tx *gorm.DB, next *ServerConfig) error {
+	if next == nil || next.ServerID == "" {
+		return nil
+	}
+	hasStaged, err := hasStagedReviewedModCandidates(tx, next.ServerID)
+	if err != nil || !hasStaged {
+		return err
+	}
+	var live ServerConfig
+	liveMissing := false
+	if err := tx.Where("server_id = ?", next.ServerID).First(&live).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			liveMissing = true
+		} else {
+			return err
+		}
+	}
+	if !liveMissing {
+		current, err := ServerConfigToMap(&live)
+		if err != nil {
+			return err
+		}
+		desired, err := ServerConfigToMap(next)
+		if err != nil {
+			return err
+		}
+		if !configChangesReviewedModRuntime(DiffMaps(current, desired)) {
+			return nil
+		}
+	}
+	var server Server
+	serverErr := tx.Where("id = ?", next.ServerID).First(&server).Error
+	if serverErr == nil {
+		var oldConfig *ServerConfig
+		if !liveMissing {
+			oldConfig = &live
+		}
+		oldLoader, oldGame, oldErr := oldConfig.EffectiveRuntimeTarget(&server)
+		newLoader, newGame, newErr := next.EffectiveRuntimeTarget(&server)
+		if oldErr == nil && newErr == nil && oldLoader == newLoader && oldGame == newGame {
+			return nil
+		}
+		// When no ServerConfig row existed yet and DockerOverrides did not
+		// supply a complete target, allow restoring a matching default row
+		// while refusing any move away from the server row's loader/version.
+		if liveMissing && oldErr != nil && newErr == nil &&
+			NormalizeModLoaderForType(newLoader) == NormalizeModLoaderForType(server.ModLoader) &&
+			newGame == server.MCVersion {
+			return nil
+		}
+	} else if !errors.Is(serverErr, gorm.ErrRecordNotFound) {
+		return serverErr
+	}
+	return fmt.Errorf("%w: apply or discard the staged reviewed mod update before changing the Docker runtime target", ErrStagedModVersionChange)
+}
+
+// RequireNoPendingReviewedModRuntimeChanges protects publication of legacy
+// mixed batches. The insert path checks inside its admission transaction.
+func (s *Store) RequireNoPendingReviewedModRuntimeChanges(ctx context.Context, serverID, batchID string) error {
+	return requireNoPendingReviewedModRuntimeChanges(s.db.WithContext(ctx), serverID, batchID)
+}
+
+func requireNoPendingReviewedModRuntimeChanges(tx *gorm.DB, serverID, batchID string) error {
+	// The restart selection publishes the claimed batch plus legacy unbatched
+	// on-restart rows. A legacy unbatched runtime change would otherwise be
+	// applied after the reviewed jar without ever being compared with the
+	// reviewed target. Unbatched timed, idle and independently scheduled rows
+	// are not part of this restart.
+	q := tx.Select("payload").Where(
+		"server_id = ? AND status = ? AND apply_mode <> ?",
+		serverID, StagedStatusStaged, StagedApplyScheduled,
+	)
+	if batchID != "" {
+		// Keep every non-cron row owned by the reviewed batch, and add only
+		// legacy unbatched on-restart rows. Unbatched timed rows publish on
+		// their own schedule and are not part of this restart.
+		q = q.Where("(batch_id = ? OR ((batch_id = '' OR batch_id IS NULL) AND apply_mode = ?))", batchID, StagedApplyOnRestart)
+	} else {
+		q = q.Where("(batch_id = '' OR batch_id IS NULL) AND apply_mode = ?", StagedApplyOnRestart)
+	}
+	var configs []StagedConfigChange
+	if err := q.Find(&configs).Error; err != nil {
+		return err
+	}
+	for _, cfg := range configs {
+		var changes map[string]any
+		if err := json.Unmarshal([]byte(cfg.Payload), &changes); err != nil {
+			return fmt.Errorf("cannot verify staged config compatibility: %w", err)
+		}
+		if changes == nil {
+			return errors.New("cannot verify staged config compatibility: payload must be a JSON object")
+		}
+		if configChangesReviewedModRuntime(changes) {
+			return fmt.Errorf("%w: apply or discard the pending runtime configuration change before reviewing mod updates", ErrStagedModVersionChange)
+		}
+	}
+	// Runtime patches (mc_version, mod_loader, loader_version, docker_image)
+	// are always next-restart scoped, so check the claimed batch plus legacy
+	// unbatched rows here before publication can apply them alongside a
+	// reviewed mod candidate.
+	rq := tx.Select("payload").Where("server_id = ? AND status = ?", serverID, StagedStatusStaged)
+	if batchID != "" {
+		rq = rq.Where("(batch_id = ? OR batch_id = '' OR batch_id IS NULL)", batchID)
+	} else {
+		rq = rq.Where("(batch_id = '' OR batch_id IS NULL)")
+	}
+	var runtimes []StagedRuntimeChange
+	if err := rq.Find(&runtimes).Error; err != nil {
+		return err
+	}
+	for _, rt := range runtimes {
+		var patch map[string]any
+		if err := json.Unmarshal([]byte(rt.Payload), &patch); err != nil {
+			return fmt.Errorf("cannot verify staged runtime compatibility: %w", err)
+		}
+		if patch == nil {
+			return errors.New("cannot verify staged runtime compatibility: payload must be a JSON object")
+		}
+		if runtimePatchChangesReviewedModTarget(patch) {
+			return fmt.Errorf("%w: apply or discard the pending runtime change before reviewing mod updates", ErrStagedModVersionChange)
+		}
+	}
+	return nil
+}
 
 // StageConfigChange records changes as a diff vs the live config. It works
 // regardless of the instance's operational state — nothing is applied here.
@@ -399,6 +583,15 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 			if err := configPatchRuntimeConflict(tx, batch.ID, changedKeys); err != nil {
 				return err
 			}
+			changedMap := make(map[string]any, len(changedKeys))
+			for _, key := range changedKeys {
+				changedMap[key] = true
+			}
+			if configChangesReviewedModRuntime(changedMap) {
+				if err := ensureNoStagedReviewedModCandidatesTx(tx, serverID); err != nil {
+					return err
+				}
+			}
 		}
 		if len(rowUpdates) == 0 && len(newDiff) == 0 {
 			if len(rows) == 0 {
@@ -603,6 +796,60 @@ func (s *Store) StagedConfigConflict(ctx context.Context, serverID, batchID stri
 	return nil
 }
 
+// ListNextRestartConfigSnapshot returns the on-restart config rows one restart
+// may act on. A non-empty batchID admits that owned batch plus legacy rows from
+// before batches existed. Applied rows newer than lastStarted are included so a
+// caller can roll a crashed attempt back when its container was never replaced.
+func (s *Store) ListNextRestartConfigSnapshot(ctx context.Context, serverID, batchID string, lastStarted *time.Time) ([]*StagedConfigChange, error) {
+	if serverID == "" {
+		return nil, errors.New("server id is required")
+	}
+	q := s.db.WithContext(ctx).
+		Where("server_id = ? AND apply_mode = ?", serverID, StagedApplyOnRestart)
+	if batchID != "" {
+		q = q.Where("batch_id = ? OR batch_id = '' OR batch_id IS NULL", batchID)
+	} else {
+		q = q.Where("batch_id = '' OR batch_id IS NULL")
+	}
+	if lastStarted == nil {
+		q = q.Where("status = ? OR status = ?", StagedStatusStaged, StagedStatusApplied)
+	} else {
+		q = q.Where(
+			"status = ? OR (status = ? AND (applied_at IS NULL OR applied_at > ?))",
+			StagedStatusStaged, StagedStatusApplied, *lastStarted,
+		)
+	}
+	var rows []*StagedConfigChange
+	err := q.Order("created_at asc").Find(&rows).Error
+	return rows, err
+}
+
+// ListPendingRestartStagedConfigs returns applied on-restart config rows newer
+// than lastStarted that still owe a container publication.
+func (s *Store) ListPendingRestartStagedConfigs(ctx context.Context, serverID string, lastStarted *time.Time) ([]*StagedConfigChange, error) {
+	if serverID == "" {
+		return nil, errors.New("server id is required")
+	}
+	q := s.db.WithContext(ctx).
+		Table("staged_config_changes AS c").
+		Select("c.*").
+		Joins("LEFT JOIN server_update_batches AS b ON b.id = c.batch_id").
+		Joins("LEFT JOIN server_update_publications AS p ON p.batch_id = c.batch_id").
+		Where("c.server_id = ? AND c.apply_mode = ? AND c.status = ? AND c.applied_at IS NOT NULL",
+			serverID, StagedApplyOnRestart, StagedStatusApplied).
+		Where(`c.batch_id = '' OR c.batch_id IS NULL OR b.published_at IS NULL
+			OR c.applied_at > b.published_at
+			OR (p.phase IN ? AND c.id NOT IN (
+				SELECT value FROM json_each(CASE WHEN COALESCE(p.applied_config_ids, '') = '' THEN '[]' ELSE p.applied_config_ids END)
+			))`, []PublicationPhase{PublicationVerified, PublicationCleaned})
+	if lastStarted != nil {
+		q = q.Where("c.applied_at > ?", *lastStarted)
+	}
+	var rows []*StagedConfigChange
+	err := q.Order("c.applied_at asc").Find(&rows).Error
+	return rows, err
+}
+
 // ListBatchConfig returns staged config rows still waiting in one batch, oldest first.
 func (s *Store) ListBatchConfig(ctx context.Context, batchID string) ([]*StagedConfigChange, error) {
 	var rows []*StagedConfigChange
@@ -670,6 +917,11 @@ func (s *Store) ApplyStagedConfigChange(ctx context.Context, id string) (*Staged
 		}
 		if diff == nil {
 			return fmt.Errorf("staged payload must be a JSON object")
+		}
+		if configChangesReviewedModRuntime(diff) {
+			if err := ensureNoStagedReviewedModCandidatesTx(tx, staged.ServerID); err != nil {
+				return err
+			}
 		}
 		if err := guardStagedWorldLevel(tx, staged.ServerID, diff); err != nil {
 			return err
@@ -797,6 +1049,14 @@ func restoreStagedConfigPrevious(tx *gorm.DB, staged *StagedConfigChange) error 
 	}
 	if err := guardStagedWorldLevel(tx, staged.ServerID, prevDiff); err != nil {
 		return err
+	}
+	// Rolling back a runtime config change is a version/loader change too. It
+	// must not invalidate reviewed mod candidates that were staged after the
+	// original change was applied.
+	if configChangesReviewedModRuntime(prevDiff) {
+		if err := ensureNoStagedReviewedModCandidatesTx(tx, staged.ServerID); err != nil {
+			return err
+		}
 	}
 
 	live := &ServerConfig{}

@@ -22,6 +22,7 @@
 	import { cubicOut } from 'svelte/easing';
 	import { CalendarClock, Loader2, Save, Undo2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { motionDuration } from '../../motion';
 	import { wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import {
@@ -59,6 +60,7 @@
 	}
 
 	let { serverId, onSelectSection, restoreFocusTo = null }: Props = $props();
+	const demoMode = isPublicDemoSession();
 
 	/** Two carbon-shake cycles at --motion-slow (300ms each). */
 	const shakeMs = 600;
@@ -775,8 +777,9 @@
 	tabindex="-1"
 	class="schedule-focus-anchor"
 	data-schedule-focus-anchor="bar"
+	aria-label={dirtyCount > 0 ? 'Unsaved changes' : undefined}
 >
-	Unsaved changes
+	{#if !demoMode || dirtyCount > 0}Unsaved changes{/if}
 </span>
 
 {#if dirtyCount > 0}
@@ -1027,7 +1030,9 @@
 	   painting over the confirmation text. */
 	@media (max-width: 600px) {
 		:global(.schedule-focus-anchor) {
-			bottom: calc(var(--carbon-floating-bar-clearance, 0px) + 68px);
+			--carbon-focus-clearance: var(--carbon-floating-bar-clearance, 0px);
+			--carbon-focus-inset: var(--carbon-bottom-inset, 0px);
+			bottom: calc(max(var(--carbon-focus-clearance), var(--carbon-focus-inset)) + 112px);
 		}
 	}
 	:global(.schedule-focus-anchor:focus),

@@ -9,7 +9,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { create } from '@bufbuild/protobuf';
 	import { toast } from 'svelte-sonner';
 	import { authStore } from '$lib/stores/auth';
-	import { rpcClient } from '$lib/api/rpc-client';
+	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { formatRpcError } from '$lib/api/rpc-error';
 	import {
 		CarbonButton,
@@ -243,7 +243,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				error,
 				`Could not ${actionLabel(action).toLowerCase()} player(s).`
 			);
-			toast.error(errorMessage);
+			// The API interceptor already toasted this RPC. The inline message is
+			// the component's surface; a second toast only covers the row.
+			if (!wasRpcErrorToasted(error)) toast.error(errorMessage);
 		} finally {
 			busy = false;
 		}
@@ -282,7 +284,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await onDone?.();
 		} catch (error) {
 			undoMessage = formatRpcError(error, 'Undo failed. Check the audit history.');
-			toast.error(undoMessage);
+			if (!wasRpcErrorToasted(error)) toast.error(undoMessage);
 		} finally {
 			busy = false;
 		}

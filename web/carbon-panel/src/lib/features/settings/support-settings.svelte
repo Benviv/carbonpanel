@@ -33,7 +33,8 @@ one at https://mozilla.org/MPL/2.0/.
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { rpcClient } from '$lib/api/rpc-client';
+	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
+	import { inlineRpcMessage } from '$lib/api/rpc-error';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { serversStore } from '$lib/stores/servers';
 	import type { Server as ServerType } from '$lib/proto/carbonpanel/v1/common_pb';
@@ -144,11 +145,14 @@ one at https://mozilla.org/MPL/2.0/.
 				}
 			}
 		} catch (error) {
-			const message = error instanceof Error ? error.message : 'Unknown error occurred';
-			const action = upload ? 'upload' : 'generate';
-			toast.error(`Failed to ${action} support bundle`, {
-				description: message
-			});
+			// The interceptor already toasted a non-silent RPC refusal. When it did
+			// not, show the bounded message instead of a raw transport string.
+			if (!wasRpcErrorToasted(error)) {
+				const action = upload ? 'upload' : 'generate';
+				toast.error(`Failed to ${action} support bundle`, {
+					description: inlineRpcMessage(error, 'Unknown error occurred')
+				});
+			}
 		} finally {
 			generating = false;
 			uploading = false;
@@ -174,10 +178,11 @@ one at https://mozilla.org/MPL/2.0/.
 			bundlePath = null;
 			toast.success('Support bundle downloaded');
 		} catch (error) {
-			const message = error instanceof Error ? error.message : 'Unknown error occurred';
-			toast.error('Failed to download support bundle', {
-				description: message
-			});
+			if (!wasRpcErrorToasted(error)) {
+				toast.error('Failed to download support bundle', {
+					description: inlineRpcMessage(error, 'Unknown error occurred')
+				});
+			}
 		}
 	}
 

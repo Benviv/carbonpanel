@@ -10,8 +10,10 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -806,6 +808,50 @@ func main() {
 		}
 	}()
 
+	// Optional dedicated TLS 1.3 / mTLS listener for managed-node enrollment
+	// and runtime control RPCs (NodeControlService). Never mounted on the main
+	// panel HTTP mux.
+	var nodeControlSrv *http.Server
+	if cfg.NodeControl.Enabled {
+		ncCtx, ncCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ncHandler, ncTLS, ncErr := rpcServer.NodeControlHandler(ncCtx, cfg.NodeControl)
+		ncCancel()
+		if ncErr != nil {
+			log.Fatal("Failed to initialize node control listener: %v", ncErr)
+		}
+		ncListener, listenErr := net.Listen("tcp", cfg.NodeControl.ListenAddr)
+		if listenErr != nil {
+			log.Fatal("Failed to bind node control listener %s: %v", cfg.NodeControl.ListenAddr, listenErr)
+		}
+		readTimeout := time.Duration(cfg.Server.ReadTimeout) * time.Second
+		if readTimeout <= 0 {
+			readTimeout = 15 * time.Second
+		}
+		writeTimeout := time.Duration(cfg.Server.WriteTimeout) * time.Second
+		if writeTimeout <= 0 {
+			writeTimeout = 15 * time.Second
+		}
+		idleTimeout := time.Duration(cfg.Server.IdleTimeout) * time.Second
+		if idleTimeout <= 0 {
+			idleTimeout = 60 * time.Second
+		}
+		nodeControlSrv = applyPanelRequestLimits(&http.Server{
+			Addr:              cfg.NodeControl.ListenAddr,
+			Handler:           ncHandler,
+			TLSConfig:         ncTLS,
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       readTimeout,
+			WriteTimeout:      writeTimeout,
+			IdleTimeout:       idleTimeout,
+		})
+		go func() {
+			log.Info("Starting node control TLS listener on %s", ncListener.Addr())
+			if err := nodeControlSrv.Serve(tls.NewListener(ncListener, ncTLS)); err != nil && err != http.ErrServerClosed {
+				log.Error("Node control listener stopped with error: %v", err)
+			}
+		}()
+	}
+
 	// Wait for interrupt signal
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
@@ -824,6 +870,16 @@ func main() {
 	// Graceful shutdown with timeout
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+
+	// Drain the node control listener before slow container stops so it always
+	// receives a clean shutdown window.
+	if nodeControlSrv != nil {
+		ncShutdownCtx, ncShutdownCancel := context.WithTimeout(ctx, 5*time.Second)
+		if err := nodeControlSrv.Shutdown(ncShutdownCtx); err != nil {
+			log.Error("Node control server forced to shutdown: %v", err)
+		}
+		ncShutdownCancel()
+	}
 
 	// Stop managed containers if auto-stop is enabled
 	log.Info("Checking for managed containers...")

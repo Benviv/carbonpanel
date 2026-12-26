@@ -1,0 +1,201 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Read-only pull-request contract for the public demo. A change that can move
+# the demo matrix, declarations/registrations or build selector must prove the
+# generated matrix is still in sync, the demo artifact still compiles, and the
+# artifact-target gate is still eligible. This lane never deploys, publishes
+# Pages, creates a release or uses a deployment credential.
+
+name: Public demo contract
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/public-demo-artifact.yml'
+      - '.github/workflows/public-demo-contract.yml'
+      - '.github/workflows/public-demo-worker-rollout.yml'
+      - '.github/workflows/public-demo-serialized-activation.yml'
+      - 'proto/carbonpanel/v1/**'
+      - 'scripts/demo-gate/**'
+      - 'scripts/manual-review/e2e/bun.lock'
+      - 'scripts/manual-review/e2e/package.json'
+      - 'scripts/cloudflare_workers_*.py'
+      - 'scripts/public_demo_*.py'
+      - 'scripts/review/browser.mjs'
+      - 'scripts/review/setup-browser.mjs'
+      - 'scripts/test_cloudflare_workers_*.py'
+      - 'scripts/test_public_demo_*.py'
+      - 'scripts/web-build-selector.test.mjs'
+      - 'scripts/web-build.sh'
+      - 'scripts/web-demo-build.sh'
+      - 'web/carbon-panel/bun.lock'
+      - 'web/carbon-panel/package.json'
+      - 'web/carbon-panel/src/lib/public-demo/**'
+      - 'web/carbon-panel/src/routes/**'
+      - 'web/carbon-panel/sveltekit.config.js'
+      - 'web/carbon-panel/vite.config.ts'
+  pull_request:
+    paths:
+      - '.github/workflows/public-demo-artifact.yml'
+      - '.github/workflows/public-demo-contract.yml'
+      - '.github/workflows/public-demo-worker-rollout.yml'
+      - '.github/workflows/public-demo-serialized-activation.yml'
+      - 'proto/carbonpanel/v1/**'
+      - 'scripts/demo-gate/**'
+      - 'scripts/manual-review/e2e/bun.lock'
+      - 'scripts/manual-review/e2e/package.json'
+      - 'scripts/cloudflare_workers_*.py'
+      - 'scripts/public_demo_*.py'
+      - 'scripts/review/browser.mjs'
+      - 'scripts/review/setup-browser.mjs'
+      - 'scripts/test_cloudflare_workers_*.py'
+      - 'scripts/test_public_demo_*.py'
+      - 'scripts/web-build-selector.test.mjs'
+      - 'scripts/web-build.sh'
+      - 'scripts/web-demo-build.sh'
+      - 'web/carbon-panel/bun.lock'
+      - 'web/carbon-panel/package.json'
+      - 'web/carbon-panel/src/lib/public-demo/**'
+      - 'web/carbon-panel/src/routes/**'
+      - 'web/carbon-panel/sveltekit.config.js'
+      - 'web/carbon-panel/vite.config.ts'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: Public demo contract checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.2'
+
+      - name: Install frontend dependencies
+        working-directory: web/carbon-panel
+        run: bun install --frozen-lockfile
+
+      - name: Test the public-demo artifact contract
+        run: |
+          python3 -m unittest \
+            scripts.test_public_demo_artifact scripts.test_public_demo_preflight scripts.test_public_demo_checkpoint \
+            scripts.test_cloudflare_workers_promotion scripts.test_cloudflare_workers_version_upload \
+            scripts.test_cloudflare_workers_upload_proof scripts.test_public_demo_worker_rollout \
+            scripts.test_public_demo_activation_intent scripts.test_public_demo_requalification \
+            scripts.test_public_demo_pending_checkpoint
+
+      # The full directory run also includes gate-browser.test.mjs, which drives
+      # Chromium. This step keeps only the unit suites; the artifact gate below
+      # provides the browser evidence.
+      - name: Run demo-gate unit suites
+        run: |
+          node --test \
+            scripts/demo-gate/allowlist.test.mjs \
+            scripts/demo-gate/artifact.test.mjs \
+            scripts/demo-gate/capture.test.mjs \
+            scripts/demo-gate/eligibility.test.mjs \
+            scripts/demo-gate/inventory.test.mjs \
+            scripts/demo-gate/registrations.test.mjs \
+            scripts/demo-gate/run.test.mjs \
+            scripts/demo-gate/static-origin.test.mjs
+
+      - name: Run web build selector contract
+        run: node --test scripts/web-build-selector.test.mjs
+
+      - name: Build the demo artifact
+        env:
+          CARBONPANEL_BUILD_PROFILE: demo
+          APP_VERSION: ci-contract
+        run: |
+          CARBONPANEL_DEMO_SOURCE="$(git rev-parse HEAD)"
+          export CARBONPANEL_DEMO_SOURCE
+          test ! -e web/carbon-panel/build/index.html
+          bash scripts/web-demo-build.sh
+          test ! -e web/carbon-panel/build/index.html
+          test -f web/carbon-panel/demo-build/index.html
+          test -f web/carbon-panel/demo-build/demo-manifest.json
+          test -f web/carbon-panel/demo-build/demo.json
+
+      - name: Build and scan the ordinary artifact
+        timeout-minutes: 20
+        env:
+          DEMO_ARTIFACT_REQUIRED: '1'
+        run: node --test scripts/demo-gate/ordinary-artifact.test.mjs
+
+      - name: Install the gate browser harness
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/carbonpanel-demo-gate-browsers
+        run: node scripts/review/setup-browser.mjs --with-deps
+
+      # The baseline self-test proves the gate rejects a known-bad page. It is
+      # judged against the exact 11-row baseline set, so a row that is skipped
+      # or missing makes the run ineligible and fails this step; --self-test
+      # exits non-zero for that verdict. The explicit check fails closed even if
+      # the CLI contract regresses.
+      - name: Run the baseline self-test
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/carbonpanel-demo-gate-browsers
+        run: |
+          node scripts/demo-gate/run.mjs --self-test --out tmp/demo-gate-self-test
+          node --input-type=module -e "
+            import { readFileSync } from 'node:fs';
+            const report = JSON.parse(readFileSync('tmp/demo-gate-self-test/gate.json', 'utf8'));
+            const notPassed = report.checks.filter((check) => check.status !== 'passed');
+            if (!report.eligibility.eligible || notPassed.length > 0) {
+              console.error('self-test is not eligible:', report.eligibility.blockers.join('; '));
+              console.error('rows not passed:', notPassed.map((check) => check.id + ' ' + check.status).join(', '));
+              process.exit(1);
+            }
+            console.log('self-test eligible:', report.checks.length, 'baseline rows passed');
+          "
+
+      - name: Upload self-test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-demo-self-test-evidence-${{ github.sha }}
+          path: tmp/demo-gate-self-test/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Run the artifact-target demo gate
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/carbonpanel-demo-gate-browsers
+        run: |
+          node scripts/demo-gate/run.mjs \
+            --artifact web/carbon-panel/demo-build \
+            --head "$(git rev-parse HEAD)" \
+            --target artifact \
+            --out tmp/demo-gate-output
+
+      - name: Upload gate evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-demo-gate-evidence-${{ github.sha }}
+          path: tmp/demo-gate-output/
+          if-no-files-found: warn
+          retention-days: 14

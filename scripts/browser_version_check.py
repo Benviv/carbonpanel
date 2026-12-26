@@ -160,7 +160,6 @@ def main():
         return [
             "data-version-switcher", 'aria-label="Documentation version"',
             '<label for="version-channel-select"',
-            'onchange="location.assign(this.value)"',
             f"{index['repository']}/commit/{entry['revision']}",
             f'data-channel-revision="{entry["revision"]}"',
             f'data-channel-digest="{entry["digest"]}"',

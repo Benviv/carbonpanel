@@ -84,13 +84,26 @@ export const authInterceptor: Interceptor = (next) => async (req) => {
 				: new Error(message, { cause: error });
 
 		if (!isSilent && !onLoginPage) {
-			if (!recentErrorToasts.has(message)) {
-				recentErrorToasts.add(message);
+			// Deduplicate the underlying refusal, not its rendered copy. Several
+			// distinct failures share one formatted message (Unimplemented always
+			// renders the same sentence), so keying on `message` would suppress a
+			// later, different refusal for three seconds and leave it tagged as
+			// already shown. Include the operation, transport code and raw server
+			// message so only a genuinely repeated refusal is deduplicated.
+			const operation = `${req.service.typeName}/${req.method.name}`;
+			const dedupeKey =
+				error instanceof ConnectError
+					? `${operation}:${error.code}:${error.rawMessage || message}`
+					: `${operation}:${message}`;
+			if (!recentErrorToasts.has(dedupeKey)) {
+				recentErrorToasts.add(dedupeKey);
 				toast.error(message);
-				setTimeout(() => recentErrorToasts.delete(message), 3000);
+				setTimeout(() => recentErrorToasts.delete(dedupeKey), 3000);
 			}
 			// Tag the error so a caller that also reports failures does not show
-			// the same problem twice.
+			// the same problem twice. A deduplicated repeat is still presented by
+			// the toast already on screen, so it stays tagged; a later distinct
+			// refusal has a different key, is toasted above, and is tagged there.
 			(displayError as Error & { __rpcToasted?: boolean }).__rpcToasted = true;
 		}
 		throw displayError;

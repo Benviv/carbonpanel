@@ -48,6 +48,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 <ServerTabPanel
 	title="Players"
 	description="Manage players and access for {server.name || 'this server'}."
+	narrowNatural
 >
 	{#snippet actions()}
 		<CarbonButton
@@ -66,7 +67,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		{/if}
 	{/snippet}
 
-	<div class="min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+	<div class="min-h-0 flex-1 overflow-auto p-3 max-md:flex-none max-md:overflow-visible sm:p-4">
 		{#if loadError}
 			<CarbonErrorState title="Could not load players" message={loadError} onretry={loadPlayers} />
 		{:else if mounted}

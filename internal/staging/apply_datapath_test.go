@@ -189,10 +189,13 @@ func TestNextRestartCommitOwnsDataPathUntilItReturns(t *testing.T) {
 	require.NotNil(t, undo)
 	require.ErrorIs(t, writeErr, module.ErrStagedPublication)
 
-	write, err := module.TryBeginServerDataWrite(server.ID)
-	require.NoError(t, err, "the commit must release its claim on the success path")
-	write.Release()
+	_, writeErr = module.TryBeginServerDataWrite(server.ID)
+	require.ErrorIs(t, writeErr, module.ErrStagedPublication, "the commit keeps its claim until undo or finish")
 	require.NoError(t, undo.Undo())
+
+	write, err := module.TryBeginServerDataWrite(server.ID)
+	require.NoError(t, err, "undo releases the commit claim")
+	write.Release()
 }
 
 // A failure after CommitNextRestartFiles has taken the data-path claim must

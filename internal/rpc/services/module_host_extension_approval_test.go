@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	"github.com/athNdev/carbon-panel/internal/activity"
 	"github.com/athNdev/carbon-panel/internal/auth"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
@@ -141,6 +142,60 @@ func TestRecreateModuleHostExtensionRefreshesApproval(t *testing.T) {
 	approval := decodeStoredApproval(t, stored.HostExtensionApproval)
 	require.Equal(t, "u-1", approval.ActorID)
 	require.Equal(t, templateID, approval.TemplateID)
+}
+
+// A start or restart by a user who passes the named-profile check may build the
+// module's container from the template, and that check is what allows it. The
+// stored approval here is not valid. A start with no request behind it is
+// refused for that and audited. These requests must go on to the daemon.
+func TestStartAndRestartModuleProvisionUnderTheRequestGrant(t *testing.T) {
+	cases := []struct {
+		name      string
+		container string
+		status    storage.ModuleStatus
+		call      func(ctx context.Context, svc *ModuleService, id string) error
+	}{
+		{"start without a container", "", storage.ModuleStatusStopped, startModuleRPC},
+		{"start with a stale container", "stale-container", storage.ModuleStatusRunning, startModuleRPC},
+		{"restart with a stale container", "stale-container", storage.ModuleStatusRunning, restartModuleRPC},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store, _, serverID, templateID := profileFixture(t, ctx, hostExtensionMetadata())
+			manager, _ := newCountingProfileManager(t, store)
+			mod := &storage.Module{
+				ID: "grant-module", Name: "extension", ServerID: serverID, TemplateID: templateID,
+				NodeID: "local", Status: tc.status, ContainerID: tc.container, HostExtensionApproval: "stale",
+			}
+			require.NoError(t, store.CreateModule(ctx, mod))
+			svc := &ModuleService{store: store, moduleManager: manager, enforcer: profileAuthorizer{allow: true}, log: logger.New()}
+
+			// The daemon refuses all container work, so the build itself fails.
+			err := tc.call(hostExtensionUser(), svc, mod.ID)
+			require.Error(t, err)
+			require.False(t, module.IsHostExtensionProvisioningDenied(err), "the request's grant did not reach the manager: %v", err)
+
+			var denials int64
+			require.NoError(t, store.DB().Model(&storage.ActivityLog{}).
+				Where("event = ? AND subject_id = ?", activity.EventModuleHostExtensionProvisionDenied, mod.ID).
+				Count(&denials).Error)
+			require.Zero(t, denials, "a granted request was audited as a denied provision")
+			stored, err := store.GetModule(ctx, mod.ID)
+			require.NoError(t, err)
+			require.Equal(t, storage.ModuleStatusError, stored.Status, "want the build tried at the daemon and its failure recorded")
+		})
+	}
+}
+
+func startModuleRPC(ctx context.Context, svc *ModuleService, id string) error {
+	_, err := svc.StartModule(ctx, connect.NewRequest(&v1.StartModuleRequest{Id: id}))
+	return err
+}
+
+func restartModuleRPC(ctx context.Context, svc *ModuleService, id string) error {
+	_, err := svc.RestartModule(ctx, connect.NewRequest(&v1.RestartModuleRequest{Id: id}))
+	return err
 }
 
 func TestUpdateModuleBaselineProfileWritesNoApproval(t *testing.T) {

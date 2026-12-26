@@ -4,10 +4,12 @@ package staging
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path"
@@ -22,52 +24,200 @@ import (
 const undoRoot = ".carbon-panel/undo"
 
 type undoEntry struct {
+	RowID   string `json:"row_id,omitempty"`
 	Target  string `json:"target"`
+	Source  string `json:"source,omitempty"`
+	Action  string `json:"action,omitempty"`
 	Backup  string `json:"backup,omitempty"`
 	Existed bool   `json:"existed"`
 	Size    int64  `json:"size"`
 	SHA256  string `json:"sha256,omitempty"`
 }
 
-func copyStream(ctx context.Context, acc nodestorage.Accessor, src, dst string, want *undoEntry, limit int64) (int64, string, error) {
+type streamCopy struct {
+	size            int64
+	sha256          string
+	sha512          string
+	commitAttempted bool
+}
+
+// copyStream copies one bounded file. A non-empty reviewedSHA512 must match
+// the bytes read from src on this stream before the writer commits, so a
+// payload that changed after review is never adopted by the live tree.
+func copyStream(ctx context.Context, acc nodestorage.Accessor, src, dst string, want *undoEntry, reviewedSHA512 string, stageStream bool, limit int64) (streamCopy, error) {
+	var result streamCopy
 	r, err := acc.OpenRead(ctx, src)
 	if err != nil {
-		return 0, "", err
+		return result, err
 	}
 	defer func() { _ = r.Close() }()
 	w, err := acc.BeginWrite(ctx, dst, max(1, limit))
 	if err != nil {
-		return 0, "", err
+		return result, err
 	}
 	defer func() { _ = w.Close() }()
 	h := sha256.New()
-	n, err := io.CopyBuffer(io.MultiWriter(w, h), io.LimitReader(r, limit+1), make([]byte, storageworker.ChunkBytes))
+	h512 := sha512.New()
+	n, err := io.CopyBuffer(io.MultiWriter(w, h, h512), io.LimitReader(r, limit+1), make([]byte, storageworker.ChunkBytes))
 	err = errors.Join(err, r.Close())
+	result.size = n
 	if err != nil {
-		return n, "", err
+		return result, err
 	}
 	if n > limit {
-		return n, "", fmt.Errorf("staged transfer exceeds %d bytes", limit)
+		return result, fmt.Errorf("staged transfer exceeds %d bytes", limit)
 	}
-	sum := hex.EncodeToString(h.Sum(nil))
-	if want != nil && (n != want.Size || sum != want.SHA256) {
-		return n, sum, fmt.Errorf("staged recovery checksum mismatch for %s", want.Target)
+	result.sha256 = hex.EncodeToString(h.Sum(nil))
+	result.sha512 = hex.EncodeToString(h512.Sum(nil))
+	if want != nil && (n != want.Size || result.sha256 != want.SHA256) {
+		return result, fmt.Errorf("staged recovery checksum mismatch for %s", want.Target)
 	}
+	if reviewedSHA512 != "" && !strings.EqualFold(result.sha512, reviewedSHA512) {
+		if stageStream {
+			return result, fmt.Errorf("staged bytes no longer match the durable approved SHA-512; re-review and re-stage the update")
+		}
+		return result, fmt.Errorf("live target %q changed since review; staged bytes preserved", src)
+	}
+	// Mark before Commit so an unacknowledged commit still triggers recovery
+	// restoration rather than silently skipping a possibly written target.
+	result.commitAttempted = true
 	if err = w.Commit(); err != nil {
-		return n, sum, err
+		return result, err
 	}
-	return n, sum, nil
+	return result, nil
 }
 
-func commitStreamingFiles(ctx context.Context, acc nodestorage.Accessor, rows []storage.StagedContentChange) ([]fileSnap, error) {
-	type pending struct{ source, target, action string }
-	var files []pending
+// fileDigest reads one regular file without loading it into memory and verifies
+// it did not change while the digest was being calculated.
+func fileDigest(ctx context.Context, acc nodestorage.Accessor, target string, limit int64, digest hash.Hash) (int64, string, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, "", err
+	}
+	before, err := acc.Stat(target)
+	if err != nil {
+		return 0, "", err
+	}
+	if !before.Mode().IsRegular() {
+		return 0, "", fmt.Errorf("staged target %s is not a regular file", target)
+	}
+	r, err := acc.OpenRead(ctx, target)
+	if err != nil {
+		return 0, "", err
+	}
+	n, copyErr := io.CopyBuffer(digest, io.LimitReader(r, limit+1), make([]byte, storageworker.ChunkBytes))
+	closeErr := r.Close()
+	if err := errors.Join(copyErr, closeErr); err != nil {
+		return 0, "", err
+	}
+	if n > limit {
+		return 0, "", fmt.Errorf("staged target %s exceeds %d bytes", target, limit)
+	}
+	after, err := acc.Stat(target)
+	if err != nil {
+		return 0, "", err
+	}
+	if !after.Mode().IsRegular() || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) || n != before.Size() {
+		return 0, "", fmt.Errorf("staged target %s changed while reading checksum", target)
+	}
+	return n, hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+func fileSHA256(ctx context.Context, acc nodestorage.Accessor, target string) (int64, string, error) {
+	return fileDigest(ctx, acc, target, storageworker.MaxStreamBytes, sha256.New())
+}
+
+func fileSHA512(ctx context.Context, acc nodestorage.Accessor, target string, limit int64) (string, error) {
+	_, sum, err := fileDigest(ctx, acc, target, limit, sha512.New())
+	return sum, err
+}
+
+func validSHA512Hex(value string) bool {
+	raw, err := hex.DecodeString(value)
+	return err == nil && len(raw) == sha512.Size
+}
+
+// errStagedLiveDrift marks a reviewed target whose live bytes no longer match
+// the digest observed when the batch was reviewed. The guard is checked again
+// next to the live writer commit, not only while taking the undo snapshot.
+var errStagedLiveDrift = errors.New("reviewed live digest changed after staging")
+
+// liveDriftGuard binds a staged target to the reviewed live digest so the
+// target and its precondition cannot be compared against the wrong row. The
+// zero value means the row has no reviewed precondition (an ordinary upload).
+type liveDriftGuard struct {
+	target string
+	sha512 string
+}
+
+func (g liveDriftGuard) empty() bool {
+	return g.sha512 == ""
+}
+
+func (g liveDriftGuard) matchesSnapshot(sum512 string) error {
+	if g.empty() || strings.EqualFold(sum512, g.sha512) {
+		return nil
+	}
+	return fmt.Errorf("%w: staged target %s changed after staging: expected SHA-512 %s but found %s", errStagedLiveDrift, g.target, g.sha512, sum512)
+}
+
+// verifyLive re-reads the live target immediately before its writer commits.
+// The staged publisher holds the exclusive staged-publication gate in
+// internal/module, serializing it against panel writes that take
+// TryBeginServerDataWrite (such as FileService writes and archive exports).
+// Legacy handlers that bypass that gate and processes outside the panel are
+// still not an atomic compare-and-swap and can race the final writer.
+func (g liveDriftGuard) verifyLive(ctx context.Context, acc nodestorage.Accessor) error {
+	if g.empty() {
+		return nil
+	}
+	got, err := fileSHA512(ctx, acc, g.target, storageworker.MaxStreamBytes)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("%w: staged target %s changed after staging: expected SHA-512 %s but the live file is missing", errStagedLiveDrift, g.target, g.sha512)
+		}
+		return fmt.Errorf("recheck staged target %s before commit: %w", g.target, err)
+	}
+	if !strings.EqualFold(got, g.sha512) {
+		return fmt.Errorf("%w: staged target %s changed after staging: expected SHA-512 %s but found %s", errStagedLiveDrift, g.target, g.sha512, got)
+	}
+	return nil
+}
+
+type pendingFile struct {
+	rowID               string
+	kind                string
+	source              string
+	target              string
+	action              string
+	guard               liveDriftGuard
+	expectedStageSha512 string
+}
+
+func normalizeStagedTarget(target string) string {
+	return strings.TrimSuffix(strings.ToLower(path.Clean(strings.ReplaceAll(target, "\\", "/"))), "/")
+}
+
+func buildStreamingFiles(acc nodestorage.Accessor, rows []storage.StagedContentChange) ([]pendingFile, error) {
+	var files []pendingFile
+	byTarget := make(map[string]int)
+	appendFile := func(item pendingFile) error {
+		norm := normalizeStagedTarget(item.target)
+		if norm == undoRoot || strings.HasPrefix(norm, undoRoot+"/") {
+			return fmt.Errorf("staged target %q is reserved for recovery", item.target)
+		}
+		if prev, exists := byTarget[norm]; exists {
+			return fmt.Errorf("staged batch has duplicate target %q (entries %d and %d)", item.target, prev, len(files))
+		}
+		byTarget[norm] = len(files)
+		files = append(files, item)
+		return nil
+	}
 	for _, row := range rows {
 		if row.Kind == storage.StagedKindModule {
 			continue
 		}
-		target := strings.ToLower(path.Clean(strings.ReplaceAll(row.TargetPath, "\\", "/")))
-		if target == undoRoot || strings.HasPrefix(target, undoRoot+"/") {
+		norm := normalizeStagedTarget(row.TargetPath)
+		if norm == undoRoot || strings.HasPrefix(norm, undoRoot+"/") {
 			return nil, fmt.Errorf("staged target %q is reserved for recovery", row.TargetPath)
 		}
 		if row.Kind == storage.StagedKindModpack {
@@ -76,24 +226,88 @@ func commitStreamingFiles(ctx context.Context, acc nodestorage.Accessor, rows []
 				return nil, err
 			}
 			for _, e := range entries {
-				files = append(files, pending{source: e.stage, target: e.live, action: storage.StagedActionReplace})
+				if err := appendFile(pendingFile{rowID: row.ID, kind: row.Kind, source: e.stage, target: e.live, action: storage.StagedActionReplace}); err != nil {
+					return nil, err
+				}
 			}
 		} else {
-			files = append(files, pending{source: row.StagePath, target: row.TargetPath, action: row.Action})
+			item := pendingFile{
+				rowID: row.ID, kind: row.Kind, source: row.StagePath, target: row.TargetPath, action: row.Action,
+				guard: liveDriftGuard{target: row.TargetPath, sha512: row.ExpectedLiveSha512},
+			}
+			// A provider-reviewed mod publication requires durable approved
+			// release identity and digest; rows without them must be re-reviewed.
+			if row.Kind == storage.StagedKindMod && row.ExpectedLiveSha512 != "" {
+				if row.ApprovedSha512 == "" {
+					return nil, fmt.Errorf("staged mod candidate %s was recorded before durable approved digests; re-review and re-stage the update: %w", row.FileName, storage.ErrStagedModApprovalMissing)
+				}
+				if !validSHA512Hex(row.ApprovedSha512) {
+					return nil, fmt.Errorf("staged mod candidate %s has an invalid durable approved SHA-512; re-review and re-stage the update: %w", row.FileName, storage.ErrStagedModApprovalInvalid)
+				}
+				if row.ApprovedProvider == "" || row.ApprovedProjectID == "" || row.ApprovedVersionID == "" || row.ApprovedFilename == "" {
+					return nil, fmt.Errorf("staged mod candidate %s has no durable approved release identity; re-review and re-stage the update: %w", row.FileName, storage.ErrStagedModApprovalIdentityMissing)
+				}
+				item.expectedStageSha512 = row.ApprovedSha512
+			}
+			if err := appendFile(item); err != nil {
+				return nil, err
+			}
 		}
 	}
+	return files, nil
+}
+
+func commitStreamingFiles(ctx context.Context, acc nodestorage.Accessor, rows []storage.StagedContentChange, publication *publicationAttempt) ([]fileSnap, error) {
+	files, err := buildStreamingFiles(acc, rows)
+	if err != nil {
+		return nil, err
+	}
 	if len(files) == 0 {
+		if publication != nil && len(rows) > 0 {
+			if publication.phase() == storage.PublicationPreparing {
+				if err := publication.recordSnapshot(ctx, []undoEntry{}); err != nil {
+					return nil, err
+				}
+			}
+			if publication.phase() == storage.PublicationPrepared {
+				if err := publication.markApplying(ctx); err != nil {
+					return nil, err
+				}
+			}
+		}
 		return nil, nil
 	}
 	if len(files) > 500000 {
 		return nil, errors.New("staged batch has too many files")
 	}
 	batchID := rows[0].BatchID
+	if publication != nil && publication.record != nil && publication.record.BatchID != "" {
+		batchID = publication.record.BatchID
+	}
 	if _, err := uuid.Parse(batchID); err != nil {
 		return nil, fmt.Errorf("invalid staged batch recovery identity: %w", err)
 	}
 	recovery := path.Join(undoRoot, batchID)
-	if _, err := acc.Stat(recovery); err == nil {
+	if publication != nil {
+		restored, err := preparePublicationRecovery(ctx, acc, publication, batchID, recovery)
+		if err != nil {
+			return nil, err
+		}
+		if restored {
+			reloaded, err := publication.store.ListBatchContent(ctx, batchID)
+			if err != nil {
+				return nil, err
+			}
+			rows = reloaded
+			files, err = buildStreamingFiles(acc, rows)
+			if err != nil {
+				return nil, err
+			}
+			if len(files) == 0 {
+				return nil, nil
+			}
+		}
+	} else if _, err := acc.Stat(recovery); err == nil {
 		return nil, fmt.Errorf("staged recovery %q exists; recover before retrying", recovery)
 	} else if !os.IsNotExist(err) {
 		return nil, err
@@ -113,7 +327,7 @@ func commitStreamingFiles(ctx context.Context, acc nodestorage.Accessor, rows []
 			return abortPreparation(err)
 		}
 		item := fileSnap{target: file.target, recoveryRoot: recovery}
-		record := undoEntry{Target: file.target}
+		record := undoEntry{RowID: file.rowID, Target: file.target, Source: file.source, Action: file.action}
 		if err == nil {
 			if !info.Mode().IsRegular() {
 				return abortPreparation(fmt.Errorf("staged target %s is not a regular file", file.target))
@@ -122,49 +336,72 @@ func commitStreamingFiles(ctx context.Context, acc nodestorage.Accessor, rows []
 			item.backup = path.Join(recovery, fmt.Sprintf("%06d.data", i))
 			record.Existed = true
 			record.Backup = item.backup
-			n, sum, err := copyStream(ctx, acc, file.target, item.backup, nil, storageworker.MaxStreamBytes-total)
+			copied, err := copyStream(ctx, acc, file.target, item.backup, nil, "", false, storageworker.MaxStreamBytes-total)
 			if err != nil {
 				return abortPreparation(err)
 			}
-			total += n
+			if err := file.guard.matchesSnapshot(copied.sha512); err != nil {
+				return abortPreparation(err)
+			}
+			total += copied.size
 			if total > storageworker.MaxStreamBytes {
 				return abortPreparation(errors.New("staged undo exceeds 64 GiB limit"))
 			}
-			record.Size = n
-			record.SHA256 = sum
-			item.size = n
-			item.sha256 = sum
+			record.Size = copied.size
+			record.SHA256 = copied.sha256
+			item.size = copied.size
+			item.sha256 = copied.sha256
+		} else if !file.guard.empty() {
+			return abortPreparation(fmt.Errorf("%w: staged target %s changed after staging: expected SHA-512 %s but the live file is missing", errStagedLiveDrift, file.guard.target, file.guard.sha512))
 		}
 		snaps = append(snaps, item)
 		manifest = append(manifest, record)
 	}
-	body, err := json.Marshal(struct {
-		Version int         `json:"version"`
-		BatchID string      `json:"batch_id"`
-		Entries []undoEntry `json:"entries"`
-	}{1, batchID, manifest})
-	if err != nil {
-		return abortPreparation(err)
+	if publication != nil {
+		if err := publication.recordSnapshot(ctx, manifest); err != nil {
+			return abortPreparation(err)
+		}
+		if err := publication.markApplying(ctx); err != nil {
+			return abortPreparation(err)
+		}
+	} else {
+		body, err := json.Marshal(struct {
+			Version int         `json:"version"`
+			BatchID string      `json:"batch_id"`
+			Entries []undoEntry `json:"entries"`
+		}{1, batchID, manifest})
+		if err != nil {
+			return abortPreparation(err)
+		}
+		if err := acc.WriteFile(path.Join(recovery, "manifest.json"), body); err != nil {
+			return abortPreparation(err)
+		}
 	}
-	if err := acc.WriteFile(path.Join(recovery, "manifest.json"), body); err != nil {
-		return abortPreparation(err)
-	}
-	// All old contents and the recovery manifest exist before the first mutation.
+	// All old contents and the recovery snapshot exist before the first mutation.
 	var published int64
-	for _, file := range files {
+	for i, file := range files {
 		if err := ctx.Err(); err != nil {
 			return snaps, err
 		}
+		if err := file.guard.verifyLive(ctx, acc); err != nil {
+			return snaps, err
+		}
 		if file.action == storage.StagedActionDelete {
-			if err := acc.Remove(file.target); err != nil && !os.IsNotExist(err) {
-				return snaps, err
+			err := acc.Remove(file.target)
+			if os.IsNotExist(err) {
+				continue
 			}
-		} else {
-			n, _, err := copyStream(ctx, acc, file.source, file.target, nil, storageworker.MaxStreamBytes-published)
+			snaps[i].mutated = true
 			if err != nil {
 				return snaps, err
 			}
-			published += n
+		} else {
+			copied, err := copyStream(ctx, acc, file.source, file.target, nil, file.expectedStageSha512, true, storageworker.MaxStreamBytes-published)
+			snaps[i].mutated = copied.commitAttempted
+			if err != nil {
+				return snaps, err
+			}
+			published += copied.size
 		}
 	}
 	return snaps, nil
@@ -174,8 +411,11 @@ func restoreFiles(ctx context.Context, acc nodestorage.Accessor, snaps []fileSna
 	var failed error
 	for i := len(snaps) - 1; i >= 0; i-- {
 		item := snaps[i]
+		if !item.mutated {
+			continue
+		}
 		if item.existed {
-			_, _, err := copyStream(ctx, acc, item.backup, item.target, &undoEntry{Target: item.target, Size: item.size, SHA256: item.sha256}, item.size)
+			_, err := copyStream(ctx, acc, item.backup, item.target, &undoEntry{Target: item.target, Size: item.size, SHA256: item.sha256}, "", false, item.size)
 			if err != nil {
 				failed = errors.Join(failed, fmt.Errorf("staged rollback incomplete; recovery %q: %w", item.recoveryRoot, err))
 			}

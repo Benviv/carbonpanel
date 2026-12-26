@@ -18,6 +18,7 @@ one at https://mozilla.org/MPL/2.0/.
 		CarbonConfirm
 	} from '$lib/components/carbon';
 	import DynamicIcon from '$lib/components/ui/DynamicIcon.svelte';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { toast } from 'svelte-sonner';
 	import type { ModuleTemplate } from '$lib/proto/carbonpanel/v1/module_pb';
@@ -26,6 +27,12 @@ one at https://mozilla.org/MPL/2.0/.
 	import ModuleTemplateCreateDialog from '$lib/components/server-ui/ModuleTemplateCreateDialog.svelte';
 	import { onMount } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
+
+	interface Props {
+		demoMode?: boolean;
+	}
+	let { demoMode = isPublicDemoSession() }: Props = $props();
+	const CREATE_TEMPLATE_REFUSAL = 'Creating module templates is not available in the public demo.';
 
 	let templates = $state<ModuleTemplate[]>([]);
 	let loading = $state(true);
@@ -122,15 +129,21 @@ one at https://mozilla.org/MPL/2.0/.
 				Refresh
 			</CarbonButton>
 
-			<CarbonButton
-				kind="primary"
-				size="sm"
-				class="rounded-none"
-				onclick={() => (createDialogOpen = true)}
-			>
-				<Plus class="h-4 w-4" />
-				Create Template
-			</CarbonButton>
+			{#if demoMode}
+				<p class="font-sans text-xs text-muted-foreground" data-demo-create-template-refusal>
+					{CREATE_TEMPLATE_REFUSAL}
+				</p>
+			{:else}
+				<CarbonButton
+					kind="primary"
+					size="sm"
+					class="rounded-none"
+					onclick={() => (createDialogOpen = true)}
+				>
+					<Plus class="h-4 w-4" />
+					Create Template
+				</CarbonButton>
+			{/if}
 		</div>
 	{/snippet}
 
@@ -173,13 +186,21 @@ one at https://mozilla.org/MPL/2.0/.
 				<td colspan="6" class="py-16 text-center text-muted-foreground">
 					<Layers class="mx-auto mb-3 h-10 w-10 text-muted-foreground" />
 					<p class="text-sm font-semibold text-foreground">No module templates found</p>
-					<p class="mt-1 text-xs text-muted-foreground">Create a custom module blueprint.</p>
-					<div class="mt-4">
-						<CarbonButton size="sm" class="rounded-none" onclick={() => (createDialogOpen = true)}>
-							<Plus class="h-4 w-4" />
-							Create Template
-						</CarbonButton>
-					</div>
+					<p class="mt-1 text-xs text-muted-foreground">
+						{demoMode ? CREATE_TEMPLATE_REFUSAL : 'Create a custom module blueprint.'}
+					</p>
+					{#if !demoMode}
+						<div class="mt-4">
+							<CarbonButton
+								size="sm"
+								class="rounded-none"
+								onclick={() => (createDialogOpen = true)}
+							>
+								<Plus class="h-4 w-4" />
+								Create Template
+							</CarbonButton>
+						</div>
+					{/if}
 				</td>
 			</tr>
 		{:else}

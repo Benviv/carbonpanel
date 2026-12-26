@@ -12,9 +12,16 @@ one at https://mozilla.org/MPL/2.0/.
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent } from '$lib/components/ui/card';
 	import { Badge } from '$lib/components/ui/badge';
-	import { CarbonButton, CarbonConfirm, CarbonSpinner } from '$lib/components/carbon';
+	import {
+		CarbonButton,
+		CarbonConfirm,
+		CarbonErrorState,
+		CarbonSpinner,
+		CarbonTag
+	} from '$lib/components/carbon';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
 	import { rpcClient, silentCallOptions, wasRpcErrorToasted } from '$lib/api/rpc-client';
+	import { PANEL_TRANSPORT_KIND } from '$lib/api/panel-transport';
 	import { toast } from 'svelte-sonner';
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import type { Module, ModuleTemplate } from '$lib/proto/carbonpanel/v1/module_pb';
@@ -56,7 +63,11 @@ one at https://mozilla.org/MPL/2.0/.
 	let modules = $state<Module[]>([]);
 	let templates = $state<ModuleTemplate[]>([]);
 	let loading = $state(true);
+	let loadError = $state('');
 	let actionLoading = $state<string | null>(null);
+	// Public demo modules are seeded read-back rows; lifecycle controls and
+	// template edits remain typed Unavailable.
+	const readOnly = (PANEL_TRANSPORT_KIND as string) === 'public-demo';
 	let aliasValues = $state<Record<string, Record<string, string>>>({});
 
 	// Dialog state
@@ -69,14 +80,33 @@ one at https://mozilla.org/MPL/2.0/.
 	let hasLoaded = false;
 	let previousServerId = $state(server.id);
 	let pollingInterval: ReturnType<typeof setInterval> | null = null;
+	// Only the newest listing for the still-selected server may touch the view.
+	// A slow failure for the previous server must not set loadError after a
+	// switch or clear the new server's loading state.
+	let requestNumber = 0;
+	// The non-silent request that owns the full-tab spinner. A silent poll can
+	// become the newest request while a non-silent load is in flight; without
+	// recording ownership here the silenced load would skip its `finally` and
+	// strand `loading` on top of the fresher rows.
+	let loadingRequest = 0;
+
+	function releaseLoading(request: number) {
+		if (loadingRequest !== request) return;
+		loadingRequest = 0;
+		loading = false;
+	}
 
 	// Reset state when server changes
 	$effect(() => {
 		if (server.id !== previousServerId) {
 			previousServerId = server.id;
+			requestNumber += 1;
+			loadingRequest = 0;
 			modules = [];
 			templates = [];
+			aliasValues = {};
 			loading = true;
+			loadError = '';
 			hasLoaded = false;
 			if (pollingInterval) {
 				clearInterval(pollingInterval);
@@ -106,18 +136,34 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 
 	async function loadModules(silent = false) {
+		const serverId = server.id;
+		const request = ++requestNumber;
+		const isCurrent = () => request === requestNumber && server.id === serverId;
 		try {
-			if (!silent) loading = true;
+			if (!silent) {
+				loadingRequest = request;
+				loading = true;
+				loadError = '';
+			}
 			const response = await rpcClient.module.listModules(
-				{ serverId: server.id },
+				{ serverId },
 				silent ? silentCallOptions : undefined
 			);
+			if (!isCurrent()) return;
 			modules = response.modules;
 			modules.forEach((m) => loadAliases(m.id));
+			// A current silent result is the freshest data for this view: release
+			// the spinner even if the superseded non-silent load never returns.
+			if (silent && loadingRequest !== 0) releaseLoading(loadingRequest);
 		} catch (error) {
-			if (!silent && !wasRpcErrorToasted(error)) toast.error('Failed to load modules');
+			if (!silent && isCurrent()) {
+				loadError = error instanceof Error ? error.message : 'Failed to load modules';
+				if (!wasRpcErrorToasted(error)) toast.error('Failed to load modules');
+			}
 		} finally {
-			if (!silent) loading = false;
+			// Ownership, not recency, ends the spinner: a stale non-silent load
+			// must release it when no newer non-silent load has claimed it.
+			if (!silent) releaseLoading(request);
 		}
 	}
 
@@ -131,11 +177,13 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	async function loadAliases(moduleId: string) {
+		const serverId = server.id;
 		try {
 			const response = await rpcClient.module.getResolvedAliases(
-				{ serverId: server.id, moduleId },
+				{ serverId, moduleId },
 				silentCallOptions
 			);
+			if (server.id !== serverId) return;
 			aliasValues = { ...aliasValues, [moduleId]: response.aliases };
 		} catch {
 			/* ignore */
@@ -284,6 +332,9 @@ one at https://mozilla.org/MPL/2.0/.
 
 <ServerTabPanel title="Server Modules" description="Companion services attached to this server">
 	{#snippet actions()}
+		{#if readOnly}
+			<CarbonTag type="gray" size="sm">Read-only demo</CarbonTag>
+		{/if}
 		<CarbonButton
 			kind="ghost"
 			size="sm"
@@ -298,37 +349,52 @@ one at https://mozilla.org/MPL/2.0/.
 				<RefreshCw class="h-4 w-4" />
 			{/if}
 		</CarbonButton>
-		<CarbonButton kind="secondary" size="sm" onclick={() => (templateCreateDialogOpen = true)}>
-			<Puzzle class="h-4 w-4" />
-			Create Template
-		</CarbonButton>
-		<CarbonButton
-			kind="primary"
-			size="sm"
-			onclick={() => (createDialogOpen = true)}
-			disabled={templates.length === 0}
-		>
-			<Plus class="h-4 w-4" />
-			Add Module
-		</CarbonButton>
+		{#if !readOnly}
+			<CarbonButton kind="secondary" size="sm" onclick={() => (templateCreateDialogOpen = true)}>
+				<Puzzle class="h-4 w-4" />
+				Create Template
+			</CarbonButton>
+			<CarbonButton
+				kind="primary"
+				size="sm"
+				onclick={() => (createDialogOpen = true)}
+				disabled={templates.length === 0}
+			>
+				<Plus class="h-4 w-4" />
+				Add Module
+			</CarbonButton>
+		{/if}
 	{/snippet}
 	<div class="min-h-0 flex-1 overflow-auto p-4">
 		{#if loading}
 			<div class="flex items-center justify-center py-8">
 				<CarbonSpinner size="md" label="Loading" description="Loading modules..." />
 			</div>
+		{:else if loadError}
+			<div class="p-6">
+				<CarbonErrorState
+					title="Couldn't load modules"
+					message={loadError}
+					retryLabel="Retry"
+					onretry={() => loadModules()}
+				/>
+			</div>
 		{:else if modules.length === 0}
 			<div class="flex flex-col items-center justify-center py-12 text-muted-foreground">
 				<Package class="mb-4 h-12 w-12" />
 				<p>No modules attached to this server</p>
-				<p class="mt-2 text-sm">Add a module to extend server functionality</p>
-				{#if templates.length > 0}
-					<Button class="mt-4" onclick={() => (createDialogOpen = true)}>
-						<Plus class="mr-2 h-4 w-4" />
-						Add Module
-					</Button>
+				{#if readOnly}
+					<p class="mt-2 text-sm">No seeded demo modules exist for this server.</p>
 				{:else}
-					<p class="mt-4 text-xs text-muted-foreground/60">No module templates available</p>
+					<p class="mt-2 text-sm">Add a module to extend server functionality</p>
+					{#if templates.length > 0}
+						<Button class="mt-4" onclick={() => (createDialogOpen = true)}>
+							<Plus class="mr-2 h-4 w-4" />
+							Add Module
+						</Button>
+					{:else}
+						<p class="mt-4 text-xs text-muted-foreground/60">No module templates available</p>
+					{/if}
 				{/if}
 			</div>
 		{:else}
@@ -373,7 +439,9 @@ one at https://mozilla.org/MPL/2.0/.
 									</p>
 								</div>
 								<div class="ml-2 flex items-center gap-1">
-									{#if module.status === ModuleStatus.STOPPED}
+									{#if readOnly}
+										<CarbonTag type="gray" size="sm">Seeded</CarbonTag>
+									{:else if module.status === ModuleStatus.STOPPED}
 										<Button
 											size="icon"
 											variant="ghost"
@@ -541,34 +609,36 @@ one at https://mozilla.org/MPL/2.0/.
 									{/if}
 								</div>
 								<div class="flex items-center gap-1">
-									<Button
-										size="icon"
-										variant="ghost"
-										onclick={() => openLogsDialog(module)}
-										title="View logs"
-										class="h-7 w-7"
-									>
-										<Terminal class="h-3.5 w-3.5" />
-									</Button>
-									<Button
-										size="icon"
-										variant="ghost"
-										onclick={() => openEditDialog(module)}
-										title="Edit module"
-										class="h-7 w-7"
-									>
-										<Settings class="h-3.5 w-3.5" />
-									</Button>
-									<Button
-										size="icon"
-										variant="ghost"
-										onclick={() => handleDeleteModule(module)}
-										disabled={isLoading}
-										title="Delete module"
-										class="h-7 w-7 text-destructive hover:text-destructive"
-									>
-										<Trash2 class="h-3.5 w-3.5" />
-									</Button>
+									{#if !readOnly}
+										<Button
+											size="icon"
+											variant="ghost"
+											onclick={() => openLogsDialog(module)}
+											title="View logs"
+											class="h-7 w-7"
+										>
+											<Terminal class="h-3.5 w-3.5" />
+										</Button>
+										<Button
+											size="icon"
+											variant="ghost"
+											onclick={() => openEditDialog(module)}
+											title="Edit module"
+											class="h-7 w-7"
+										>
+											<Settings class="h-3.5 w-3.5" />
+										</Button>
+										<Button
+											size="icon"
+											variant="ghost"
+											onclick={() => handleDeleteModule(module)}
+											disabled={isLoading}
+											title="Delete module"
+											class="h-7 w-7 text-destructive hover:text-destructive"
+										>
+											<Trash2 class="h-3.5 w-3.5" />
+										</Button>
+									{/if}
 								</div>
 							</div>
 						</CardContent>

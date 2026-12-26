@@ -409,10 +409,11 @@ func (s *FileService) GetFile(ctx context.Context, req *connect.Request[v1.GetFi
 	}), nil
 }
 
-// beginServerDataWrite admits a direct panel write to the server data path.
+// beginDataWrite admits a direct or staged panel write to the server data path.
 // While it is held a stopped archive export cannot claim consistency; when an
-// export already owns the path the write is refused instead of racing it.
-func (s *FileService) beginServerDataWrite(serverID string) (func(), error) {
+// export or staged publication already owns the path the write is refused
+// instead of racing it.
+func beginDataWrite(serverID string) (func(), error) {
 	write, err := module.TryBeginServerDataWrite(serverID)
 	if err == nil {
 		return write.Release, nil
@@ -427,6 +428,13 @@ func (s *FileService) beginServerDataWrite(serverID string) (func(), error) {
 	default:
 		return nil, connect.NewError(connect.CodeAborted, err)
 	}
+}
+
+// beginServerDataWrite admits a direct panel write to the server data path.
+// While it is held a stopped archive export cannot claim consistency; when an
+// export already owns the path the write is refused instead of racing it.
+func (s *FileService) beginServerDataWrite(serverID string) (func(), error) {
+	return beginDataWrite(serverID)
 }
 
 // SaveUploadedFile saves a file from a completed chunked upload session

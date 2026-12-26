@@ -20,7 +20,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// ErrInProgress is returned when the same request id is already running.
+// ErrInProgress is returned when the same request id is already running, or
+// when a different operation is active on the same server. Callers should
+// treat both cases as retryable contention.
 var ErrInProgress = errors.New("matching lifecycle operation is already in progress")
 
 // ErrAlreadyFailed is returned when the same request id already failed.
@@ -56,7 +58,9 @@ type Journal interface {
 // attempted, advances the journal through the attempt, and finalizes it.
 // requestID is a client idempotency key: a repeat of a completed key does
 // not run mutate again, and a repeat of a key that is still running returns
-// ErrInProgress. An empty requestID is unique to this call.
+// ErrInProgress. A different operation active on the same server also returns
+// ErrInProgress; callers should treat it as retryable contention. An empty
+// requestID is unique to this call.
 //
 // If the process dies between the external effect and finalization, the entry
 // stays active and startup recovery observes the container before releasing
@@ -71,6 +75,11 @@ func RunJournaled(ctx context.Context, store Journal, log *logger.Logger, server
 	digest := Digest(kind, server)
 	op, reused, err := store.BeginServerOperation(ctx, server.ID, server.NodeID, server.ContainerID, StorageKey(requestID, kind), kind, digest)
 	if err != nil {
+		// Another active operation on the server is the same "in progress"
+		// condition as a reused running request.
+		if errors.Is(err, db.ErrActiveOperation) {
+			return fmt.Errorf("%w: %w", ErrInProgress, err)
+		}
 		// Failing to persist intent means we must not perform the mutation.
 		return fmt.Errorf("record %s intent: %w", kind, err)
 	}
@@ -122,6 +131,9 @@ func RunJournaledOutcome(ctx context.Context, store Journal, log *logger.Logger,
 	}
 	op, reused, err := store.BeginServerOperation(ctx, server.ID, server.NodeID, server.ContainerID, StorageKey(requestID, kind), kind, payloadHash)
 	if err != nil {
+		if errors.Is(err, db.ErrActiveOperation) {
+			return JournalOutcome{}, fmt.Errorf("%w: %w", ErrInProgress, err)
+		}
 		return JournalOutcome{}, fmt.Errorf("record %s intent: %w", kind, err)
 	}
 	if reused {

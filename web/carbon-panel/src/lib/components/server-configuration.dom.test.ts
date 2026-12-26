@@ -43,6 +43,7 @@ const { createClassComponent } = await import('svelte/legacy');
 const { create } = await import('@bufbuild/protobuf');
 const { rpcClient } = await import('$lib/api/rpc-client');
 const { dirtySectionEntries } = await import('$lib/stores/dirty-sections.svelte');
+const { notifyScheduledBatchChanged } = await import('$lib/stores/scheduled-batch-events');
 
 type RegisteredEntry = import('$lib/stores/dirty-sections.svelte').DirtySectionEntry & {
 	saveReady?: () => boolean;
@@ -275,6 +276,52 @@ test('the Configuration form has no separate scheduling entry point', async () =
 		);
 		assert.ok(button(target, 'Apply now'), 'immediate apply remains on the form');
 		assert.equal(requests.length, 0, 'no request is sent just by editing');
+	} finally {
+		ui.$destroy();
+		target.remove();
+	}
+});
+
+test('a published batch refreshes the live configuration without a remount', async () => {
+	let live = 'before restart';
+	let reads = 0;
+	const configClient = {
+		getServerConfig: async () => {
+			reads += 1;
+			return { categories: config(live) };
+		},
+		getUpdateBatch: async () => closedBatch(),
+		updateServerConfig: async () => ({ categories: config(live) })
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const ui = createClassComponent({
+		component: ServerConfiguration as never,
+		target,
+		props: { server }
+	});
+
+	try {
+		await flush();
+		assert.equal(control(target, 'motd').value, 'before restart');
+		const initialReads = reads;
+
+		live = 'applied by restart';
+		notifyScheduledBatchChanged('srv-1');
+		await flush(120);
+		assert.equal(
+			control(target, 'motd').value,
+			'applied by restart',
+			'the form re-reads the applied live value'
+		);
+		assert.equal(reads, initialReads + 1);
+
+		const afterOtherServer = reads;
+		notifyScheduledBatchChanged('srv-2');
+		await flush(80);
+		assert.equal(reads, afterOtherServer, 'another server does not reload this form');
 	} finally {
 		ui.$destroy();
 		target.remove();

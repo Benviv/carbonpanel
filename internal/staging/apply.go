@@ -30,6 +30,7 @@ type Publisher func(ctx context.Context, server *storage.Server, plan Plan) erro
 type fileSnap struct {
 	target       string
 	existed      bool
+	mutated      bool
 	backup       string
 	recoveryRoot string
 	size         int64
@@ -132,11 +133,22 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		if err := reconcileOpenBatchState(ctx, store, batch.ID); err != nil {
 			return false, err
 		}
-		if err := store.StagedConfigConflict(ctx, server.ID, batch.ID); err != nil {
-			return false, err
-		}
 		configs, err := store.ListBatchConfig(ctx, batch.ID)
 		if err != nil {
+			return false, err
+		}
+		dueConfigIDs := make([]string, 0, len(configs))
+		dueConfigs := make([]*storage.StagedConfigChange, 0, len(configs))
+		var scheduledConfigs []*storage.StagedConfigChange
+		for _, cfg := range configs {
+			if cfg.ApplyMode == storage.StagedApplyScheduled {
+				scheduledConfigs = append(scheduledConfigs, cfg)
+			} else {
+				dueConfigIDs = append(dueConfigIDs, cfg.ID)
+				dueConfigs = append(dueConfigs, cfg)
+			}
+		}
+		if err := store.StagedConfigConflictForIDs(ctx, server.ID, dueConfigIDs); err != nil {
 			return false, err
 		}
 		content, err := store.ListBatchContent(ctx, batch.ID)
@@ -158,6 +170,9 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 			return false, err
 		}
 		if err := stagedModuleConflict(ctx, store, server, content, resolver); err != nil {
+			return false, err
+		}
+		if err := requireReviewedModRuntimeConsistency(ctx, store, server, content); err != nil {
 			return false, err
 		}
 		if err := preflightStagedModules(ctx, store, server, content, preflight, resolver); err != nil {
@@ -188,8 +203,8 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 				return false, commitErr
 			}
 		}
-		applied := make([]*storage.StagedConfigChange, 0, len(configs))
-		for _, cfg := range configs {
+		applied := make([]*storage.StagedConfigChange, 0, len(dueConfigs))
+		for _, cfg := range dueConfigs {
 			rec, applyErr := transitionBatchConfig(ctx, store, cfg.ID, activity.EventStagedConfigApply)
 			if applyErr != nil {
 				return compensationOutcome(applyErr, undoApply(ctx, store, restore, applied, nil, nil, nil))
@@ -261,6 +276,20 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 				return false, err
 			}
 		}
+		if len(scheduledConfigs) > 0 {
+			// Keep pre-existing cron rows and their batch for their own
+			// trigger. Clean up recovery unconditionally before parking the
+			// batch as next_restart so a retry after cleanup failure still
+			// removes .carbon-panel/undo/<batchID> even once content rows are
+			// already marked applied.
+			if err := cleanupBatchRecovery(ctx, store, server, batch.ID, resolver); err != nil {
+				return false, err
+			}
+			if _, err := store.SetOpenBatchWindow(ctx, server.ID, storage.UpdateWindowNextRestart, nil, 0); err != nil {
+				return false, err
+			}
+			return false, nil
+		}
 		if err := store.CloseUpdateBatch(ctx, batch.ID, storage.UpdateBatchApplied); err != nil {
 			return false, err
 		}
@@ -287,111 +316,199 @@ func reconcileOpenBatchState(ctx context.Context, store *storage.Store, batchID 
 // the server's exclusive data-path publication claim throughout, so a direct
 // panel write or an archive export already owning the tree refuses it and the
 // batch stays staged for a later restart. The claim is released when this call
-// returns; Undo re-acquires it, so a caller-side rollback cannot overwrite a
-// direct write that started after the commit.
-func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *storage.Server, recreateModule func(context.Context, string) error, preflight ModulePreflight, resolvers ...*nodestorage.Resolver) (*NextRestartUndo, error) {
+// CommitNextRestartFiles selects and copies the content, runtime, routing and
+// config of one next-restart batch onto the live tree. The returned handle owns
+// the server's exclusive staged-publication claim until Undo or Finish.
+func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *storage.Server, recreateModule func(context.Context, string) error, preflight ModulePreflight, resolvers ...*nodestorage.Resolver) (*NextRestartCommit, error) {
 	resolver := firstResolver(resolvers)
+	claim, adopted, err := acquireRecoveryLease(server.ID)
+	if err != nil {
+		return nil, err
+	}
+	releasePath := func() {
+		claim.Release()
+	}
+	owned := false
+	batchID := ""
+	defer func() {
+		if owned {
+			return
+		}
+		// Keep the exclusive publication claim when APPLYING recovery may still
+		// owe a restore, or when a re-adopted claim could not determine batchID.
+		if (adopted && batchID == "") || publicationRecoveryPending(ctx, store, batchID) {
+			retainRecoveryLease(server.ID, claim)
+		} else {
+			claim.Release()
+		}
+	}()
 	batch, err := store.OpenUpdateBatch(ctx, server.ID)
-	if err != nil || batch == nil || batch.Window != string(storage.UpdateWindowNextRestart) {
-		return nil, err
-	}
-	content, err := store.ListBatchContent(ctx, batch.ID)
 	if err != nil {
 		return nil, err
 	}
-	runtimes, err := store.ListBatchRuntime(ctx, batch.ID)
-	if err != nil {
-		return nil, err
+	published := false
+	if batch.WindowMatches(storage.UpdateWindowNextRestart, nil, 0) {
+		batchID = batch.ID
+		published = batch.PublishedAt != nil
+		if !published {
+			if _, err := store.ClaimUpdateBatchForPublication(ctx, batch.ID); err != nil {
+				return nil, err
+			}
+		}
 	}
-	routings, err := store.ListBatchRouting(ctx, batch.ID)
-	if err != nil {
-		return nil, err
-	}
-	if len(content) == 0 && len(runtimes) == 0 && len(routings) == 0 {
-		return nil, nil
-	}
-	if err := stagedRuntimeConflict(ctx, store, server, runtimes); err != nil {
-		return nil, err
-	}
-	if err := stagedRoutingConflict(ctx, store, server, routings); err != nil {
-		return nil, err
-	}
-
-	var (
-		undoModules      func() error
-		restoreFilesNow  func() error
-		moduleIDs        []string
-		contentReady     bool
-		runtimeRecreate  bool
-		runtimeApplied   []*storage.StagedRuntimeChange
-		publicationErr   error
-		publicationClaim bool
-	)
-	if len(content) > 0 {
-		// This commit writes the live tree from a restart, start or scheduled
-		// lifecycle operation, outside the sweep. Take the same exclusive data-path
-		// claim a due publication uses, so a direct panel write or archive export
-		// that already owns the tree refuses it instead of interleaving. Callers do
-		// not hold this claim: they hold the server lifecycle transition, which is
-		// the documented order for taking this gate. A claim failure leaves the
-		// batch staged for a later restart.
-		publication, err := module.TryBeginServerStagedPublication(server.ID)
+	var content []storage.StagedContentChange
+	var runtimes []storage.StagedRuntimeChange
+	var routings []storage.StagedRoutingChange
+	if batchID != "" {
+		content, err = store.ListBatchContent(ctx, batchID)
 		if err != nil {
 			return nil, err
 		}
-		publicationClaim = true
-		defer func() {
-			if publicationClaim {
-				publication.Release()
+		runtimes, err = store.ListBatchRuntime(ctx, batchID)
+		if err != nil {
+			return nil, err
+		}
+		routings, err = store.ListBatchRouting(ctx, batchID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	configs, err := store.ListNextRestartConfigSnapshot(ctx, server.ID, batchID, server.LastStarted)
+	if err != nil {
+		return nil, err
+	}
+	var appliedContent int64
+	var pendingRuntime bool
+	if batchID != "" {
+		appliedContent, err = store.CountBatchContentByStatus(ctx, batchID, storage.StagedStatusApplied)
+		if err != nil {
+			return nil, err
+		}
+		pendingRuntime, err = store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if batchID == "" {
+		if len(configs) == 0 {
+			return nil, nil
+		}
+		commit := &NextRestartCommit{release: releasePath, configs: configs}
+		owned = true
+		return commit, nil
+	}
+
+	publicationRecord, err := store.GetUpdatePublication(ctx, batchID)
+	if err != nil {
+		return nil, err
+	}
+	if publicationRecord != nil {
+		switch publicationRecord.Phase {
+		case storage.PublicationDispatched, storage.PublicationIdentityUnresolved, storage.PublicationVerified, storage.PublicationCleaned:
+			if len(content) > 0 || len(runtimes) > 0 || len(routings) > 0 || hasStagedConfig(configs) {
+				return nil, fmt.Errorf("open batch %s has a retained publication; discard the newly staged rows and retry the lifecycle to resolve the retained publication", batchID)
 			}
-		}()
+			if err := requirePublicationCoverage(ctx, store, publicationRecord, batchID, configs); err != nil {
+				return nil, err
+			}
+			commit := &NextRestartCommit{
+				store: store, serverID: server.ID, claim: claim, release: releasePath, configs: appliedConfigsOnly(configs),
+				published:   publicationRecord.Phase == storage.PublicationVerified || publicationRecord.Phase == storage.PublicationCleaned,
+				batchID:     batchID,
+				publication: newPublicationAttempt(store, publicationRecord),
+			}
+			commit.pendingContent = appliedContent > 0
+			commit.pendingRuntime = pendingRuntime
+			commit.setBatchActions(ctx, store, server, batchID, resolver)
+			owned = true
+			return commit, nil
+		}
+	}
+	if len(runtimes) > 0 {
+		if err := stagedRuntimeConflict(ctx, store, server, runtimes); err != nil {
+			return nil, err
+		}
+	}
+	if len(routings) > 0 {
+		if err := stagedRoutingConflict(ctx, store, server, routings); err != nil {
+			return nil, err
+		}
+	}
+	if !published && (publicationRecord == nil || publicationRecord.Phase == storage.PublicationAbandoned) {
+		publicationRecord, err = store.BeginUpdatePublication(ctx, batchID, server.ID, server.ContainerID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if appliedContent == 0 && !pendingRuntime && len(content) == 0 && len(configs) == 0 && len(runtimes) == 0 && len(routings) == 0 &&
+		(publicationRecord == nil || publicationRecord.Phase == storage.PublicationPreparing || publicationRecord.Phase == storage.PublicationAbandoned) {
+		if err := store.ReleaseUpdateBatchSeal(ctx, batchID); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+	commit := &NextRestartCommit{
+		store: store, serverID: server.ID, claim: claim, release: releasePath, configs: configs, published: published,
+		batchID: batchID, publication: newPublicationAttempt(store, publicationRecord),
+	}
+	commit.pendingContent = appliedContent > 0
+	commit.pendingRuntime = pendingRuntime
+	if commit.publication != nil && commit.publication.phase() == storage.PublicationPreparing && len(content) == 0 {
+		body, marshalErr := json.Marshal([]undoEntry{})
+		if marshalErr != nil {
+			return nil, marshalErr
+		}
+		if snapErr := store.RecordUpdatePublicationSnapshot(ctx, batchID, commit.publication.attempt(), string(body)); snapErr != nil {
+			return nil, snapErr
+		}
+		commit.publication.record.Phase = storage.PublicationPrepared
+	}
+	commit.setBatchActions(ctx, store, server, batchID, resolver)
+
+	var (
+		contentUndo       func() error
+		appliedContentIDs []string
+		runtimeApplied    []*storage.StagedRuntimeChange
+		routingApplied    []*storage.StagedRoutingChange
+		runtimeRecreate   bool
+		routingRecreate   bool
+	)
+	if len(content) > 0 {
 		if err := stagedModuleConflict(ctx, store, server, content, resolver); err != nil {
+			return nil, err
+		}
+		if err := requireReviewedModRuntimeConsistency(ctx, store, server, content); err != nil {
 			return nil, err
 		}
 		if err := preflightStagedModules(ctx, store, server, content, preflight, resolver); err != nil {
 			return nil, err
 		}
-		acc, err := openAccessor(ctx, store, server, resolver)
+		contentUndo, appliedContentIDs, err = commitNextRestartFilesHeld(ctx, store, server, content, recreateModule, commit.publication, resolver)
 		if err != nil {
+			if errors.Is(err, errModuleRecoveryAmbiguous) {
+				_ = store.SealUpdateBatch(ctx, batchID)
+			}
 			return nil, err
 		}
-		snaps, err := commitFiles(ctx, acc, content)
-		_ = acc.Close()
-		restoreFilesNow = func() error {
-			recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
-			defer cancel()
-			again, openErr := openAccessor(recoveryCtx, store, server, resolver)
-			if openErr != nil {
-				return openErr
-			}
-			defer func() { _ = again.Close() }()
-			return restoreFiles(recoveryCtx, again, snaps)
-		}
-		if err != nil {
-			return nil, errors.Join(err, restoreFilesNow())
-		}
-		moduleIDs, undoModules, err = applyStagedModules(ctx, store, server, content, resolver)
-		if err != nil {
-			return nil, errors.Join(err, restoreFilesNow())
-		}
-		for _, id := range moduleIDs {
-			if recreateModule == nil {
-				return nil, errors.Join(errors.New("staged module needs a container recreate"), moduleRestore(undoModules, restoreFilesNow)())
-			}
-			if err := recreateModule(ctx, id); err != nil {
-				return nil, errors.Join(err, moduleRestore(undoModules, restoreFilesNow)())
-			}
-		}
-		contentReady = true
+		commit.contentReady = true
 	}
 
+	abandonIfCompensated := func(undoErr error) error {
+		if undoErr != nil || commit.publication == nil || commit.publication.phase() != storage.PublicationApplying {
+			return undoErr
+		}
+		if err := store.AbandonUpdatePublication(ctx, batchID, commit.publication.attempt()); err != nil {
+			return err
+		}
+		commit.publication.record.Phase = storage.PublicationAbandoned
+		return nil
+	}
 	oldHostname, oldListener := server.ProxyHostname, server.ProxyListenerID
-	routingApplied := make([]*storage.StagedRoutingChange, 0, len(routings))
-	routingRecreate := false
 	for _, row := range routings {
 		rec, updated, applyErr := store.ApplyStagedRoutingChange(ctx, row.ID)
 		if applyErr != nil {
-			return nil, errors.Join(applyErr, undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, runtimeApplied, nil, routingApplied))
+			undoErr := undoApply(ctx, store, contentUndo, nil, runtimeApplied, appliedContentIDs, routingApplied)
+			return nil, errors.Join(applyErr, undoErr, abandonIfCompensated(undoErr))
 		}
 		*server = *updated
 		routingApplied = append(routingApplied, rec)
@@ -399,12 +516,11 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 	if len(routingApplied) > 0 {
 		routingRecreate = routingpatch.PlanFor(oldHostname, oldListener, server.ProxyHostname, server.ProxyListenerID).NeedsRecreation
 	}
-
 	for _, row := range runtimes {
 		rec, updated, applyErr := store.ApplyStagedRuntimeChange(ctx, row.ID)
 		if applyErr != nil {
-			publicationErr = errors.Join(applyErr, undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, runtimeApplied, nil, routingApplied))
-			break
+			undoErr := undoApply(ctx, store, contentUndo, nil, runtimeApplied, appliedContentIDs, routingApplied)
+			return nil, errors.Join(applyErr, undoErr, abandonIfCompensated(undoErr))
 		}
 		*server = *updated
 		runtimeApplied = append(runtimeApplied, rec)
@@ -414,93 +530,566 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 			runtimeRecreate = true
 		}
 	}
-	if publicationErr != nil {
-		return nil, publicationErr
-	}
-
-	applied := make([]string, 0, len(content))
-	for i := range content {
-		if markErr := store.MarkStagedContentApplied(ctx, content[i].ID); markErr != nil {
-			return nil, errors.Join(markErr, undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, runtimeApplied, applied, routingApplied))
+	commit.runtimeRecreate = runtimeRecreate || routingRecreate
+	commit.routing = routingApplied
+	if len(content) > 0 || len(runtimeApplied) > 0 || len(routingApplied) > 0 {
+		commit.undo = func() error {
+			return undoApply(ctx, store, contentUndo, nil, runtimeApplied, appliedContentIDs, routingApplied)
 		}
-		applied = append(applied, content[i].ID)
 	}
-	return &NextRestartUndo{
-		serverID:        server.ID,
-		runtimeRecreate: runtimeRecreate || routingRecreate,
-		contentReady:    contentReady,
-		routing:         routingApplied,
-		undo: func() error {
-			return undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, runtimeApplied, applied, routingApplied)
-		},
-	}, nil
+	owned = true
+	return commit, nil
 }
 
-// NextRestartUndo rolls back one committed next-restart batch. The commit
-// releases its data-path publication claim before returning, so Undo takes the
-// same exclusive claim again for the whole rollback. A direct panel write or
-// archive export that owns the tree refuses the rollback with
-// ErrServerDataWrite/ErrModuleArchiveExport; nothing live is rewritten and the
-// batch rows stay applied so a later retry can finish. Finish records that the
-// caller no longer needs the rollback after a successful lifecycle operation.
-type NextRestartUndo struct {
+// NextRestartCommit owns the exclusive staged-publication claim and the
+// selected next-restart content, config, runtime and routing rows until Undo or
+// Finish.
+type NextRestartCommit struct {
+	mu              sync.Mutex
+	store           *storage.Store
 	serverID        string
-	runtimeRecreate bool
-	contentReady    bool
-	routing         []*storage.StagedRoutingChange
+	claim           *module.StagedPublication
+	publication     *publicationAttempt
+	batchID         string
 	undo            func() error
-
-	mu       sync.Mutex
-	finished bool
+	complete        func() error
+	seal            func(context.Context) error
+	acknowledge     func(context.Context) error
+	unseal          func(context.Context) error
+	undoErr         error
+	pendingContent  bool
+	pendingRuntime  bool
+	contentReady    bool
+	runtimeRecreate bool
+	published       bool
+	appliedConfigs  int
+	configs         []*storage.StagedConfigChange
+	routing         []*storage.StagedRoutingChange
+	priorConfigs    map[string]bool
+	release         func()
+	undone          bool
+	released        bool
 }
 
-// RuntimeRecreate reports whether the committed batch changed a container
-// runtime field (version, loader, loader pin, image). A name-only patch reports
-// false so a caller does not recreate the container for display metadata.
-func (u *NextRestartUndo) RuntimeRecreate() bool {
-	return u != nil && u.runtimeRecreate
+type configApplier interface {
+	ApplyStagedConfigChange(context.Context, string) (*storage.StagedConfigChange, error)
 }
 
-// ContentReady reports whether the commit wrote staged content or applied a
-// module change. It is the existing signal that a restart or replacement is
-// still owed for the live tree.
-func (u *NextRestartUndo) ContentReady() bool {
-	return u != nil && u.contentReady
+func (c *NextRestartCommit) ApplyConfigs(ctx context.Context, store configApplier) ([]*storage.StagedConfigChange, error) {
+	if c == nil {
+		return nil, nil
+	}
+	if c.publication != nil {
+		switch c.publication.phase() {
+		case storage.PublicationDispatched, storage.PublicationVerified, storage.PublicationCleaned:
+			if hasStagedConfig(c.configs) {
+				return nil, fmt.Errorf("batch %s has a retained publication; discard the newly staged config rows and retry", c.batchID)
+			}
+			applied := appliedConfigsOnly(c.configs)
+			for _, cfg := range applied {
+				if c.priorConfigs == nil {
+					c.priorConfigs = make(map[string]bool)
+				}
+				c.priorConfigs[cfg.ID] = true
+			}
+			return applied, nil
+		}
+	}
+	applied := make([]*storage.StagedConfigChange, 0, len(c.configs))
+	for _, cfg := range c.configs {
+		if cfg.Status == storage.StagedStatusApplied {
+			applied = append(applied, cfg)
+			if c.priorConfigs == nil {
+				c.priorConfigs = make(map[string]bool)
+			}
+			c.priorConfigs[cfg.ID] = true
+			continue
+		}
+		rec, err := store.ApplyStagedConfigChange(ctx, cfg.ID)
+		if err != nil {
+			return applied, err
+		}
+		c.appliedConfigs++
+		applied = append(applied, rec)
+	}
+	return applied, nil
 }
 
-// Undo restores the committed files and module fields and returns the content
-// rows to staged. It is a no-op after Finish or a successful Undo. A refusal
-// leaves the batch recoverable and can be retried once the path is free.
-func (u *NextRestartUndo) Undo() error {
-	if u == nil {
+func (c *NextRestartCommit) AppliedConfigsThisAttempt() int {
+	if c == nil {
+		return 0
+	}
+	return c.appliedConfigs
+}
+
+func (c *NextRestartCommit) RuntimeRecreate() bool { return c != nil && c.runtimeRecreate }
+func (c *NextRestartCommit) ContentReady() bool {
+	return c != nil && (c.contentReady || c.pendingContent)
+}
+func (c *NextRestartCommit) HasContent() bool {
+	return c != nil && (c.contentReady || c.pendingContent)
+}
+
+func (c *NextRestartCommit) NeedsIdentityVerification() bool {
+	if c == nil || c.publication == nil {
+		return false
+	}
+	switch c.publication.phase() {
+	case storage.PublicationDispatched, storage.PublicationIdentityUnresolved:
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *NextRestartCommit) ExpectedReplacementID() string {
+	if c == nil || c.publication == nil || c.publication.record == nil {
+		return ""
+	}
+	return c.publication.record.ExpectedContainerID
+}
+
+func (c *NextRestartCommit) PublicationPhase() storage.PublicationPhase {
+	if c == nil || c.publication == nil {
+		return ""
+	}
+	return c.publication.phase()
+}
+
+func (c *NextRestartCommit) VerifyExpectedReplacement(ctx context.Context, canonicalID string) (bool, error) {
+	if !c.NeedsIdentityVerification() {
+		return false, nil
+	}
+	baseline := ""
+	if c.publication.record != nil {
+		baseline = c.publication.record.BaselineContainerID
+	}
+	expected := c.ExpectedReplacementID()
+	if expected == "" && c.publication.phase() == storage.PublicationIdentityUnresolved {
+		if canonicalID == "" || canonicalID == baseline {
+			return false, nil
+		}
+		if err := c.store.AdoptUpdatePublicationIdentity(ctx, c.batchID, c.publication.attempt(), canonicalID); err != nil {
+			return false, err
+		}
+		c.publication.record.Phase = storage.PublicationDispatched
+		c.publication.record.ExpectedContainerID = canonicalID
+		expected = canonicalID
+	}
+	if canonicalID == "" || expected == "" || expected == baseline || canonicalID != expected {
+		return false, nil
+	}
+	if err := c.store.MarkUpdatePublicationVerified(ctx, c.batchID, c.publication.attempt(), canonicalID); err != nil {
+		return false, err
+	}
+	c.publication.record.Phase = storage.PublicationVerified
+	c.published = true
+	return true, nil
+}
+
+func (c *NextRestartCommit) BeginDispatch(ctx context.Context, appliedConfigs []*storage.StagedConfigChange) error {
+	if c == nil || c.publication == nil || c.published {
 		return nil
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.finished {
+	if c.publication.phase() == storage.PublicationDispatched {
 		return nil
 	}
-	publication, err := module.TryBeginServerStagedPublication(u.serverID)
+	configIDs := make([]string, 0, len(appliedConfigs))
+	for _, cfg := range appliedConfigs {
+		if cfg != nil && cfg.ID != "" {
+			configIDs = append(configIDs, cfg.ID)
+		}
+	}
+	rows, err := c.store.ListBatchContentAll(ctx, c.batchID)
 	if err != nil {
 		return err
 	}
-	defer publication.Release()
-	if err := u.undo(); err != nil {
+	contentIDs := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.Status == storage.StagedStatusApplied {
+			contentIDs = append(contentIDs, row.ID)
+		}
+	}
+	configBody, err := json.Marshal(configIDs)
+	if err != nil {
 		return err
 	}
-	u.finished = true
+	contentBody, err := json.Marshal(contentIDs)
+	if err != nil {
+		return err
+	}
+	if err := c.store.RecordUpdatePublicationDispatch(ctx, c.batchID, c.publication.attempt(), string(configBody), string(contentBody)); err != nil {
+		return err
+	}
+	c.publication.record.Phase = storage.PublicationDispatched
+	c.publication.record.AppliedConfigIDs = string(configBody)
+	c.publication.record.AppliedContentIDs = string(contentBody)
 	return nil
 }
 
-// Finish records that the lifecycle operation succeeded and the rollback is no
-// longer needed. No data-path claim is held between commit and Finish.
-func (u *NextRestartUndo) Finish() {
-	if u == nil {
+func (c *NextRestartCommit) RecordReplacement(ctx context.Context, containerID string) error {
+	if c == nil || c.publication == nil || containerID == "" || c.published {
+		return nil
+	}
+	if c.publication.phase() != storage.PublicationDispatched {
+		return nil
+	}
+	if c.publication.record != nil && containerID == c.publication.record.BaselineContainerID {
+		return nil
+	}
+	if err := c.store.RecordUpdatePublicationReplacement(ctx, c.batchID, c.publication.attempt(), containerID); err != nil {
+		return err
+	}
+	c.publication.record.ExpectedContainerID = containerID
+	return nil
+}
+
+func (c *NextRestartCommit) markIdentityUnresolved(ctx context.Context) error {
+	if c == nil || c.publication == nil || c.publication.phase() != storage.PublicationDispatched {
+		return nil
+	}
+	markerCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := c.store.MarkUpdatePublicationIdentityUnresolved(markerCtx, c.batchID, c.publication.attempt()); err != nil {
+		return fmt.Errorf("batch %s could not record its unresolved replacement identity; inspect the runtime before retrying the lifecycle: %w", c.batchID, err)
+	}
+	c.publication.record.Phase = storage.PublicationIdentityUnresolved
+	return nil
+}
+
+func (c *NextRestartCommit) IsPriorConfig(id string) bool {
+	if c == nil || id == "" {
+		return false
+	}
+	return c.priorConfigs[id]
+}
+
+func (c *NextRestartCommit) ConfigSnapshot() int {
+	if c == nil {
+		return 0
+	}
+	return len(c.configs)
+}
+
+func (c *NextRestartCommit) Undo() error {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.undone || c.released {
+		return c.undoErr
+	}
+	c.undone = true
+	if c.undo != nil {
+		c.undoErr = c.undo()
+	}
+	c.released = true
+	if c.release != nil {
+		c.release()
+	}
+	return c.undoErr
+}
+
+func (c *NextRestartCommit) Finish() {
+	if c == nil {
 		return
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.finished = true
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.released {
+		return
+	}
+	c.released = true
+	if c.release != nil {
+		c.release()
+	}
+}
+
+func (c *NextRestartCommit) setBatchActions(ctx context.Context, store *storage.Store, server *storage.Server, batchID string, resolver *nodestorage.Resolver) {
+	c.complete = func() error {
+		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		defer cancel()
+		return finishNextRestartBatch(finishCtx, store, server, batchID, resolver, c.HasContent())
+	}
+	c.seal = func(sealCtx context.Context) error {
+		return store.SealUpdateBatch(sealCtx, batchID)
+	}
+	c.acknowledge = func(ackCtx context.Context) error {
+		return store.MarkUpdateBatchPublished(ackCtx, batchID)
+	}
+	c.unseal = func(unsealCtx context.Context) error {
+		return store.ReleaseUpdateBatchSeal(unsealCtx, batchID)
+	}
+}
+
+func (c *NextRestartCommit) NeedsRuntimePublication() bool {
+	if c == nil {
+		return false
+	}
+	if c.publication != nil {
+		switch c.publication.phase() {
+		case storage.PublicationDispatched, storage.PublicationIdentityUnresolved, storage.PublicationVerified, storage.PublicationCleaned:
+			return false
+		}
+	}
+	if c.contentReady || c.runtimeRecreate {
+		return true
+	}
+	return c.pendingContent && !c.published
+}
+
+func (c *NextRestartCommit) Retain(ctx context.Context) error { return c.sealRetained(ctx) }
+
+func (c *NextRestartCommit) sealRetained(ctx context.Context) error {
+	if c == nil || c.seal == nil {
+		return nil
+	}
+	sealCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return c.seal(sealCtx)
+}
+
+func (c *NextRestartCommit) markPublished(ctx context.Context) error {
+	if c == nil || c.acknowledge == nil || c.published {
+		return nil
+	}
+	ackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if c.publication != nil {
+		containerID := c.publication.record.ExpectedContainerID
+		if containerID == "" {
+			containerID = c.publication.record.BaselineContainerID
+		}
+		if err := c.store.MarkUpdatePublicationVerified(ackCtx, c.batchID, c.publication.attempt(), containerID); err != nil {
+			return err
+		}
+		c.publication.record.Phase = storage.PublicationVerified
+		c.published = true
+		return nil
+	}
+	if err := c.acknowledge(ackCtx); err != nil {
+		return err
+	}
+	c.published = true
+	return nil
+}
+
+func (c *NextRestartCommit) unsealRetained(ctx context.Context) error {
+	if c == nil || c.unseal == nil || c.published {
+		return nil
+	}
+	unsealCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return c.unseal(unsealCtx)
+}
+
+func (c *NextRestartCommit) HasPriorRuntimeState() bool {
+	if c == nil {
+		return false
+	}
+	if c.pendingContent {
+		return true
+	}
+	for _, cfg := range c.configs {
+		if cfg.Status == storage.StagedStatusApplied {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *NextRestartCommit) abandonPreparation(ctx context.Context) error {
+	if c == nil || c.publication == nil {
+		return nil
+	}
+	switch c.publication.phase() {
+	case storage.PublicationPreparing, storage.PublicationPrepared, storage.PublicationApplying:
+		return c.store.AbandonUpdatePublication(ctx, c.batchID, c.publication.attempt())
+	default:
+		return nil
+	}
+}
+
+func (c *NextRestartCommit) abandonPreflightDispatch(ctx context.Context) error {
+	if c == nil || c.publication == nil {
+		return nil
+	}
+	switch c.publication.phase() {
+	case storage.PublicationDispatched, storage.PublicationIdentityUnresolved:
+		return c.store.AbandonPreflightDispatch(ctx, c.batchID, c.publication.attempt())
+	default:
+		return nil
+	}
+}
+
+func hasStagedConfig(configs []*storage.StagedConfigChange) bool {
+	for _, cfg := range configs {
+		if cfg != nil && cfg.Status == storage.StagedStatusStaged {
+			return true
+		}
+	}
+	return false
+}
+
+func appliedConfigsOnly(configs []*storage.StagedConfigChange) []*storage.StagedConfigChange {
+	out := make([]*storage.StagedConfigChange, 0, len(configs))
+	for _, cfg := range configs {
+		if cfg != nil && cfg.Status == storage.StagedStatusApplied {
+			out = append(out, cfg)
+		}
+	}
+	return out
+}
+
+func moduleRowIDs(rows []storage.StagedContentChange) []string {
+	var ids []string
+	for _, row := range rows {
+		if row.Kind == storage.StagedKindModule {
+			ids = append(ids, row.ID)
+		}
+	}
+	return ids
+}
+
+func requirePublicationCoverage(ctx context.Context, store *storage.Store, record *storage.ServerUpdatePublication, batchID string, configs []*storage.StagedConfigChange) error {
+	var coveredConfigs, coveredContent []string
+	if record.AppliedConfigIDs != "" {
+		if err := json.Unmarshal([]byte(record.AppliedConfigIDs), &coveredConfigs); err != nil {
+			return fmt.Errorf("batch %s has a corrupt covered config identity: %w", batchID, err)
+		}
+	}
+	if record.AppliedContentIDs != "" {
+		if err := json.Unmarshal([]byte(record.AppliedContentIDs), &coveredContent); err != nil {
+			return fmt.Errorf("batch %s has a corrupt covered content identity: %w", batchID, err)
+		}
+	}
+	configSet := make(map[string]bool, len(coveredConfigs))
+	for _, id := range coveredConfigs {
+		configSet[id] = true
+	}
+	for _, cfg := range configs {
+		if cfg == nil || cfg.BatchID != batchID || cfg.Status != storage.StagedStatusApplied {
+			continue
+		}
+		if !configSet[cfg.ID] {
+			return fmt.Errorf("batch %s has config row %s applied after its recorded publication; the older runtime does not cover it, so the lifecycle must be resolved by an operator", batchID, cfg.ID)
+		}
+	}
+	contentSet := make(map[string]bool, len(coveredContent))
+	for _, id := range coveredContent {
+		contentSet[id] = true
+	}
+	rows, err := store.ListBatchContentAll(ctx, batchID)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.Status == storage.StagedStatusApplied && !contentSet[row.ID] {
+			return fmt.Errorf("batch %s has content row %s applied after its recorded publication; the older runtime does not cover it, so the lifecycle must be resolved by an operator", batchID, row.ID)
+		}
+	}
+	return nil
+}
+
+func commitNextRestartFilesHeld(ctx context.Context, store *storage.Store, server *storage.Server, content []storage.StagedContentChange, recreateModule func(context.Context, string) error, publication *publicationAttempt, resolver *nodestorage.Resolver) (func() error, []string, error) {
+	if publication != nil && publication.phase() == storage.PublicationApplying && publication.record.ModuleIntent != "" {
+		return nil, nil, errModuleRecoveryAmbiguous
+	}
+	acc, err := openAccessor(ctx, store, server, resolver)
+	if err != nil {
+		return nil, nil, err
+	}
+	snaps, err := commitStreamingFiles(ctx, acc, content, publication)
+	_ = acc.Close()
+	restoreFilesNow := func() error {
+		recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		defer cancel()
+		again, openErr := openAccessor(recoveryCtx, store, server, resolver)
+		if openErr != nil {
+			return openErr
+		}
+		defer func() { _ = again.Close() }()
+		return restoreFiles(recoveryCtx, again, snaps)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if publication != nil {
+		if err := publication.recordModuleIntent(ctx, moduleRowIDs(content)); err != nil {
+			return nil, nil, err
+		}
+	}
+	moduleIDs, undoModules, err := applyStagedModules(ctx, store, server, content, resolver)
+	if err != nil {
+		return nil, nil, err
+	}
+	abandonAfterRestore := func(restoreErr error) error {
+		if restoreErr != nil || publication == nil || publication.phase() != storage.PublicationApplying {
+			return restoreErr
+		}
+		if err := store.AbandonUpdatePublication(ctx, publication.record.BatchID, publication.attempt()); err != nil {
+			return err
+		}
+		publication.record.Phase = storage.PublicationAbandoned
+		return nil
+	}
+	for _, id := range moduleIDs {
+		if recreateModule == nil {
+			restoreErr := moduleRestore(undoModules, restoreFilesNow)()
+			return nil, nil, errors.Join(errors.New("staged module needs a container recreate"), restoreErr, abandonAfterRestore(restoreErr))
+		}
+		if err := recreateModule(ctx, id); err != nil {
+			restoreErr := moduleRestore(undoModules, restoreFilesNow)()
+			return nil, nil, errors.Join(err, restoreErr, abandonAfterRestore(restoreErr))
+		}
+	}
+	applied := make([]string, 0, len(content))
+	for i := range content {
+		if markErr := store.MarkStagedContentApplied(ctx, content[i].ID); markErr != nil {
+			return nil, nil, markErr
+		}
+		applied = append(applied, content[i].ID)
+	}
+	return moduleRestore(undoModules, restoreFilesNow), applied, nil
+}
+
+func finishNextRestartBatch(ctx context.Context, store *storage.Store, server *storage.Server, batchID string, resolver *nodestorage.Resolver, hadContent bool) error {
+	content, err := store.ListBatchContent(ctx, batchID)
+	if err != nil {
+		return err
+	}
+	configs, err := store.ListBatchConfig(ctx, batchID)
+	if err != nil {
+		return err
+	}
+	runtimes, err := store.ListBatchRuntime(ctx, batchID)
+	if err != nil {
+		return err
+	}
+	routings, err := store.ListBatchRouting(ctx, batchID)
+	if err != nil {
+		return err
+	}
+	if len(content) > 0 || len(configs) > 0 || len(runtimes) > 0 || len(routings) > 0 {
+		return nil
+	}
+	pendingRuntime, err := store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+	if err != nil {
+		return err
+	}
+	if pendingRuntime {
+		return nil
+	}
+	if hadContent {
+		if err := cleanupBatchRecovery(ctx, store, server, batchID, resolver); err != nil {
+			return err
+		}
+	}
+	if err := store.MarkUpdatePublicationCleaned(ctx, batchID); err != nil {
+		return err
+	}
+	return store.CloseUpdateBatch(ctx, batchID, storage.UpdateBatchApplied)
 }
 
 // FinishNextRestartBatch closes a next-restart batch once nothing in it is
@@ -512,43 +1101,15 @@ func FinishNextRestartBatch(ctx context.Context, store *storage.Store, serverID 
 	if err != nil || batch == nil || batch.Window != string(storage.UpdateWindowNextRestart) {
 		return err
 	}
-	content, err := store.ListBatchContent(ctx, batch.ID)
-	if err != nil {
-		return err
-	}
-	configs, err := store.ListBatchConfig(ctx, batch.ID)
-	if err != nil {
-		return err
-	}
-	runtimes, err := store.ListBatchRuntime(ctx, batch.ID)
-	if err != nil {
-		return err
-	}
-	routings, err := store.ListBatchRouting(ctx, batch.ID)
-	if err != nil {
-		return err
-	}
-	if len(content) > 0 || len(configs) > 0 || len(runtimes) > 0 || len(routings) > 0 {
-		return nil
-	}
-	// An applied engine row is the crash-window marker and must survive until a
-	// successful replacement consumes it. Closing the batch here would erase
-	// the marker without reconciling the container spec.
-	pendingRuntime, err := store.HasAppliedRuntimeEngineChange(ctx, serverID)
-	if err != nil {
-		return err
-	}
-	if pendingRuntime {
-		return nil
-	}
-	if err := store.CloseUpdateBatch(ctx, batch.ID, storage.UpdateBatchApplied); err != nil {
-		return err
-	}
 	server, err := store.GetServer(ctx, serverID)
 	if err != nil {
 		return err
 	}
-	return cleanupBatchRecovery(ctx, store, server, batch.ID, resolver)
+	applied, err := store.CountBatchContentByStatus(ctx, batch.ID, storage.StagedStatusApplied)
+	if err != nil {
+		return err
+	}
+	return finishNextRestartBatch(ctx, store, server, batch.ID, resolver, applied > 0)
 }
 
 // stagedRuntimeConflict checks every staged runtime item against the live
@@ -693,6 +1254,40 @@ func compensationOutcome(cause, undoErr error) (bool, error) {
 	return true, errors.Join(cause, fmt.Errorf("%w: %w", ErrCompensationIncomplete, undoErr))
 }
 
+func requireReviewedModRuntimeConsistency(ctx context.Context, store *storage.Store, server *storage.Server, rows []storage.StagedContentChange) error {
+	var reviewed []storage.StagedContentChange
+	for _, row := range rows {
+		if row.Kind != storage.StagedKindMod || row.ExpectedLiveSha512 == "" {
+			continue
+		}
+		if err := store.RequireNoPendingReviewedModRuntimeChanges(ctx, server.ID, row.BatchID); err != nil {
+			return err
+		}
+		reviewed = append(reviewed, row)
+	}
+	if len(reviewed) == 0 {
+		return nil
+	}
+	loader, game, err := store.ReviewedModRuntimeTarget(ctx, server)
+	if err != nil {
+		if errors.Is(err, storage.ErrReviewedModRuntimeUnknown) {
+			return fmt.Errorf("%w: %v; review and stage the mod update again", storage.ErrStagedModRuntimeTargetChanged, err)
+		}
+		return err
+	}
+	for _, row := range reviewed {
+		if row.ReviewedRuntimeLoader == "" || row.ReviewedRuntimeVersion == "" {
+			return fmt.Errorf("%w: staged reviewed mod %s has no durable runtime target; review and stage the update again",
+				storage.ErrStagedModRuntimeTargetChanged, row.FileName)
+		}
+		if row.ReviewedRuntimeLoader != string(loader) || row.ReviewedRuntimeVersion != game {
+			return fmt.Errorf("%w: staged reviewed mod %s was reviewed for %s/%s but the effective target is %s/%s; review and stage the update again",
+				storage.ErrStagedModRuntimeTargetChanged, row.FileName, row.ReviewedRuntimeLoader, row.ReviewedRuntimeVersion, loader, game)
+		}
+	}
+	return nil
+}
+
 func undoApply(ctx context.Context, store *storage.Store, restore func() error, configs []*storage.StagedConfigChange, runtimes []*storage.StagedRuntimeChange, contentIDs []string, routings []*storage.StagedRoutingChange) error {
 	var failed error
 	if restore != nil {
@@ -722,7 +1317,7 @@ func undoApply(ctx context.Context, store *storage.Store, restore func() error, 
 }
 
 func commitFiles(ctx context.Context, acc nodestorage.Accessor, rows []storage.StagedContentChange) ([]fileSnap, error) {
-	return commitStreamingFiles(ctx, acc, rows)
+	return commitStreamingFiles(ctx, acc, rows, nil)
 }
 
 func openAccessor(ctx context.Context, store *storage.Store, server *storage.Server, resolver *nodestorage.Resolver) (nodestorage.Accessor, error) {

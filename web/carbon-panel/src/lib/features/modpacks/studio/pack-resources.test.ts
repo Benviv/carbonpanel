@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Regression coverage for the extracted Studio override-file and raw-TOML
 // workflows: outgoing URLs/methods/bodies stay byte-identical, the legacy
-// `files || []` and text-only-on-ok semantics are preserved, and failure
-// statuses still surface `HTTP <status>`.
+// `files || []` and text-only-on-ok semantics are preserved, and failures
+// surface the response message instead of raw guard JSON.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -126,6 +126,45 @@ describe('studio pack resources', () => {
 		const { apiFetch } = transport(() => new Response('already installed', { status: 409 }));
 		await assert.rejects(installDatapack('pack-1', 'dp-1', '1.21.1', 'modrinth', apiFetch), {
 			message: 'already installed'
+		});
+	});
+
+	test('shows the demo sentence from a JSON refusal instead of the status', async () => {
+		const { apiFetch } = transport(() =>
+			jsonResponse(
+				{
+					error: {
+						code: 'public_demo_unavailable',
+						message: 'Installing datapacks is not available in the public demo.'
+					}
+				},
+				501
+			)
+		);
+		await assert.rejects(
+			installDatapack('pack-1', 'dp-1', '1.21.1', 'modrinth', apiFetch),
+			(error: Error) => {
+				assert.equal(error.message, 'Installing datapacks is not available in the public demo.');
+				assert.doesNotMatch(error.message, /HTTP\s*501|\[unimplemented\]/i);
+				return true;
+			}
+		);
+	});
+
+	test('surfaces a delete refusal message without a raw status', async () => {
+		const { apiFetch } = transport(() =>
+			jsonResponse(
+				{
+					error: {
+						code: 'public_demo_unavailable',
+						message: 'That override file is not available in the public demo.'
+					}
+				},
+				404
+			)
+		);
+		await assert.rejects(deletePackFile('pack-1', 'config/missing.json', apiFetch), {
+			message: 'That override file is not available in the public demo.'
 		});
 	});
 });

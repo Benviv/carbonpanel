@@ -74,6 +74,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { create } from '@bufbuild/protobuf';
 	import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 	import CodeEditor from '$lib/components/ui/code-editor.svelte';
+	import { keepUnshownTaskConfig } from '$lib/components/server-tasks-config';
 
 	let { server, active }: { server: Server; active?: boolean } = $props();
 
@@ -614,7 +615,12 @@ one at https://mozilla.org/MPL/2.0/.
 
 		creating = true;
 		try {
-			const config = taskType === TaskType.WEBHOOK ? buildWebhookConfig() : buildTaskConfig();
+			const formConfig = taskType === TaskType.WEBHOOK ? buildWebhookConfig() : buildTaskConfig();
+			// The form has no field for some settings the scheduler reads, so an edit
+			// sends back the stored keys it did not write.
+			const config = selectedTask
+				? keepUnshownTaskConfig(selectedTask, taskType, formConfig)
+				: formConfig;
 
 			const runAtTimestamp =
 				scheduleType === ScheduleType.ONCE && runAt

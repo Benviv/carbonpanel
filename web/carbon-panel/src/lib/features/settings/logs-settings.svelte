@@ -13,8 +13,16 @@ one at https://mozilla.org/MPL/2.0/.
 	import { ScrollText, RefreshCw, Download, ArrowDown } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { rpcClient } from '$lib/api/rpc-client';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { formatFileSize, parseFileSize } from '$lib/utils/format-file-size';
 	import { CarbonButton, CarbonInlineLoading, CarbonTag, CarbonTile } from '$lib/components/carbon';
+
+	interface Props {
+		/** The public demo serves a bounded synthetic transcript, not a host file. */
+		demoMode?: boolean;
+	}
+
+	let { demoMode = isPublicDemoSession() }: Props = $props();
 
 	let loading = $state(true);
 	let refreshing = $state(false);
@@ -82,8 +90,11 @@ one at https://mozilla.org/MPL/2.0/.
 
 	onMount(() => {
 		loadLogs();
-		// Auto-refresh every 5 seconds
-		refreshInterval = setInterval(() => loadLogs(), 5000);
+		// The demo transcript is bounded and already settled; polling it would
+		// only create avoidable work (and repeated failure toasts if it broke).
+		if (!demoMode) {
+			refreshInterval = setInterval(() => loadLogs(), 5000);
+		}
 	});
 
 	onDestroy(() => {
@@ -99,7 +110,11 @@ one at https://mozilla.org/MPL/2.0/.
 			<div class="min-w-0">
 				<h2 class="font-sans text-base font-semibold text-foreground">Application Logs</h2>
 				<p class="mt-1 font-sans text-xs text-muted-foreground">
-					Live logs for debugging and monitoring.
+					{#if demoMode}
+						Seeded sample logs for the public demo; no host log file is read.
+					{:else}
+						Live logs for debugging and monitoring.
+					{/if}
 				</p>
 			</div>
 			{#if filename}
@@ -152,7 +167,11 @@ one at https://mozilla.org/MPL/2.0/.
 				<div class="flex h-96 flex-col items-center justify-center gap-2 text-center">
 					<p class="font-sans text-sm text-foreground">No logs available</p>
 					<p class="max-w-sm font-sans text-xs text-muted-foreground">
-						File logging may not be enabled in your configuration.
+						{#if demoMode}
+							The public demo did not return a sample log transcript.
+						{:else}
+							File logging may not be enabled in your configuration.
+						{/if}
 					</p>
 				</div>
 			{:else}
@@ -167,8 +186,13 @@ one at https://mozilla.org/MPL/2.0/.
 			<div class="space-y-1 font-sans text-xs text-muted-foreground">
 				<p class="font-medium text-foreground">Log Information</p>
 				<p class="leading-relaxed">
-					Showing the last 500 lines. Auto-refreshes every 5 seconds. For complete logs, generate a
-					support bundle in Support or use Download.
+					{#if demoMode}
+						This is a bounded synthetic transcript from the current demo session. It does not
+						refresh, and no support bundle or host log file is available in the public demo.
+					{:else}
+						Showing the last 500 lines. Auto-refreshes every 5 seconds. For complete logs, generate
+						a support bundle in Support or use Download.
+					{/if}
 				</p>
 			</div>
 		</div>

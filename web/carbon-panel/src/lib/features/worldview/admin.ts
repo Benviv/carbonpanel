@@ -45,14 +45,29 @@ const DIMENSION_PLACE: Record<AdminDimension, string> = {
  * Read a selected dimension as a teleport target. Omitted keeps the historical
  * Overworld behavior; an explicit null or unknown value is not a safe target
  * and is refused instead of silently teleporting in the player's dimension.
+ * World status reports the namespaced ids (`minecraft:the_nether`), so accept
+ * both the bare aliases and the canonical namespaced form.
  */
 export function parseAdminDimension(value: string | null | undefined): AdminDimension | null {
 	if (value === undefined) return 'overworld';
 	if (value === null) return null;
-	const normalized = value.trim().toLowerCase();
-	return normalized === 'overworld' || normalized === 'nether' || normalized === 'end'
-		? normalized
-		: null;
+	const normalized = value
+		.trim()
+		.toLowerCase()
+		.replace(/^minecraft:\s*/, '')
+		.trim();
+	switch (normalized) {
+		case 'overworld':
+			return 'overworld';
+		case 'nether':
+		case 'the_nether':
+			return 'nether';
+		case 'end':
+		case 'the_end':
+			return 'end';
+		default:
+			return null;
+	}
 }
 
 /**

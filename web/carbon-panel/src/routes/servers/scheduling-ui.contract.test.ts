@@ -247,6 +247,41 @@ test('the floating bar focus anchor clears the page heading and the bar', () => 
 	assert.match(idle, /pointer-events:\s*none/);
 	assert.match(focused, /clip-path:\s*none/);
 	assert.match(focused, /outline:\s*2px solid/);
+
+	// F1: on a phone the focused ring must stay at or above the toast band.
+	// Model the tallest observed toast (the 89px two-line validation message)
+	// plus Sonner's 12px edge gap (--carbon-space-3) and the ring extent
+	// (2px outline + 2px offset). The narrow reserve has to cover that sum.
+	const narrow =
+		/@media \(max-width: 600px\)\s*\{\s*:global\(\.schedule-focus-anchor\)\s*\{([^}]*)\}/.exec(
+			source
+		)?.[1] ?? '';
+	const narrowReserve = /\+ (\d+)px\)/.exec(narrow)?.[1];
+	assert.equal(
+		narrowReserve,
+		'112',
+		'the <=600px anchor reserves the modeled toast band and ring extent'
+	);
+	const toastHeightPx = 89;
+	const toastGapPx = 12;
+	const ringExtentPx = 4;
+	assert.ok(
+		Number(narrowReserve) >= toastHeightPx + toastGapPx + ringExtentPx,
+		'ring bottom stays above an 89px toast at the 12px edge gap'
+	);
+	assert.match(
+		narrow,
+		/bottom:\s*calc\(\s*max\(var\(--carbon-focus-clearance\), var\(--carbon-focus-inset\)\) \+ 112px\)/,
+		'both the bar clearance and the demo banner inset feed the narrow reserve'
+	);
+	// Desktop geometry stays byte-for-byte: 1440px never matches this block,
+	// and the 48rem rule keeps the original 1.5rem inset.
+	assert.match(idle, /bottom:\s*calc\(var\(--carbon-floating-bar-clearance, 0px\) \+ 0\.75rem\)/);
+	assert.match(
+		source,
+		/@media \(min-width: 48rem\)\s*\{\s*:global\(\.schedule-focus-anchor\)\s*\{[^}]*bottom:\s*calc\(var\(--carbon-floating-bar-clearance, 0px\) \+ 1\.5rem\)/s,
+		'the desktop anchor keeps its 1.5rem inset'
+	);
 });
 
 test('server-detail forms reserve the floating bar clearance', () => {
@@ -279,8 +314,8 @@ test('server-detail forms reserve the floating bar clearance', () => {
 	);
 	assert.match(
 		route,
-		/scroll-padding-bottom: calc\(\s*var\(--carbon-floating-bar-clearance, 0px\) \+ var\(--carbon-space-4\)/s,
-		'main reserves the bar height for into-view scrolling'
+		/scroll-padding-bottom: max\(\s*var\(--carbon-bottom-inset, 0px\),\s*calc\(\s*var\(--carbon-floating-bar-clearance, 0px\) \+ var\(--carbon-space-4\)\s*\)\s*\)/s,
+		'main reserves the taller of the demo banner and the bar for into-view scrolling'
 	);
 
 	assert.match(settings, /class="server-settings-body/, 'Overview owns a named scrollport');
@@ -317,7 +352,11 @@ test('only the demo adds banner clearance to notifications once the save bar clo
 	for (const name of ['--offset-bottom', '--mobile-offset-bottom']) {
 		assert.match(banner, new RegExp(name + ': calc\\(\\s*var\\(--carbon-bottom-inset, 0px\\)'));
 	}
-	assert.doesNotMatch(toaster, /--carbon-bottom-inset/);
+	assert.match(toaster, /html:has\(\[data-demo-banner\]\)/);
+	assert.match(
+		toaster,
+		/max\(var\(--carbon-floating-bar-clearance, 0px\), var\(--carbon-bottom-inset, 0px\)\)/
+	);
 });
 
 test('the fixed save bar clears the demo banner without changing ordinary anchoring', () => {
@@ -351,8 +390,8 @@ test('the page and every form scrollport reserve the bar only while it is mounte
 	);
 	assert.match(
 		route,
-		/:global\(html\[data-carbon-floating-bar-visible\] #carbon-main\)\s*\{\s*scroll-padding-bottom:\s*calc\(\s*var\(--carbon-floating-bar-clearance, 0px\) \+ var\(--carbon-space-4\)/s,
-		'the page scroll container pads only while the bar owns the bottom band'
+		/:global\(html\[data-carbon-floating-bar-visible\] #carbon-main\)\s*\{\s*scroll-padding-bottom:\s*max\(\s*var\(--carbon-bottom-inset, 0px\),\s*calc\(\s*var\(--carbon-floating-bar-clearance, 0px\) \+ var\(--carbon-space-4\)\s*\)\s*\);/s,
+		'the page scroll container pads by the taller of the demo banner and the mounted bar'
 	);
 
 	// The form body is the real scrollport, and its spacer only renders in

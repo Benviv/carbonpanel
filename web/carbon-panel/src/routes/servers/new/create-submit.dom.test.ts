@@ -279,3 +279,27 @@ test('a double activation reports one refusal instead of two', async () => {
 		ui.unmount();
 	}
 });
+
+test('the optional blueprint load is silent on mount', async () => {
+	installBaseClients();
+	let blueprintHeaders: Headers | undefined;
+	(rpcClient.blueprint as unknown as Record<string, unknown>).listBlueprints = (
+		_request: unknown,
+		options?: { headers?: Headers }
+	) => {
+		blueprintHeaders = options?.headers;
+		return Promise.resolve({ blueprints: [] });
+	};
+
+	const ui = mountCreate();
+	try {
+		await flush(120);
+		assert.equal(
+			blueprintHeaders?.get('X-Silent-Request'),
+			'true',
+			'an unsupported blueprint RPC cannot toast while the page loads'
+		);
+	} finally {
+		ui.unmount();
+	}
+});

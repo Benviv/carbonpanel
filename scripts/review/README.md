@@ -145,6 +145,14 @@ viewport crop; it does not resize or repaint the UI.
 - `plan-lifecycle.json` — start a real server, wait for it to be healthy, check
   the lifecycle journal and the live console, then stop it.
 
+## Public demo gate
+
+The anonymous public demo has a separate disposable gate. It reuses this
+driver but writes its own coverage matrix and `gate.json` evidence, and it
+refuses credentials, backend/RPC/socket traffic and external destinations. See
+[`scripts/demo-gate/README.md`](../demo-gate/README.md). It is not a third
+review profile and does not need a running panel.
+
 ## Writing a new plan
 
 Start from `plan-console.json`. Prefer `assertVisible` and `assertText` over

@@ -873,6 +873,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	<div
 		class="min-w-0 flex-1 space-y-4 bg-background font-sans text-foreground"
 		data-testid="showcase-world-map-content"
+		data-demo-world-state={validLink ? view : 'invalid'}
 	>
 		{#if presentation === 'page'}
 			<CarbonBreadcrumbs

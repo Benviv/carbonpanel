@@ -6,6 +6,8 @@
 package testharness
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -80,14 +82,60 @@ func TestDelayBeforeHonorsCallerTimeoutBeforeForward(t *testing.T) {
 
 func TestDelayAfterMutationTimeoutIsAmbiguous(t *testing.T) {
 	var mutations atomic.Int32
-	_, proxy := newTestProxy(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { mutations.Add(1); w.WriteHeader(http.StatusCreated) }), Rule{Kind: DelayAfter, Delay: 250 * time.Millisecond})
-	client := &http.Client{Timeout: 40 * time.Millisecond}
-	resp, err := client.Post(proxy.URL()+"/v1.56/containers/create", "application/json", strings.NewReader(`{}`))
-	if err == nil {
-		if resp != nil {
+	reached := make(chan struct{})
+	// The rule's delay is far longer than the test runs, so only the caller
+	// giving up can end the exchange.
+	_, proxy := newTestProxy(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if mutations.Add(1) == 1 {
+			close(reached)
+		}
+		w.WriteHeader(http.StatusCreated)
+	}), Rule{Kind: DelayAfter, Delay: time.Minute})
+
+	ctx, giveUp := context.WithCancel(context.Background())
+	defer giveUp()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, proxy.URL()+"/v1.56/containers/create", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	done := make(chan error, 1)
+	go func() {
+		resp, err := (&http.Client{}).Do(req)
+		if err == nil {
 			_ = resp.Body.Close()
 		}
-		t.Fatal("expected client timeout")
+		done <- err
+	}()
+
+	// The caller's timeout counts from the moment the daemon has the mutation,
+	// not from the start of the request, so a slow forward cannot use it up
+	// before the mutation exists.
+	select {
+	case <-reached:
+	case err := <-done:
+		t.Fatalf("request ended before the mutation reached the daemon: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("mutation did not reach the daemon")
+	}
+	// The daemon has answered by now. A proxy that passed the answer on would
+	// only need to copy it over loopback, so the caller waits far longer than
+	// that copy can take before it gives up; a short wait could end first and
+	// be mistaken for the hold.
+	select {
+	case err := <-done:
+		t.Fatalf("request ended with %v before the caller timed out; the proxy did not hold the response", err)
+	case <-time.After(500 * time.Millisecond):
+		giveUp()
+	}
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("caller error = %v, want context.Canceled from the caller giving up", err)
+	}
+	// The proxy must stop waiting once the caller has left, not sit out the
+	// rule's minute. Close waits for running handlers and reports those that
+	// outlast its two seconds.
+	if err := proxy.Close(); err != nil {
+		t.Fatalf("proxy still held the request after the caller left: %v", err)
 	}
 	if got := mutations.Load(); got != 1 {
 		t.Fatalf("upstream mutation count = %d, want 1", got)

@@ -216,7 +216,7 @@ SPDX-License-Identifier: MPL-2.0
 	}
 </script>
 
-<div class="space-y-6 font-sans text-foreground">
+<div class="space-y-6 font-sans text-foreground" data-testid="library-new-page">
 	<CarbonPageHeader
 		title="Create world from configuration"
 		description="Fields are grouped by capability schema and state when they apply."

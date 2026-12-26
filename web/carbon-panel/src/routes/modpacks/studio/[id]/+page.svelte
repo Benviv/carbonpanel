@@ -44,7 +44,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { CarbonErrorState } from '$lib/components/carbon';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { apiFetch } from '$lib/api/fetch';
+	import { apiErrorMessage } from '$lib/api/response-error';
+	import { actionErrorMessage } from '$lib/features/modpacks/studio/action-error';
 	import { installRequiredDependencies } from '$lib/features/modpacks/studio/dependencies';
 	import {
 		migrationErrorMessage,
@@ -99,6 +102,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { formatBytes } from '$lib/utils';
 
 	type Pack = StudioPack;
+
+	const demoMode = isPublicDemoSession();
+	const DEPLOY_REFUSAL = 'Deploying a modpack to a server is not available in the public demo.';
+	const DEMO_SAVE_NOTICE =
+		'Saved for this demo session. Reloading restores the sample modpack; export the pack to keep changes.';
 
 	let packId = $derived(page.params.id);
 
@@ -196,13 +204,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ upload_session_id: sessionId, file_name: file.name })
 			});
-			if (!res.ok) {
-				throw new Error((await res.text()) || `HTTP ${res.status}`);
-			}
+			if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 			toast.success(`Uploaded datapack ${file.name}`);
 			await loadFiles();
-		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Upload failed');
+		} catch (err) {
+			toast.error(actionErrorMessage(err, 'Upload failed'));
 		} finally {
 			uploadingDatapack = false;
 		}
@@ -275,6 +281,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	// Deploy Dialog State
 	let deployDialogOpen = $state(false);
 
+	function openDeployDialog() {
+		if (demoMode) {
+			toast.error(DEPLOY_REFUSAL);
+			return;
+		}
+		deployDialogOpen = true;
+	}
+
 	const MC_VERSIONS = [
 		'1.21.4',
 		'1.21.1',
@@ -324,8 +338,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		} catch (err) {
 			if (!packLoadSequence.isCurrent(sequence) || packId !== requestedPackId) return;
 			console.error('Failed to load pack:', err);
-			loadError = err instanceof Error ? err.message : 'Failed to load modpack project';
-			toast.error('Failed to load modpack project');
+			loadError = actionErrorMessage(err, 'Failed to load modpack project');
+			toast.error(actionErrorMessage(err, 'Failed to load modpack project'));
 		} finally {
 			if (packLoadSequence.isCurrent(sequence) && packId === requestedPackId) loading = false;
 		}
@@ -365,12 +379,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				);
 				await simulateMigration(false);
 			} else {
-				toast.success('Modpack settings saved');
+				toast.success(demoMode ? DEMO_SAVE_NOTICE : 'Modpack settings saved');
 			}
 		} catch (err) {
 			if (!isCurrentSave()) return;
 			console.error('Failed to save pack:', err);
-			toast.error('Failed to save modpack settings');
+			toast.error(actionErrorMessage(err, 'Failed to save modpack settings'));
 		} finally {
 			if (isCurrentSave()) saving = false;
 		}
@@ -385,7 +399,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			toast.success(`Set ${mod.name} side to ${newSide}`);
 		} catch (err) {
 			console.error('Failed to update mod side:', err);
-			toast.error('Failed to update mod side');
+			toast.error(actionErrorMessage(err, 'Failed to update mod side'));
 		}
 	}
 
@@ -401,7 +415,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			toast.success(newPinned ? `Pinned ${mod.name}` : `Unpinned ${mod.name}`);
 		} catch (err) {
 			console.error('Failed to update mod pin:', err);
-			toast.error('Failed to update mod');
+			toast.error(actionErrorMessage(err, 'Failed to update mod'));
 		}
 	}
 
@@ -414,7 +428,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			toast.success(`Removed ${mod.name} from modpack`);
 		} catch (err) {
 			console.error('Failed to delete mod:', err);
-			toast.error('Failed to remove mod');
+			toast.error(actionErrorMessage(err, 'Failed to remove mod'));
 		}
 	}
 
@@ -427,7 +441,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await loadPack();
 		} catch (err) {
 			console.error('Batch action failed:', err);
-			toast.error((err instanceof Error ? err.message : undefined) || 'Batch action failed');
+			toast.error(actionErrorMessage(err, 'Batch action failed'));
 		}
 	}
 
@@ -446,7 +460,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		} catch (err) {
 			if (!updateCheckSequence.isCurrent(seq) || requestPackId !== packId) return;
 			console.error('Check updates failed:', err);
-			toast.error('Failed to check mod updates');
+			toast.error(actionErrorMessage(err, 'Failed to check mod updates'));
 		} finally {
 			if (updateCheckSequence.isCurrent(seq)) checkingUpdates = false;
 		}
@@ -477,7 +491,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await loadFiles();
 		} catch (err) {
 			console.error('Failed to save file:', err);
-			toast.error('Failed to save override file');
+			toast.error(actionErrorMessage(err, 'Failed to save override file'));
 		} finally {
 			savingFile = false;
 		}
@@ -500,7 +514,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await loadFiles();
 		} catch (err) {
 			console.error('Failed to delete file:', err);
-			toast.error('Failed to delete override file');
+			toast.error(actionErrorMessage(err, 'Failed to delete override file'));
 		} finally {
 			pendingDeleteFile = null;
 		}
@@ -540,7 +554,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await loadRawTomls();
 		} catch (err) {
 			console.error('Refresh failed:', err);
-			toast.error('Failed to refresh pack index');
+			toast.error(actionErrorMessage(err, 'Failed to refresh pack index'));
 		} finally {
 			refreshing = false;
 		}
@@ -697,7 +711,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		} catch (err) {
 			if (!isCurrentModAdd(request)) return;
 			console.error('Failed to add mod:', err);
-			toast.error((err instanceof Error ? err.message : undefined) || 'Failed to add mod to pack');
+			toast.error(actionErrorMessage(err, 'Failed to add mod to pack'));
 		} finally {
 			addingVersion = false;
 			const { [item.id]: _settled, ...rest } = addingSlugs;
@@ -741,9 +755,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await loadPack();
 		} catch (err) {
 			console.error('Failed to add mod from URL:', err);
-			toast.error(
-				(err instanceof Error ? err.message : undefined) || 'Failed to add direct URL mod'
-			);
+			toast.error(actionErrorMessage(err, 'Failed to add direct URL mod'));
 		} finally {
 			addingUrlMod = false;
 		}
@@ -795,7 +807,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 </svelte:head>
 
 <div
-	class="h-full flex-1 space-y-6 rounded-none font-sans text-foreground"
+	class="h-full flex-1 space-y-6 rounded-none font-sans text-foreground max-sm:space-y-4"
 	data-testid="showcase-studio-workspace"
 >
 	{#if loadError}
@@ -807,7 +819,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	{/if}
 	<!-- Top Header Bar -->
 	<div
-		class="flex flex-col justify-between gap-4 rounded-none border-b border-border pb-5 sm:flex-row sm:items-center"
+		class="flex flex-col justify-between gap-4 rounded-none border-b border-border pb-5 max-sm:pb-4 sm:flex-row sm:items-center"
 	>
 		<div class="flex items-center gap-4">
 			<CarbonButton
@@ -844,12 +856,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 		<div class="flex flex-wrap items-center gap-2">
 			{#if pack}
-				<CarbonButton
-					kind="tertiary"
-					size="sm"
-					class="rounded-none"
-					onclick={() => (deployDialogOpen = true)}
-				>
+				<CarbonButton kind="tertiary" size="sm" class="rounded-none" onclick={openDeployDialog}>
 					<Rocket class="h-3.5 w-3.5 text-accent-text" />
 					Deploy to Server
 				</CarbonButton>
@@ -892,13 +899,26 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		<!-- Studio Grid Layout -->
 		<div class="grid grid-cols-1 gap-6 lg:grid-cols-4">
 			<!-- Modpack Settings Sidebar Tile -->
-			<CarbonTile class="h-fit space-y-4 rounded-none border-border lg:col-span-1">
+			<!--
+				OSS-547: the first-paint Loader Version helper adds a line while the
+				version list is still loading. Reserve a narrow bottom band at phone
+				widths so the in-flow Save Settings button keeps headroom above the
+				fixed demo banner, without hiding the helper or shaving field spacing.
+			-->
+			<CarbonTile
+				class="h-fit space-y-4 rounded-none border-border max-sm:-mt-3 max-sm:space-y-3 lg:col-span-1"
+			>
 				<div class="border-b border-border pb-3">
 					<h2 class="text-base font-semibold text-foreground">Modpack Settings</h2>
 					<p class="text-xs text-muted-foreground">Configure runtime parameters</p>
+					{#if demoMode}
+						<p class="mt-2 text-xs text-muted-foreground" data-demo-studio-save-notice>
+							Edits last for this demo session only. Reloading restores the sample modpack.
+						</p>
+					{/if}
 				</div>
 
-				<div class="space-y-3">
+				<div class="space-y-3 max-sm:space-y-2">
 					<CarbonTextInput label="Pack Name" bind:value={pack.name} />
 
 					<CarbonTextInput label="Author" bind:value={pack.author} />

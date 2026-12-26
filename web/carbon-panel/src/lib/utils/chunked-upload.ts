@@ -7,6 +7,7 @@
 // one at https://mozilla.org/MPL/2.0/.
 
 import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+import { inlineRpcMessage } from '$lib/api/rpc-error';
 import { authStore } from '$lib/stores/auth';
 import { safePercent } from './safe-percent';
 
@@ -114,14 +115,22 @@ export async function uploadFile(
 
 	// Initialize new session if needed
 	if (!sessionId) {
-		const initResponse = await rpcClient.upload.initUpload(
-			{
-				filename: file.name,
-				totalSize: BigInt(file.size),
-				chunkSize: 0 // Not used for streaming uploads
-			},
-			silentCallOptions
-		);
+		let initResponse;
+		try {
+			initResponse = await rpcClient.upload.initUpload(
+				{
+					filename: file.name,
+					totalSize: BigInt(file.size),
+					chunkSize: 0 // Not used for streaming uploads
+				},
+				silentCallOptions
+			);
+		} catch (error) {
+			// A failed init means no bytes were sent. Preserve the server/demo
+			// sentence and strip only a transport prefix so the UI never shows a
+			// raw `[unimplemented]`/`[failed_precondition]` code.
+			throw new Error(inlineRpcMessage(error, 'Upload could not start'), { cause: error });
+		}
 		sessionId = initResponse.sessionId;
 		saveSessionToStorage(sessionId, file.name, file.size);
 	}

@@ -2,7 +2,7 @@
 // Regression coverage for the extracted Studio maintenance workflows: the
 // update map is keyed by slug with the available count derived from
 // `update_available`, missing update arrays read as empty, and the refresh
-// request and failure statuses stay unchanged.
+// request keeps its shape while failures surface the response message.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 

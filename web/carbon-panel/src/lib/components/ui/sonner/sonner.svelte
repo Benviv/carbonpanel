@@ -141,4 +141,21 @@
 			var(--carbon-floating-bar-clearance, 8rem) + var(--carbon-space-3)
 		) !important;
 	}
+
+	/* The public-demo banner publishes the band it occupies as
+	   --carbon-bottom-inset on the document. Lift the toast viewport above that
+	   band so a refusal cannot be hidden behind the fixed banner. The variable
+	   is absent in the ordinary build, so the fallback leaves the product
+	   offsets unchanged; `max` keeps this correct when a floating save bar is
+	   also visible. */
+	:global(html:has([data-demo-banner]) .carbon-toaster[data-sonner-toaster]) {
+		--offset-bottom: calc(
+			max(var(--carbon-floating-bar-clearance, 0px), var(--carbon-bottom-inset, 0px)) +
+				var(--carbon-space-5)
+		) !important;
+		--mobile-offset-bottom: calc(
+			max(var(--carbon-floating-bar-clearance, 0px), var(--carbon-bottom-inset, 0px)) +
+				var(--carbon-space-3)
+		) !important;
+	}
 </style>

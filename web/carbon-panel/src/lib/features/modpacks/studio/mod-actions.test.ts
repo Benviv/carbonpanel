@@ -177,6 +177,28 @@ describe('studio mod management', () => {
 		await assert.rejects(patchMod('pack-1', 'm', 'both', false, apiFetch), /HTTP 409/);
 	});
 
+	test('shows the demo sentence from a JSON refusal instead of the status', async () => {
+		const { apiFetch } = transport(() =>
+			jsonResponse(
+				{
+					error: {
+						code: 'public_demo_unavailable',
+						message: 'Changing mods in a Studio pack is not available in the public demo.'
+					}
+				},
+				501
+			)
+		);
+		await assert.rejects(patchMod('pack-1', 'm', 'both', false, apiFetch), (error: Error) => {
+			assert.equal(
+				error.message,
+				'Changing mods in a Studio pack is not available in the public demo.'
+			);
+			assert.doesNotMatch(error.message, /HTTP\s*501|\[unimplemented\]/i);
+			return true;
+		});
+	});
+
 	test('deletes a mod with no body', async () => {
 		const { apiFetch, requests } = transport(() => jsonResponse({}));
 		await removeModFromPack('pack-1', 'qa-mod', apiFetch);

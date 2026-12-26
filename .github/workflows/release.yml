@@ -163,7 +163,7 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.22.1'
           package-manager-cache: false
@@ -420,7 +420,7 @@ jobs:
           ref: ${{ needs.plan.outputs.commit }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.22.1'
           package-manager-cache: false
@@ -698,7 +698,7 @@ jobs:
       # All privileged gates run from the trusted checkout, including their
       # openapi_version and docs_publication_gate imports. Candidate artifact
       # and doc paths stay explicit in the arguments below.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.22.1'
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -773,7 +773,7 @@ jobs:
           python3 .trusted-release/scripts/release.py stable-alias-decision \
             --stable "$STABLE" --digest "$PRIOR_DIGEST" --commit "$PRIOR_COMMIT"
       - name: Keep the exact prior docs bytes for alias-write compensation
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           name: github-pages-prior-stable
           retention-days: 90
@@ -846,7 +846,7 @@ jobs:
             --live "$INDEX" --revision "$CARBONPANEL_STABLE_REVISION"
           python3 "$GATE" verify-publication-receipt --site "$SITE" --candidate .website-build/guides.json \
             --live "$INDEX" --revision "$CARBONPANEL_STABLE_REVISION"
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           retention-days: 90
           path: .website-build/site
@@ -951,7 +951,7 @@ jobs:
           cp -a .website-build/prior-site .website-build/probe-site
           python3 .trusted-release/scripts/release.py stage-channel-marker --site .website-build/probe-site \
             --channel stable --commit "$CARBONPANEL_STABLE_REVISION" --digest "$CARBONPANEL_STABLE_DIGEST"
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           name: github-pages-stable-probe
           retention-days: 90

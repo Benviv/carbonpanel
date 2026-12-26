@@ -11,6 +11,7 @@ one at https://mozilla.org/MPL/2.0/.
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { rpcClient } from '$lib/api/rpc-client';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import type { ProxyListener } from '$lib/proto/carbonpanel/v1/common_pb';
 	import type { ProxyListenerWithCount, ProxyRoute } from '$lib/proto/carbonpanel/v1/proxy_pb';
 	import {
@@ -35,6 +36,13 @@ one at https://mozilla.org/MPL/2.0/.
 		Edit,
 		Star
 	} from '@lucide/svelte';
+
+	interface Props {
+		/** The public demo has no proxy process or provider, so routing is read-only. */
+		demoMode?: boolean;
+	}
+
+	let { demoMode = isPublicDemoSession() }: Props = $props();
 
 	let loading = $state(true);
 	let saving = $state(false);
@@ -64,6 +72,12 @@ one at https://mozilla.org/MPL/2.0/.
 	let activeRoutes = $state<ProxyRoute[]>([]);
 
 	onMount(() => {
+		if (demoMode) {
+			// No proxy RPC is useful in the public demo; keep the surface settled
+			// and explain the limitation instead of offering an un-saveable toggle.
+			loading = false;
+			return;
+		}
 		loadAll();
 	});
 
@@ -294,6 +308,19 @@ one at https://mozilla.org/MPL/2.0/.
 </script>
 
 <div class="space-y-6">
+	{#if demoMode}
+		<div
+			role="status"
+			data-demo-readonly="routing"
+			class="flex gap-3 rounded-none border border-border bg-card p-4 text-muted-foreground"
+		>
+			<Info class="mt-0.5 h-4 w-4 shrink-0 text-accent-text" />
+			<p class="text-xs leading-relaxed">
+				Routing is not available in the public demo. No TCP proxy, listener, hostname, forwarding
+				secret, or provider is configured, and nothing on this tab can be enabled or saved.
+			</p>
+		</div>
+	{/if}
 	<!-- Global Proxy Configuration -->
 	<div class="space-y-4 rounded-none border border-border bg-card p-5 shadow-none">
 		<div class="flex items-center justify-between border-b border-border pb-4">
@@ -312,8 +339,9 @@ one at https://mozilla.org/MPL/2.0/.
 				class="focus-ring h-4 w-4 shrink-0 cursor-pointer accent-primary"
 				checked={proxyEnabled}
 				onchange={(e) => (proxyEnabled = e.currentTarget.checked)}
-				disabled={loading || saving}
+				disabled={loading || saving || demoMode}
 				aria-label="Enable proxy"
+				title={demoMode ? 'Not available in the public demo' : undefined}
 			/>
 		</div>
 		<div class="space-y-4">
@@ -322,7 +350,7 @@ one at https://mozilla.org/MPL/2.0/.
 				label="Base domain"
 				bind:value={baseURL}
 				placeholder="minecraft.example.com"
-				disabled={saving || !proxyEnabled}
+				disabled={demoMode || saving || !proxyEnabled}
 				helperText={baseDomainHelp}
 				class="[&_input]:bg-background"
 			/>
@@ -333,9 +361,13 @@ one at https://mozilla.org/MPL/2.0/.
 					size="md"
 					class="px-6"
 					onclick={saveProxyConfig}
-					disabled={saving}
+					disabled={saving || demoMode}
+					title={demoMode ? 'Not available in the public demo' : undefined}
 				>
-					{#if saving}
+					{#if demoMode}
+						<Info class="h-4 w-4" />
+						<span>Unavailable in demo</span>
+					{:else if saving}
 						<Loader2 class="h-4 w-4 animate-spin" />
 						<span>Saving…</span>
 					{:else}
@@ -358,8 +390,13 @@ one at https://mozilla.org/MPL/2.0/.
 		>
 			<Info class="mt-0.5 h-4 w-4 shrink-0 text-accent-text" />
 			<p class="text-xs text-muted-foreground">
-				Enable the proxy to allow servers to use custom hostnames instead of direct port
-				connections.
+				{#if demoMode}
+					The public demo has no routable proxy. Custom hostnames and listener management stay
+					disabled.
+				{:else}
+					Enable the proxy to allow servers to use custom hostnames instead of direct port
+					connections.
+				{/if}
 			</p>
 		</div>
 	{:else}

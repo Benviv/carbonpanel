@@ -24,7 +24,11 @@ const routing = read('../components/server-routing.svelte');
 test('the bar anchors to the bottom center and never overflows the viewport', () => {
 	assert.match(bar, /data-carbon-floating-action-bar/, 'stable mount marker');
 	assert.match(bar, /\bfixed\b/, 'the bar floats over the content');
-	assert.match(bar, /\bbottom-0\b/, 'mobile: full-width bottom sheet');
+	assert.match(
+		bar,
+		/mb-\[var\(--carbon-bottom-inset,0px\)\]/,
+		'mobile: full-width bottom sheet clears the fixed demo banner inset'
+	);
 	assert.match(bar, /\bleft-0\b/, 'mobile: spans the content pane');
 	assert.match(bar, /\bz-50\b/, 'same utility band as the other overlays');
 	assert.match(bar, /z-index: var\(--carbon-z-top\)/, 'the computed layer is the top token');

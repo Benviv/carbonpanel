@@ -37,6 +37,7 @@ one at https://mozilla.org/MPL/2.0/.
 	} from '@lucide/svelte';
 	import { create } from '@bufbuild/protobuf';
 	import { rpcClient } from '$lib/api/rpc-client';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import type { Role, Permission } from '$lib/proto/carbonpanel/v1/common_pb';
 	import type { ScopeableObject, ResourceActions } from '$lib/proto/carbonpanel/v1/role_pb';
 	import {
@@ -45,6 +46,13 @@ one at https://mozilla.org/MPL/2.0/.
 		GetPermissionMatrixRequestSchema,
 		UpdatePermissionsRequestSchema
 	} from '$lib/proto/carbonpanel/v1/role_pb';
+
+	interface Props {
+		/** Seeded read-only identities in the public demo; false in production. */
+		demoMode?: boolean;
+	}
+
+	let { demoMode = isPublicDemoSession() }: Props = $props();
 
 	type PermSection = 'global' | 'scoped';
 
@@ -400,12 +408,34 @@ one at https://mozilla.org/MPL/2.0/.
 </script>
 
 <div bind:this={roleSettingsRoot} class="space-y-4">
+	{#if demoMode}
+		<div
+			role="status"
+			data-demo-readonly="roles"
+			class="flex gap-3 rounded-none border border-border bg-card p-4 text-muted-foreground"
+		>
+			<Shield class="mt-0.5 h-4 w-4 shrink-0 text-accent-text" />
+			<p class="text-xs leading-relaxed">
+				Roles and permissions are seeded synthetic demo records. Creating, editing, deleting, or
+				reassigning roles is not available in the public demo.
+			</p>
+		</div>
+	{/if}
 	<div class="flex items-center justify-between">
-		<p class="text-sm text-muted-foreground">Manage roles and their permissions</p>
+		<p class="text-sm text-muted-foreground">
+			{#if demoMode}
+				Read-only synthetic roles and their permissions
+			{:else}
+				Manage roles and their permissions
+			{/if}
+		</p>
 		{#if canCreate}
 			<CarbonButton
 				data-role-create
+				disabled={demoMode}
+				title={demoMode ? 'Not available in the public demo' : undefined}
 				onclick={(event: MouseEvent) => {
+					if (demoMode) return;
 					createDialogTrigger = event.currentTarget as HTMLElement;
 					roleNameError = '';
 					showCreateDialog = true;
@@ -487,7 +517,7 @@ one at https://mozilla.org/MPL/2.0/.
 							<CarbonTag type="gray" size="sm">Custom</CarbonTag>
 						{/if}
 					</td>
-					<td class="px-4 py-3">
+					<td class="relative px-4 py-3">
 						{#if role.isDefault}
 							<Check class="h-4 w-4 text-success-text" />
 							<span class="sr-only">Default</span>
@@ -504,7 +534,10 @@ one at https://mozilla.org/MPL/2.0/.
 								size="sm"
 								kind="tertiary"
 								data-role-edit={role.id}
+								disabled={demoMode}
+								title={demoMode ? 'Not available in the public demo' : undefined}
 								onclick={(event: MouseEvent) => {
+									if (demoMode) return;
 									permissionsDialogTrigger = event.currentTarget as HTMLElement;
 									openPermissionsDialog(role);
 								}}
@@ -525,8 +558,9 @@ one at https://mozilla.org/MPL/2.0/.
 									size="sm"
 									kind="tertiary"
 									onclick={() => deleteRole(role)}
+									disabled={demoMode}
 									aria-label={`Delete role ${role.name}`}
-									title="Delete role"
+									title={demoMode ? 'Not available in the public demo' : 'Delete role'}
 								>
 									<Trash2 class="h-4 w-4" />
 								</CarbonButton>

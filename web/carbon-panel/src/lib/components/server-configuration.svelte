@@ -29,6 +29,7 @@ one at https://mozilla.org/MPL/2.0/.
 		refreshScheduledBatch,
 		scheduledBatch
 	} from '$lib/stores/scheduled-batch';
+	import { subscribeScheduledBatchChanges } from '$lib/stores/scheduled-batch-events';
 	import { rebaselineConfigAfterSave } from '$lib/components/server-configuration-save';
 	import {
 		CarbonButton,
@@ -223,7 +224,15 @@ one at https://mozilla.org/MPL/2.0/.
 		checkUrlHash();
 		if (server) void loadScheduledBatch(server.id);
 		window.addEventListener('hashchange', checkUrlHash);
-		return () => window.removeEventListener('hashchange', checkUrlHash);
+		// A public-demo lifecycle action can publish this server's staged batch.
+		// Reload the live values so the form stops showing the pre-apply baseline.
+		const unsubscribe = subscribeScheduledBatchChanges((changedServerId) => {
+			if (changedServerId === server?.id && !saving) void loadServerConfig();
+		});
+		return () => {
+			unsubscribe();
+			window.removeEventListener('hashchange', checkUrlHash);
+		};
 	});
 
 	// React to config prop changes (for global settings)
@@ -247,6 +256,13 @@ one at https://mozilla.org/MPL/2.0/.
 				search = '';
 				changesOnly = false;
 				activeCategory = 'all';
+				// Clear the previous server's draft maps synchronously so switching
+				// A -> B never leaks A's dirty edits into B's nav guard or bar.
+				categories = [];
+				originalValues.clear();
+				currentValues.clear();
+				originalEnabled.clear();
+				currentEnabled.clear();
 				loadServerConfig();
 				void loadScheduledBatch(server!.id);
 			});
