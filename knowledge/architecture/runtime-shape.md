@@ -33,6 +33,8 @@ on the status tile.
 
 - `:8080` — Connect-RPC, HTTP and the WebSocket hub.
 - `:25565` — the public TCP proxy. See [proxy](proxy.md).
+- Opt-in `node_control.listen_addr` (disabled by default) — dedicated direct
+  TLS 1.3 / mTLS listener serving `NodeControlService`; never mounted on `:8080`.
 
 # Build boundary
 
