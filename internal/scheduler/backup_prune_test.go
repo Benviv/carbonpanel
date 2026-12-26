@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	appconfig "github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"gorm.io/gorm"
 )
@@ -249,4 +250,198 @@ func TestPruneDoesNotNeedItsCaller(t *testing.T) {
 		t.Errorf("pruned %d, %v; want 1", pruned, err)
 	}
 	checkBackups(t, s, dir, map[string]bool{"srv_locked.zip": true, "srv_old.zip": false, "srv_new.zip": true})
+}
+
+// addBackup makes an archive in dir and its record, both dated made.
+func addBackup(t *testing.T, s *Scheduler, serverID, dir, name, status string, made time.Time) {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	requireNoErr(t, os.WriteFile(path, []byte(name), 0o600))
+	requireNoErr(t, os.Chtimes(path, made, made))
+	requireNoErr(t, s.store.CreateBackupRecord(context.Background(), &storage.BackupRecord{
+		ID: name, ServerID: serverID, Name: name, Path: path, Status: status, CreatedAt: made,
+	}))
+}
+
+// TestPruneKeepsTheArchiveOfTheNewestCompleteBackup: a restore that fails or
+// is interrupted marks the backup it used. When that backup is the newest,
+// the newest complete one is kept as well, and so is its archive.
+func TestPruneKeepsTheArchiveOfTheNewestCompleteBackup(t *testing.T) {
+	for _, status := range []string{"failed", storage.BackupStatusRestoring} {
+		for _, tc := range []struct {
+			name                                  string
+			retentionDays, minBackups, maxBackups int
+		}{
+			{"expired", 5, 0, 0},
+			{"expired with a floor of one", 5, 1, 0},
+			{"over the cap", 0, 0, 1},
+		} {
+			t.Run(status+"/"+tc.name, func(t *testing.T) {
+				s, server, _ := consistencyFixture(t)
+				dir := t.TempDir()
+				addBackup(t, s, server.ID, dir, "srv_old.zip", "complete", time.Now().AddDate(0, 0, -30))
+				addBackup(t, s, server.ID, dir, "srv_good.zip", "complete", time.Now().AddDate(0, 0, -20))
+				addBackup(t, s, server.ID, dir, "srv_tried.zip", status, time.Now().AddDate(0, 0, -10))
+
+				pruned, err := s.pruneServerBackups(context.Background(), server, dir, "srv_", tc.retentionDays, tc.minBackups, tc.maxBackups)
+				if pruned != 1 || err != nil {
+					t.Errorf("pruned %d, %v; want 1", pruned, err)
+				}
+				checkBackups(t, s, dir, map[string]bool{"srv_old.zip": false, "srv_good.zip": true, "srv_tried.zip": true})
+			})
+		}
+	}
+}
+
+// TestPruneKeepsRecordedArchivesBesideOnesWithoutARecord: an archive without a
+// record is counted with the others, newest first. Three of them fill a cap of
+// three. They do not push out the archives of the three records that are kept,
+// and an older one still goes. A record names its archive by its path or by
+// its own name, with or without the extension, as a locked one does.
+func TestPruneKeepsRecordedArchivesBesideOnesWithoutARecord(t *testing.T) {
+	s, server, _ := consistencyFixture(t)
+	dir := t.TempDir()
+	ctx := context.Background()
+	for name, days := range map[string]int{"srv_0.zip": 8, "srv_1.zip": 10, "srv_2.zip": 20, "srv_3.zip": 30} {
+		addBackup(t, s, server.ID, dir, name, "complete", time.Now().AddDate(0, 0, -days))
+	}
+	// Two records have only a name, one of them without the extension, and
+	// one has only its path.
+	for id, change := range map[string]map[string]any{
+		"srv_0.zip": {"path": "", "name": "srv_0"}, "srv_1.zip": {"path": ""}, "srv_2.zip": {"name": "second"},
+	} {
+		changed := s.store.DB().Model(&storage.BackupRecord{}).Where("id = ?", id).Updates(change)
+		if changed.Error != nil || changed.RowsAffected != 1 {
+			t.Fatalf("%s: changed %d records, %v", id, changed.RowsAffected, changed.Error)
+		}
+	}
+	for name, days := range map[string]int{"srv_new_a.zip": 4, "srv_new_b.zip": 5, "srv_new_c.zip": 6, "srv_older.zip": 25} {
+		path, made := filepath.Join(dir, name), time.Now().AddDate(0, 0, -days)
+		requireNoErr(t, os.WriteFile(path, nil, 0o600))
+		requireNoErr(t, os.Chtimes(path, made, made))
+	}
+
+	pruned, err := s.pruneServerBackups(ctx, server, dir, "srv_", 0, 1, 3)
+	if pruned != 1 || err != nil {
+		t.Errorf("pruned %d, %v; want 1", pruned, err)
+	}
+	checkBackups(t, s, dir, map[string]bool{"srv_0.zip": true, "srv_1.zip": true, "srv_2.zip": true, "srv_3.zip": false})
+	checkLeft(t, s, server.ID, dir, 3, "srv_0.zip", "srv_1.zip", "srv_2.zip", "srv_new_a.zip", "srv_new_b.zip", "srv_new_c.zip")
+}
+
+// failBackupRecordInserts makes every insert of a backup record fail.
+func failBackupRecordInserts(t *testing.T, s *Scheduler) {
+	t.Helper()
+	requireNoErr(t, s.store.DB().Callback().Create().Before("gorm:create").Register("test:no-record", func(tx *gorm.DB) {
+		if tx.Statement.Table == "backup_records" {
+			_ = tx.AddError(errors.New("the record cannot be stored"))
+		}
+	}))
+}
+
+// TestBackupKeepsEarlierArchivesWhenItsRecordIsNotStored: a backup succeeds
+// when its record cannot be stored. Its archive then has no record and is the
+// newest on disk. The earlier backups that retention keeps must keep their
+// archives. This is an on-demand backup with the settings the panel gives one.
+func TestBackupKeepsEarlierArchivesWhenItsRecordIsNotStored(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		newest string // status of the newest earlier backup
+		kept   map[string]bool
+	}{
+		{"the last backup is complete", "complete",
+			map[string]bool{"nightly_3.zip": true, "nightly_2.zip": false, "nightly_1.zip": false}},
+		{"a restore of the last backup failed", "failed",
+			map[string]bool{"nightly_3.zip": true, "nightly_2.zip": true, "nightly_1.zip": false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, server, sender := consistencyFixture(t)
+			s.sender = sender
+			dir := filepath.Join(s.appConfig.Storage.BackupDir, filepath.Base(server.DataPath))
+			requireNoErr(t, os.MkdirAll(dir, 0o700))
+			addBackup(t, s, server.ID, dir, "nightly_1.zip", "complete", time.Now().AddDate(0, 0, -30))
+			addBackup(t, s, server.ID, dir, "nightly_2.zip", "complete", time.Now().AddDate(0, 0, -20))
+			addBackup(t, s, server.ID, dir, "nightly_3.zip", tc.newest, time.Now().AddDate(0, 0, -10))
+			failBackupRecordInserts(t, s)
+
+			_, made, err := s.RunManualBackup(context.Background(), server, BackupTaskConfig{
+				BackupName: "nightly", Compress: true, RetentionDays: 7, MinBackups: 1,
+			})
+			requireNoErr(t, err)
+			if _, err := s.store.GetBackupRecord(context.Background(), made.ID); err == nil {
+				t.Fatal("the new backup has a record; want the insert to have failed")
+			}
+			if _, err := os.Stat(made.Path); err != nil {
+				t.Errorf("the new archive: %v", err)
+			}
+			checkBackups(t, s, dir, tc.kept)
+		})
+	}
+}
+
+// TestBackupKeepsItsArchiveBehindAFailedRecordDatedLater: the clock was set
+// back, so an earlier backup is dated after the one just made, and a restore of
+// it failed. The new backup is the newest complete one. Retention keeps its
+// record, and must keep its archive.
+func TestBackupKeepsItsArchiveBehindAFailedRecordDatedLater(t *testing.T) {
+	s, server, sender := consistencyFixture(t)
+	s.sender = sender
+	dir := filepath.Join(s.appConfig.Storage.BackupDir, filepath.Base(server.DataPath))
+	requireNoErr(t, os.MkdirAll(dir, 0o700))
+	addBackup(t, s, server.ID, dir, "nightly_later.zip", "failed", time.Now().AddDate(0, 0, 1))
+
+	_, made, err := s.RunManualBackup(context.Background(), server, BackupTaskConfig{
+		BackupName: "nightly", Compress: true, MaxBackups: 1,
+	})
+	requireNoErr(t, err)
+	if _, err := s.store.GetBackupRecord(context.Background(), made.ID); err != nil {
+		t.Errorf("the record of the new backup: %v", err)
+	}
+	if _, err := os.Stat(made.Path); err != nil {
+		t.Errorf("the archive of the new backup: %v", err)
+	}
+	checkBackups(t, s, dir, map[string]bool{"nightly_later.zip": true})
+}
+
+// TestBackupKeepsEarlierArchivesBesideOneLeftByAFailedRun: a backup that fails
+// after its archive is written leaves the archive without a record. The next
+// backup counts it on disk, where it is newer than the earlier backups. The
+// ones retention keeps must keep their archives.
+func TestBackupKeepsEarlierArchivesBesideOneLeftByAFailedRun(t *testing.T) {
+	s, server, sender := consistencyFixture(t)
+	s.sender = sender
+	ctx := context.Background()
+	dir := filepath.Join(s.appConfig.Storage.BackupDir, filepath.Base(server.DataPath))
+	requireNoErr(t, os.MkdirAll(dir, 0o700))
+	addBackup(t, s, server.ID, dir, "nightly_1.zip", "complete", time.Now().AddDate(0, 0, -3))
+	addBackup(t, s, server.ID, dir, "nightly_2.zip", "complete", time.Now().AddDate(0, 0, -2))
+	config := BackupTaskConfig{BackupName: "nightly", Compress: true, MaxBackups: 3}
+
+	// The run fails on the encryption key, after the archive is in place.
+	s.appConfig.Storage.BackupEncryption = appconfig.BackupEncryptionConfig{KeyID: "key-1", Key: "not a key"}
+	if _, _, err := s.RunManualBackup(ctx, server, config); err == nil {
+		t.Fatal("the backup with a key that cannot be read succeeded")
+	}
+	s.appConfig.Storage.BackupEncryption = appconfig.BackupEncryptionConfig{}
+	left, err := filepath.Glob(filepath.Join(dir, "nightly_*-*.zip"))
+	requireNoErr(t, err)
+	if len(left) != 1 {
+		t.Fatalf("archives left by the failed run: %v; want one", left)
+	}
+	// It failed a day ago. Two runs in one second would share a file name.
+	leftover, made := filepath.Join(dir, "nightly_left.zip"), time.Now().AddDate(0, 0, -1)
+	requireNoErr(t, os.Rename(left[0], leftover))
+	requireNoErr(t, os.Chtimes(leftover, made, made))
+
+	_, _, err = s.RunManualBackup(ctx, server, config)
+	requireNoErr(t, err)
+	checkBackups(t, s, dir, map[string]bool{"nightly_1.zip": true, "nightly_2.zip": true})
+	recs, err := s.store.ListBackupRecords(ctx, server.ID, 0)
+	requireNoErr(t, err)
+	if len(recs) != 3 {
+		t.Errorf("%d records; want the two earlier backups and the new one", len(recs))
+	}
+	if _, err := os.Stat(leftover); err != nil {
+		t.Errorf("the archive left by the failed run is the second newest, inside the cap of three: %v", err)
+	}
 }
