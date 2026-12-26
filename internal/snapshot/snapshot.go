@@ -178,7 +178,7 @@ func (e *Engine) CreatePreUpdateSnapshot(ctx context.Context, server *storage.Se
 		if gerr != nil {
 			return nil, fmt.Errorf("failed to gather volume files for snapshot: %w", gerr)
 		}
-		e.log.Info("Creating pre-update snapshot for server %s (%d files, consistency: %s) -> %s", server.Name, len(paths), consistency, archivePath)
+		e.log.Info("Creating pre-update snapshot for server %s (%d paths, consistency: %s) -> %s", server.Name, len(paths), consistency, archivePath)
 		out, oerr := os.OpenFile(archivePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if oerr != nil {
 			return nil, fmt.Errorf("failed to create snapshot archive: %w", oerr)
@@ -199,7 +199,7 @@ func (e *Engine) CreatePreUpdateSnapshot(ctx context.Context, server *storage.Se
 			return nil, fmt.Errorf("failed to gather volume files for snapshot: %w", gerr)
 		}
 
-		e.log.Info("Creating pre-update snapshot for server %s (%d files, consistency: %s) -> %s", server.Name, len(paths), consistency, archivePath)
+		e.log.Info("Creating pre-update snapshot for server %s (%d paths, consistency: %s) -> %s", server.Name, len(paths), consistency, archivePath)
 		count, err = files.CreateZipArchive(paths, worldRoot, archivePath, true)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create snapshot archive: %w", err)
@@ -577,7 +577,14 @@ func gatherAccessorPaths(acc nodestorage.Accessor) ([]string, error) {
 			if rel != "." && rel != "" {
 				child = path.Join(rel, name)
 			}
-			paths = append(paths, child)
+			// The archiver takes a listed directory with everything below it,
+			// so a path below the top level is not listed again: that would
+			// write it once more for each directory above it. The archiver
+			// does not enter a directory that IsWriteStaging names, though,
+			// so what is in one is still listed, as it was.
+			if rel == "." || nodestorage.IsWriteStaging(rel) {
+				paths = append(paths, child)
+			}
 			if d.IsDir() {
 				if err := walk(child); err != nil {
 					return err
@@ -595,7 +602,18 @@ func gatherAccessorPaths(acc nodestorage.Accessor) ([]string, error) {
 	return paths, nil
 }
 
-// gatherVolumePaths collects paths inside dataDir relative to dataDir, skipping temp/git caches
+// gatherVolumePaths lists, relative to dataDir, the paths a snapshot gives the
+// archiver.
+//
+// The archiver takes a listed directory with everything below it. So the
+// entries at the top of dataDir are listed, without the caches, git repos and
+// temp dirs named below, and the files and directories further down are not:
+// listing one again writes it once more for each directory above it.
+//
+// A link or other special file further down is still listed, as it was, unless
+// the walk skipped a directory above it for its name. Given a link's own path,
+// the archiver stops the snapshot when the link points to a file outside
+// dataDir. Left out of the archive, such a link would be removed by a rollback.
 func gatherVolumePaths(dataDir string) ([]string, error) {
 	var paths []string
 
@@ -619,6 +637,9 @@ func gatherVolumePaths(dataDir string) ([]string, error) {
 
 		rel, err := filepath.Rel(dataDir, path)
 		if err != nil {
+			return nil
+		}
+		if filepath.Dir(rel) != "." && (d.IsDir() || d.Type().IsRegular()) {
 			return nil
 		}
 		paths = append(paths, rel)
