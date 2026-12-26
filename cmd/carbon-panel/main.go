@@ -806,6 +806,31 @@ func main() {
 		}
 	}()
 
+	// Optional dedicated TLS 1.3 / mTLS listener for managed-node enrollment
+	// and runtime control RPCs (NodeControlService). Never mounted on the main
+	// panel HTTP mux.
+	var nodeControlSrv *http.Server
+	if cfg.NodeControl.Enabled {
+		ncHandler, ncTLS, ncErr := rpcServer.NodeControlHandler(context.Background(), cfg.NodeControl)
+		if ncErr != nil {
+			log.Fatal("Failed to initialize node control listener: %v", ncErr)
+		}
+		nodeControlSrv = applyPanelRequestLimits(&http.Server{
+			Addr:         cfg.NodeControl.ListenAddr,
+			Handler:      ncHandler,
+			TLSConfig:    ncTLS,
+			ReadTimeout:  time.Duration(cfg.Server.ReadTimeout) * time.Second,
+			WriteTimeout: time.Duration(cfg.Server.WriteTimeout) * time.Second,
+			IdleTimeout:  time.Duration(cfg.Server.IdleTimeout) * time.Second,
+		})
+		go func() {
+			log.Info("Starting node control TLS listener on %s", cfg.NodeControl.ListenAddr)
+			if err := nodeControlSrv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
+				log.Fatal("Failed to start node control listener: %v", err)
+			}
+		}()
+	}
+
 	// Wait for interrupt signal
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
@@ -847,6 +872,12 @@ func main() {
 	// hijacked connections, so the hub and its client pumps would otherwise stay
 	// alive until the process exits.
 	rpcServer.Shutdown()
+
+	if nodeControlSrv != nil {
+		if err := nodeControlSrv.Shutdown(ctx); err != nil {
+			log.Error("Node control server forced to shutdown: %v", err)
+		}
+	}
 
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Error("Server forced to shutdown: %v", err)

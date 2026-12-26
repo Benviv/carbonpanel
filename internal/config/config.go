@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -36,8 +37,9 @@ type Config struct {
 	Logging   LoggingConfig   `mapstructure:"logging" json:"logging"`
 	Upload    UploadConfig    `mapstructure:"upload" json:"upload"`
 	Auth      AuthConfig      `mapstructure:"auth" json:"auth"`
-	WorldView WorldViewConfig `mapstructure:"world_view" json:"world_view"`
-	Security  SecurityConfig  `mapstructure:"security" json:"security"`
+	WorldView   WorldViewConfig   `mapstructure:"world_view" json:"world_view"`
+	Security    SecurityConfig    `mapstructure:"security" json:"security"`
+	NodeControl NodeControlConfig `mapstructure:"node_control" json:"node_control"`
 	// ProviderEgressProxyURL is the explicit opt-in HTTP(S) proxy for the
 	// ModOnlineManager provider clients (Modrinth, Hangar, CurseForge browse and
 	// plugin/mod downloads). Empty keeps the historical provider client,
@@ -61,6 +63,19 @@ func (c *Config) Source() string { return c.source }
 // reach an RFC1918 address until an operator sets the flag below.
 type SecurityConfig struct {
 	AllowPrivateArchiveEgress bool `mapstructure:"allow_private_archive_egress" json:"allow_private_archive_egress"`
+}
+
+// NodeControlConfig configures the optional dedicated TLS 1.3 / mTLS listener
+// for managed-node enrollment and runtime control RPCs (NodeControlService).
+// Disabled by default; never mounted on the main panel HTTP mux.
+type NodeControlConfig struct {
+	Enabled         bool   `mapstructure:"enabled" json:"enabled"`
+	ListenAddr      string `mapstructure:"listen_addr" json:"listen_addr"`
+	ServerCertFile  string `mapstructure:"server_cert_file" json:"server_cert_file"`
+	ServerKeyFile   string `mapstructure:"server_key_file" json:"server_key_file"`
+	ClientCAFile    string `mapstructure:"client_ca_file" json:"client_ca_file"`
+	ClientCAKeyFile string `mapstructure:"client_ca_key_file" json:"client_ca_key_file"`
+	Topology        string `mapstructure:"topology" json:"topology"`
 }
 
 // WorldViewConfig is the explicit renderer topology for the same-origin map
@@ -429,6 +444,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("server.idle_timeout", 60)
 	v.SetDefault("server.user_agent", "CarbonPanel/1.0 (github.com/carbon-mine/carbonpanel)")
 	v.SetDefault("server.trust_proxy", false)
+	v.SetDefault("node_control.enabled", false)
+	v.SetDefault("node_control.topology", "direct_tls")
 	v.SetDefault("server.allowed_origins", []string{})
 
 	// Database defaults
@@ -706,6 +723,65 @@ func validateConfig(cfg *Config) error {
 		}
 	}
 
+	if err := validateNodeControlConfig(cfg.Server, cfg.NodeControl); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func validateNodeControlConfig(srv ServerConfig, nc NodeControlConfig) error {
+	if !nc.Enabled {
+		return nil
+	}
+	addr := strings.TrimSpace(nc.ListenAddr)
+	if addr == "" {
+		return errors.New("node_control.listen_addr is required when node_control is enabled")
+	}
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("node_control.listen_addr %q is invalid: %w", addr, err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("node_control.listen_addr port must be between 1 and 65535, got %q", portStr)
+	}
+	if portStr == strings.TrimSpace(srv.Port) && (host == srv.Host || host == "" || srv.Host == "" || host == "0.0.0.0" || srv.Host == "0.0.0.0" || host == "::" || srv.Host == "::") {
+		return fmt.Errorf("node_control.listen_addr %q collides with main panel server port %s", addr, srv.Port)
+	}
+	switch strings.TrimSpace(nc.Topology) {
+	case "", "direct_tls", "l4_passthrough":
+	default:
+		return fmt.Errorf("node_control.topology must be direct_tls or l4_passthrough, got %q", nc.Topology)
+	}
+	for _, item := range []struct {
+		name string
+		path string
+	}{
+		{"node_control.server_cert_file", nc.ServerCertFile},
+		{"node_control.server_key_file", nc.ServerKeyFile},
+		{"node_control.client_ca_file", nc.ClientCAFile},
+		{"node_control.client_ca_key_file", nc.ClientCAKeyFile},
+	} {
+		if err := requireRegularFile(item.name, item.path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func requireRegularFile(name, path string) error {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return fmt.Errorf("%s is required when node_control is enabled", name)
+	}
+	info, err := os.Stat(trimmed)
+	if err != nil {
+		return fmt.Errorf("%s %q cannot be read: %w", name, trimmed, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		return fmt.Errorf("%s %q must be a non-empty regular file", name, trimmed)
+	}
 	return nil
 }
 
