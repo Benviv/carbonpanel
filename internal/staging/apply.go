@@ -133,11 +133,22 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		if err := reconcileOpenBatchState(ctx, store, batch.ID); err != nil {
 			return false, err
 		}
-		if err := store.StagedConfigConflict(ctx, server.ID, batch.ID); err != nil {
-			return false, err
-		}
 		configs, err := store.ListBatchConfig(ctx, batch.ID)
 		if err != nil {
+			return false, err
+		}
+		dueConfigIDs := make([]string, 0, len(configs))
+		dueConfigs := make([]*storage.StagedConfigChange, 0, len(configs))
+		var scheduledConfigs []*storage.StagedConfigChange
+		for _, cfg := range configs {
+			if cfg.ApplyMode == storage.StagedApplyScheduled {
+				scheduledConfigs = append(scheduledConfigs, cfg)
+			} else {
+				dueConfigIDs = append(dueConfigIDs, cfg.ID)
+				dueConfigs = append(dueConfigs, cfg)
+			}
+		}
+		if err := store.StagedConfigConflictForIDs(ctx, server.ID, dueConfigIDs); err != nil {
 			return false, err
 		}
 		content, err := store.ListBatchContent(ctx, batch.ID)
@@ -192,8 +203,8 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 				return false, commitErr
 			}
 		}
-		applied := make([]*storage.StagedConfigChange, 0, len(configs))
-		for _, cfg := range configs {
+		applied := make([]*storage.StagedConfigChange, 0, len(dueConfigs))
+		for _, cfg := range dueConfigs {
 			rec, applyErr := transitionBatchConfig(ctx, store, cfg.ID, activity.EventStagedConfigApply)
 			if applyErr != nil {
 				return compensationOutcome(applyErr, undoApply(ctx, store, restore, applied, nil, nil, nil))
@@ -264,6 +275,20 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 			if err := store.MarkStagedContentApplied(ctx, content[i].ID); err != nil {
 				return false, err
 			}
+		}
+		if len(scheduledConfigs) > 0 {
+			// Keep pre-existing cron rows and their batch for their own
+			// trigger. Clean up recovery unconditionally before parking the
+			// batch as next_restart so a retry after cleanup failure still
+			// removes .carbon-panel/undo/<batchID> even once content rows are
+			// already marked applied.
+			if err := cleanupBatchRecovery(ctx, store, server, batch.ID, resolver); err != nil {
+				return false, err
+			}
+			if _, err := store.SetOpenBatchWindow(ctx, server.ID, storage.UpdateWindowNextRestart, nil, 0); err != nil {
+				return false, err
+			}
+			return false, nil
 		}
 		if err := store.CloseUpdateBatch(ctx, batch.ID, storage.UpdateBatchApplied); err != nil {
 			return false, err

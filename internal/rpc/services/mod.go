@@ -41,11 +41,33 @@ var _ carbonpanelv1connect.ModServiceHandler = (*ModService)(nil)
 
 // ModService implements the Mod service
 type ModService struct {
-	store           *storage.Store
-	docker          *docker.Client
-	log             *logger.Logger
-	uploadManager   *upload.Manager
-	storageResolver *nodestorage.Resolver
+	store            *storage.Store
+	docker           *docker.Client
+	log              *logger.Logger
+	uploadManager    *upload.Manager
+	storageResolver  *nodestorage.Resolver
+	candidateFetcher modCandidateFetcher
+	updateLookup     modUpdateLookup
+	updateBudget     int64
+}
+
+// SetModUpdateLookup overrides the provider metadata lookup used when checking
+// installed mods for updates. Tests inject a deterministic fixture.
+func (s *ModService) SetModUpdateLookup(lookup modUpdateLookup) {
+	s.updateLookup = lookup
+}
+
+func (s *ModService) modUpdateLookupFor(settings *storage.ServerConfig) modUpdateLookup {
+	if s.updateLookup != nil {
+		return s.updateLookup
+	}
+	return modUpdateProvider(settings)
+}
+
+// SetModUpdateBatchBudget overrides the cumulative candidate-byte budget. It
+// exists for bounded-space fixtures; production uses the package default.
+func (s *ModService) SetModUpdateBatchBudget(budget int64) {
+	s.updateBudget = budget
 }
 
 // SetStorageResolver supplies the instance-owned node storage resolver.
@@ -106,6 +128,17 @@ func (s *ModService) ListMods(ctx context.Context, req *connect.Request[v1.ListM
 
 	if err := refuseContentIO(ctx, s.store, server, "mod listing"); err != nil {
 		return nil, storageError(err)
+	}
+
+	var runtimeErr error
+	if msg.CheckUpdates {
+		runtimeServer, err := s.reviewedModRuntimeServer(ctx, server)
+		if err == nil {
+			server = runtimeServer
+		} else if !errors.Is(err, storage.ErrReviewedModRuntimeUnknown) {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		runtimeErr = err
 	}
 
 	root, err := dataRootFor(ctx, s.store, server, false, s.storageResolver)
@@ -198,12 +231,19 @@ func (s *ModService) ListMods(ctx context.Context, req *connect.Request[v1.ListM
 	}
 
 	if msg.CheckUpdates && len(mods) != 0 {
-		settings, err := s.store.GetServerConfig(ctx, storage.GlobalSettingsID)
-		if err != nil && !errors.Is(err, storage.ErrServerConfigNotFound) {
-			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to load provider settings"))
-		}
-		if err := previewServerModUpdates(ctx, root, modsDir, server, mods, modUpdateProvider(settings)); err != nil {
-			return nil, err
+		if runtimeErr != nil {
+			for _, mod := range mods {
+				mod.UpdatePreview = &v1.InstalledModUpdate{State: "review_required", Reason: runtimeErr.Error()}
+			}
+		} else {
+			settings, err := s.store.GetServerConfig(ctx, storage.GlobalSettingsID)
+			if err != nil && !errors.Is(err, storage.ErrServerConfigNotFound) {
+				return nil, connect.NewError(connect.CodeInternal, errors.New("failed to load provider settings"))
+			}
+			// Manual preview always uses the configured global provider adapter.
+			if err := previewServerModUpdates(ctx, root, modsDir, server, mods, s.modUpdateLookupFor(settings)); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return connect.NewResponse(&v1.ListModsResponse{
@@ -440,6 +480,62 @@ func (s *ModService) stageUploadedMod(ctx context.Context, msg *v1.ImportUploade
 func (s *ModService) UpdateMod(ctx context.Context, req *connect.Request[v1.UpdateModRequest]) (*connect.Response[v1.UpdateModResponse], error) {
 	msg := req.Msg
 	peerIP := req.Peer().Addr
+
+	// OSS-424 manual apply. The same procedure and mods/update[server_id] scope
+	// handles a reviewed provider update. Staging re-verifies installed bytes
+	// and the provider release; the live mods directory is not written here.
+	if len(msg.GetUpdateSelections()) > 0 {
+		server, err := s.store.GetServer(ctx, msg.ServerId)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		}
+		if err := refuseContentIO(ctx, s.store, server, "mod update staging"); err != nil {
+			return nil, storageError(err)
+		}
+		results, batch, _, err := s.stageReviewedModUpdates(ctx, msg.ServerId,
+			msg.GetUpdateSelections(), msg.GetUpdateWindow(),
+			msg.GetUpdateApplyAtUnix(), msg.GetUpdateIdleMinutes())
+		if err != nil {
+			s.auditMod(ctx, peerIP, activity.EventModUpdate, msg.ServerId, map[string]any{
+				"operation": "stage_reviewed_updates",
+				"error":     err.Error(),
+			})
+			if connect.CodeOf(err) == connect.CodeAborted {
+				return nil, err
+			}
+			code := connect.CodeInternal
+			if errors.Is(err, errInvalidModUpdateWindow) {
+				code = connect.CodeInvalidArgument
+			} else if errors.Is(err, storage.ErrUpdateBatchConflict) || errors.Is(err, storage.ErrDuplicateStagedTarget) || errors.Is(err, storage.ErrModpackBatchConflict) ||
+				errors.Is(err, storage.ErrStagedModVersionChange) ||
+				errors.Is(err, storage.ErrStagedModRuntimeTargetChanged) ||
+				errors.Is(err, storage.ErrReviewedModRuntimeUnknown) || errors.Is(err, errReviewedModRuntimeChanged) {
+				code = connect.CodeFailedPrecondition
+			} else if strings.Contains(err.Error(), "server not found") || strings.Contains(err.Error(), "no mod updates") {
+				code = connect.CodeInvalidArgument
+			}
+			return nil, connect.NewError(code, err)
+		}
+		response := &v1.UpdateModResponse{}
+		if batch != nil {
+			response.UpdateBatchId = batch.ID
+		}
+		for _, result := range results {
+			response.StagedUpdates = append(response.StagedUpdates, &v1.StagedModUpdate{
+				ModId:    result.ModID,
+				FileName: result.FileName,
+				StagedId: result.StagedID,
+				Outcome:  result.Outcome,
+				Reason:   result.Reason,
+			})
+		}
+		s.auditMod(ctx, peerIP, activity.EventModUpdate, msg.ServerId, map[string]any{
+			"operation": "stage_reviewed_updates",
+			"batch_id":  response.UpdateBatchId,
+			"results":   results,
+		})
+		return connect.NewResponse(response), nil
+	}
 
 	// Get server to find mod path
 	server, err := s.store.GetServer(ctx, msg.ServerId)

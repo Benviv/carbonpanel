@@ -14,6 +14,8 @@ import type { GenFile, GenMessage, GenService } from '@bufbuild/protobuf/codegen
 import { fileDesc, messageDesc, serviceDesc } from '@bufbuild/protobuf/codegenv2';
 import type { Timestamp } from '@bufbuild/protobuf/wkt';
 import { file_google_protobuf_timestamp } from '@bufbuild/protobuf/wkt';
+import type { ConfigApplyWindow } from './config_pb';
+import { file_carbonpanel_v1_config } from './config_pb';
 import type { Message } from '@bufbuild/protobuf';
 
 /**
@@ -22,8 +24,8 @@ import type { Message } from '@bufbuild/protobuf';
 export const file_carbonpanel_v1_mod: GenFile =
 	/*@__PURE__*/
 	fileDesc(
-		'ChhjYXJib25wYW5lbC92MS9tb2QucHJvdG8SDmNhcmJvbnBhbmVsLnYxIuUCCgNNb2QSCgoCaWQYASABKAkSEQoJc2VydmVyX2lkGAIgASgJEhEKCWZpbGVfbmFtZRgDIAEoCRIUCgxkaXNwbGF5X25hbWUYBCABKAkSEwoLZGVzY3JpcHRpb24YBSABKAkSDwoHdmVyc2lvbhgGIAEoCRIOCgZtb2RfaWQYByABKAkSDgoGYXV0aG9yGAggASgJEg8KB3dlYnNpdGUYCSABKAkSEQoJZmlsZV9zaXplGAogASgDEi8KC3VwbG9hZGVkX2F0GAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAwgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIPCgdlbmFibGVkGA0gASgIEjoKDnVwZGF0ZV9wcmV2aWV3GA4gASgLMiIuY2FyYm9ucGFuZWwudjEuSW5zdGFsbGVkTW9kVXBkYXRlIpsCChJJbnN0YWxsZWRNb2RVcGRhdGUSDQoFc3RhdGUYASABKAkSDgoGcmVhc29uGAIgASgJEhgKEGluc3RhbGxlZF9zaGE1MTIYAyABKAkSEAoIcHJvdmlkZXIYBCABKAkSEgoKcHJvamVjdF9pZBgFIAEoCRIcChRpbnN0YWxsZWRfdmVyc2lvbl9pZBgGIAEoCRIZChFpbnN0YWxsZWRfdmVyc2lvbhgHIAEoCRIcChRjYW5kaWRhdGVfdmVyc2lvbl9pZBgIIAEoCRIZChFjYW5kaWRhdGVfdmVyc2lvbhgJIAEoCRIYChBjYW5kaWRhdGVfc2hhNTEyGAogASgJEhoKEmNhbmRpZGF0ZV9maWxlbmFtZRgLIAEoCSI7Cg9MaXN0TW9kc1JlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgJEhUKDWNoZWNrX3VwZGF0ZXMYAiABKAgiNQoQTGlzdE1vZHNSZXNwb25zZRIhCgRtb2RzGAEgAygLMhMuY2FyYm9ucGFuZWwudjEuTW9kIjIKDUdldE1vZFJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgJEg4KBm1vZF9pZBgCIAEoCSIyCg5HZXRNb2RSZXNwb25zZRIgCgNtb2QYASABKAsyEy5jYXJib25wYW5lbC52MS5Nb2QiggEKGEltcG9ydFVwbG9hZGVkTW9kUmVxdWVzdBIRCglzZXJ2ZXJfaWQYASABKAkSGQoRdXBsb2FkX3Nlc3Npb25faWQYAiABKAkSFAoMZGlzcGxheV9uYW1lGAMgASgJEhMKC2Rlc2NyaXB0aW9uGAQgASgJEg0KBXN0YWdlGAUgASgIIl4KGUltcG9ydFVwbG9hZGVkTW9kUmVzcG9uc2USIAoDbW9kGAEgASgLMhMuY2FyYm9ucGFuZWwudjEuTW9kEg8KB21lc3NhZ2UYAiABKAkSDgoGc3RhZ2VkGAMgASgIIq0BChBVcGRhdGVNb2RSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCRIOCgZtb2RfaWQYAiABKAkSGQoMZGlzcGxheV9uYW1lGAMgASgJSACIAQESGAoLZGVzY3JpcHRpb24YBCABKAlIAYgBARIUCgdlbmFibGVkGAUgASgISAKIAQFCDwoNX2Rpc3BsYXlfbmFtZUIOCgxfZGVzY3JpcHRpb25CCgoIX2VuYWJsZWQiNQoRVXBkYXRlTW9kUmVzcG9uc2USIAoDbW9kGAEgASgLMhMuY2FyYm9ucGFuZWwudjEuTW9kIjUKEERlbGV0ZU1vZFJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgJEg4KBm1vZF9pZBgCIAEoCSIkChFEZWxldGVNb2RSZXNwb25zZRIPCgdtZXNzYWdlGAEgASgJItgBChVGYWJyaWNPcHRpbWl6YXRpb25Nb2QSDgoGbW9kX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkSEQoJaW5zdGFsbGVkGAQgASgIEhIKCmNvbXBhdGlibGUYBSABKAgSGQoRaW5zdGFsbGVkX3ZlcnNpb24YBiABKAkSIQoZbGF0ZXN0X2NvbXBhdGlibGVfdmVyc2lvbhgHIAEoCRIRCglmaWxlX25hbWUYCCABKAkSFAoMZG93bmxvYWRfdXJsGAkgASgJIjYKIUdldEZhYnJpY09wdGltaXphdGlvblN0YWNrUmVxdWVzdBIRCglzZXJ2ZXJfaWQYASABKAkigAEKIkdldEZhYnJpY09wdGltaXphdGlvblN0YWNrUmVzcG9uc2USEQoJaXNfZmFicmljGAEgASgIEhIKCm1jX3ZlcnNpb24YAiABKAkSMwoEbW9kcxgDIAMoCzIlLmNhcmJvbnBhbmVsLnYxLkZhYnJpY09wdGltaXphdGlvbk1vZCJLCiVJbnN0YWxsRmFicmljT3B0aW1pemF0aW9uU3RhY2tSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCRIPCgdtb2RfaWRzGAIgAygJIooBCiZJbnN0YWxsRmFicmljT3B0aW1pemF0aW9uU3RhY2tSZXNwb25zZRI9Cg5pbnN0YWxsZWRfbW9kcxgBIAMoCzIlLmNhcmJvbnBhbmVsLnYxLkZhYnJpY09wdGltaXphdGlvbk1vZBIQCgh3YXJuaW5ncxgCIAMoCRIPCgdtZXNzYWdlGAMgASgJMsoFCgpNb2RTZXJ2aWNlEk0KCExpc3RNb2RzEh8uY2FyYm9ucGFuZWwudjEuTGlzdE1vZHNSZXF1ZXN0GiAuY2FyYm9ucGFuZWwudjEuTGlzdE1vZHNSZXNwb25zZRJHCgZHZXRNb2QSHS5jYXJib25wYW5lbC52MS5HZXRNb2RSZXF1ZXN0Gh4uY2FyYm9ucGFuZWwudjEuR2V0TW9kUmVzcG9uc2USaAoRSW1wb3J0VXBsb2FkZWRNb2QSKC5jYXJib25wYW5lbC52MS5JbXBvcnRVcGxvYWRlZE1vZFJlcXVlc3QaKS5jYXJib25wYW5lbC52MS5JbXBvcnRVcGxvYWRlZE1vZFJlc3BvbnNlElAKCVVwZGF0ZU1vZBIgLmNhcmJvbnBhbmVsLnYxLlVwZGF0ZU1vZFJlcXVlc3QaIS5jYXJib25wYW5lbC52MS5VcGRhdGVNb2RSZXNwb25zZRJQCglEZWxldGVNb2QSIC5jYXJib25wYW5lbC52MS5EZWxldGVNb2RSZXF1ZXN0GiEuY2FyYm9ucGFuZWwudjEuRGVsZXRlTW9kUmVzcG9uc2USgwEKGkdldEZhYnJpY09wdGltaXphdGlvblN0YWNrEjEuY2FyYm9ucGFuZWwudjEuR2V0RmFicmljT3B0aW1pemF0aW9uU3RhY2tSZXF1ZXN0GjIuY2FyYm9ucGFuZWwudjEuR2V0RmFicmljT3B0aW1pemF0aW9uU3RhY2tSZXNwb25zZRKPAQoeSW5zdGFsbEZhYnJpY09wdGltaXphdGlvblN0YWNrEjUuY2FyYm9ucGFuZWwudjEuSW5zdGFsbEZhYnJpY09wdGltaXphdGlvblN0YWNrUmVxdWVzdBo2LmNhcmJvbnBhbmVsLnYxLkluc3RhbGxGYWJyaWNPcHRpbWl6YXRpb25TdGFja1Jlc3BvbnNlQkhaRmdpdGh1Yi5jb20vYXRoTmRldi9jYXJib24tcGFuZWwvcGtnL3Byb3RvL2NhcmJvbnBhbmVsL3YxO2NhcmJvbnBhbmVsdjFiBnByb3RvMw',
-		[file_google_protobuf_timestamp]
+		'ChhjYXJib25wYW5lbC92MS9tb2QucHJvdG8SDmNhcmJvbnBhbmVsLnYxIuUCCgNNb2QSCgoCaWQYASABKAkSEQoJc2VydmVyX2lkGAIgASgJEhEKCWZpbGVfbmFtZRgDIAEoCRIUCgxkaXNwbGF5X25hbWUYBCABKAkSEwoLZGVzY3JpcHRpb24YBSABKAkSDwoHdmVyc2lvbhgGIAEoCRIOCgZtb2RfaWQYByABKAkSDgoGYXV0aG9yGAggASgJEg8KB3dlYnNpdGUYCSABKAkSEQoJZmlsZV9zaXplGAogASgDEi8KC3VwbG9hZGVkX2F0GAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAwgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIPCgdlbmFibGVkGA0gASgIEjoKDnVwZGF0ZV9wcmV2aWV3GA4gASgLMiIuY2FyYm9ucGFuZWwudjEuSW5zdGFsbGVkTW9kVXBkYXRlIpsCChJJbnN0YWxsZWRNb2RVcGRhdGUSDQoFc3RhdGUYASABKAkSDgoGcmVhc29uGAIgASgJEhgKEGluc3RhbGxlZF9zaGE1MTIYAyABKAkSEAoIcHJvdmlkZXIYBCABKAkSEgoKcHJvamVjdF9pZBgFIAEoCRIcChRpbnN0YWxsZWRfdmVyc2lvbl9pZBgGIAEoCRIZChFpbnN0YWxsZWRfdmVyc2lvbhgHIAEoCRIcChRjYW5kaWRhdGVfdmVyc2lvbl9pZBgIIAEoCRIZChFjYW5kaWRhdGVfdmVyc2lvbhgJIAEoCRIYChBjYW5kaWRhdGVfc2hhNTEyGAogASgJEhoKEmNhbmRpZGF0ZV9maWxlbmFtZRgLIAEoCSLHAQoSTW9kVXBkYXRlU2VsZWN0aW9uEg4KBm1vZF9pZBgBIAEoCRIRCglmaWxlX25hbWUYAiABKAkSGAoQaW5zdGFsbGVkX3NoYTUxMhgDIAEoCRIcChRjYW5kaWRhdGVfdmVyc2lvbl9pZBgEIAEoCRIYChBjYW5kaWRhdGVfc2hhNTEyGAUgASgJEhoKEmNhbmRpZGF0ZV9maWxlbmFtZRgGIAEoCRIUCgdlbmFibGVkGAcgASgISACIAQFCCgoIX2VuYWJsZWQiaAoPU3RhZ2VkTW9kVXBkYXRlEg4KBm1vZF9pZBgBIAEoCRIRCglmaWxlX25hbWUYAiABKAkSEQoJc3RhZ2VkX2lkGAMgASgJEg8KB291dGNvbWUYBCABKAkSDgoGcmVhc29uGAUgASgJIjsKD0xpc3RNb2RzUmVxdWVzdBIRCglzZXJ2ZXJfaWQYASABKAkSFQoNY2hlY2tfdXBkYXRlcxgCIAEoCCI1ChBMaXN0TW9kc1Jlc3BvbnNlEiEKBG1vZHMYASADKAsyEy5jYXJib25wYW5lbC52MS5Nb2QiMgoNR2V0TW9kUmVxdWVzdBIRCglzZXJ2ZXJfaWQYASABKAkSDgoGbW9kX2lkGAIgASgJIjIKDkdldE1vZFJlc3BvbnNlEiAKA21vZBgBIAEoCzITLmNhcmJvbnBhbmVsLnYxLk1vZCKCAQoYSW1wb3J0VXBsb2FkZWRNb2RSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCRIZChF1cGxvYWRfc2Vzc2lvbl9pZBgCIAEoCRIUCgxkaXNwbGF5X25hbWUYAyABKAkSEwoLZGVzY3JpcHRpb24YBCABKAkSDQoFc3RhZ2UYBSABKAgiXgoZSW1wb3J0VXBsb2FkZWRNb2RSZXNwb25zZRIgCgNtb2QYASABKAsyEy5jYXJib25wYW5lbC52MS5Nb2QSDwoHbWVzc2FnZRgCIAEoCRIOCgZzdGFnZWQYAyABKAgi4QIKEFVwZGF0ZU1vZFJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgJEg4KBm1vZF9pZBgCIAEoCRIZCgxkaXNwbGF5X25hbWUYAyABKAlIAIgBARIYCgtkZXNjcmlwdGlvbhgEIAEoCUgBiAEBEhQKB2VuYWJsZWQYBSABKAhIAogBARI9ChF1cGRhdGVfc2VsZWN0aW9ucxgGIAMoCzIiLmNhcmJvbnBhbmVsLnYxLk1vZFVwZGF0ZVNlbGVjdGlvbhI4Cg11cGRhdGVfd2luZG93GAcgASgOMiEuY2FyYm9ucGFuZWwudjEuQ29uZmlnQXBwbHlXaW5kb3cSHAoUdXBkYXRlX2FwcGx5X2F0X3VuaXgYCCABKAMSGwoTdXBkYXRlX2lkbGVfbWludXRlcxgJIAEoBUIPCg1fZGlzcGxheV9uYW1lQg4KDF9kZXNjcmlwdGlvbkIKCghfZW5hYmxlZCKHAQoRVXBkYXRlTW9kUmVzcG9uc2USIAoDbW9kGAEgASgLMhMuY2FyYm9ucGFuZWwudjEuTW9kEjcKDnN0YWdlZF91cGRhdGVzGAIgAygLMh8uY2FyYm9ucGFuZWwudjEuU3RhZ2VkTW9kVXBkYXRlEhcKD3VwZGF0ZV9iYXRjaF9pZBgDIAEoCSI1ChBEZWxldGVNb2RSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCRIOCgZtb2RfaWQYAiABKAkiJAoRRGVsZXRlTW9kUmVzcG9uc2USDwoHbWVzc2FnZRgBIAEoCSLYAQoVRmFicmljT3B0aW1pemF0aW9uTW9kEg4KBm1vZF9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEhMKC2Rlc2NyaXB0aW9uGAMgASgJEhEKCWluc3RhbGxlZBgEIAEoCBISCgpjb21wYXRpYmxlGAUgASgIEhkKEWluc3RhbGxlZF92ZXJzaW9uGAYgASgJEiEKGWxhdGVzdF9jb21wYXRpYmxlX3ZlcnNpb24YByABKAkSEQoJZmlsZV9uYW1lGAggASgJEhQKDGRvd25sb2FkX3VybBgJIAEoCSI2CiFHZXRGYWJyaWNPcHRpbWl6YXRpb25TdGFja1JlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgJIoABCiJHZXRGYWJyaWNPcHRpbWl6YXRpb25TdGFja1Jlc3BvbnNlEhEKCWlzX2ZhYnJpYxgBIAEoCBISCgptY192ZXJzaW9uGAIgASgJEjMKBG1vZHMYAyADKAsyJS5jYXJib25wYW5lbC52MS5GYWJyaWNPcHRpbWl6YXRpb25Nb2QiSwolSW5zdGFsbEZhYnJpY09wdGltaXphdGlvblN0YWNrUmVxdWVzdBIRCglzZXJ2ZXJfaWQYASABKAkSDwoHbW9kX2lkcxgCIAMoCSKKAQomSW5zdGFsbEZhYnJpY09wdGltaXphdGlvblN0YWNrUmVzcG9uc2USPQoOaW5zdGFsbGVkX21vZHMYASADKAsyJS5jYXJib25wYW5lbC52MS5GYWJyaWNPcHRpbWl6YXRpb25Nb2QSEAoId2FybmluZ3MYAiADKAkSDwoHbWVzc2FnZRgDIAEoCTLKBQoKTW9kU2VydmljZRJNCghMaXN0TW9kcxIfLmNhcmJvbnBhbmVsLnYxLkxpc3RNb2RzUmVxdWVzdBogLmNhcmJvbnBhbmVsLnYxLkxpc3RNb2RzUmVzcG9uc2USRwoGR2V0TW9kEh0uY2FyYm9ucGFuZWwudjEuR2V0TW9kUmVxdWVzdBoeLmNhcmJvbnBhbmVsLnYxLkdldE1vZFJlc3BvbnNlEmgKEUltcG9ydFVwbG9hZGVkTW9kEiguY2FyYm9ucGFuZWwudjEuSW1wb3J0VXBsb2FkZWRNb2RSZXF1ZXN0GikuY2FyYm9ucGFuZWwudjEuSW1wb3J0VXBsb2FkZWRNb2RSZXNwb25zZRJQCglVcGRhdGVNb2QSIC5jYXJib25wYW5lbC52MS5VcGRhdGVNb2RSZXF1ZXN0GiEuY2FyYm9ucGFuZWwudjEuVXBkYXRlTW9kUmVzcG9uc2USUAoJRGVsZXRlTW9kEiAuY2FyYm9ucGFuZWwudjEuRGVsZXRlTW9kUmVxdWVzdBohLmNhcmJvbnBhbmVsLnYxLkRlbGV0ZU1vZFJlc3BvbnNlEoMBChpHZXRGYWJyaWNPcHRpbWl6YXRpb25TdGFjaxIxLmNhcmJvbnBhbmVsLnYxLkdldEZhYnJpY09wdGltaXphdGlvblN0YWNrUmVxdWVzdBoyLmNhcmJvbnBhbmVsLnYxLkdldEZhYnJpY09wdGltaXphdGlvblN0YWNrUmVzcG9uc2USjwEKHkluc3RhbGxGYWJyaWNPcHRpbWl6YXRpb25TdGFjaxI1LmNhcmJvbnBhbmVsLnYxLkluc3RhbGxGYWJyaWNPcHRpbWl6YXRpb25TdGFja1JlcXVlc3QaNi5jYXJib25wYW5lbC52MS5JbnN0YWxsRmFicmljT3B0aW1pemF0aW9uU3RhY2tSZXNwb25zZUJIWkZnaXRodWIuY29tL2F0aE5kZXYvY2FyYm9uLXBhbmVsL3BrZy9wcm90by9jYXJib25wYW5lbC92MTtjYXJib25wYW5lbHYxYgZwcm90bzM',
+		[file_google_protobuf_timestamp, file_carbonpanel_v1_config]
 	);
 
 /**
@@ -186,6 +188,104 @@ export const InstalledModUpdateSchema: GenMessage<InstalledModUpdate> =
 	messageDesc(file_carbonpanel_v1_mod, 1);
 
 /**
+ * One operator-reviewed replacement. The service re-verifies the installed
+ * fingerprint and the provider release before it stages any bytes.
+ *
+ * @generated from message carbonpanel.v1.ModUpdateSelection
+ */
+export type ModUpdateSelection = Message<'carbonpanel.v1.ModUpdateSelection'> & {
+	/**
+	 * @generated from field: string mod_id = 1;
+	 */
+	modId: string;
+
+	/**
+	 * @generated from field: string file_name = 2;
+	 */
+	fileName: string;
+
+	/**
+	 * @generated from field: string installed_sha512 = 3;
+	 */
+	installedSha512: string;
+
+	/**
+	 * @generated from field: string candidate_version_id = 4;
+	 */
+	candidateVersionId: string;
+
+	/**
+	 * @generated from field: string candidate_sha512 = 5;
+	 */
+	candidateSha512: string;
+
+	/**
+	 * @generated from field: string candidate_filename = 6;
+	 */
+	candidateFilename: string;
+
+	/**
+	 * Distinguishes active (mods/) vs disabled (mods_disabled/) copies when
+	 * both share the same filename and bytes.
+	 *
+	 * @generated from field: optional bool enabled = 7;
+	 */
+	enabled?: boolean | undefined;
+};
+
+/**
+ * Describes the message carbonpanel.v1.ModUpdateSelection.
+ * Use `create(ModUpdateSelectionSchema)` to create a new message.
+ */
+export const ModUpdateSelectionSchema: GenMessage<ModUpdateSelection> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_mod, 2);
+
+/**
+ * Per-selection outcome of a staging request.
+ *
+ * @generated from message carbonpanel.v1.StagedModUpdate
+ */
+export type StagedModUpdate = Message<'carbonpanel.v1.StagedModUpdate'> & {
+	/**
+	 * @generated from field: string mod_id = 1;
+	 */
+	modId: string;
+
+	/**
+	 * @generated from field: string file_name = 2;
+	 */
+	fileName: string;
+
+	/**
+	 * @generated from field: string staged_id = 3;
+	 */
+	stagedId: string;
+
+	/**
+	 * staged, already_staged, already_selected, retryable, transient_download,
+	 * refused_drift, refused_provider, refused_download, refused_checksum,
+	 * refused_stale_preview, refused_limit, error
+	 *
+	 * @generated from field: string outcome = 4;
+	 */
+	outcome: string;
+
+	/**
+	 * @generated from field: string reason = 5;
+	 */
+	reason: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.StagedModUpdate.
+ * Use `create(StagedModUpdateSchema)` to create a new message.
+ */
+export const StagedModUpdateSchema: GenMessage<StagedModUpdate> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_mod, 3);
+
+/**
  * Server mods request
  *
  * @generated from message carbonpanel.v1.ListModsRequest
@@ -210,7 +310,7 @@ export type ListModsRequest = Message<'carbonpanel.v1.ListModsRequest'> & {
  */
 export const ListModsRequestSchema: GenMessage<ListModsRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_mod, 2);
+	messageDesc(file_carbonpanel_v1_mod, 4);
 
 /**
  * All server mods
@@ -230,7 +330,7 @@ export type ListModsResponse = Message<'carbonpanel.v1.ListModsResponse'> & {
  */
 export const ListModsResponseSchema: GenMessage<ListModsResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_mod, 3);
+	messageDesc(file_carbonpanel_v1_mod, 5);
 
 /**
  * Mod lookup
@@ -255,7 +355,7 @@ export type GetModRequest = Message<'carbonpanel.v1.GetModRequest'> & {
  */
 export const GetModRequestSchema: GenMessage<GetModRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_mod, 4);
+	messageDesc(file_carbonpanel_v1_mod, 6);
 
 /**
  * Mod details
@@ -275,7 +375,7 @@ export type GetModResponse = Message<'carbonpanel.v1.GetModResponse'> & {
  */
 export const GetModResponseSchema: GenMessage<GetModResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_mod, 5);
+	messageDesc(file_carbonpanel_v1_mod, 7);
 
 /**
  * Import mod from chunked upload session
@@ -319,7 +419,7 @@ export type ImportUploadedModRequest = Message<'carbonpanel.v1.ImportUploadedMod
  */
 export const ImportUploadedModRequestSchema: GenMessage<ImportUploadedModRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_mod, 6);
+	messageDesc(file_carbonpanel_v1_mod, 8);
 
 /**
  * Import result
@@ -349,7 +449,7 @@ export type ImportUploadedModResponse = Message<'carbonpanel.v1.ImportUploadedMo
  */
 export const ImportUploadedModResponseSchema: GenMessage<ImportUploadedModResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_mod, 7);
+	messageDesc(file_carbonpanel_v1_mod, 9);
 
 /**
  * Mod fields to update
@@ -381,6 +481,29 @@ export type UpdateModRequest = Message<'carbonpanel.v1.UpdateModRequest'> & {
 	 * @generated from field: optional bool enabled = 5;
 	 */
 	enabled?: boolean | undefined;
+
+	/**
+	 * A reviewed provider update stages exact replacement bytes into the
+	 * server's open batch. This reuses this procedure's mods/update scope.
+	 *
+	 * @generated from field: repeated carbonpanel.v1.ModUpdateSelection update_selections = 6;
+	 */
+	updateSelections: ModUpdateSelection[];
+
+	/**
+	 * @generated from field: carbonpanel.v1.ConfigApplyWindow update_window = 7;
+	 */
+	updateWindow: ConfigApplyWindow;
+
+	/**
+	 * @generated from field: int64 update_apply_at_unix = 8;
+	 */
+	updateApplyAtUnix: bigint;
+
+	/**
+	 * @generated from field: int32 update_idle_minutes = 9;
+	 */
+	updateIdleMinutes: number;
 };
 
 /**
@@ -389,7 +512,7 @@ export type UpdateModRequest = Message<'carbonpanel.v1.UpdateModRequest'> & {
  */
 export const UpdateModRequestSchema: GenMessage<UpdateModRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_mod, 8);
+	messageDesc(file_carbonpanel_v1_mod, 10);
 
 /**
  * Updated mod
@@ -401,6 +524,16 @@ export type UpdateModResponse = Message<'carbonpanel.v1.UpdateModResponse'> & {
 	 * @generated from field: carbonpanel.v1.Mod mod = 1;
 	 */
 	mod?: Mod | undefined;
+
+	/**
+	 * @generated from field: repeated carbonpanel.v1.StagedModUpdate staged_updates = 2;
+	 */
+	stagedUpdates: StagedModUpdate[];
+
+	/**
+	 * @generated from field: string update_batch_id = 3;
+	 */
+	updateBatchId: string;
 };
 
 /**
@@ -409,7 +542,7 @@ export type UpdateModResponse = Message<'carbonpanel.v1.UpdateModResponse'> & {
  */
 export const UpdateModResponseSchema: GenMessage<UpdateModResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_mod, 9);
+	messageDesc(file_carbonpanel_v1_mod, 11);
 
 /**
  * Mod to delete
@@ -434,7 +567,7 @@ export type DeleteModRequest = Message<'carbonpanel.v1.DeleteModRequest'> & {
  */
 export const DeleteModRequestSchema: GenMessage<DeleteModRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_mod, 10);
+	messageDesc(file_carbonpanel_v1_mod, 12);
 
 /**
  * Deletion confirmation
@@ -454,7 +587,7 @@ export type DeleteModResponse = Message<'carbonpanel.v1.DeleteModResponse'> & {
  */
 export const DeleteModResponseSchema: GenMessage<DeleteModResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_mod, 11);
+	messageDesc(file_carbonpanel_v1_mod, 13);
 
 /**
  * Fabric optimization mod item
@@ -520,7 +653,7 @@ export type FabricOptimizationMod = Message<'carbonpanel.v1.FabricOptimizationMo
  */
 export const FabricOptimizationModSchema: GenMessage<FabricOptimizationMod> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_mod, 12);
+	messageDesc(file_carbonpanel_v1_mod, 14);
 
 /**
  * Get Fabric optimization stack request
@@ -541,7 +674,7 @@ export type GetFabricOptimizationStackRequest =
  */
 export const GetFabricOptimizationStackRequestSchema: GenMessage<GetFabricOptimizationStackRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_mod, 13);
+	messageDesc(file_carbonpanel_v1_mod, 15);
 
 /**
  * Get Fabric optimization stack response
@@ -572,7 +705,7 @@ export type GetFabricOptimizationStackResponse =
  */
 export const GetFabricOptimizationStackResponseSchema: GenMessage<GetFabricOptimizationStackResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_mod, 14);
+	messageDesc(file_carbonpanel_v1_mod, 16);
 
 /**
  * Install Fabric optimization stack request
@@ -600,7 +733,7 @@ export type InstallFabricOptimizationStackRequest =
  */
 export const InstallFabricOptimizationStackRequestSchema: GenMessage<InstallFabricOptimizationStackRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_mod, 15);
+	messageDesc(file_carbonpanel_v1_mod, 17);
 
 /**
  * Install Fabric optimization stack response
@@ -631,7 +764,7 @@ export type InstallFabricOptimizationStackResponse =
  */
 export const InstallFabricOptimizationStackResponseSchema: GenMessage<InstallFabricOptimizationStackResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_mod, 16);
+	messageDesc(file_carbonpanel_v1_mod, 18);
 
 /**
  * Server mod management

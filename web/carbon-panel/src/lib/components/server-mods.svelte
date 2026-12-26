@@ -9,12 +9,24 @@ one at https://mozilla.org/MPL/2.0/.
 -->
 
 <script lang="ts">
-	import { Upload, Download, Trash2, FileText, X, Boxes, Search, Check, Ban } from '@lucide/svelte';
+	import {
+		Upload,
+		Download,
+		Trash2,
+		FileText,
+		X,
+		Boxes,
+		Search,
+		Check,
+		Ban,
+		RefreshCw
+	} from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { PANEL_TRANSPORT_KIND } from '$lib/api/panel-transport';
 	import { toast } from 'svelte-sonner';
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
+	import { ConfigApplyWindow } from '$lib/proto/carbonpanel/v1/config_pb';
 	import type { Mod } from '$lib/proto/carbonpanel/v1/mod_pb';
 	import { formatBytes } from '$lib/utils';
 	import {
@@ -22,6 +34,14 @@ one at https://mozilla.org/MPL/2.0/.
 		contentDirectoryFor,
 		contentNounFor
 	} from '$lib/features/mods/loader-directories';
+	import {
+		buildUpdateSelections,
+		currentUpdateSelectionIds,
+		modSelectionKey,
+		pruneUpdateSelections,
+		updateCandidateFingerprint,
+		updateStateClass
+	} from '$lib/mod-update-ui';
 	import { summarizeModUpdateCheck } from '$lib/utils/mod-update-summary';
 	import { uploadFile, cancelUpload, type UploadProgress } from '$lib/utils/chunked-upload';
 	import ModBrowserDialog from '$lib/components/mod-browser-dialog.svelte';
@@ -80,10 +100,61 @@ one at https://mozilla.org/MPL/2.0/.
 	// check can never overwrite a newer result on the strip.
 	let statusNumber = 0;
 	let updateStatus = $state('');
+	// A check runs against an already-listed set. Keeping it separate from
+	// `loading` leaves the rows on screen while the provider is queried.
+	let checking = $state(false);
 	let previousServerId = $state(server.id);
 
 	// E3: per-row pending state so double-clicks cannot double-apply.
 	let busyMods = $state<Record<string, 'toggle' | 'delete'>>({});
+
+	// OSS-424 manual review and apply. Selection is explicit: a preview never
+	// stages bytes on its own, and only state=available rows can be selected.
+	let selectedUpdates = $state<string[]>([]);
+	// The reviewed candidate identity for each checked row. A selection is only
+	// stageable while the current preview still matches this fingerprint.
+	let selectedUpdateFingerprints = $state<Record<string, string>>({});
+	// True only while `mods` came from a check that attached previews. A plain
+	// reload returns no previews, so their absence must not invalidate a review.
+	let previewsSupplied = $state(false);
+	// Why a selection was dropped, kept apart from the check summary so a later
+	// status update cannot hide it.
+	let selectionNotice = $state('');
+	let updateWindow = $state<'next' | 'time' | 'idle'>('next');
+	let applyAtLocal = $state('');
+	let idleMinutes = $state(15);
+	let stagingUpdates = $state(false);
+	let stagingGeneration = 0;
+
+	let availableUpdates = $derived(mods.filter((mod) => mod.updatePreview?.state === 'available'));
+
+	let currentSelectedUpdates = $derived(
+		currentUpdateSelectionIds(mods, selectedUpdates, selectedUpdateFingerprints)
+	);
+
+	function toggleUpdateSelection(mod: Mod) {
+		if (readOnly || mod.updatePreview?.state !== 'available') return;
+		selectionNotice = '';
+		const key = modSelectionKey(mod);
+		if (selectedUpdates.includes(key)) {
+			selectedUpdates = selectedUpdates.filter((selected) => selected !== key);
+			const fingerprints = { ...selectedUpdateFingerprints };
+			delete fingerprints[key];
+			selectedUpdateFingerprints = fingerprints;
+		} else {
+			selectedUpdates = [...selectedUpdates, key];
+			selectedUpdateFingerprints = {
+				...selectedUpdateFingerprints,
+				[key]: updateCandidateFingerprint(mod.updatePreview)
+			};
+		}
+	}
+
+	function applyWindowEnum(): ConfigApplyWindow {
+		if (updateWindow === 'time') return ConfigApplyWindow.AT_TIME;
+		if (updateWindow === 'idle') return ConfigApplyWindow.IDLE;
+		return ConfigApplyWindow.NEXT_RESTART;
+	}
 
 	$effect(() => {
 		if (server.id !== previousServerId) {
@@ -92,11 +163,25 @@ one at https://mozilla.org/MPL/2.0/.
 			// server. Aborting and cancelling the session happens before the
 			// state reset; the upload flow also re-checks the target server id.
 			cancelCurrentUpload();
+			// Invalidate any in-flight list/check/stage work even if navigation
+			// returns to the same server (A -> B -> A) before the response lands.
+			requestNumber++;
+			statusNumber++;
+			checking = false;
 			updateStatus = '';
+			selectionNotice = '';
+			selectedUpdates = [];
+			selectedUpdateFingerprints = {};
+			updateWindow = 'next';
+			applyAtLocal = '';
+			idleMinutes = 15;
 			mods = [];
+			previewsSupplied = false;
 			loading = true;
 			loadError = '';
 			uploading = false;
+			stagingGeneration++;
+			stagingUpdates = false;
 			uploadProgress = null;
 			currentUploadFilename = '';
 			uploadAbortController = null;
@@ -106,6 +191,29 @@ one at https://mozilla.org/MPL/2.0/.
 		if (active && !hasLoaded) {
 			hasLoaded = true;
 			loadMods();
+		}
+	});
+
+	// A refresh can replace or withdraw the candidate an operator selected. Drop
+	// only what the refresh proves stale, so a provider outage cannot discard
+	// intent: a plain reload has no previews and only drops deleted rows, a check
+	// clears a changed available candidate and reports it, and a row that is no
+	// longer available is cleared silently because the check summary explains it.
+	$effect(() => {
+		const prune = pruneUpdateSelections(
+			mods,
+			selectedUpdates,
+			selectedUpdateFingerprints,
+			previewsSupplied
+		);
+		if (prune.kept.length === selectedUpdates.length) return;
+		selectedUpdates = prune.kept;
+		selectedUpdateFingerprints = prune.fingerprints;
+		if (prune.changed.length > 0) {
+			const files = prune.changed.map(
+				(key) => mods.find((mod) => modSelectionKey(mod) === key)?.fileName ?? key
+			);
+			selectionNotice = `Selection cleared for ${files.join(', ')}: the installed file or offered release changed; review and select it again.`;
 		}
 	});
 
@@ -129,6 +237,11 @@ one at https://mozilla.org/MPL/2.0/.
 		return result;
 	});
 
+	function startUpdateCheck() {
+		if (checking || loading || uploading || stagingUpdates || !mods.length) return;
+		void loadMods(true);
+	}
+
 	async function loadMods(checkUpdates = false) {
 		const serverId = server.id;
 		const request = ++requestNumber;
@@ -136,6 +249,12 @@ one at https://mozilla.org/MPL/2.0/.
 		// Only a check writes the status strip; plain refreshes never do.
 		const statusToken = checkUpdates ? ++statusNumber : 0;
 		const ownsStatus = () => statusToken !== 0 && statusToken === statusNumber;
+		// The check trigger keeps focus while a check runs: it is only
+		// aria-disabled, never natively disabled, so Enter/Space do not send a
+		// keyboard user back to the top of the page. Restore focus defensively
+		// if an unrelated path did drop it to the document.
+		const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		checking = checkUpdates;
 		if (checkUpdates) {
 			updateStatus = 'Checking installed files for compatible releases…';
 		}
@@ -144,17 +263,29 @@ one at https://mozilla.org/MPL/2.0/.
 		// explains the server cannot take mods. Do not make the call.
 		if (!canHaveMods()) {
 			mods = [];
+			previewsSupplied = false;
 			loading = false;
+			checking = false;
 			return;
 		}
 		try {
-			loading = true;
+			// A check keeps the current rows visible; only the first load (or a
+			// mutation-triggered refresh) replaces them with the loading state.
+			if (!checkUpdates) loading = true;
 			// checkUpdates hashes every installed jar server-side, so it only
 			// rides along when the operator explicitly asks for a check.
 			const response = await rpcClient.mod.listMods({ serverId, checkUpdates });
 			if (!isCurrent()) return;
 			mods = response.mods;
+			previewsSupplied = checkUpdates;
 			loadError = '';
+			if (checkUpdates) {
+				// A completed check supersedes the notice an earlier check left
+				// behind. Clear it before the prune effect reads the new rows, so
+				// this check either raises its own still-true notice or leaves
+				// none; a plain reload, server change or failure keeps the old one.
+				selectionNotice = '';
+			}
 			if (checkUpdates && ownsStatus()) {
 				updateStatus = summarizeModUpdateCheck(mods.map((mod) => mod.updatePreview?.state));
 			}
@@ -178,7 +309,94 @@ one at https://mozilla.org/MPL/2.0/.
 		} finally {
 			if (isCurrent()) {
 				loading = false;
+				checking = false;
+				if (focused && !document.activeElement?.isConnected) focused.focus();
+				else if (focused && document.activeElement === document.body) focused.focus();
 			}
+		}
+	}
+
+	// Sonner anchors toasts to the bottom-right of the viewport, which is where
+	// the apply bar sits on a phone. A refusal toast then covered the Stage
+	// button. The Stage-path notices go to the top on narrow screens; desktop
+	// keeps the app default position.
+	function toastStageOutcome(message: string) {
+		const narrow =
+			typeof window !== 'undefined' &&
+			typeof window.matchMedia === 'function' &&
+			window.matchMedia('(max-width: 639px)').matches;
+		toast.error(message, narrow ? { position: 'top-center' } : undefined);
+	}
+
+	async function stageSelectedUpdates() {
+		if (readOnly || checking || loading || uploading || stagingUpdates) return;
+		const selections = buildUpdateSelections(
+			mods,
+			currentSelectedUpdates,
+			selectedUpdateFingerprints
+		);
+		if (selections.length === 0) return;
+
+		let applyAtUnix = 0;
+		if (updateWindow === 'time') {
+			const parsed = new Date(applyAtLocal).getTime();
+			if (!applyAtLocal || !Number.isFinite(parsed)) {
+				toastStageOutcome('Choose a valid apply time');
+				return;
+			}
+			applyAtUnix = Math.floor(parsed / 1000);
+		}
+		if (updateWindow === 'idle' && (!Number.isInteger(idleMinutes) || idleMinutes <= 0)) {
+			toastStageOutcome('Idle minutes must be a positive whole number');
+			return;
+		}
+
+		const serverId = server.id;
+		const request = ++requestNumber;
+		const generation = ++stagingGeneration;
+		const isCurrent = () => request === requestNumber && server.id === serverId;
+		const ownsStaging = () => generation === stagingGeneration && server.id === serverId;
+
+		try {
+			stagingUpdates = true;
+			const response = await rpcClient.mod.updateMod({
+				serverId,
+				updateSelections: selections,
+				updateWindow: applyWindowEnum(),
+				updateApplyAtUnix: BigInt(applyAtUnix),
+				updateIdleMinutes: updateWindow === 'idle' ? idleMinutes : 0
+			});
+			if (!isCurrent()) return;
+			const staged = response.stagedUpdates.filter((row) => row.outcome === 'staged').length;
+			const alreadyStaged = response.stagedUpdates.filter(
+				(row) => row.outcome === 'already_staged' || row.outcome === 'already_selected'
+			).length;
+			const retryable = response.stagedUpdates.filter((row) => row.outcome === 'retryable').length;
+			const refused = response.stagedUpdates.length - staged - alreadyStaged - retryable;
+			statusNumber++;
+			const parts = [`Staged ${staged} update(s) for the pending batch`];
+			if (alreadyStaged) parts.push(`${alreadyStaged} already staged`);
+			if (retryable) parts.push(`${retryable} retryable`);
+			if (refused) parts.push(`${refused} refused and left untouched`);
+			updateStatus = `${parts.join('; ')}.`;
+			selectionNotice = '';
+			selectedUpdates = [];
+			selectedUpdateFingerprints = {};
+			if (staged > 0) {
+				toast.success(`${staged} ${staged === 1 ? contentNoun : contentPlural} update(s) staged`);
+				// The refresh starts a newer request generation. End this
+				// stage's ownership before waiting so its finally does not
+				// reopen the button over the refresh.
+				stagingUpdates = false;
+				await loadMods(true);
+			} else {
+				toastStageOutcome('No update was staged. Recheck the installed files and try again.');
+			}
+		} catch (error) {
+			if (isCurrent() && !wasRpcErrorToasted(error))
+				toastStageOutcome(`Failed to stage ${contentNoun} updates`);
+		} finally {
+			if (ownsStaging()) stagingUpdates = false;
 		}
 	}
 
@@ -354,13 +572,23 @@ one at https://mozilla.org/MPL/2.0/.
 		{#if canHaveMods() && readOnly}
 			<CarbonTag type="gray" size="sm">Read-only demo</CarbonTag>
 		{:else if canHaveMods()}
+			<!--
+				Icon-only below sm. The full label otherwise wraps onto a third
+				action row at 390 px and takes the height the mod list needs. One
+				element only, so the tab order and accessible name stay stable.
+			-->
 			<CarbonButton
 				kind="secondary"
 				size="sm"
+				class="max-sm:px-2! {checking ? 'opacity-50' : ''}"
 				disabled={loading || uploading || !mods.length}
-				onclick={() => loadMods(true)}
+				aria-disabled={checking ? 'true' : undefined}
+				aria-label="Check for updates"
+				title="Check for updates"
+				onclick={startUpdateCheck}
 			>
-				Check for updates
+				<RefreshCw class="h-4 w-4 sm:hidden {checking ? 'animate-spin' : ''}" />
+				<span class="hidden sm:inline">Check for updates</span>
 			</CarbonButton>
 			<CarbonButton kind="primary" size="sm" onclick={() => (browserDialogOpen = true)}>
 				<Boxes class="h-4 w-4" />
@@ -377,7 +605,8 @@ one at https://mozilla.org/MPL/2.0/.
 				{:else}
 					<Upload class="h-4 w-4" />
 				{/if}
-				<span>Upload .jar</span>
+				<span class="sm:hidden">Upload</span>
+				<span class="hidden sm:inline">Upload .jar</span>
 			</CarbonButton>
 			<input
 				bind:this={fileInput}
@@ -389,6 +618,90 @@ one at https://mozilla.org/MPL/2.0/.
 			/>
 		{/if}
 	{/snippet}
+	<!--
+		Always mounted: a live region must already be in the accessibility tree
+		before its text changes, or a screen reader may not announce the update.
+		An empty region renders no line box, so it adds no gap before the update
+		bar below.
+	-->
+	<p role="status" class="px-3 text-sm text-warning-text">{selectionNotice}</p>
+	{#if !readOnly && availableUpdates.length > 0}
+		<!--
+			One compact control per row on a phone: an inline label beside the
+			input keeps the three window choices and their inputs, while the
+			Stage action gets its own full-width row. The stacked desktop form
+			(sm+) keeps the labels above their inputs.
+		-->
+		<div
+			class="flex flex-col gap-2 border border-border bg-card p-2 sm:flex-row sm:items-end sm:gap-3 sm:p-3"
+		>
+			<div class="flex min-w-0 flex-1 items-center gap-2 sm:block sm:flex-none">
+				<label
+					for="mod-update-window"
+					class="shrink-0 font-mono text-xs text-muted-foreground uppercase sm:mb-1 sm:block"
+				>
+					Apply window
+				</label>
+				<select
+					id="mod-update-window"
+					bind:value={updateWindow}
+					class="h-8 min-w-0 flex-1 rounded-none border border-border bg-background px-2 text-xs text-foreground focus:border-primary focus:outline-none sm:flex-none"
+				>
+					<option value="next">Next restart</option>
+					<option value="time">At a chosen time (browser local)</option>
+					<option value="idle">When the server is empty</option>
+				</select>
+			</div>
+			{#if updateWindow === 'time'}
+				<div class="flex min-w-0 flex-1 items-center gap-2 sm:block sm:flex-none">
+					<label
+						for="mod-update-apply-at"
+						class="shrink-0 font-mono text-xs text-muted-foreground uppercase sm:mb-1 sm:block"
+					>
+						Apply at
+					</label>
+					<input
+						id="mod-update-apply-at"
+						type="datetime-local"
+						bind:value={applyAtLocal}
+						class="h-8 min-w-0 flex-1 rounded-none border border-border bg-background px-2 text-xs text-foreground focus:border-primary focus:outline-none sm:flex-none"
+					/>
+				</div>
+			{/if}
+			{#if updateWindow === 'idle'}
+				<div class="flex min-w-0 flex-1 items-center gap-2 sm:block sm:flex-none">
+					<label
+						for="mod-update-idle"
+						class="shrink-0 font-mono text-xs text-muted-foreground uppercase sm:mb-1 sm:block"
+					>
+						Idle minutes
+					</label>
+					<input
+						id="mod-update-idle"
+						type="number"
+						min="1"
+						bind:value={idleMinutes}
+						class="h-8 w-24 rounded-none border border-border bg-background px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+					/>
+				</div>
+			{/if}
+			<CarbonButton
+				kind="primary"
+				size="sm"
+				class="w-full justify-center sm:w-auto"
+				disabled={stagingUpdates ||
+					checking ||
+					loading ||
+					uploading ||
+					currentSelectedUpdates.length === 0}
+				onclick={stageSelectedUpdates}
+			>
+				Stage {currentSelectedUpdates.length} selected update{currentSelectedUpdates.length === 1
+					? ''
+					: 's'}
+			</CarbonButton>
+		</div>
+	{/if}
 	{#snippet toolbar()}
 		{#if canHaveMods() && !loading && !loadError}
 			<div
@@ -446,52 +759,50 @@ one at https://mozilla.org/MPL/2.0/.
 	{/snippet}
 
 	<!-- Status strip: one place the eye checks after any operation. Upload
-		progress lives inline here instead of in its own floating bar. It only
-		mounts while it has something to say, so idle never shows a dead band. -->
-	{#if updateStatus || uploading}
-		<div class="border-y border-border bg-card px-3 py-2" role="status">
-			<div class="flex items-center gap-2 text-sm text-muted-foreground">
-				{#if updateStatus.startsWith('Checking')}
-					<CarbonSpinner size="sm" label="Checking installed {contentPlural} for updates" />
-				{/if}
-				<span class="min-w-0 flex-1">{updateStatus}</span>
-			</div>
-			{#if uploading && uploadProgress}
-				<div class="mt-2 text-xs">
-					<div class="mb-1 flex items-center justify-between">
-						<span class="truncate font-mono text-foreground">
-							Uploading: {currentUploadFilename}
-						</span>
-						<div class="flex items-center gap-2">
-							<span class="font-mono text-accent-text">
-								{uploadProgress.percentComplete.toFixed(0)}%
-							</span>
-							<button
-								type="button"
-								onclick={cancelCurrentUpload}
-								class="p-0.5 text-destructive-text hover:text-foreground"
-								title="Cancel upload"
-								aria-label="Cancel upload"
-							>
-								<X class="h-3.5 w-3.5" />
-							</button>
-						</div>
-					</div>
-					<div class="h-1.5 w-full rounded-none border border-border bg-background">
-						<div
-							class="h-full rounded-none bg-primary transition-all"
-							style="width: {uploadProgress.percentComplete}%"
-						></div>
-					</div>
-					<p class="mt-1 font-mono text-xs text-muted-foreground">
-						{formatBytes(uploadProgress.bytesUploaded)} / {formatBytes(uploadProgress.totalBytes)}
-					</p>
-				</div>
+		progress lives inline here instead of in its own floating bar. Always
+		mounted so screen readers see live updates reliably. -->
+	<div class="border-y border-border bg-card px-3 py-2" role="status">
+		<div class="flex items-center gap-2 text-sm text-muted-foreground">
+			{#if checking}
+				<CarbonSpinner size="sm" label="Checking installed {contentPlural} for updates" />
 			{/if}
+			<span class="min-w-0 flex-1">{updateStatus}</span>
 		</div>
-	{/if}
+		{#if uploading && uploadProgress}
+			<div class="mt-2 text-xs">
+				<div class="mb-1 flex items-center justify-between">
+					<span class="truncate font-mono text-foreground">
+						Uploading: {currentUploadFilename}
+					</span>
+					<div class="flex items-center gap-2">
+						<span class="font-mono text-accent-text">
+							{uploadProgress.percentComplete.toFixed(0)}%
+						</span>
+						<button
+							type="button"
+							onclick={cancelCurrentUpload}
+							class="p-0.5 text-destructive-text hover:text-foreground"
+							title="Cancel upload"
+							aria-label="Cancel upload"
+						>
+							<X class="h-3.5 w-3.5" />
+						</button>
+					</div>
+				</div>
+				<div class="h-1.5 w-full rounded-none border border-border bg-background">
+					<div
+						class="h-full rounded-none bg-primary transition-all"
+						style="width: {uploadProgress.percentComplete}%"
+					></div>
+				</div>
+				<p class="mt-1 font-mono text-xs text-muted-foreground">
+					{formatBytes(uploadProgress.bytesUploaded)} / {formatBytes(uploadProgress.totalBytes)}
+				</p>
+			</div>
+		{/if}
+	</div>
 
-	<div class="min-h-0 flex-1 overflow-auto bg-background">
+	<div class="min-h-0 flex-1 overflow-auto bg-background" aria-busy={checking ? 'true' : undefined}>
 		{#if !canHaveMods()}
 			<div class="p-6">
 				<CarbonEmptyState
@@ -578,7 +889,7 @@ one at https://mozilla.org/MPL/2.0/.
 							</th>
 						</tr>
 					{/snippet}
-					{#each filteredMods as mod (mod.id)}
+					{#each filteredMods as mod (modSelectionKey(mod))}
 						<tr class="transition-colors hover:bg-secondary">
 							<td class="px-3 py-3 align-top">
 								<div class="flex min-w-0 flex-col gap-1">
@@ -682,6 +993,29 @@ one at https://mozilla.org/MPL/2.0/.
 							</td>
 							<td class="mods-update-cell px-3 py-3 align-top">
 								{#if mod.updatePreview}
+									<div class="mt-1 flex flex-wrap items-center gap-2">
+										<span
+											class="border px-1.5 py-0 font-mono text-xs uppercase {updateStateClass(
+												mod.updatePreview.state
+											)}"
+										>
+											{mod.updatePreview.state.replace(/_/g, ' ')}
+										</span>
+										{#if !readOnly && mod.updatePreview.state === 'available'}
+											<label
+												class="flex cursor-pointer items-center gap-1.5 text-xs text-foreground"
+											>
+												<input
+													type="checkbox"
+													checked={currentSelectedUpdates.includes(modSelectionKey(mod))}
+													aria-label="Stage update for {mod.fileName}"
+													onchange={() => toggleUpdateSelection(mod)}
+													class="h-3.5 w-3.5 accent-primary"
+												/>
+												Stage this update
+											</label>
+										{/if}
+									</div>
 									{#if mod.updatePreview.installedVersion}
 										<p class="mt-1 text-xs break-words text-muted-foreground">
 											{mod.updatePreview.provider || 'Modrinth'} · Installed

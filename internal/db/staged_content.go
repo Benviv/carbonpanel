@@ -20,6 +20,198 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+// ErrDuplicateStagedTarget refuses a second live content row with the same
+// normalized target inside one batch. Publication records one live post-image
+// per target, so two rows would make an interrupted APPLYING snapshot
+// unverifiable and permanently refuse recovery.
+var ErrDuplicateStagedTarget = errors.New("staged target already exists in this batch")
+
+// ErrModpackBatchConflict refuses a modpack row together with a separately
+// staged file or reviewed-mod row in one batch. A modpack expands to arbitrary
+// pack paths, so admission cannot prove the two will not write the same live
+// target; requiring a separate batch is the smallest safe closure.
+var ErrModpackBatchConflict = errors.New("a modpack update cannot share a batch with separately staged file or mod content")
+
+func rejectDuplicateStagedTarget(tx *gorm.DB, row *StagedContentChange, batchID string) error {
+	var rows []StagedContentChange
+	if err := tx.Select("id", "target_path").
+		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).
+		Find(&rows).Error; err != nil {
+		return err
+	}
+	target := NormalizedStagedTarget(row.TargetPath)
+	for _, existing := range rows {
+		if existing.ID == row.ID || NormalizedStagedTarget(existing.TargetPath) != target {
+			continue
+		}
+		return fmt.Errorf("%w: %q is already staged in batch %s as row %s; discard that item before staging it again",
+			ErrDuplicateStagedTarget, row.TargetPath, batchID, existing.ID)
+	}
+	return nil
+}
+
+func rejectModpackBatchMix(tx *gorm.DB, row *StagedContentChange, batchID string) error {
+	if row.Kind != StagedKindModpack && row.Kind != StagedKindFile && row.Kind != StagedKindMod {
+		return nil
+	}
+	var rows []StagedContentChange
+	if err := tx.Select("id", "kind").
+		Where("batch_id = ? AND status = ? AND id <> ?", batchID, StagedStatusStaged, row.ID).
+		Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, existing := range rows {
+		mixed := (row.Kind == StagedKindModpack && (existing.Kind == StagedKindFile || existing.Kind == StagedKindMod)) ||
+			((row.Kind == StagedKindFile || row.Kind == StagedKindMod) && existing.Kind == StagedKindModpack)
+		if !mixed {
+			continue
+		}
+		return fmt.Errorf("%w: batch %s already has %s row %s; discard it or apply it in a separate batch before staging this %s row",
+			ErrModpackBatchConflict, batchID, existing.Kind, existing.ID, row.Kind)
+	}
+	return nil
+}
+
+// CheckReviewedContentWindow checks admission before the caller fetches payloads.
+// PrepareReviewedContentBatch and AddStagedContentToBatch enforce it at writes.
+func (s *Store) CheckReviewedContentWindow(ctx context.Context, serverID string, window UpdateWindow, applyAt *time.Time, idleMinutes int) error {
+	tx := s.db.WithContext(ctx)
+	batch, err := openUpdateBatch(tx, serverID)
+	if err != nil || batch == nil {
+		return err
+	}
+	return checkReviewedContentWindow(tx, batch, window, applyAt, idleMinutes)
+}
+
+func checkReviewedContentWindow(tx *gorm.DB, batch *ServerUpdateBatch, window UpdateWindow, applyAt *time.Time, idleMinutes int) error {
+	if err := requireNoBatchCronConfig(tx, batch.ID); err != nil {
+		return err
+	}
+	if batchWindowMatches(batch, window, applyAt, idleMinutes) {
+		return nil
+	}
+	content, err := hasBatchContent(tx, batch.ID)
+	if err != nil {
+		return err
+	}
+	configs, err := hasBatchConfig(tx, batch.ID)
+	if err != nil {
+		return err
+	}
+	if content || configs {
+		return batchWindowConflict(batch, window, applyAt, idleMinutes)
+	}
+	return nil
+}
+
+// AddStagedContentToBatch inserts only into the reviewed, still-open batch
+// with the same window and no independently scheduled config row.
+func (s *Store) AddStagedContentToBatch(ctx context.Context, row *StagedContentChange, batchID string, window UpdateWindow, applyAt *time.Time, idleMinutes int) error {
+	if row == nil || row.ServerID == "" || row.Kind == "" || row.Action == "" || row.TargetPath == "" {
+		return fmt.Errorf("staged content requires a server, kind, action, and target")
+	}
+	if row.Action != StagedActionDelete && row.StagePath == "" {
+		return fmt.Errorf("staged content file is required")
+	}
+	switch row.Kind {
+	case StagedKindMod, StagedKindDatapack, StagedKindFile, StagedKindModpack, StagedKindModule:
+	default:
+		return fmt.Errorf("unknown staged content kind %q", row.Kind)
+	}
+	switch row.Action {
+	case StagedActionInstall, StagedActionReplace, StagedActionDelete:
+	default:
+		return fmt.Errorf("unknown staged content action %q", row.Action)
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if row.ID == "" {
+			row.ID = uuid.New().String()
+		}
+		row.BatchID = batchID
+		row.Status = StagedStatusStaged
+		if err := ensureStagedModApprovalAdmission(row); err != nil {
+			return err
+		}
+		if err := tx.Create(row).Error; err != nil {
+			return err
+		}
+		if err := rejectDuplicateStagedTarget(tx, row, batchID); err != nil {
+			return err
+		}
+		if err := rejectModpackBatchMix(tx, row, batchID); err != nil {
+			return err
+		}
+		if err := requireBatchAdmission(tx, row.ServerID); err != nil {
+			return err
+		}
+		batch, err := openUpdateBatch(tx, row.ServerID)
+		if err != nil {
+			return err
+		}
+		if batch == nil || batch.ID != batchID || !batchWindowMatches(batch, window, applyAt, idleMinutes) {
+			return fmt.Errorf("%w: chosen batch %s closed or changed window before staging", ErrUpdateBatchConflict, batchID)
+		}
+		if err := requireNoBatchCronConfig(tx, batchID); err != nil {
+			return err
+		}
+		if err := ensureReviewedModRuntimeAdmission(tx, row, batch.ID); err != nil {
+			return err
+		}
+		if row.Kind == StagedKindMod && row.ExpectedLiveSha512 != "" &&
+			(row.ReviewedRuntimeLoader != "" || row.ReviewedRuntimeVersion != "") {
+			return tx.Model(row).Updates(map[string]any{
+				"reviewed_runtime_loader":  row.ReviewedRuntimeLoader,
+				"reviewed_runtime_version": row.ReviewedRuntimeVersion,
+			}).Error
+		}
+		return nil
+	})
+}
+
+// PrepareReviewedContentBatch commits the window before content is written,
+// serializing the counterpart check and any window change with config staging.
+func (s *Store) PrepareReviewedContentBatch(ctx context.Context, serverID string, window UpdateWindow, applyAt *time.Time, idleMinutes int) (*ServerUpdateBatch, error) {
+	return s.setOpenBatchWindow(ctx, serverID, window, applyAt, idleMinutes, true)
+}
+
+// SetOpenBatchWindow moves an open batch and its pending non-cron configs.
+// Callers must already hold batch admission/journal ownership; if no open
+// batch exists, ensureOpenBatch creates one.
+func (s *Store) SetOpenBatchWindow(ctx context.Context, serverID string, window UpdateWindow, applyAt *time.Time, idleMinutes int) (*ServerUpdateBatch, error) {
+	return s.setOpenBatchWindow(ctx, serverID, window, applyAt, idleMinutes, false)
+}
+
+func (s *Store) setOpenBatchWindow(ctx context.Context, serverID string, window UpdateWindow, applyAt *time.Time, idleMinutes int, reviewed bool) (*ServerUpdateBatch, error) {
+	mode, err := modeForWindow(window, applyAt, idleMinutes)
+	if err != nil {
+		return nil, err
+	}
+	var batch *ServerUpdateBatch
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		batch, _, err = ensureOpenBatch(tx, serverID, window)
+		if err != nil {
+			return err
+		}
+		if reviewed {
+			if err := requireBatchAdmission(tx, serverID); err != nil {
+				return err
+			}
+			if err := checkReviewedContentWindow(tx, batch, window, applyAt, idleMinutes); err != nil {
+				return err
+			}
+			if err := requireNoPendingReviewedModRuntimeChanges(tx, serverID, batch.ID); err != nil {
+				return err
+			}
+		}
+		return setBatchWindow(tx, batch, window, mode, applyAt, idleMinutes)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return batch, nil
+}
+
 // NormalizedStagedTarget matches the publication-time target identity: case,
 // separator and trailing-separator aliases name the same live file.
 func NormalizedStagedTarget(value string) string {
@@ -140,11 +332,11 @@ func validateStagedApprovedReleaseIdentity(row *StagedContentChange) error {
 // staged file first. A new batch uses the next-restart window and does not
 // retarget a batch that is already open.
 //
-// This is the unfenced seam: it joins whichever batch is open and keeps its
-// previous replace/refresh semantics, so staging the same live target again
-// (for example a second modpack update) adds the new row instead of being
-// refused. A caller that holds a reviewed batch identity must use
-// AddStagedContentExpectingRevision instead.
+// This is the unfenced seam: it joins whichever batch is open and keeps
+// replace/refresh semantics for repeated modpack stages (target "modpack"),
+// while still rejecting duplicate normalized targets for non-modpack rows and
+// refusing modpack/file batch mixes. A caller that holds a reviewed batch
+// identity must use AddStagedContentExpectingRevision instead.
 func (s *Store) AddStagedContent(ctx context.Context, row *StagedContentChange) (*StagedContentChange, error) {
 	return s.addStagedContent(ctx, row, nil, nil)
 }
@@ -224,7 +416,18 @@ func (s *Store) addStagedContent(ctx context.Context, row *StagedContentChange, 
 		if err := ensureReviewedModRuntimeAdmission(tx, row, batch.ID); err != nil {
 			return err
 		}
-		return tx.Create(row).Error
+		if err := tx.Create(row).Error; err != nil {
+			return err
+		}
+		if expectedBatchID != nil || row.Kind != StagedKindModpack {
+			if err := rejectDuplicateStagedTarget(tx, row, batch.ID); err != nil {
+				return err
+			}
+		}
+		if err := rejectModpackBatchMix(tx, row, batch.ID); err != nil {
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
