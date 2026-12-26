@@ -457,11 +457,17 @@ one at https://mozilla.org/MPL/2.0/.
 		return false;
 	}
 
-	// OSS-448 Slice 8: guard unsaved edits across route departures and browser
-	// reload/close while leaving same-route tab switches unguarded (OSS-464).
-	beforeNavigate(({ cancel, to, type }) => {
+	// OSS-448 Slice 8: guard unsaved edits across route departures, reloads
+	// (`willUnload`), and browser unload (`type === 'leave'`) while leaving
+	// same-route tab switches unguarded (OSS-464). Rely on SvelteKit's own
+	// `beforeunload` integration so `willUnload` links never double-prompt.
+	let skipLeaveGuard = false;
+	beforeNavigate(({ cancel, to, type, willUnload }) => {
+		if (!server || skipLeaveGuard || to?.url.pathname === resolve('/login')) return;
 		const labels = dirtySectionLabels();
-		if (!shouldGuardNavigation(labels, page.url.pathname, to?.url.pathname, type)) return;
+		if (!shouldGuardNavigation(labels, page.url.pathname, to?.url.pathname, type, willUnload)) {
+			return;
+		}
 		if (type === 'leave') {
 			cancel();
 			return;
@@ -469,17 +475,6 @@ one at https://mozilla.org/MPL/2.0/.
 		if (typeof window !== 'undefined' && !window.confirm(unsavedLeaveMessage(labels))) {
 			cancel();
 		}
-	});
-
-	$effect(() => {
-		if (typeof window === 'undefined') return;
-		const onBeforeUnload = (event: BeforeUnloadEvent) => {
-			if (dirtySectionLabels().length === 0) return;
-			event.preventDefault();
-			event.returnValue = '';
-		};
-		window.addEventListener('beforeunload', onBeforeUnload);
-		return () => window.removeEventListener('beforeunload', onBeforeUnload);
 	});
 
 	async function handleServerAction(action: LifecycleAction) {
@@ -552,7 +547,10 @@ one at https://mozilla.org/MPL/2.0/.
 						? 'Server removed. World files were kept.'
 						: 'Server deleted'
 			);
-			if (serverId === target.id) goto(resolve('/servers'));
+			if (serverId === target.id) {
+				skipLeaveGuard = true;
+				goto(resolve('/servers'));
+			}
 		} catch (error) {
 			reportServerActionFailure(disposition === 'export' ? 'export' : 'delete', error);
 		} finally {

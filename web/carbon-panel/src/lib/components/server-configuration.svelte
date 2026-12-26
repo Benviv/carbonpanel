@@ -256,6 +256,13 @@ one at https://mozilla.org/MPL/2.0/.
 				search = '';
 				changesOnly = false;
 				activeCategory = 'all';
+				// Clear the previous server's draft maps synchronously so switching
+				// A -> B never leaks A's dirty edits into B's nav guard or bar.
+				categories = [];
+				originalValues.clear();
+				currentValues.clear();
+				originalEnabled.clear();
+				currentEnabled.clear();
 				loadServerConfig();
 				void loadScheduledBatch(server!.id);
 			});

@@ -5,10 +5,10 @@ import { shouldGuardNavigation, unsavedLeaveMessage } from './unsaved-nav-guard'
 
 test('clean server detail page never guards navigation', () => {
 	assert.equal(shouldGuardNavigation([], '/servers/srv-1', '/servers', 'link'), false);
-	assert.equal(shouldGuardNavigation([], '/servers/srv-1', null, 'leave'), false);
+	assert.equal(shouldGuardNavigation([], '/servers/srv-1', null, 'leave', true), false);
 });
 
-test('same-pathname tab switches stay unguarded while drafts remain mounted', () => {
+test('same-pathname tab switches and popstate stay unguarded while drafts remain mounted', () => {
 	assert.equal(
 		shouldGuardNavigation(['Configuration'], '/servers/srv-1', '/servers/srv-1', 'goto'),
 		false
@@ -17,9 +17,22 @@ test('same-pathname tab switches stay unguarded while drafts remain mounted', ()
 		shouldGuardNavigation(['Configuration'], '/servers/srv-1', '/servers/srv-1', 'link'),
 		false
 	);
+	assert.equal(
+		shouldGuardNavigation(['Configuration'], '/servers/srv-1', '/servers/srv-1', 'popstate'),
+		false
+	);
 });
 
-test('leaving for another route or browser unload guards when dirty', () => {
+test('same-pathname reload (willUnload), cross-route popstate, null destination, and leave guard when dirty', () => {
+	assert.equal(
+		shouldGuardNavigation(['Configuration'], '/servers/srv-1', '/servers/srv-1', 'link', true),
+		true
+	);
+	assert.equal(
+		shouldGuardNavigation(['Configuration'], '/servers/srv-1', '/servers', 'popstate'),
+		true
+	);
+	assert.equal(shouldGuardNavigation(['Configuration'], '/servers/srv-1', null, 'goto'), true);
 	assert.equal(
 		shouldGuardNavigation(['Configuration'], '/servers/srv-1', '/servers', 'link'),
 		true
@@ -29,11 +42,7 @@ test('leaving for another route or browser unload guards when dirty', () => {
 		true
 	);
 	assert.equal(
-		shouldGuardNavigation(['Configuration'], '/servers/srv-1', undefined, 'leave'),
-		true
-	);
-	assert.equal(
-		shouldGuardNavigation(['Configuration'], '/servers/srv-1', '/servers/srv-1', 'leave'),
+		shouldGuardNavigation(['Configuration'], '/servers/srv-1', undefined, 'leave', true),
 		true
 	);
 });
