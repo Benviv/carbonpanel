@@ -476,6 +476,54 @@ func TestInlineAuditQuery(t *testing.T) {
 	}
 }
 
+// TestAdminAuditInventoryRecognisesRestoreAuditRowsHelper is the positive
+// control for the restore tests' query helper, in the shape
+// TestRestoreWritesAuditRows uses: the rows come from the helper and a count and
+// a field assertion read them. Helpers are recognised by name and their bodies
+// are not read, so the same test with an unlisted helper is not coverage.
+func TestAdminAuditInventoryRecognisesRestoreAuditRowsHelper(t *testing.T) {
+	cases := []struct {
+		name   string
+		helper string
+		listed bool
+	}{
+		{"restore_helper", "restoreAuditRows", true},
+		{"unlisted_helper", "otherAuditRows", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newAuditInventoryFixture(t)
+			path := "internal/rpc/services/" + tc.name + "_test.go"
+			writeAuditFixtureFile(t, root, path, `package services
+
+func TestHelperAuditQuery(t *testing.T) {
+	refused := `+tc.helper+`(t, store, serverID, "alpha.one")
+	if len(refused) != 1 {
+		t.Fatalf("refused rows = %d, want 1", len(refused))
+	}
+	if refused[0].ActorID != "u-admin" {
+		t.Fatalf("actor = %q, want u-admin", refused[0].ActorID)
+	}
+}
+`)
+			row := auditInventoryRow(
+				"`alpha.one`",
+				"none",
+				"`"+path+":TestHelperAuditQuery`",
+				"Covered",
+			)
+			problems := auditProblems(t, root, row)
+			if !tc.listed {
+				requireAuditProblem(t, problems, `test "TestHelperAuditQuery" does not assert an activity row`)
+				return
+			}
+			if len(problems) != 0 {
+				t.Fatalf("%s problems = %v, want none", tc.helper, problems)
+			}
+		})
+	}
+}
+
 // TestAdminAuditInventoryRejectsInlineQueryOnlyAsserted rejects the false
 // evidence where a query runs inside assert.NoError's argument list but only its
 // error is asserted; the row contents are never read.

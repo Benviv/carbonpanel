@@ -32,8 +32,9 @@ const (
 	// DropAfter forwards the full request, consumes the daemon response, then drops
 	// the client connection. Mutations may have committed and the result is ambiguous.
 	DropAfter FaultKind = "drop-after"
-	// DelayAfter forwards the request, waits for the daemon response, then delays
-	// delivery. A client timeout at this point is also an ambiguous result.
+	// DelayAfter forwards the request, consumes the daemon response, holds the
+	// client for Delay or until it gives up, then drops the client connection.
+	// The response is not delivered, so the result is ambiguous as for DropAfter.
 	DelayAfter FaultKind = "delay-after"
 	// PullErrorStream appends a Docker JSON progress/error frame to an image-pull
 	// stream while preserving the HTTP status and streaming response shape.
