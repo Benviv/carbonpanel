@@ -497,6 +497,13 @@ func stageErrorCode(err error) connect.Code {
 	if errors.Is(err, storage.ErrUpdateBatchConflict) || errors.Is(err, storage.ErrNoOpenUpdateBatch) || errors.Is(err, storage.ErrStagedModVersionChange) {
 		return connect.CodeFailedPrecondition
 	}
+	// A locked database is the store's failure and the request may be sound.
+	// It is Internal, as a store error that says "failed to" is below and as
+	// an unclassified one is in runtimeStageErrorCode, and not a refusal of
+	// the caller's arguments.
+	if storage.IsDatabaseLocked(err) {
+		return connect.CodeInternal
+	}
 	if strings.Contains(err.Error(), "server not found") {
 		return connect.CodeNotFound
 	}
