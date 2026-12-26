@@ -7,6 +7,7 @@ package enroll
 
 import (
 	"context"
+	"crypto/tls"
 
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 )
@@ -99,4 +100,54 @@ func (b *Boundary) AuthorizeNodeOperation(cred Credential, objectID, scope strin
 // AuthorizePreflight refuses a report carrying scopes beyond the node's grant.
 func (b *Boundary) AuthorizePreflight(cred Credential, objectID string, reportedScopes []string) error {
 	return b.Authority.AuthorizePreflight(cred, objectID, reportedScopes)
+}
+
+// LockedBoundary exposes enrollment authority mutations whose caller already
+// holds the authority mutex via WithMutationLock. Callers must not retain it
+// past the callback or invoke Boundary/EnrollmentAuthority methods that
+// acquire the authority mutex from inside the callback.
+type LockedBoundary struct {
+	authority *EnrollmentAuthority
+}
+
+// WithMutationLock holds the authority mutex for the full duration of fn so an
+// outer transaction can commit or roll back authority state and companion rows
+// atomically under the uniform lock order: a.mu -> DB connection -> write lock.
+func (b *Boundary) WithMutationLock(fn func(locked *LockedBoundary) error) error {
+	if b == nil || b.Authority == nil {
+		return ErrStateUnavailable
+	}
+	b.Authority.mu.Lock()
+	defer b.Authority.mu.Unlock()
+	return fn(&LockedBoundary{authority: b.Authority})
+}
+
+// CreateEnrollment creates a pending enrollment while the caller holds a.mu.
+func (l *LockedBoundary) CreateEnrollment(ctx context.Context, cred Credential, req *v1.CreateEnrollmentRequest) (*v1.CreateEnrollmentResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return l.authority.createEnrollmentLocked(ctx, cred, req)
+}
+
+// ClaimTLSEnrollment verifies and consumes an enrollment while the caller holds a.mu.
+func (l *LockedBoundary) ClaimTLSEnrollment(ctx context.Context, cred Credential, req *v1.ClaimEnrollmentRequest, state *tls.ConnectionState) (*v1.ClaimEnrollmentResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return l.authority.claimTLSEnrollmentLocked(ctx, cred, req, state)
+}
+
+// RevokeCredential revokes a node's credentials while the caller holds a.mu.
+func (l *LockedBoundary) RevokeCredential(ctx context.Context, cred Credential, req *v1.RevokeCredentialRequest) (*v1.RevokeCredentialResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return l.authority.revokeCredentialLocked(ctx, cred, req)
+}
+
+// Refresh reloads in-memory authority state from the configured StateStore
+// while the caller already holds a.mu.
+func (l *LockedBoundary) Refresh(ctx context.Context) error {
+	return l.authority.refreshStateLocked(ctx)
 }

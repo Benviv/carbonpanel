@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -315,15 +316,15 @@ func parsePrivateKey(der []byte) (any, error) {
 
 var errEmptyEnrollmentIdentity = errors.New("enrollment returned no node identity")
 
-func (s *nodeControlService) refreshAuthority(ctx context.Context) {
-	if s.authority == nil {
-		return
-	}
-	// Reload against committed storage even if the request context was canceled
-	// after the authority mutation ran inside the rolled-back transaction.
+func refreshLockedAuthority(ctx context.Context, locked *enroll.LockedBoundary) {
+	// Reload committed storage while a.mu is still held and after the outer
+	// transaction has rolled back and released its DB connection, so no caller
+	// can observe uncommitted in-memory state and cancellation cannot skip it.
 	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	_ = s.authority.Refresh(refreshCtx)
+	if err := locked.Refresh(refreshCtx); err != nil {
+		log.Printf("[node-control] failed to refresh enrollment authority after rollback: %v", err)
+	}
 }
 
 func (s *nodeControlService) CreateEnrollment(ctx context.Context, req *connect.Request[v1.CreateEnrollmentRequest]) (*connect.Response[v1.CreateEnrollmentResponse], error) {
@@ -349,34 +350,45 @@ func (s *nodeControlService) CreateEnrollment(ctx context.Context, req *connect.
 	expectedEndpointGen := node.EndpointGeneration
 	var reply *v1.CreateEnrollmentResponse
 	authorityMutated := false
-	txErr := s.store.InNodeControlTx(ctx, func(txCtx context.Context) error {
-		var createErr error
-		// Acquire authority lock and write authority state before any node-table
-		// SQLite write to preserve lock order (a.mu -> SQLite write).
-		reply, createErr = s.boundary.CreateEnrollment(txCtx, enroll.Credential{Kind: enroll.CredentialOperator}, req.Msg)
-		if createErr != nil {
-			return createErr
-		}
-		authorityMutated = true
-		if enrollment := reply.GetEnrollment(); enrollment != nil {
-			var expiresAt *time.Time
-			if exp := enrollment.GetExpiresAt(); exp != nil && exp.IsValid() {
-				t := exp.AsTime()
-				expiresAt = &t
+	// Hold a.mu outside InNodeControlTx so every path acquires locks in the
+	// uniform order: a.mu -> DB connection -> SQLite write lock.
+	txErr := s.boundary.WithMutationLock(func(locked *enroll.LockedBoundary) error {
+		err := s.store.InNodeControlTx(ctx, func(txCtx context.Context) error {
+			var createErr error
+			reply, createErr = locked.CreateEnrollment(txCtx, enroll.Credential{Kind: enroll.CredentialOperator}, req.Msg)
+			if createErr != nil {
+				return createErr
 			}
-			if err := s.store.RecordNodeEnrollmentPending(txCtx, node.ID, enrollment.GetEnrollmentId(), expectedEndpointGen, expiresAt); err != nil {
-				return err
+			authorityMutated = true
+			if enrollment := reply.GetEnrollment(); enrollment != nil {
+				var expiresAt *time.Time
+				if exp := enrollment.GetExpiresAt(); exp != nil && exp.IsValid() {
+					t := exp.AsTime()
+					expiresAt = &t
+				}
+				if err := s.store.RecordNodeEnrollmentPending(txCtx, node.ID, enrollment.GetEnrollmentId(), expectedEndpointGen, expiresAt); err != nil {
+					return err
+				}
 			}
+			return nil
+		})
+		if err != nil && authorityMutated {
+			refreshLockedAuthority(ctx, locked)
 		}
-		return nil
+		return err
 	})
 	if txErr != nil {
 		if authorityMutated {
-			s.refreshAuthority(ctx)
-			if errors.Is(txErr, storage.ErrNodeEnrollmentConflict) {
+			switch {
+			case errors.Is(txErr, storage.ErrNodeEnrollmentConflict):
 				return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("node enrollment state changed concurrently"))
+			case errors.Is(txErr, context.Canceled):
+				return nil, connect.NewError(connect.CodeCanceled, context.Canceled)
+			case errors.Is(txErr, context.DeadlineExceeded):
+				return nil, connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded)
+			default:
+				return nil, connect.NewError(connect.CodeInternal, errors.New("failed to persist enrollment metadata"))
 			}
-			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to persist enrollment metadata"))
 		}
 		return nodeEnrollmentResponse(reply, txErr)
 	}
@@ -389,7 +401,7 @@ func (s *nodeControlService) ClaimEnrollment(ctx context.Context, req *connect.R
 		return nil, err
 	}
 	// Pre-check that the node record matching the requested enrollment exists
-	// and is eligible before entering the enrollment transaction.
+	// and is eligible before acquiring a.mu or opening the enrollment transaction.
 	rawEnrollID := req.Msg.GetEnrollmentId()
 	if rawEnrollID == "" || strings.TrimSpace(rawEnrollID) != rawEnrollID {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("enrollment refused"))
@@ -413,35 +425,40 @@ func (s *nodeControlService) ClaimEnrollment(ctx context.Context, req *connect.R
 	expectedEndpointGen := candidate.EndpointGeneration
 	var reply *v1.ClaimEnrollmentResponse
 	authorityMutated := false
-	txErr := s.store.InNodeControlTx(ctx, func(txCtx context.Context) error {
-		var claimErr error
-		// Acquire authority lock and write authority state before ActivateNodeEnrollment
-		// to preserve lock order (a.mu -> SQLite write) and commit or roll back both together.
-		reply, claimErr = s.boundary.ClaimTLSEnrollment(txCtx, enroll.Credential{Kind: enroll.CredentialBootstrap}, req.Msg, state)
-		if claimErr != nil {
-			return claimErr
+	// Hold a.mu outside InNodeControlTx so every path acquires locks in the
+	// uniform order: a.mu -> DB connection -> SQLite write lock.
+	txErr := s.boundary.WithMutationLock(func(locked *enroll.LockedBoundary) error {
+		err := s.store.InNodeControlTx(ctx, func(txCtx context.Context) error {
+			var claimErr error
+			reply, claimErr = locked.ClaimTLSEnrollment(txCtx, enroll.Credential{Kind: enroll.CredentialBootstrap}, req.Msg, state)
+			if claimErr != nil {
+				return claimErr
+			}
+			authorityMutated = true
+			if reply == nil || reply.Identity == nil {
+				return errEmptyEnrollmentIdentity
+			}
+			endpointGen, err := s.store.ActivateNodeEnrollment(
+				txCtx,
+				reply.Identity.GetNodeId(),
+				rawEnrollID,
+				expectedEndpointGen,
+				reply.GetCredentialGeneration(),
+				reply.Identity.GetKeyFingerprint(),
+			)
+			if err != nil {
+				return err
+			}
+			reply.Identity.EndpointGeneration = endpointGen
+			return nil
+		})
+		if err != nil && authorityMutated {
+			refreshLockedAuthority(ctx, locked)
 		}
-		authorityMutated = true
-		if reply == nil || reply.Identity == nil {
-			return errEmptyEnrollmentIdentity
-		}
-		endpointGen, err := s.store.ActivateNodeEnrollment(
-			txCtx,
-			reply.Identity.GetNodeId(),
-			rawEnrollID,
-			expectedEndpointGen,
-			reply.GetCredentialGeneration(),
-			reply.Identity.GetKeyFingerprint(),
-		)
-		if err != nil {
-			return err
-		}
-		reply.Identity.EndpointGeneration = endpointGen
-		return nil
+		return err
 	})
 	if txErr != nil {
 		if authorityMutated {
-			s.refreshAuthority(ctx)
 			switch {
 			case errors.Is(txErr, errEmptyEnrollmentIdentity):
 				return nil, connect.NewError(connect.CodeInternal, errEmptyEnrollmentIdentity)
@@ -466,24 +483,35 @@ func (s *nodeControlService) RevokeCredential(ctx context.Context, req *connect.
 	}
 	var reply *v1.RevokeCredentialResponse
 	authorityMutated := false
-	txErr := s.store.InNodeControlTx(ctx, func(txCtx context.Context) error {
-		var revokeErr error
-		// Acquire authority lock and write authority state before RevokeNodeEnrollment
-		// to preserve lock order (a.mu -> SQLite write) and commit or roll back both together.
-		reply, revokeErr = s.boundary.RevokeCredential(txCtx, enroll.Credential{Kind: enroll.CredentialOperator}, req.Msg)
-		if revokeErr != nil {
-			return revokeErr
+	// Hold a.mu outside InNodeControlTx so every path acquires locks in the
+	// uniform order: a.mu -> DB connection -> SQLite write lock.
+	txErr := s.boundary.WithMutationLock(func(locked *enroll.LockedBoundary) error {
+		err := s.store.InNodeControlTx(ctx, func(txCtx context.Context) error {
+			var revokeErr error
+			reply, revokeErr = locked.RevokeCredential(txCtx, enroll.Credential{Kind: enroll.CredentialOperator}, req.Msg)
+			if revokeErr != nil {
+				return revokeErr
+			}
+			authorityMutated = true
+			return s.store.RevokeNodeEnrollment(txCtx, req.Msg.GetNodeId())
+		})
+		if err != nil && authorityMutated {
+			refreshLockedAuthority(ctx, locked)
 		}
-		authorityMutated = true
-		return s.store.RevokeNodeEnrollment(txCtx, req.Msg.GetNodeId())
+		return err
 	})
 	if txErr != nil {
 		if authorityMutated {
-			s.refreshAuthority(ctx)
-			if errors.Is(txErr, storage.ErrNodeNotFound) {
+			switch {
+			case errors.Is(txErr, storage.ErrNodeNotFound):
 				return nil, connect.NewError(connect.CodeNotFound, errors.New("target node not found"))
+			case errors.Is(txErr, context.Canceled):
+				return nil, connect.NewError(connect.CodeCanceled, context.Canceled)
+			case errors.Is(txErr, context.DeadlineExceeded):
+				return nil, connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded)
+			default:
+				return nil, connect.NewError(connect.CodeInternal, errors.New("failed to persist node revocation state"))
 			}
-			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to persist node revocation state"))
 		}
 		return nodeEnrollmentResponse(reply, txErr)
 	}

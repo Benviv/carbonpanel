@@ -153,6 +153,8 @@ func TestNodeControlPreconditionPinning(t *testing.T) {
 		{"stale gen", 2, "enr-pin"},
 		{"future gen", 4, "enr-pin"},
 		{"wrong enrollment id", 3, "enr-other"},
+		{"blank enrollment id", 3, ""},
+		{"whitespace enrollment id", 3, "   "},
 	} {
 		if _, err := store.ActivateNodeEnrollment(ctx, node.ID, tc.enr, tc.gen, 1, "fp-1"); !errors.Is(err, ErrNodeEnrollmentConflict) {
 			t.Fatalf("ActivateNodeEnrollment(%s) error = %v, want ErrNodeEnrollmentConflict", tc.name, err)

@@ -136,7 +136,7 @@ func (s *Store) RecordNodeEnrollmentPending(ctx context.Context, nodeID, enrollm
 // active managed_agent identity and clears any pending enrollment expiry
 // without clobbering unrelated columns.
 func (s *Store) ActivateNodeEnrollment(ctx context.Context, nodeID, enrollmentID string, expectedEndpointGen, credGen int64, keyFingerprint string) (int64, error) {
-	if expectedEndpointGen <= 0 {
+	if expectedEndpointGen <= 0 || strings.TrimSpace(enrollmentID) == "" {
 		return 0, ErrNodeEnrollmentConflict
 	}
 	res := s.conn(ctx).Model(&Node{}).
