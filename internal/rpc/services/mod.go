@@ -26,12 +26,15 @@ import (
 	"github.com/athNdev/carbon-panel/internal/auth"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/internal/indexers"
 	"github.com/athNdev/carbon-panel/internal/minecraft"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/worldlib/providers"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1/carbonpanelv1connect"
 	"github.com/athNdev/carbon-panel/pkg/upload"
+	"github.com/athNdev/carbon-panel/pkg/utils"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -49,6 +52,12 @@ type ModService struct {
 	candidateFetcher modCandidateFetcher
 	updateLookup     modUpdateLookup
 	updateBudget     int64
+	// optimizationMu serializes Fabric optimization installs per server so two
+	// requests cannot interleave old-jar cleanup. optimizationFetch and
+	// optimizationClient are fixture seams for the same install path.
+	optimizationMu     keyedMutex
+	optimizationFetch  func(context.Context, string, string) (*modrinthVersionItem, error)
+	optimizationClient *http.Client
 }
 
 // SetModUpdateLookup overrides the provider metadata lookup used when checking
@@ -779,18 +788,131 @@ var fabricOptStackDefs = []struct {
 	{ModID: "c2me-fabric", Name: "C2ME", Description: "Concurrent chunk management and multithreaded world generation", PrefixMatch: "c2me"},
 }
 
+const (
+	maxFabricOptimizationJarBytes     int64 = 256 << 20
+	fabricOptimizationDownloadTimeout       = 2 * time.Minute
+)
+
+// guardedProviderHTTPClient is the connection-guarded, redirect-protecting
+// client used for provider API and download egress. Static URL validation
+// alone is not an SSRF guard; this mirrors the reviewed-mod fetcher and World
+// Library import transport.
+func guardedProviderHTTPClient(timeout time.Duration) *http.Client {
+	return indexers.ProtectCredentialsOnRedirect(utils.NewSafeHTTPClient(timeout, false))
+}
+
+func fabricOptimizationHTTPClient() *http.Client {
+	return guardedProviderHTTPClient(fabricOptimizationDownloadTimeout)
+}
+
+// fabricOptimizationInstallMu serializes standalone optimization installs that
+// share one mods directory. InstallFabricOptimizationStack also holds a
+// per-server lock across its complete sequence; this inner lock keeps a direct
+// install from interleaving with it or with another direct install.
+var fabricOptimizationInstallMu keyedMutex
+
+// installFabricOptimizationJar downloads one optimization mod through a
+// context-bound, bounded request and only replaces the live jar after the
+// complete body has been written to a temporary file in the mods directory. A
+// non-200, oversized, truncated or empty response leaves the existing jar in
+// place and removes the partial temporary file. The guarded client refuses
+// literal-IP, private and disallowed provider targets before any write.
+func installFabricOptimizationJar(ctx context.Context, modsDir string, target modrinthVersionFile, prefix string) error {
+	return installFabricOptimizationJarWithClient(ctx, modsDir, target, prefix, nil)
+}
+
+func installFabricOptimizationJarWithClient(ctx context.Context, modsDir string, target modrinthVersionFile, prefix string, client *http.Client) error {
+	release := fabricOptimizationInstallMu.Lock(modsDir)
+	defer release()
+	targetPath, err := modInstallPath(modsDir, target.Filename)
+	if err != nil {
+		return err
+	}
+	if !providers.DownloadURLIsAllowed(target.URL) {
+		return errors.New("download URL is not an allowed provider target")
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, fabricOptimizationDownloadTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, target.URL, nil)
+	if err != nil {
+		return err
+	}
+	if client == nil {
+		client = fabricOptimizationHTTPClient()
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("download: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("download returned HTTP %d", resp.StatusCode)
+	}
+	if resp.ContentLength > maxFabricOptimizationJarBytes {
+		return fmt.Errorf("download exceeds the %d-byte limit", maxFabricOptimizationJarBytes)
+	}
+	tmp, err := os.CreateTemp(modsDir, ".fabric-optimization-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	installed := false
+	defer func() {
+		if !installed {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	written, copyErr := io.Copy(tmp, io.LimitReader(resp.Body, maxFabricOptimizationJarBytes+1))
+	closeErr := tmp.Close()
+	if copyErr != nil {
+		return fmt.Errorf("download body: %w", copyErr)
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if written > maxFabricOptimizationJarBytes {
+		return fmt.Errorf("download exceeds the %d-byte limit", maxFabricOptimizationJarBytes)
+	}
+	if written == 0 {
+		return errors.New("download was empty")
+	}
+	if err := os.Chmod(tmpPath, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		return err
+	}
+	installed = true
+	// Old versions are removed only after the replacement is committed, so a
+	// failed download cannot strand the server without an installed jar.
+	if entries, err := os.ReadDir(modsDir); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() || entry.Name() == target.Filename {
+				continue
+			}
+			if strings.Contains(strings.ToLower(entry.Name()), strings.ToLower(prefix)) {
+				_ = os.Remove(filepath.Join(modsDir, entry.Name()))
+			}
+		}
+	}
+	return nil
+}
+
 func fetchModrinthModVersion(ctx context.Context, slug string, mcVersion string) (*modrinthVersionItem, error) {
 	loadersJSON := url.QueryEscape(`["fabric"]`)
 	gameVersionsJSON := url.QueryEscape(fmt.Sprintf(`["%s"]`, mcVersion))
 	reqURL := fmt.Sprintf("https://api.modrinth.com/v2/project/%s/version?loaders=%s&game_versions=%s", slug, loadersJSON, gameVersionsJSON)
 
+	if !providers.DownloadURLIsAllowed(reqURL) {
+		return nil, errors.New("modrinth API URL is not an allowed provider target")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "CarbonPanel/1.0 (contact@carbon-panel.local)")
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := guardedProviderHTTPClient(15 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -811,6 +933,15 @@ func fetchModrinthModVersion(ctx context.Context, slug string, mcVersion string)
 	}
 
 	return &versions[0], nil
+}
+
+// fetchOptimizationVersion keeps the provider seam testable without changing
+// the production Modrinth client.
+func (s *ModService) fetchOptimizationVersion(ctx context.Context, slug, mcVersion string) (*modrinthVersionItem, error) {
+	if s.optimizationFetch != nil {
+		return s.optimizationFetch(ctx, slug, mcVersion)
+	}
+	return fetchModrinthModVersion(ctx, slug, mcVersion)
 }
 
 // GetFabricOptimizationStack checks the status and compatibility of Lithium, FerriteCore, ModernFix, and C2ME
@@ -903,6 +1034,13 @@ func (s *ModService) InstallFabricOptimizationStack(ctx context.Context, req *co
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("server mod loader is not Fabric or Quilt"))
 	}
 
+	// Hold the per-server install lock across provider lookup, all downloads
+	// and old-jar cleanup so two stacks cannot delete each other's jars. It is
+	// taken before the shared data-write lease; no lifecycle or publication
+	// path takes this lock, so there is no ordering cycle.
+	releaseInstall := s.optimizationMu.Lock(server.ID)
+	defer releaseInstall()
+
 	releaseWrite, err := beginDataWrite(server.ID)
 	if err != nil {
 		return nil, err
@@ -933,48 +1071,21 @@ func (s *ModService) InstallFabricOptimizationStack(ctx context.Context, req *co
 			continue
 		}
 
-		v, err := fetchModrinthModVersion(ctx, def.ModID, server.MCVersion)
+		v, err := s.fetchOptimizationVersion(ctx, def.ModID, server.MCVersion)
 		if err != nil || v == nil || len(v.Files) == 0 {
 			warnings = append(warnings, fmt.Sprintf("%s is not compatible with Minecraft %s: %v", def.Name, server.MCVersion, err))
 			continue
 		}
 
 		targetFile := v.Files[0]
-		targetPath, err := modInstallPath(modsDir, targetFile.Filename)
-		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("invalid filename for %s: %v", def.Name, err))
-			continue
+		var installErr error
+		if s.optimizationClient != nil {
+			installErr = installFabricOptimizationJarWithClient(ctx, modsDir, targetFile, def.PrefixMatch, s.optimizationClient)
+		} else {
+			installErr = installFabricOptimizationJar(ctx, modsDir, targetFile, def.PrefixMatch)
 		}
-
-		// Remove existing older versions of this mod
-		if entries, err := os.ReadDir(modsDir); err == nil {
-			for _, entry := range entries {
-				if !entry.IsDir() && strings.Contains(strings.ToLower(entry.Name()), def.PrefixMatch) && entry.Name() != targetFile.Filename {
-					_ = os.Remove(filepath.Join(modsDir, entry.Name()))
-				}
-			}
-		}
-
-		// Download latest compatible version
-		resp, err := http.Get(targetFile.URL)
-		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("failed to download %s: %v", def.Name, err))
-			continue
-		}
-
-		out, err := os.Create(targetPath)
-		if err != nil {
-			resp.Body.Close()
-			warnings = append(warnings, fmt.Sprintf("failed to save %s: %v", def.Name, err))
-			continue
-		}
-
-		_, copyErr := io.Copy(out, resp.Body)
-		resp.Body.Close()
-		out.Close()
-
-		if copyErr != nil {
-			warnings = append(warnings, fmt.Sprintf("failed while saving %s: %v", def.Name, copyErr))
+		if installErr != nil {
+			warnings = append(warnings, fmt.Sprintf("failed to install %s: %v", def.Name, installErr))
 			continue
 		}
 

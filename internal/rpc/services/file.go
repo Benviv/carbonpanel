@@ -547,6 +547,12 @@ func (s *FileService) UpdateFile(ctx context.Context, req *connect.Request[v1.Up
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
 	}
 
+	releaseWrite, err := s.beginServerDataWrite(server.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseWrite()
+
 	write := !msg.GetStage()
 	root, acc, err := s.openMappedStorage(ctx, server, write)
 	if err != nil {
@@ -569,12 +575,6 @@ func (s *FileService) UpdateFile(ctx context.Context, req *connect.Request[v1.Up
 			Staged:  true,
 		}), nil
 	}
-
-	releaseWrite, err := s.beginServerDataWrite(server.ID)
-	if err != nil {
-		return nil, err
-	}
-	defer releaseWrite()
 
 	if err := acc.WriteFile(msg.Path, msg.Content); err != nil {
 		if nodestorage.IsSymlink(err) {
@@ -612,6 +612,12 @@ func (s *FileService) DeleteFile(ctx context.Context, req *connect.Request[v1.De
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("no paths specified"))
 	}
 
+	releaseWrite, err := s.beginServerDataWrite(server.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseWrite()
+
 	root, acc, err := s.openMappedStorage(ctx, server, false)
 	if err != nil {
 		return nil, storageError(err)
@@ -635,12 +641,6 @@ func (s *FileService) DeleteFile(ctx context.Context, req *connect.Request[v1.De
 		}
 		return connect.NewResponse(&v1.DeleteFileResponse{}), nil
 	}
-
-	releaseWrite, err := s.beginServerDataWrite(server.ID)
-	if err != nil {
-		return nil, err
-	}
-	defer releaseWrite()
 
 	for _, p := range paths {
 		info, err := acc.Stat(p)
