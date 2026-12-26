@@ -125,6 +125,12 @@ type Scheduler struct {
 	// Execution tracking
 	runningExecutions map[string]context.CancelFunc // executionID -> cancel func
 	executionMu       sync.RWMutex
+	// A claimed execution exists in storage before its worker registers a
+	// cancel function. pendingExecutions closes that handoff window;
+	// pendingCancellations records a cancel that arrived first so the worker
+	// can refuse to start instead of overwriting a cancelled outcome.
+	pendingExecutions    map[string]bool
+	pendingCancellations map[string]bool
 
 	// In-flight task tracking to prevent double-dispatching
 	runningTasks   map[string]bool // taskID -> bool
@@ -239,8 +245,10 @@ func NewScheduler(store *storage.Store, docker *docker.Client, sender *command.S
 		checkInterval:       cfg.CheckInterval,
 		stopChan:            make(chan struct{}),
 		shutDown:            make(chan struct{}),
-		runningExecutions:   make(map[string]context.CancelFunc),
-		runningTasks:        make(map[string]bool),
+		runningExecutions:    make(map[string]context.CancelFunc),
+		pendingExecutions:    make(map[string]bool),
+		pendingCancellations: make(map[string]bool),
+		runningTasks:         make(map[string]bool),
 		cronParser:          cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
 		now:                 time.Now,
 		snapshotEngine:      snapEngine,
@@ -620,6 +628,10 @@ func (s *Scheduler) checkAndRunDueTasks() {
 		var claim *storage.TaskExecution
 		if task.TaskType == storage.TaskTypeModUpdate && task.Schedule != storage.ScheduleTypeEvent {
 			claim = newScheduledExecution(task, s.currentTime())
+			// The row becomes running inside updateNextRun. Register the
+			// handoff before that write so CancelExecution can find it even
+			// before the asynchronous worker starts.
+			s.registerPendingExecution(claim.ID)
 		}
 		if err := s.updateNextRun(task, claim); err != nil {
 			switch {
@@ -633,6 +645,9 @@ func (s *Scheduler) checkAndRunDueTasks() {
 			default:
 				s.log.Error("Task %s: cannot persist schedule, leaving it due: %v", task.Name, err)
 			}
+			if claim != nil {
+				s.forgetPendingExecution(claim.ID)
+			}
 			s.releaseTask(task.ID)
 			continue
 		}
@@ -645,6 +660,7 @@ func (s *Scheduler) checkAndRunDueTasks() {
 				s.log.Error("Task %s: mod update policy changed after claiming its due slot, refusing dispatch: %v", task.Name, err)
 				if claim != nil {
 					s.failClaimedExecution(ctx, claim, "mod update policy changed after claiming its due slot; the stale policy was not dispatched")
+					s.forgetPendingExecution(claim.ID)
 				}
 				s.releaseTask(task.ID)
 				continue
@@ -657,8 +673,11 @@ func (s *Scheduler) checkAndRunDueTasks() {
 		go func(t *storage.ScheduledTask, claimed *storage.TaskExecution) {
 			defer s.wg.Done()
 			defer s.releaseTask(t.ID)
+			if claimed != nil {
+				defer s.forgetPendingExecution(claimed.ID)
+			}
 			// A scheduled run is owned by the scheduler, not by any caller.
-			_, _ = s.executeTaskWithClaim(context.Background(), t, "scheduled", v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_UNSPECIFIED, nil, claimed)
+			_, _ = s.executeTaskClaimed(context.Background(), t, "scheduled", v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_UNSPECIFIED, nil, claimed)
 		}(task, claim)
 	}
 }
@@ -778,7 +797,10 @@ func (s *Scheduler) executeTask(ctx context.Context, task *storage.ScheduledTask
 	return s.executeTaskAtDepth(ctx, task, trigger, eventType, eventData, 0, nil)
 }
 
-func (s *Scheduler) executeTaskWithClaim(ctx context.Context, task *storage.ScheduledTask, trigger string, eventType v1.TriggeredEventType, eventData map[string]any, claimed *storage.TaskExecution) (*storage.TaskExecution, error) {
+// executeTaskClaimed runs a task for an execution row already persisted in
+// running state. Callers register or let this method register the handoff
+// window so a concurrent cancel cannot be overwritten before worker activation.
+func (s *Scheduler) executeTaskClaimed(ctx context.Context, task *storage.ScheduledTask, trigger string, eventType v1.TriggeredEventType, eventData map[string]any, claimed *storage.TaskExecution) (*storage.TaskExecution, error) {
 	return s.executeTaskAtDepth(ctx, task, trigger, eventType, eventData, 0, claimed)
 }
 
@@ -795,6 +817,13 @@ func recordContext(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.ScheduledTask, trigger string, eventType v1.TriggeredEventType, eventData map[string]any, depth int, claimed *storage.TaskExecution) (*storage.TaskExecution, error) {
+	if claimed != nil {
+		// Direct callers and tests may reach executeTaskClaimed without prior
+		// dispatch registration; make the handoff visible before the first
+		// terminal write can be considered.
+		s.registerPendingExecution(claimed.ID)
+		defer s.forgetPendingExecution(claimed.ID)
+	}
 
 	// Check if server exists
 	server, err := s.store.GetServer(ctx, task.ServerID)
@@ -812,9 +841,10 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 	if task.RequireOnline && task.TaskType != storage.TaskTypeWebhook && server.Status != storage.StatusRunning {
 		s.log.Debug("Task %s: skipped (server offline)", task.Name)
 
+		// Create skipped execution record
 		execution := claimed
-		now := time.Now()
 		if execution == nil {
+			now := time.Now()
 			execution = &storage.TaskExecution{
 				ID:        uuid.New().String(),
 				TaskID:    task.ID,
@@ -831,15 +861,20 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 			}
 			recorded()
 		} else {
-			execution.Status = storage.ExecutionStatusSkipped
-			execution.Error = "server offline"
-			execution.EndedAt = &now
-			execution.Duration = now.Sub(execution.StartedAt).Milliseconds()
-			recordCtx, recorded := recordContext(ctx)
-			if err := s.store.UpdateTaskExecution(recordCtx, execution); err != nil {
-				s.log.Error("Task %s: failed to record the skipped run: %v", task.Name, err)
+			// The claim is still running. A cancellation may have won the
+			// handoff and storage may be transiently unavailable, so use the
+			// guarded, bounded terminal write instead of an unconditional save:
+			// it keeps a cancellation and never leaves the claim running.
+			if cancelled := s.persistClaimedOutcome(ctx, execution, storage.ExecutionStatusSkipped, "server offline"); cancelled {
+				// The cancellation won the handoff. Keep the cancelled outcome
+				// and do not start child steps the operator cancelled.
+				if trigger != "scheduled" {
+					if err := s.updateNextRun(task, nil); err != nil {
+						s.log.Error("Task %s: failed to advance schedule after cancelled skip: %v", task.Name, err)
+					}
+				}
+				return execution, nil
 			}
-			recorded()
 		}
 
 		// Skipped steps still fan out to children (each child applies its
@@ -869,7 +904,10 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 			StartedAt: time.Now(),
 			Trigger:   trigger,
 		}
+		// Register the handoff before the row becomes visible in storage.
+		s.registerPendingExecution(execution.ID)
 		if err := s.store.CreateTaskExecution(ctx, execution); err != nil {
+			s.forgetPendingExecution(execution.ID)
 			s.log.Error("Task %s: failed to create execution record: %v", task.Name, err)
 			return nil, err
 		}
@@ -882,10 +920,20 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 	}
 	execCtx, cancel := context.WithTimeout(ctx, timeout)
 
-	// Track running execution
-	s.executionMu.Lock()
-	s.runningExecutions[execution.ID] = cancel
-	s.executionMu.Unlock()
+	// Activate the worker exactly once. A cancellation that arrived while the
+	// claimed row was visible but no worker was registered wins here: do not
+	// invoke the task executor and keep the cancelled outcome.
+	if !s.activateExecution(execution.ID, cancel) {
+		cancel()
+		now := time.Now()
+		execution.Status = storage.ExecutionStatusCancelled
+		execution.Error = "execution cancelled"
+		execution.EndedAt = &now
+		execution.Duration = now.Sub(execution.StartedAt).Milliseconds()
+		s.persistTerminalExecution(ctx, execution)
+		s.log.Info("Task %s: cancelled before execution started", task.Name)
+		return execution, context.Canceled
+	}
 
 	defer func() {
 		cancel()
@@ -964,20 +1012,15 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 		s.log.Info("Task %s: completed successfully", task.Name)
 	}
 
-	// The caller of a manual run may have left. A row that stays "running" keeps
-	// the task and a restore of its server refused.
-	recordCtx, recorded := recordContext(ctx)
-	if err := s.store.UpdateTaskExecution(recordCtx, execution); err != nil {
-		s.log.Error("Task execution %s: failed to record the result: %v", execution.ID, err)
-	}
-	recorded()
+	overwrittenByCancel := s.persistTerminalExecution(ctx, execution)
 
 	// Reaction chain (MINE-142): run enabled children in step order when the
 	// parent succeeded, or when it failed but allows continuation. A child
 	// failure aborts the rest of the chain unless that child allowed it.
 	// Each child runs through the normal path, so RequireOnline and retries
-	// apply per step.
-	if depth < maxChainDepth && (execErr == nil || task.ContinueOnFailure) {
+	// apply per step. If another writer cancelled the row before our terminal
+	// write landed, do not start follow-up steps.
+	if !overwrittenByCancel && depth < maxChainDepth && (execErr == nil || task.ContinueOnFailure) {
 		stopped, chainErr := s.runChildChain(ctx, task, trigger, eventType, eventData, depth)
 		s.recordChainStop(ctx, execution, stopped, chainErr)
 	}
@@ -1043,10 +1086,15 @@ func (s *Scheduler) recordChainStop(ctx context.Context, execution *storage.Task
 		execution.Output += "\n"
 	}
 	execution.Output += note
+	// Chain-stop bookkeeping is not an outcome. Write only the output column so
+	// a terminal status, error or end time owned by a cancellation or another
+	// writer is never overwritten.
 	recordCtx, recorded := recordContext(ctx)
 	defer recorded()
-	if err := s.store.UpdateTaskExecution(recordCtx, execution); err != nil {
+	if updated, err := s.store.UpdateTaskExecutionOutput(recordCtx, execution.ID, execution.Output); err != nil {
 		s.log.Error("Task execution %s: failed to record chain stop: %v", execution.ID, err)
+	} else if !updated {
+		s.log.Debug("Task execution %s: chain stop was not recorded on a missing row", execution.ID)
 	}
 }
 
@@ -1089,16 +1137,76 @@ func (s *Scheduler) runTaskType(ctx context.Context, server *storage.Server, tas
 	}
 }
 
+// registerPendingExecution records a claimed execution before its worker owns
+// a cancel function. It is idempotent and never clears a cancellation that
+// already won the handoff.
+func (s *Scheduler) registerPendingExecution(executionID string) {
+	if executionID == "" {
+		return
+	}
+	s.executionMu.Lock()
+	defer s.executionMu.Unlock()
+	if s.pendingExecutions == nil {
+		s.pendingExecutions = make(map[string]bool)
+	}
+	if _, active := s.runningExecutions[executionID]; !active {
+		s.pendingExecutions[executionID] = true
+	}
+}
+
+// forgetPendingExecution drops handoff bookkeeping after a worker starts or a
+// claim is abandoned. It does not touch an active worker.
+func (s *Scheduler) forgetPendingExecution(executionID string) {
+	if executionID == "" {
+		return
+	}
+	s.executionMu.Lock()
+	delete(s.pendingExecutions, executionID)
+	delete(s.pendingCancellations, executionID)
+	s.executionMu.Unlock()
+}
+
+// activateExecution makes a worker the owner of its execution. It returns
+// false when a cancellation won the handoff, in which case the worker must not
+// invoke the task executor.
+func (s *Scheduler) activateExecution(executionID string, cancel context.CancelFunc) bool {
+	if executionID == "" {
+		return false
+	}
+	s.executionMu.Lock()
+	defer s.executionMu.Unlock()
+	delete(s.pendingExecutions, executionID)
+	if s.pendingCancellations[executionID] {
+		delete(s.pendingCancellations, executionID)
+		return false
+	}
+	if s.runningExecutions == nil {
+		s.runningExecutions = make(map[string]context.CancelFunc)
+	}
+	s.runningExecutions[executionID] = cancel
+	return true
+}
+
 // CancelExecution cancels a running execution
 func (s *Scheduler) CancelExecution(executionID string) error {
-	s.executionMu.RLock()
-	cancel, exists := s.runningExecutions[executionID]
-	s.executionMu.RUnlock()
-
-	if exists {
+	s.executionMu.Lock()
+	if cancel, exists := s.runningExecutions[executionID]; exists {
+		s.executionMu.Unlock()
 		cancel()
 		return nil
 	}
+	if s.pendingExecutions[executionID] {
+		// The worker has not activated yet. Record the intent and let it
+		// observe the cancellation at the handoff instead of writing a
+		// terminal state the worker could later overwrite.
+		if s.pendingCancellations == nil {
+			s.pendingCancellations = make(map[string]bool)
+		}
+		s.pendingCancellations[executionID] = true
+		s.executionMu.Unlock()
+		return nil
+	}
+	s.executionMu.Unlock()
 
 	// If not running in active memory, check if it was left orphaned in storage
 	if s.store != nil {
@@ -1114,8 +1222,23 @@ func (s *Scheduler) CancelExecution(executionID string) error {
 			} else {
 				exec.Duration = now.Sub(exec.StartedAt).Milliseconds()
 			}
-			if updateErr := s.store.UpdateTaskExecution(ctx, exec); updateErr != nil {
+			// The row was running when it was read, but an active worker may
+			// have finished it since. Only cancel while it is still running so
+			// this orphan path never overwrites someone else's outcome.
+			updated, updateErr := s.store.UpdateTaskExecutionIfRunning(ctx, exec)
+			if updateErr != nil {
 				return fmt.Errorf("failed to cancel orphaned execution: %w", updateErr)
+			}
+			if !updated {
+				current, getErr := s.store.GetTaskExecution(ctx, executionID)
+				if s.log != nil {
+					if getErr != nil || current == nil {
+						s.log.Warn("Task execution %s: cancellation found no running row to update: %v", executionID, getErr)
+					} else {
+						s.log.Info("Task execution %s: cancellation kept the existing %s outcome", executionID, current.Status)
+					}
+				}
+				return fmt.Errorf("execution not found or already finished")
 			}
 			return nil
 		}
@@ -1124,9 +1247,7 @@ func (s *Scheduler) CancelExecution(executionID string) error {
 	return fmt.Errorf("execution not found or already finished")
 }
 
-// newScheduledExecution builds the execution record that a scheduled dispatch
-// records with its due-slot claim. The row is inserted in the same transaction
-// as the claim, so it exists before asynchronous dispatch starts.
+// newScheduledExecution builds a running execution record for a scheduled task.
 func newScheduledExecution(task *storage.ScheduledTask, now time.Time) *storage.TaskExecution {
 	return &storage.TaskExecution{
 		ID:        uuid.New().String(),
@@ -1138,23 +1259,102 @@ func newScheduledExecution(task *storage.ScheduledTask, now time.Time) *storage.
 	}
 }
 
+// persistTerminalExecution writes an outcome only while the durable row is
+// still running, retrying briefly on transient storage failures under a bounded
+// context detached from caller cancellation. When another writer already moved
+// the row out of running, it re-reads and syncs execution to the stored row and
+// reports whether that other writer recorded a cancellation.
+func (s *Scheduler) persistTerminalExecution(ctx context.Context, execution *storage.TaskExecution) bool {
+	if execution == nil {
+		return false
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	const maxAttempts = 3
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		updated, err := s.store.UpdateTaskExecutionIfRunning(writeCtx, execution)
+		if err == nil {
+			if !updated {
+				stored, getErr := s.store.GetTaskExecution(writeCtx, execution.ID)
+				if getErr != nil || stored == nil {
+					if s.log != nil {
+						s.log.Debug("Task execution %s: kept an outcome written by another writer (re-read failed: %v)", execution.ID, getErr)
+					}
+					return false
+				}
+				*execution = *stored
+				if s.log != nil {
+					s.log.Debug("Task execution %s: kept existing %s outcome", execution.ID, stored.Status)
+				}
+				return stored.Status == storage.ExecutionStatusCancelled
+			}
+			return false
+		}
+		lastErr = err
+		if attempt == maxAttempts-1 || writeCtx.Err() != nil {
+			break
+		}
+		if s.log != nil {
+			s.log.Warn("Task execution %s: terminal write failed (attempt %d), retrying: %v", execution.ID, attempt+1, lastErr)
+		}
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-timer.C:
+		case <-writeCtx.Done():
+			timer.Stop()
+		}
+		if writeCtx.Err() != nil {
+			break
+		}
+	}
+	if s.log != nil {
+		s.log.Error("Task execution %s: failed to record outcome after retries: %v", execution.ID, lastErr)
+	}
+	return false
+}
+
 // failClaimedExecution records a terminal failure for a slot claim that was
 // refused or could not start, so the consumed slot is never silent and no
 // execution stays stuck in running until the next process start.
 func (s *Scheduler) failClaimedExecution(ctx context.Context, execution *storage.TaskExecution, reason string) {
+	s.persistClaimedOutcome(ctx, execution, storage.ExecutionStatusFailed, reason)
+}
+
+// persistClaimedOutcome writes a terminal outcome for a claimed execution and
+// reports whether a cancellation won (either via the pending handoff or by
+// another writer before the guarded update ran). The write has its own bounded
+// context so caller cancellation cannot abandon the claim, and it retries
+// briefly because storage may recover during the retry window. It is guarded on
+// the row still running, so a late write cannot overwrite an outcome another
+// writer already recorded.
+func (s *Scheduler) persistClaimedOutcome(ctx context.Context, execution *storage.TaskExecution, status storage.ExecutionStatus, reason string) bool {
 	if execution == nil {
-		return
+		return false
 	}
+	s.executionMu.Lock()
+	cancelled := s.pendingCancellations[execution.ID]
+	delete(s.pendingCancellations, execution.ID)
+	delete(s.pendingExecutions, execution.ID)
+	s.executionMu.Unlock()
+
 	now := time.Now()
-	execution.Status = storage.ExecutionStatusFailed
-	execution.Error = reason
-	execution.EndedAt = &now
-	execution.Duration = now.Sub(execution.StartedAt).Milliseconds()
-	recordCtx, recorded := recordContext(ctx)
-	defer recorded()
-	if err := s.store.UpdateTaskExecution(recordCtx, execution); err != nil {
-		s.log.Error("Task execution %s: failed to record claim failure: %v", execution.ID, err)
+	if cancelled {
+		execution.Status = storage.ExecutionStatusCancelled
+		execution.Error = "execution cancelled"
+	} else {
+		execution.Status = status
+		execution.Error = reason
 	}
+	execution.EndedAt = &now
+	if execution.StartedAt.IsZero() {
+		execution.Duration = 0
+	} else {
+		execution.Duration = now.Sub(execution.StartedAt).Milliseconds()
+	}
+
+	overwrittenByCancel := s.persistTerminalExecution(ctx, execution)
+	return cancelled || overwrittenByCancel
 }
 
 // updateNextRun calculates and updates the next run time for a task. It uses

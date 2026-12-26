@@ -158,3 +158,14 @@ func TestCalculateNextRunCronTimezonePrecedence(t *testing.T) {
 		})
 	}
 }
+
+func TestCalculateNextRunRejectsCronWithNoFutureOccurrence(t *testing.T) {
+	s := &Scheduler{
+		cronParser: cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
+		log:        logger.New(),
+	}
+	_, err := s.CalculateNextRun(&storage.ScheduledTask{
+		Schedule: storage.ScheduleTypeCron, CronExpr: "0 3 31 2 *", Timezone: "UTC",
+	})
+	require.ErrorContains(t, err, "no future occurrence")
+}

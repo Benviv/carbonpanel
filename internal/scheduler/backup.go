@@ -515,7 +515,7 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 		return 0, nil
 	}
 
-	var lockedNames map[string]bool
+	var lockedNames, keptNames map[string]bool
 	totalPruned := 0
 	var firstErr error
 
@@ -580,6 +580,20 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 					break
 				}
 			}
+			// The disk pass below chooses again from the files alone: by file
+			// time, counting archives without a record, and without the
+			// exception above. It must not remove the archive of a record
+			// this pass keeps.
+			keptNames = make(map[string]bool)
+			for _, r := range eligible {
+				if _, going := toDelete[r.ID]; going {
+					continue
+				}
+				keptNames[r.Name] = true
+				if r.Path != "" {
+					keptNames[filepath.Base(r.Path)] = true
+				}
+			}
 
 			var up *s3uploader.Uploader
 			if s3uploader.Enabled(s.appConfig.Storage.S3) {
@@ -632,7 +646,7 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 	}
 
 	// Clean up any unrecorded or legacy files on disk matching the prefix
-	diskPruned, diskErr := pruneBackups(destDir, prefix, retentionDays, minBackups, maxBackups, lockedNames)
+	diskPruned, diskErr := pruneBackupsKeeping(destDir, prefix, retentionDays, minBackups, maxBackups, keptNames, lockedNames)
 	if diskErr != nil && firstErr == nil {
 		firstErr = diskErr
 	}
@@ -649,6 +663,14 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 // Files ending in .locked.zip are sticky: never pruned (MINE-146).
 // Returns the number of backups removed.
 func pruneBackups(dir, prefix string, retentionDays, minBackups, maxBackups int, lockedNames ...map[string]bool) (int, error) {
+	return pruneBackupsKeeping(dir, prefix, retentionDays, minBackups, maxBackups, nil, lockedNames...)
+}
+
+// pruneBackupsKeeping is pruneBackups for a caller that has already chosen
+// which recorded backups to keep. An archive named in keptNames, with or
+// without its extension as for lockedNames, is counted in its place among the
+// others, newest first, and is never removed.
+func pruneBackupsKeeping(dir, prefix string, retentionDays, minBackups, maxBackups int, keptNames map[string]bool, lockedNames ...map[string]bool) (int, error) {
 	if retentionDays <= 0 && maxBackups <= 0 {
 		return 0, nil
 	}
@@ -706,6 +728,12 @@ func pruneBackups(dir, prefix string, retentionDays, minBackups, maxBackups int,
 			if b.modTime.Before(cutoff) {
 				toDelete[b.name] = true
 			}
+		}
+	}
+
+	for name := range toDelete {
+		if keptNames[name] || keptNames[strings.TrimSuffix(name, ".zip")] {
+			delete(toDelete, name)
 		}
 	}
 

@@ -96,17 +96,6 @@ func TestCalculateNextRunAppliesTaskTimezoneWhenUnprefixed(t *testing.T) {
 	require.True(t, second.Equal(first.Add(24*time.Hour)), "second = %v, want the next daily slot", second)
 }
 
-func TestCalculateNextRunRejectsCronWithNoFutureOccurrence(t *testing.T) {
-	s := &Scheduler{
-		cronParser: cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
-		log:        logger.New(),
-	}
-	_, err := s.CalculateNextRun(&storage.ScheduledTask{
-		Schedule: storage.ScheduleTypeCron, CronExpr: "0 3 31 2 *", Timezone: "UTC",
-	})
-	require.ErrorContains(t, err, "no future occurrence")
-}
-
 func TestImpossibleDueModUpdateScheduleFollowsGuardedDisable(t *testing.T) {
 	s, store := newTriggerTestScheduler(t)
 	ctx := context.Background()
