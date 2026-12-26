@@ -20,7 +20,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// ErrInProgress is returned when the same request id is already running.
+// ErrInProgress is returned when the same request id is already running, or
+// when a different operation is active on the same server. Callers should
+// treat both cases as retryable contention.
 var ErrInProgress = errors.New("matching lifecycle operation is already in progress")
 
 // ErrAlreadyFailed is returned when the same request id already failed.
@@ -56,7 +58,9 @@ type Journal interface {
 // attempted, advances the journal through the attempt, and finalizes it.
 // requestID is a client idempotency key: a repeat of a completed key does
 // not run mutate again, and a repeat of a key that is still running returns
-// ErrInProgress. An empty requestID is unique to this call.
+// ErrInProgress. A different operation active on the same server also returns
+// ErrInProgress; callers should treat it as retryable contention. An empty
+// requestID is unique to this call.
 //
 // If the process dies between the external effect and finalization, the entry
 // stays active and startup recovery observes the container before releasing
