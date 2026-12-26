@@ -847,6 +847,14 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 	}
 
 	if _, err := h.store.GetServerConfig(r.Context(), req.ServerID); err != nil {
+		// A server deleted since the read above has no config either. A server
+		// that is still there without a config row stays an internal error.
+		if errors.Is(err, storage.ErrServerConfigNotFound) {
+			if _, gone := h.store.GetServer(r.Context(), req.ServerID); errors.Is(gone, storage.ErrServerNotFound) {
+				http.Error(w, "server not found", http.StatusNotFound)
+				return
+			}
+		}
 		http.Error(w, "failed to get server config", http.StatusInternalServerError)
 		return
 	}
