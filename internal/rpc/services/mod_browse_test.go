@@ -17,6 +17,7 @@ import (
 	"connectrpc.com/connect"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/indexers"
+	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/rpc/handlers"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
@@ -132,6 +133,19 @@ func TestModBrowseServiceErrorMapping(t *testing.T) {
 		ServerId: "srv-browse",
 	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("empty items code = %v, want InvalidArgument (%v)", connect.CodeOf(err), err)
+	}
+
+	pub, err := module.TryBeginServerStagedPublication("srv-browse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.InstallMods(context.Background(), connect.NewRequest(&v1.InstallModsRequest{
+		ServerId: "srv-browse",
+		Items:    []*v1.InstallModEntry{{Name: "Blocked", FileName: "blocked.jar", DownloadUrl: failing.URL}},
+	}))
+	pub.Release()
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), module.ErrStagedPublication.Error()) {
+		t.Fatalf("held module gate code/err = %v / %v, want FailedPrecondition", connect.CodeOf(err), err)
 	}
 
 	resp, err := svc.InstallMods(context.Background(), connect.NewRequest(&v1.InstallModsRequest{

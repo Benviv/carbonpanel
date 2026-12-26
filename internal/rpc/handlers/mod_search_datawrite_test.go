@@ -41,4 +41,5 @@ func TestModInstallRefusesWhenModuleGateHeld(t *testing.T) {
 	_, browseErr := mgr.Install(ctx, server, []InstallModItem{{Name: "test-mod", DownloadURL: "https://example.invalid/test.jar"}}, ModInstallActor{Name: "tester"})
 	require.NotNil(t, browseErr)
 	require.Equal(t, http.StatusConflict, browseErr.Status)
+	require.Contains(t, browseErr.Message, module.ErrStagedPublication.Error())
 }
