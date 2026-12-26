@@ -22,9 +22,11 @@ sources:
 
 Scheduled mod updates are opt-in `mod_update` `ScheduledTask` rows executed
 through `ModUpdatePlanner` (`ModService.StageAvailableUpdates`).
-`cmd/carbon-panel/main.go` constructs the RPC server (installing the planner)
-before subscribing the scheduler, starting metrics, and starting the scheduler,
-and registers scheduler stop before metrics start so shutdown stops metrics first.
+`cmd/carbon-panel/main.go` constructs the RPC server (installing the planner),
+registers scheduler stop, and calls `taskScheduler.Start()` before calling
+`eventBus.Subscribe(taskScheduler.HandleServerEvent)` and
+`metricsCollector.Start()` (deferring `metricsCollector.Stop()` after scheduler
+stop so LIFO shutdown stops metrics first).
 
 Every execution that skips on `skip_when_running` or calls
 `StageAvailableUpdates` emits `activity.EventModUpdate` with empty `ActorID` and

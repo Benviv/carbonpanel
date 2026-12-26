@@ -86,6 +86,9 @@ not safe evidence:
   closed to ordinary writes until that recovery is resolved.
 - The record is derived only from controller/DB state; no game-owned file can
   steer restoration.
-- Timed/idle publication is not claimed by this contract. Its journal still
-  treats publisher errors as definite and must be wired to an equivalent
-  phase marker separately.
+- Timed/idle publication is not claimed by this contract. Its `ApplyBatch`
+  runs through `operation.RunJournaledOutcome` and retains the active lock
+  without running `undoApply` on errors matching `IsUncertainPublish`, and
+  likewise retains it via `compensationOutcome` when compensation fails; plain
+  untyped publisher errors are still treated as definite, and it must be wired
+  to an equivalent `server_update_publications` phase marker separately.

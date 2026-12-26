@@ -273,7 +273,6 @@ func TestFabricOptimizationDirectInstallsSerializePerModsDir(t *testing.T) {
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	releaseHandler := func() { releaseOnce.Do(func() { close(release) }) }
-	t.Cleanup(releaseHandler)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
 		requests++
@@ -285,7 +284,10 @@ func TestFabricOptimizationDirectInstallsSerializePerModsDir(t *testing.T) {
 		}
 		_, _ = w.Write([]byte("jar"))
 	}))
-	defer server.Close()
+	// Register server.Close before releaseHandler so LIFO cleanup unblocks
+	// any in-flight handler before waiting for server shutdown.
+	t.Cleanup(server.Close)
+	t.Cleanup(releaseHandler)
 	mods := t.TempDir()
 	client := indexers.ProtectCredentialsOnRedirect(&http.Client{
 		Timeout: 2 * time.Minute,
