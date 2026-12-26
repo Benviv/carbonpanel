@@ -29,7 +29,11 @@ one at https://mozilla.org/MPL/2.0/.
 	} from '$lib/stores/scheduled-batch';
 	import { reportServerActionFailure } from '$lib/features/servers/action-failure';
 	import { dirtySections, dirtySectionLabels } from '$lib/stores/dirty-sections.svelte';
-	import { goto } from '$app/navigation';
+	import {
+		shouldGuardNavigation,
+		unsavedLeaveMessage
+	} from '$lib/features/servers/unsaved-nav-guard';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import ServerLifecycleActions from '$lib/components/fragments/ServerLifecycleActions.svelte';
 	import ServerArchiveExport from '$lib/features/servers/ServerArchiveExport.svelte';
@@ -452,6 +456,31 @@ one at https://mozilla.org/MPL/2.0/.
 		);
 		return false;
 	}
+
+	// OSS-448 Slice 8: guard unsaved edits across route departures and browser
+	// reload/close while leaving same-route tab switches unguarded (OSS-464).
+	beforeNavigate(({ cancel, to, type }) => {
+		const labels = dirtySectionLabels();
+		if (!shouldGuardNavigation(labels, page.url.pathname, to?.url.pathname, type)) return;
+		if (type === 'leave') {
+			cancel();
+			return;
+		}
+		if (typeof window !== 'undefined' && !window.confirm(unsavedLeaveMessage(labels))) {
+			cancel();
+		}
+	});
+
+	$effect(() => {
+		if (typeof window === 'undefined') return;
+		const onBeforeUnload = (event: BeforeUnloadEvent) => {
+			if (dirtySectionLabels().length === 0) return;
+			event.preventDefault();
+			event.returnValue = '';
+		};
+		window.addEventListener('beforeunload', onBeforeUnload);
+		return () => window.removeEventListener('beforeunload', onBeforeUnload);
+	});
 
 	async function handleServerAction(action: LifecycleAction) {
 		if (!server) return;
