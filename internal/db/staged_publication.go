@@ -286,6 +286,9 @@ func (s *Store) MarkUpdatePublicationVerified(ctx context.Context, batchID strin
 		if err := tx.Where("batch_id = ?", batchID).First(&record).Error; err != nil {
 			return err
 		}
+		if record.Attempt != attempt {
+			return fmt.Errorf("%w: batch %s attempt %d is not %d", ErrPublicationStaleAttempt, batchID, record.Attempt, attempt)
+		}
 		now := time.Now()
 		switch record.Phase {
 		case PublicationVerified, PublicationCleaned:
@@ -293,9 +296,6 @@ func (s *Store) MarkUpdatePublicationVerified(ctx context.Context, batchID strin
 		case PublicationDispatched:
 		default:
 			return fmt.Errorf("%w: batch %s is %s, not dispatched", ErrPublicationTransition, batchID, record.Phase)
-		}
-		if record.Attempt != attempt {
-			return fmt.Errorf("%w: batch %s attempt %d is not %d", ErrPublicationStaleAttempt, batchID, record.Attempt, attempt)
 		}
 		if err := tx.Model(&ServerUpdatePublication{}).
 			Where("batch_id = ? AND attempt = ? AND phase = ?", batchID, attempt, PublicationDispatched).
@@ -346,7 +346,10 @@ func (s *Store) AbandonUpdatePublication(ctx context.Context, batchID string, at
 		}
 		return err
 	}
-	if record.Attempt == attempt && record.Phase == PublicationAbandoned {
+	if record.Attempt != attempt {
+		return fmt.Errorf("%w: batch %s attempt %d is not %d", ErrPublicationStaleAttempt, batchID, record.Attempt, attempt)
+	}
+	if record.Phase == PublicationAbandoned {
 		return nil
 	}
 	return fmt.Errorf("%w: batch %s attempt %d is %s and cannot be abandoned", ErrPublicationTransition, batchID, record.Attempt, record.Phase)
@@ -376,7 +379,10 @@ func (s *Store) AbandonPreflightDispatch(ctx context.Context, batchID string, at
 		}
 		return err
 	}
-	if record.Attempt == attempt && record.Phase == PublicationAbandoned {
+	if record.Attempt != attempt {
+		return fmt.Errorf("%w: batch %s attempt %d is not %d", ErrPublicationStaleAttempt, batchID, record.Attempt, attempt)
+	}
+	if record.Phase == PublicationAbandoned {
 		return nil
 	}
 	if record.ExpectedContainerID != "" {

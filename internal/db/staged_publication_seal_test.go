@@ -117,4 +117,14 @@ func TestListPendingRestartStagedConfigsExcludesVerifiedBatchRows(t *testing.T) 
 	pendingAfter, err := store.ListPendingRestartStagedConfigs(ctx, server.ID, &past)
 	require.NoError(t, err)
 	require.Empty(t, pendingAfter)
+
+	// Stale attempt must fail even after the publication is verified.
+	err = store.MarkUpdatePublicationVerified(ctx, cfg.BatchID, pub.Attempt-1, "stale-replacement")
+	require.ErrorIs(t, err, ErrPublicationStaleAttempt)
+	err = store.AbandonUpdatePublication(ctx, cfg.BatchID, pub.Attempt-1)
+	require.ErrorIs(t, err, ErrPublicationStaleAttempt)
+	err = store.AbandonPreflightDispatch(ctx, cfg.BatchID, pub.Attempt-1)
+	require.ErrorIs(t, err, ErrPublicationStaleAttempt)
+	_, err = store.ListPendingRestartStagedConfigs(ctx, "", &past)
+	require.Error(t, err)
 }

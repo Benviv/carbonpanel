@@ -634,6 +634,9 @@ func (s *Store) ListNextRestartConfigSnapshot(ctx context.Context, serverID, bat
 // ListPendingRestartStagedConfigs returns applied on-restart config rows newer
 // than lastStarted that still owe a container publication.
 func (s *Store) ListPendingRestartStagedConfigs(ctx context.Context, serverID string, lastStarted *time.Time) ([]*StagedConfigChange, error) {
+	if serverID == "" {
+		return nil, errors.New("server id is required")
+	}
 	q := s.db.WithContext(ctx).
 		Table("staged_config_changes AS c").
 		Select("c.*").
@@ -644,7 +647,7 @@ func (s *Store) ListPendingRestartStagedConfigs(ctx context.Context, serverID st
 		Where(`c.batch_id = '' OR c.batch_id IS NULL OR b.published_at IS NULL
 			OR c.applied_at > b.published_at
 			OR (p.phase IN ? AND c.id NOT IN (
-				SELECT value FROM json_each(CASE WHEN p.applied_config_ids = '' THEN '[]' ELSE p.applied_config_ids END)
+				SELECT value FROM json_each(CASE WHEN COALESCE(p.applied_config_ids, '') = '' THEN '[]' ELSE p.applied_config_ids END)
 			))`, []PublicationPhase{PublicationVerified, PublicationCleaned})
 	if lastStarted != nil {
 		q = q.Where("c.applied_at > ?", *lastStarted)
