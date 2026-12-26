@@ -355,9 +355,14 @@ func (s *ModService) ImportUploadedMod(ctx context.Context, req *connect.Request
 	// Compatibility-sensitive mod uploads without declared loader/version
 	// context follow the documented safe path: stage the bytes instead of
 	// installing them live. This is fail-closed for unknown loaders.
-	stageResp, stageErr := s.stageUploadedMod(ctx, msg, server, tempPath, originalFilename)
+	stageResp, stageErr, retryable := s.stageUploadedMod(ctx, msg, server, tempPath, originalFilename)
 	if stageErr != nil {
 		s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "staged": true, "file": originalFilename, "error": stageErr.Error()})
+		if retryable {
+			// Data-write admission was refused before staging; keep the
+			// completed upload session and temp file available for retry.
+			return nil, stageErr
+		}
 		return fail(stageErr)
 	}
 	s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "staged": true, "file": originalFilename})
@@ -365,10 +370,12 @@ func (s *ModService) ImportUploadedMod(ctx context.Context, req *connect.Request
 }
 
 // stageUploadedMod keeps a validated jar out of the live mods directory.
-func (s *ModService) stageUploadedMod(ctx context.Context, msg *v1.ImportUploadedModRequest, server *storage.Server, tempPath, originalFilename string) (*connect.Response[v1.ImportUploadedModResponse], error) {
+// When retryable is true, the caller must keep the upload session and temp
+// file so the operator can retry after the active export or publication ends.
+func (s *ModService) stageUploadedMod(ctx context.Context, msg *v1.ImportUploadedModRequest, server *storage.Server, tempPath, originalFilename string) (*connect.Response[v1.ImportUploadedModResponse], error, bool) {
 	info := minecraft.GetModLoaderInfo(server.ModLoader)
 	if info.ModsDirectory == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("this server type does not support mods"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("this server type does not support mods")), false
 	}
 	// Paper-family servers stage into plugins/, so the upload must be a plugin
 	// this loader can read. Refuse before any bytes are staged; the caller's
@@ -376,24 +383,30 @@ func (s *ModService) stageUploadedMod(ctx context.Context, msg *v1.ImportUploade
 	// refusal paths.
 	if info.ModsDirectory == "plugins" {
 		if err := ValidatePluginJar(tempPath, server.ModLoader); err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+			return nil, connect.NewError(connect.CodeInvalidArgument, err), false
 		}
 	}
 	if _, err := modInstallPath(info.ModsDirectory, originalFilename); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err), false
 	}
 	source, err := os.Open(tempPath)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to open uploaded mod"))
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to open uploaded mod")), false
 	}
 	defer func() { _ = source.Close() }()
 	fileInfo, err := source.Stat()
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to get mod info"))
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to get mod info")), false
 	}
 	target := info.ModsDirectory + "/" + filepath.Base(originalFilename)
-	if _, err := stageContentReader(ctx, s.store, server, s.storageResolver, storage.StagedKindMod, storage.StagedActionInstall, target, originalFilename, source, maxStagedContentBytes); err != nil {
-		return nil, stageContentError(err)
+	releaseWrite, err := beginDataWrite(server.ID)
+	if err != nil {
+		return nil, err, true
+	}
+	_, stageErr := stageContentReader(ctx, s.store, server, s.storageResolver, storage.StagedKindMod, storage.StagedActionInstall, target, originalFilename, source, maxStagedContentBytes)
+	releaseWrite()
+	if stageErr != nil {
+		return nil, stageContentError(stageErr), false
 	}
 	// Release the reader before removing the source on Windows.
 	_ = source.Close()
@@ -420,7 +433,7 @@ func (s *ModService) stageUploadedMod(ctx context.Context, msg *v1.ImportUploade
 		},
 		Message: "Mod staged. The server was not changed.",
 		Staged:  true,
-	}), nil
+	}), nil, false
 }
 
 // UpdateMod updates a mod
@@ -437,6 +450,12 @@ func (s *ModService) UpdateMod(ctx context.Context, req *connect.Request[v1.Upda
 	if err := refuseContentIO(ctx, s.store, server, "mod update"); err != nil {
 		return nil, storageError(err)
 	}
+
+	releaseWrite, err := beginDataWrite(server.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseWrite()
 
 	root, err := dataRootFor(ctx, s.store, server, true, s.storageResolver)
 	if err != nil {
@@ -566,6 +585,12 @@ func (s *ModService) DeleteMod(ctx context.Context, req *connect.Request[v1.Dele
 	if err := refuseContentIO(ctx, s.store, server, "mod delete"); err != nil {
 		return nil, storageError(err)
 	}
+
+	releaseWrite, err := beginDataWrite(server.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseWrite()
 
 	root, err := dataRootFor(ctx, s.store, server, true, s.storageResolver)
 	if err != nil {
@@ -779,6 +804,12 @@ func (s *ModService) InstallFabricOptimizationStack(ctx context.Context, req *co
 		s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"stack": "fabric-optimization", "error": "server mod loader is not Fabric or Quilt"})
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("server mod loader is not Fabric or Quilt"))
 	}
+
+	releaseWrite, err := beginDataWrite(server.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseWrite()
 
 	root, err := dataRootFor(ctx, s.store, server, true, s.storageResolver)
 	if err != nil {

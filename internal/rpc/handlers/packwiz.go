@@ -25,6 +25,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/minecraft"
+	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/packwiz"
 	"github.com/athNdev/carbon-panel/internal/rbac"
@@ -891,6 +892,17 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 	// storage. A transport-only node is written through its storage accessor;
 	// a controller-local or shared-storage node keeps the mapped-path
 	// behaviour.
+	write, err := module.TryBeginServerDataWrite(server.ID)
+	if errors.Is(err, module.ErrModuleArchiveExport) || errors.Is(err, module.ErrStagedPublication) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer write.Release()
+
 	info, transport, nodeErr := serverStorageNode(r.Context(), h.store, server)
 	if nodeErr != nil {
 		h.log.Error("packwiz bake storage: %v", nodeErr)

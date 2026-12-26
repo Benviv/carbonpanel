@@ -13,6 +13,7 @@ import (
 	"time"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/google/uuid"
 )
@@ -45,6 +46,11 @@ func StageModuleChange(ctx context.Context, store *storage.Store, server *storag
 			return nil, err
 		}
 	}
+	write, err := module.TryBeginServerDataWrite(server.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer write.Release()
 	acc, err := openAccessor(ctx, store, server, resolver)
 	if err != nil {
 		return nil, err
@@ -161,6 +167,7 @@ func applyStagedModules(ctx context.Context, store *storage.Store, server *stora
 
 	type prior struct {
 		module *storage.Module
+		fields []string
 	}
 	applied := make([]prior, 0, len(moduleRows))
 	ids := make([]string, 0, len(moduleRows))
@@ -173,7 +180,10 @@ func applyStagedModules(ctx context.Context, store *storage.Store, server *stora
 		defer cancel()
 		var failed error
 		for i := len(applied) - 1; i >= 0; i-- {
-			if err := store.UpdateModule(recoveryCtx, applied[i].module); err != nil {
+			// Restore only the staged fields, matching the apply below: a
+			// module recreation or reconciler can independently change the
+			// row's identity and status.
+			if err := store.DB().WithContext(recoveryCtx).Model(applied[i].module).Select(applied[i].fields).Updates(applied[i].module).Error; err != nil {
 				failed = errors.Join(failed, err)
 			}
 		}
@@ -182,32 +192,32 @@ func applyStagedModules(ctx context.Context, store *storage.Store, server *stora
 	for _, row := range moduleRows {
 		payload, err := readModulePayload(acc, row.StagePath)
 		if err != nil {
-			_ = undo()
-			return nil, nil, err
+			return nil, nil, errors.Join(err, undo())
 		}
 		module, err := store.GetModule(ctx, payload.ModuleID)
 		if err != nil {
-			_ = undo()
-			return nil, nil, err
+			return nil, nil, errors.Join(err, undo())
 		}
 		if module.ServerID != server.ID {
-			_ = undo()
-			return nil, nil, fmt.Errorf("staged module %s is not on this server", payload.ModuleID)
+			return nil, nil, errors.Join(fmt.Errorf("staged module %s is not on this server", payload.ModuleID), undo())
 		}
 		before := *module
 		if err := checkModuleBase(module, payload.Fields); err != nil {
-			_ = undo()
-			return nil, nil, err
+			return nil, nil, errors.Join(err, undo())
 		}
 		if err := assignModuleFields(module, payload.Fields); err != nil {
-			_ = undo()
-			return nil, nil, err
+			return nil, nil, errors.Join(err, undo())
 		}
-		if err := store.UpdateModule(ctx, module); err != nil {
-			_ = undo()
-			return nil, nil, err
+		// Only the validated staged fields belong to this change. A module
+		// recreation or reconciler can independently change its identity/status.
+		fields := make([]string, 0, len(payload.Fields))
+		for name := range payload.Fields {
+			fields = append(fields, name)
 		}
-		applied = append(applied, prior{module: &before})
+		if err := store.DB().WithContext(ctx).Model(module).Select(fields).Updates(module).Error; err != nil {
+			return nil, nil, errors.Join(err, undo())
+		}
+		applied = append(applied, prior{module: &before, fields: fields})
 		if payload.NeedsRecreate {
 			ids = append(ids, module.ID)
 		}
