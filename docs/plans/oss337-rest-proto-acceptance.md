@@ -25,7 +25,7 @@ generated clients are verified. This page records that verification per surface.
 | Metrics | `/api/v2/metrics/{host,servers/{id}}` | none | none | `servers/read` on `*` or the server | n/a | HTTP retained by ADR 0012 |
 | Loader catalog bootstrap | `GET /api/v1/packwiz/loaders/{loader}/versions` | `MinecraftService.GetLoaderVersions` is a *separate* authenticated RPC | loader service | unauthenticated public route | authenticated-only | Intentional split; not a replacement |
 | Pack content / binary | `/{id}/{file}`, upload/download sessions, pack archives | none | none | scoped session/user checks | n/a | HTTP retained by ADR 0012 |
-| OpenAPI document | `GET /api/v1/openapi.yaml` | generated from `proto/carbonpanel/v1` | n/a | public | n/a | Not verifiable in this checkout (M3) |
+| OpenAPI document | `GET /api/v1/openapi.yaml` | generated from `proto/carbonpanel/v1` | n/a | public | n/a | `schemav1.yaml` untracked in-tree; served handler filters unmounted `NodeControlService` (M3) |
 
 Packwiz create/update/import, `datapacks`, `content`, `files`,
 `datapack-folder`, `deploy`, `migrate` and `mc-version` remain adapter-only
@@ -102,14 +102,16 @@ this change.
 - `bun scripts/proto-generate.mjs --check` compares only the generated Go/TS
   trees (`scripts/proto-generate.mjs:198-202`); it does not compare the schema
   even when `buf` is available.
-- The spec is generated from all of `carbonpanel.v1`, including
-  `NodeControlService` (`proto/carbonpanel/v1/node_control.proto:201-206`),
-  which is an explicit non-panel descriptor exception
-  (`internal/rbac/mapping_test.go:26-28`) and is never mounted. The published
-  document therefore advertises procedurally-denied, unregistered paths. This
-  is a documentation/discovery mismatch, not a reachable data plane.
-- Public-operation security stripping (`internal/rpc/handlers/openapi.go:99-103`)
-  is only covered indirectly by the version probe, so it is unverified locally.
+- The raw generated spec still includes `NodeControlService`
+  (`proto/carbonpanel/v1/node_control.proto:201-206`), which is an explicit
+  non-panel descriptor exception (`internal/rbac/mapping_test.go:26-28`) served
+  only on an opt-in dedicated TLS 1.3 / mTLS listener and never mounted on the
+  main panel RPC mux. `internal/rpc/handlers/openapi.go` now filters
+  `NodeControlService` paths, its tag, and schemas reachable only from those
+  paths when serving `/api/v1/openapi.yaml`.
+- Public-operation security stripping (`internal/rpc/handlers/openapi.go`) is
+  now covered locally against a fixture schema in
+  `internal/rpc/handlers/openapi_test.go`.
 
 ### M4 — Intentionally HTTP-only surfaces
 
@@ -150,9 +152,10 @@ claimed.
    legacy routes answer 410. Remaining follow-up is only the proto comment
    (`proto/carbonpanel/v1/mod_browse.proto:12-15`) plus regeneration, which
    still describes the adapter as live.
-2. Publish the generated schema in the build or add a descriptor/served-spec
-   parity check, and filter or annotate the unmounted `NodeControlService`, so
-   the OpenAPI document stops advertising unreachable methods.
+2. `NodeControlService` is now filtered from `/api/v1/openapi.yaml` at serve
+   time (with local fixture tests); remaining follow-up is tracking or checking
+   the generated `schemav1.yaml` in-tree so the release parity probe does not
+   skip in a plain checkout.
 3. Continue the remaining packwiz Studio mutations (create/import/content/
    files) under OSS-341; no other first-party ModBrowse or staged-config REST
    caller remains.

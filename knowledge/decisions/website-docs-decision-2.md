@@ -44,3 +44,7 @@ sources:
   independent upload setting. Regeneration must not alter the approved logo.
   The shared website card uses a dark left text gradient with an untinted
   right-hand view. Regenerate it independently of route and repository cards.
+- At serve time, `internal/rpc/handlers/openapi.go` filters unmounted
+  `carbonpanel.v1.NodeControlService` paths, its tag, and schemas reachable
+  only from those paths out of `/api/v1/openapi.yaml`, while raw generated
+  `schemav1.yaml` artifacts retain the full `carbonpanel.v1` contract.
