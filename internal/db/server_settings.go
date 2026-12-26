@@ -95,7 +95,7 @@ func (s *Store) syncServerConfigWithServerTx(tx *gorm.DB, server *Server) error 
 		return err
 	}
 	if config == nil {
-		config = s.CreateDefaultServerConfig(server.ID)
+		config = createDefaultServerConfig(tx, server.ID)
 	}
 	applyServerFieldsToConfig(config, server)
 	return saveServerConfigTx(tx, config)

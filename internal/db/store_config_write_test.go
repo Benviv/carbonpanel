@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/athNdev/carbon-panel/internal/config"
+	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/stretchr/testify/require"
 )
 
@@ -184,4 +185,100 @@ func TestSaveServerConfigTakesWriterLockBeforeGuardReads(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "1.21.1", *after.Version, "a refused runtime save must not commit")
 	require.True(t, strings.EqualFold("fabric", *after.Type))
+}
+
+func TestStagedRuntimeChangeBlockedWithReviewedModCandidate(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewSQLiteStore(&config.Config{Database: config.DatabaseConfig{
+		Path: filepath.Join(t.TempDir(), "panel.db"), AutoMigrate: true, MaxConnections: 1,
+	}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	server := &Server{
+		ID: "rt-guard", Name: "rt-guard",
+		ModLoader: ModLoaderFabric, MCVersion: "1.21.1",
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	candidate := reviewedModCandidateRow(server.ID)
+	staged, err := store.AddStagedContent(ctx, candidate)
+	require.NoError(t, err)
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+
+	// Staging a runtime target move while a reviewed mod candidate is staged
+	// must be refused before any row is created.
+	_, _, err = store.StageServerRuntimeUpdateExpectingRevisionReceipt(
+		ctx, server.ID, map[string]any{RuntimeFieldMCVersion: "1.21.4"},
+		UpdateWindowNextRestart, nil, 0, staged.BatchID, batch.Revision,
+	)
+	require.ErrorIs(t, err, ErrStagedModVersionChange)
+
+	// Display metadata remains allowed.
+	_, _, err = store.StageServerRuntimeUpdateExpectingRevisionReceipt(
+		ctx, server.ID, map[string]any{RuntimeFieldName: "rt-guard-renamed"},
+		UpdateWindowNextRestart, nil, 0, staged.BatchID, batch.Revision,
+	)
+	require.NoError(t, err)
+
+	// A pre-existing runtime target row (e.g. legacy DB) must block
+	// publication compatibility checks for the batch and unbatched rows.
+	require.NoError(t, store.DB().Create(&StagedRuntimeChange{
+		ID: "legacy-rt-row", ServerID: server.ID, BatchID: staged.BatchID,
+		Payload: `{"mc_version":"1.21.4"}`, BasePayload: `{"mc_version":"1.21.1"}`,
+		Status: StagedStatusStaged,
+	}).Error)
+	require.ErrorIs(t, store.RequireNoPendingReviewedModRuntimeChanges(ctx, server.ID, staged.BatchID), ErrStagedModVersionChange)
+}
+
+func TestMissingServerConfigRespectsDockerOverridesAndNoDeadlock(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewSQLiteStore(&config.Config{Database: config.DatabaseConfig{
+		Path: filepath.Join(t.TempDir(), "panel.db"), AutoMigrate: true, MaxConnections: 1,
+	}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	server := &Server{
+		ID: "missing-cfg-override", Name: "missing-cfg-override",
+		ModLoader: ModLoaderFabric, MCVersion: "1.21.1",
+		DockerOverrides: &v1.DockerOverrides{Environment: map[string]string{"TYPE": "FABRIC", "VERSION": "1.21.1"}},
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	_, err = store.AddStagedContent(ctx, reviewedModCandidateRow(server.ID))
+	require.NoError(t, err)
+	require.NoError(t, store.DB().Where("server_id = ?", server.ID).Delete(&ServerConfig{}).Error)
+
+	// Changing DockerOverrides.VERSION with no ServerConfig row must fail.
+	moved := *server
+	moved.DockerOverrides = &v1.DockerOverrides{Environment: map[string]string{"TYPE": "FABRIC", "VERSION": "1.21.4"}}
+	require.ErrorIs(t, store.CommitServerSettings(ctx, ServerSettingsCommit{
+		ServerID: server.ID, Proposed: &moved,
+	}), ErrStagedModVersionChange)
+
+	// SaveServerConfig with a diverging version and no live row must fail when
+	// DockerOverrides does not pin VERSION (clear overrides on the server row
+	// first to exercise the server-row fallback branch, then restore).
+	savedOverrides := server.DockerOverrides
+	noOverrides := *server
+	noOverrides.DockerOverrides = nil
+	require.NoError(t, store.DB().Save(&noOverrides).Error)
+	diverging := store.CreateDefaultServerConfig(server.ID)
+	v := "1.21.4"
+	diverging.Version = &v
+	require.ErrorIs(t, store.SaveServerConfig(ctx, diverging), ErrStagedModVersionChange)
+	server.DockerOverrides = savedOverrides
+	require.NoError(t, store.DB().Save(server).Error)
+
+	// Non-runtime CommitServerSettings with MaxConnections=1 and missing
+	// ServerConfig must succeed without deadlocking in createDefaultServerConfig.
+	renamed := *server
+	renamed.Name = "missing-cfg-renamed"
+	require.NoError(t, store.CommitServerSettings(ctx, ServerSettingsCommit{
+		ServerID: server.ID, Proposed: &renamed,
+	}))
+	gotCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, gotCfg)
 }

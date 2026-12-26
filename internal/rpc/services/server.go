@@ -2352,6 +2352,7 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		server.MaxPlayers = int(msg.MaxPlayers)
 		needsRecreation = true
 	}
+	var pendingConfigMemory int
 	if msg.Memory > 0 && int(msg.Memory) != originalMemory {
 		if int(msg.Memory) > originalMemory {
 			s.capacityMu.Lock()
@@ -2362,9 +2363,7 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		}
 		server.Memory = int(msg.Memory)
 		needsRecreation = true
-		if err := s.store.UpdateServerConfigMemory(ctx, server.ID, int(msg.Memory)); err != nil {
-			s.log.Error("Failed to update server config memory: %v", err)
-		}
+		pendingConfigMemory = int(msg.Memory)
 	}
 	loaderChanged := msg.ModLoader != "" && destinationModLoader != originalModLoader
 	if loaderChanged {
@@ -2646,6 +2645,11 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
 	}
+	if pendingConfigMemory > 0 {
+		if err := s.store.UpdateServerConfigMemory(ctx, server.ID, pendingConfigMemory); err != nil {
+			s.log.Error("Failed to update server config memory: %v", err)
+		}
+	}
 	if capacityLockHeld {
 		s.capacityMu.Unlock()
 		capacityLockHeld = false
@@ -2914,7 +2918,8 @@ func runtimeStageErrorCode(err error) connect.Code {
 	switch {
 	case errors.Is(err, storage.ErrRuntimeWindowUnsupported),
 		errors.Is(err, storage.ErrUpdateBatchConflict),
-		errors.Is(err, storage.ErrNoOpenUpdateBatch):
+		errors.Is(err, storage.ErrNoOpenUpdateBatch),
+		errors.Is(err, storage.ErrStagedModVersionChange):
 		return connect.CodeFailedPrecondition
 	case errors.Is(err, storage.ErrServerNotFound):
 		return connect.CodeNotFound

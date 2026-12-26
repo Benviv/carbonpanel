@@ -162,9 +162,10 @@ func (g liveDriftGuard) matchesSnapshot(sum512 string) error {
 
 // verifyLive re-reads the live target immediately before its writer commits.
 // The staged publisher holds the exclusive staged-publication gate in
-// internal/module, and ordinary panel writes take the shared side, so a panel
-// write cannot change the target in this window. A process outside the panel
-// is still not an atomic compare-and-swap and can race the final writer.
+// internal/module, serializing it against panel writes that take
+// TryBeginServerDataWrite (such as FileService writes and archive exports).
+// Legacy handlers that bypass that gate and processes outside the panel are
+// still not an atomic compare-and-swap and can race the final writer.
 func (g liveDriftGuard) verifyLive(ctx context.Context, acc nodestorage.Accessor) error {
 	if g.empty() {
 		return nil

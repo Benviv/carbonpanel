@@ -66,7 +66,7 @@ func (s *Store) RefuseReviewedModRuntimeChange(ctx context.Context, current *Ser
 }
 
 func refuseReviewedModRuntimeChangeTx(tx *gorm.DB, current *Server, currentConfig *ServerConfig, proposed *Server, proposedConfig *ServerConfig) error {
-	if current == nil || proposed == nil || currentConfig == nil || proposedConfig == nil {
+	if current == nil || proposed == nil {
 		return nil
 	}
 	hasStaged, err := hasStagedReviewedModCandidates(tx, current.ID)
@@ -75,10 +75,24 @@ func refuseReviewedModRuntimeChangeTx(tx *gorm.DB, current *Server, currentConfi
 	}
 	// The sync in UpdateServer overwrites the system fields from the proposed
 	// server row; project them before deciding whether the request can move the
-	// target and before resolving it.
-	projected := *proposedConfig
-	applyServerFieldsToConfig(&projected, proposed)
-	if !serverRuntimeInputsChanged(current, proposed) && !configRuntimeInputsChanged(currentConfig, &projected) {
+	// target and before resolving it. A missing ServerConfig can still carry an
+	// effective target in DockerOverrides.Environment (TYPE/VERSION).
+	var projected *ServerConfig
+	if proposedConfig != nil {
+		cloned := *proposedConfig
+		applyServerFieldsToConfig(&cloned, proposed)
+		projected = &cloned
+	}
+	configChanged := false
+	switch {
+	case currentConfig != nil && projected != nil:
+		configChanged = configRuntimeInputsChanged(currentConfig, projected)
+	case currentConfig == nil && projected != nil:
+		configChanged = true
+	case currentConfig != nil && projected == nil:
+		configChanged = true
+	}
+	if !serverRuntimeInputsChanged(current, proposed) && !configChanged {
 		return nil
 	}
 	oldLoader, oldGame, oldErr := currentConfig.EffectiveRuntimeTarget(current)

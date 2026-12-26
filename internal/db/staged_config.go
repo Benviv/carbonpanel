@@ -168,29 +168,45 @@ func ensureDirectRuntimeSaveAllowed(tx *gorm.DB, next *ServerConfig) error {
 		return err
 	}
 	var live ServerConfig
+	liveMissing := false
 	if err := tx.Where("server_id = ?", next.ServerID).First(&live).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			liveMissing = true
+		} else {
+			return err
+		}
+	}
+	if !liveMissing {
+		current, err := ServerConfigToMap(&live)
+		if err != nil {
+			return err
+		}
+		desired, err := ServerConfigToMap(next)
+		if err != nil {
+			return err
+		}
+		if !configChangesReviewedModRuntime(DiffMaps(current, desired)) {
 			return nil
 		}
-		return err
-	}
-	current, err := ServerConfigToMap(&live)
-	if err != nil {
-		return err
-	}
-	desired, err := ServerConfigToMap(next)
-	if err != nil {
-		return err
-	}
-	if !configChangesReviewedModRuntime(DiffMaps(current, desired)) {
-		return nil
 	}
 	var server Server
 	serverErr := tx.Where("id = ?", next.ServerID).First(&server).Error
 	if serverErr == nil {
-		oldLoader, oldGame, oldErr := live.EffectiveRuntimeTarget(&server)
+		var oldConfig *ServerConfig
+		if !liveMissing {
+			oldConfig = &live
+		}
+		oldLoader, oldGame, oldErr := oldConfig.EffectiveRuntimeTarget(&server)
 		newLoader, newGame, newErr := next.EffectiveRuntimeTarget(&server)
 		if oldErr == nil && newErr == nil && oldLoader == newLoader && oldGame == newGame {
+			return nil
+		}
+		// When no ServerConfig row existed yet and DockerOverrides did not
+		// supply a complete target, allow restoring a matching default row
+		// while refusing any move away from the server row's loader/version.
+		if liveMissing && oldErr != nil && newErr == nil &&
+			NormalizeModLoaderForType(newLoader) == NormalizeModLoaderForType(server.ModLoader) &&
+			newGame == server.MCVersion {
 			return nil
 		}
 	} else if !errors.Is(serverErr, gorm.ErrRecordNotFound) {
@@ -237,6 +253,32 @@ func requireNoPendingReviewedModRuntimeChanges(tx *gorm.DB, serverID, batchID st
 		}
 		if configChangesReviewedModRuntime(changes) {
 			return fmt.Errorf("%w: apply or discard the pending runtime configuration change before reviewing mod updates", ErrStagedModVersionChange)
+		}
+	}
+	// Runtime patches (mc_version, mod_loader, loader_version, docker_image)
+	// are always next-restart scoped, so check the claimed batch plus legacy
+	// unbatched rows here before publication can apply them alongside a
+	// reviewed mod candidate.
+	rq := tx.Select("payload").Where("server_id = ? AND status = ?", serverID, StagedStatusStaged)
+	if batchID != "" {
+		rq = rq.Where("(batch_id = ? OR batch_id = '' OR batch_id IS NULL)", batchID)
+	} else {
+		rq = rq.Where("(batch_id = '' OR batch_id IS NULL)")
+	}
+	var runtimes []StagedRuntimeChange
+	if err := rq.Find(&runtimes).Error; err != nil {
+		return err
+	}
+	for _, rt := range runtimes {
+		var patch map[string]any
+		if err := json.Unmarshal([]byte(rt.Payload), &patch); err != nil {
+			return fmt.Errorf("cannot verify staged runtime compatibility: %w", err)
+		}
+		if patch == nil {
+			return errors.New("cannot verify staged runtime compatibility: payload must be a JSON object")
+		}
+		if runtimePatchChangesReviewedModTarget(patch) {
+			return fmt.Errorf("%w: apply or discard the pending runtime change before reviewing mod updates", ErrStagedModVersionChange)
 		}
 	}
 	return nil

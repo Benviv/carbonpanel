@@ -37,3 +37,33 @@ func TestReviewedNextRestartRefusesLegacyMixedRuntimeBatch(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 }
+
+func TestReviewedNextRestartRefusesLegacyMixedStagedRuntimeBatch(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{
+		ID: "legacy-staged-rt-mix", Name: "legacy-staged-rt-mix", DataPath: data,
+		MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric, Status: storage.StatusStopped,
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	batchID := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	rt, _, err := store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, server.ID, map[string]any{storage.RuntimeFieldMCVersion: "1.21.4"}, storage.UpdateWindowNextRestart, nil, 0, batchID, batch.Revision)
+	require.NoError(t, err)
+	live := filepath.Join(data, "mods", "mod.jar")
+	require.NoError(t, os.MkdirAll(filepath.Dir(live), 0o755))
+	require.NoError(t, os.WriteFile(live, []byte("installed"), 0o644))
+	stageReviewedModRow(t, store, data, rt.BatchID, server, "candidate")
+
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
+	require.ErrorIs(t, err, storage.ErrStagedModVersionChange)
+	require.Nil(t, commit)
+	body, err := os.ReadFile(live)
+	require.NoError(t, err)
+	require.Equal(t, "installed", string(body))
+	rows, err := store.ListBatchContent(ctx, rt.BatchID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, storage.StagedStatusStaged, rows[0].Status)
+}

@@ -247,3 +247,37 @@ func TestPublicationStillRefusesMovedTargetThroughStartRPC(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "installed", string(live), "a moved target must preserve live bytes")
 }
+
+func TestStagedModVersionChangeMapsToFailedPrecondition(t *testing.T) {
+	require.Equal(t, connect.CodeFailedPrecondition, stageErrorCode(storage.ErrStagedModVersionChange))
+	require.Equal(t, connect.CodeFailedPrecondition, runtimeStageErrorCode(storage.ErrStagedModVersionChange))
+
+	ctx := ctxWithRole("operator")
+	svc, server := newReviewedModServerService(t, "config-version-guard", 25905)
+	cfgSvc := NewConfigService(svc.store, nil, nil, nil, svc.log)
+	_, err := cfgSvc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId: server.ID,
+		Updates:  map[string]string{"version": "1.21.4"},
+	}))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "%v", err)
+	require.ErrorIs(t, err, storage.ErrStagedModVersionChange)
+
+	// Refusing a runtime move in UpdateServer must not write memory early.
+	beforeCfg, err := svc.store.GetServerConfig(context.Background(), server.ID)
+	require.NoError(t, err)
+	beforeMem := ""
+	if beforeCfg.Memory != nil {
+		beforeMem = *beforeCfg.Memory
+	}
+	_, err = svc.UpdateServer(ctx, connect.NewRequest(&v1.UpdateServerRequest{
+		Id: server.ID, McVersion: "1.21.4", Memory: 4096,
+	}))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "%v", err)
+	afterCfg, err := svc.store.GetServerConfig(context.Background(), server.ID)
+	require.NoError(t, err)
+	afterMem := ""
+	if afterCfg.Memory != nil {
+		afterMem = *afterCfg.Memory
+	}
+	require.Equal(t, beforeMem, afterMem, "a refused UpdateServer must not persist memory changes early")
+}

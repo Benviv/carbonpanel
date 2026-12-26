@@ -144,6 +144,18 @@ func RuntimePatchEngineChanged(patch map[string]any) bool {
 	return false
 }
 
+// runtimePatchChangesReviewedModTarget reports whether a patch touches any
+// server runtime field that invalidates a staged reviewed mod update.
+func runtimePatchChangesReviewedModTarget(patch map[string]any) bool {
+	for key := range patch {
+		switch key {
+		case RuntimeFieldMCVersion, RuntimeFieldModLoader, RuntimeFieldLoaderVersion, RuntimeFieldDockerImage:
+			return true
+		}
+	}
+	return false
+}
+
 // runtimeTPSCommand mirrors minecraft.GetTPSCommand without importing the
 // minecraft package, which already imports this one. Keep the two in step.
 func runtimeTPSCommand(loader ModLoader) string {
@@ -573,6 +585,23 @@ func (s *Store) stageServerRuntimeUpdate(ctx context.Context, serverID string, p
 			// add, not an error, and it must not create a duplicate row.
 			staged = &rows[len(rows)-1]
 			return nil
+		}
+		// Refuse introducing or changing a reviewed-mod runtime target field
+		// while a reviewed mod candidate is staged, while still permitting
+		// reverts back to the live/base value.
+		if runtimePatchChangesReviewedModTarget(newDiff) {
+			if err := ensureNoStagedReviewedModCandidatesTx(tx, serverID); err != nil {
+				return err
+			}
+		} else {
+			for _, update := range rowUpdates {
+				if runtimePatchChangesReviewedModTarget(update) {
+					if err := ensureNoStagedReviewedModCandidatesTx(tx, serverID); err != nil {
+						return err
+					}
+					break
+				}
+			}
 		}
 
 		for index := range touched {
@@ -1008,12 +1037,9 @@ func (s *Store) ApplyStagedRuntimeChange(ctx context.Context, id string) (*Stage
 		if diff == nil {
 			return fmt.Errorf("staged runtime payload must be a JSON object")
 		}
-		for key := range diff {
-			if key == RuntimeFieldMCVersion || key == RuntimeFieldModLoader || key == RuntimeFieldLoaderVersion || key == RuntimeFieldDockerImage {
-				if err := ensureNoStagedReviewedModCandidatesTx(tx, staged.ServerID); err != nil {
-					return err
-				}
-				break
+		if runtimePatchChangesReviewedModTarget(diff) {
+			if err := ensureNoStagedReviewedModCandidatesTx(tx, staged.ServerID); err != nil {
+				return err
 			}
 		}
 		var server Server
