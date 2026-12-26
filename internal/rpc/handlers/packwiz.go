@@ -964,10 +964,11 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 			nodeArchiveSink{accessor: accessor, dir: minecraft.GetDatapacksPath("", levelName)},
 		)
 		if err != nil {
+			reason := fmt.Sprintf("failed to bake to server: %v", err)
 			if runtimeChanged {
-				h.restoreRuntime(r.Context(), server.ID, deployed, previous, err)
+				reason += h.restoreRuntime(r.Context(), server.ID, deployed, previous, err)
 			}
-			http.Error(w, fmt.Sprintf("failed to bake to server: %v", err), http.StatusInternalServerError)
+			http.Error(w, reason, http.StatusInternalServerError)
 			return
 		}
 		dataRoot = accessor.Root()
@@ -1004,10 +1005,11 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 
 		result, err = h.manager.BakeToServerContent(packID, modsDir, minecraft.GetDatapacksPath(dataRoot, levelName))
 		if err != nil {
+			reason := fmt.Sprintf("failed to bake to server: %v", err)
 			if runtimeChanged {
-				h.restoreRuntime(r.Context(), server.ID, deployed, previous, err)
+				reason += h.restoreRuntime(r.Context(), server.ID, deployed, previous, err)
 			}
-			http.Error(w, fmt.Sprintf("failed to bake to server: %v", err), http.StatusInternalServerError)
+			http.Error(w, reason, http.StatusInternalServerError)
 			return
 		}
 	}
@@ -1045,14 +1047,28 @@ func writeRuntimeWriteError(w http.ResponseWriter, err error) {
 // restoreRuntime puts back the Minecraft version and mod loader a failed bake
 // replaced, unless the server no longer has the ones that bake wrote. It does
 // not stop when the request does, because a bake can fail after its client left.
-func (h *PackwizHandler) restoreRuntime(ctx context.Context, serverID string, deployed, previous storage.ServerRuntime, bakeErr error) {
+// If the write fails, it returns what the answer adds to the bake error, which
+// is nothing for a server found gone, or read as having another version or
+// loader, by then. The store's error is logged, not sent.
+func (h *PackwizHandler) restoreRuntime(ctx context.Context, serverID string, deployed, previous storage.ServerRuntime, bakeErr error) (note string) {
 	// Longer than the store waits for a locked database.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	restored, err := h.store.RestoreServerRuntime(ctx, serverID, deployed, previous)
 	if err != nil {
-		h.log.Error("packwiz bake rollback failed after bake error: %v (original: %v)", err, bakeErr)
+		h.log.Error("packwiz bake rollback failed after bake error: %v (original: %v); server %s, from %q %q back to %q %q",
+			err, bakeErr, serverID, deployed.MCVersion, deployed.ModLoader, previous.MCVersion, previous.ModLoader)
+		// A locked database can still be read. A server that is gone, or has
+		// another version or loader by now, has nothing left to put back.
+		now, readErr := h.store.GetServer(ctx, serverID)
+		gone := errors.Is(err, storage.ErrServerNotFound) || errors.Is(readErr, storage.ErrServerNotFound)
+		changed := readErr == nil && (now.MCVersion != deployed.MCVersion || now.ModLoader != deployed.ModLoader)
+		if !gone && !changed {
+			note = fmt.Sprintf("; the server's Minecraft version and mod loader could not be put back: "+
+				"this deploy set them to %q and %q, so they may no longer match the server's files", deployed.MCVersion, deployed.ModLoader)
+		}
 	} else if !restored {
 		h.log.Warn("packwiz bake rollback skipped: server %s has a newer version or loader (original: %v)", serverID, bakeErr)
 	}
+	return note
 }

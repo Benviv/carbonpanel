@@ -49,7 +49,10 @@ deploy read it, it writes nothing and the deploy answers 404.
 
 A bake that fails puts back the version and loader it replaced, but only if the
 server still has the ones it wrote, and copies the port and player limit again.
-It does so even if its client has left by then. If that write fails, it is only
-logged. On a transport node, a bake whose client leaves during the downloads
-skips the ones that are left and does not count as failed, so it puts nothing
-back.
+It does so even if its client has left by then. If that write fails, it is not
+tried again and the store's error is logged. Unless the server is found gone, or
+is read as having another version or loader, the answer adds to the bake error
+that they could not be put back and what the deploy set them to. A later deploy
+does not repeat this. On a transport node, a bake whose client leaves during the
+downloads skips the ones that are left and does not count as failed, so it puts
+nothing back.
