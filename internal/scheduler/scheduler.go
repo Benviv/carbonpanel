@@ -2508,7 +2508,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			}
 		}
 
-		cmdRemote := exec.CommandContext(ctx, "git", "-C", cacheDir, "rev-parse", "FETCH_HEAD")
+		// For an annotated tag FETCH_HEAD names the tag object, and the clone is at
+		// the commit that the tag points to. The two are compared as commits.
+		cmdRemote := exec.CommandContext(ctx, "git", "-C", cacheDir, "rev-parse", "FETCH_HEAD^{commit}")
 		remoteOut, _ := cmdRemote.Output()
 		remoteHash = strings.TrimSpace(string(remoteOut))
 
