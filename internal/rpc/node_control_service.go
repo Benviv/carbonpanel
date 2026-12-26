@@ -41,14 +41,25 @@ const (
 	nodeControlChallengeWindow        = time.Minute
 	nodeControlChallengePerIPLimit    = 10
 	nodeControlChallengeGlobalLimit   = 60
+	nodeControlClaimPerIPLimit        = 20
+	nodeControlClaimGlobalLimit       = 120
 	nodeControlChallengeTrackedIPsMax = 4096
 )
 
 type challengeRateLimiter struct {
-	mu      sync.Mutex
-	window  time.Time
-	global  int
-	perHost map[string]int
+	mu          sync.Mutex
+	perIPLimit  int
+	globalLimit int
+	window      time.Time
+	global      int
+	perHost     map[string]int
+}
+
+func newChallengeRateLimiter(perIPLimit, globalLimit int) *challengeRateLimiter {
+	return &challengeRateLimiter{
+		perIPLimit:  perIPLimit,
+		globalLimit: globalLimit,
+	}
 }
 
 func (l *challengeRateLimiter) allow(remoteAddr string, now time.Time) bool {
@@ -63,10 +74,10 @@ func (l *challengeRateLimiter) allow(remoteAddr string, now time.Time) bool {
 		l.global = 0
 		l.perHost = make(map[string]int)
 	}
-	if l.global >= nodeControlChallengeGlobalLimit {
+	if l.global >= l.globalLimit {
 		return false
 	}
-	if l.perHost[host] >= nodeControlChallengePerIPLimit {
+	if l.perHost[host] >= l.perIPLimit {
 		return false
 	}
 	if _, ok := l.perHost[host]; !ok && len(l.perHost) >= nodeControlChallengeTrackedIPsMax {
@@ -141,8 +152,15 @@ func (s *Server) newNodeControlHandler(boundary *enroll.Boundary, authority *enr
 		connect.WithReadMaxBytes(nodeControlMaxMessageBytes),
 		connect.WithSendMaxBytes(nodeControlMaxMessageBytes),
 	)
-	limiter := &challengeRateLimiter{}
+	// Separate buckets prevent unauthenticated BeginEnrollmentChallenge floods
+	// from starving in-flight ClaimEnrollment calls. RemoteAddr is used directly
+	// without trusting forwarded headers; under l4_passthrough, clients behind
+	// a single L4 proxy share that proxy's RemoteAddr until PROXY protocol v2
+	// is wired (ADR 0019).
+	beginRateLimiter := newChallengeRateLimiter(nodeControlChallengePerIPLimit, nodeControlChallengeGlobalLimit)
+	claimRateLimiter := newChallengeRateLimiter(nodeControlClaimPerIPLimit, nodeControlClaimGlobalLimit)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		switch r.URL.Path {
 		case conn.NodeControlServiceCreateEnrollmentProcedure,
 			conn.NodeControlServiceBeginEnrollmentChallengeProcedure,
@@ -166,12 +184,19 @@ func (s *Server) newNodeControlHandler(boundary *enroll.Boundary, authority *enr
 			http.Error(w, "Node control is unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		w.Header().Set("Cache-Control", "no-store")
-		isBootstrap := r.URL.Path == conn.NodeControlServiceBeginEnrollmentChallengeProcedure ||
-			r.URL.Path == conn.NodeControlServiceClaimEnrollmentProcedure
-		if isBootstrap && !limiter.allow(r.RemoteAddr, time.Now()) {
-			http.Error(w, "enrollment rate limit exceeded", http.StatusTooManyRequests)
-			return
+		switch r.URL.Path {
+		case conn.NodeControlServiceBeginEnrollmentChallengeProcedure:
+			if !beginRateLimiter.allow(r.RemoteAddr, time.Now()) {
+				w.Header().Set("Retry-After", "60")
+				http.Error(w, "enrollment challenge rate limit exceeded", http.StatusTooManyRequests)
+				return
+			}
+		case conn.NodeControlServiceClaimEnrollmentProcedure:
+			if !claimRateLimiter.allow(r.RemoteAddr, time.Now()) {
+				w.Header().Set("Retry-After", "60")
+				http.Error(w, "enrollment claim rate limit exceeded", http.StatusTooManyRequests)
+				return
+			}
 		}
 		ctx := context.WithValue(r.Context(), nodeEnrollmentTLSKey{}, r.TLS)
 		handler.ServeHTTP(w, r.WithContext(ctx))
@@ -236,6 +261,11 @@ func loadNodeControlCA(certFile, keyFile string) (*x509.Certificate, crypto.Sign
 	return caCert, signer, pool, nil
 }
 
+// validateNodeControlServerCert enforces separation between the client-auth
+// signing CA and the TLS serving certificate/key across the entire presented
+// server chain (e.g. fullchain.pem). A server leaf with its own distinct
+// keypair signed by the same CA is still permitted; deployments requiring
+// separate root CAs must provision a separate server CA.
 func validateNodeControlServerCert(serverCert tls.Certificate, caCert *x509.Certificate, caKey crypto.Signer) error {
 	if len(serverCert.Certificate) == 0 || serverCert.PrivateKey == nil {
 		return errors.New("node control server TLS certificate and key are required")
@@ -328,16 +358,27 @@ func (s *nodeControlService) ClaimEnrollment(ctx context.Context, req *connect.R
 	if err != nil {
 		return nil, err
 	}
-	// Pre-check that the node record matching the requested enrollment is
-	// eligible before consuming the one-time authority grant.
-	if enrollID := strings.TrimSpace(req.Msg.GetEnrollmentId()); enrollID != "" {
-		candidate, getErr := s.store.GetNodeByEnrollmentID(ctx, enrollID)
-		if getErr != nil && !errors.Is(getErr, storage.ErrNodeNotFound) {
+	// Pre-check that the node record matching the requested enrollment exists
+	// and is eligible before consuming the one-time authority grant.
+	rawEnrollID := req.Msg.GetEnrollmentId()
+	if rawEnrollID == "" || strings.TrimSpace(rawEnrollID) != rawEnrollID {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("enrollment refused"))
+	}
+	candidate, getErr := s.store.GetNodeByEnrollmentID(ctx, rawEnrollID)
+	if getErr != nil {
+		switch {
+		case errors.Is(getErr, storage.ErrNodeNotFound):
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("enrollment refused"))
+		case errors.Is(getErr, context.Canceled):
+			return nil, connect.NewError(connect.CodeCanceled, context.Canceled)
+		case errors.Is(getErr, context.DeadlineExceeded):
+			return nil, connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded)
+		default:
 			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to verify target node eligibility"))
 		}
-		if getErr == nil && (!candidate.Enabled || candidate.EndpointGeneration <= 0) {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("target node is not eligible for enrollment"))
-		}
+	}
+	if !candidate.Enabled || candidate.EndpointGeneration <= 0 {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("target node is not eligible for enrollment"))
 	}
 	reply, err := s.boundary.ClaimTLSEnrollment(ctx, enroll.Credential{Kind: enroll.CredentialBootstrap}, req.Msg, state)
 	if err != nil {
@@ -349,7 +390,7 @@ func (s *nodeControlService) ClaimEnrollment(ctx context.Context, req *connect.R
 	endpointGen, err := s.store.ActivateNodeEnrollment(
 		ctx,
 		reply.Identity.GetNodeId(),
-		req.Msg.GetEnrollmentId(),
+		rawEnrollID,
 		reply.GetCredentialGeneration(),
 		reply.Identity.GetKeyFingerprint(),
 	)

@@ -53,6 +53,9 @@ func TestNodeControlGetNodeByEnrollmentID(t *testing.T) {
 	if _, err := store.GetNodeByEnrollmentID(ctx, "enr-missing"); !errors.Is(err, ErrNodeNotFound) {
 		t.Fatalf("GetNodeByEnrollmentID(missing) error = %v, want ErrNodeNotFound", err)
 	}
+	if _, err := store.GetNodeByEnrollmentID(ctx, "ENR-123"); !errors.Is(err, ErrNodeNotFound) {
+		t.Fatalf("GetNodeByEnrollmentID(wrong case) error = %v, want ErrNodeNotFound", err)
+	}
 
 	got, err := store.GetNodeByEnrollmentID(ctx, "  enr-123  ")
 	if err != nil {
@@ -60,6 +63,31 @@ func TestNodeControlGetNodeByEnrollmentID(t *testing.T) {
 	}
 	if got.ID != pending.ID || got.EnrollmentID != "enr-123" || got.EndpointGeneration != 2 {
 		t.Fatalf("unexpected node returned: %+v", got)
+	}
+
+	// Duplicate non-empty enrollment_id rows must fail closed rather than picking one row.
+	dup := &Node{
+		ID:                 "dup-node",
+		Name:               "Duplicate Node",
+		Host:               "agent://dup-node",
+		EndpointGeneration: 2,
+		Enabled:            true,
+		Status:             NodeStatusOffline,
+	}
+	if err := store.CreateNode(ctx, dup); err != nil {
+		t.Fatalf("create duplicate node: %v", err)
+	}
+	if err := store.RecordNodeEnrollmentPending(ctx, dup.ID, "enr-123", &expiresAt); err != nil {
+		t.Fatalf("record duplicate pending enrollment: %v", err)
+	}
+	if _, err := store.GetNodeByEnrollmentID(ctx, "enr-123"); !errors.Is(err, ErrDuplicateNodeEnrollmentID) {
+		t.Fatalf("GetNodeByEnrollmentID(duplicate) error = %v, want ErrDuplicateNodeEnrollmentID", err)
+	}
+
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := store.GetNodeByEnrollmentID(canceledCtx, "enr-123"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("GetNodeByEnrollmentID(canceled) error = %v, want context.Canceled", err)
 	}
 
 	if err := store.Close(); err != nil {
