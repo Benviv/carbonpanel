@@ -154,3 +154,120 @@ export function pruneUpdateSelections(
 	}
 	return { kept, fingerprints, changed, missing };
 }
+
+export interface PolicyFormState {
+	enabled: boolean;
+	cron: string;
+	timezone: string;
+	excludedProjects: string;
+	maxPerRun: number;
+	/** Undefined means the persisted policy omitted skip_when_running. */
+	skipWhenRunning: boolean | undefined;
+	window: 'next_restart' | 'idle';
+	idleMinutes: number;
+	/** True when persisted JSON was unreadable/malformed (fails closed). */
+	malformed?: boolean;
+}
+
+// Mirrors scheduler.DefaultModUpdatesPerRun. A persisted policy that omits the
+// field uses the same budget the scheduler actually applies.
+export const DEFAULT_POLICY_STATE: PolicyFormState = {
+	enabled: false,
+	cron: '0 3 * * *',
+	timezone: 'UTC',
+	excludedProjects: '',
+	maxPerRun: 10,
+	skipWhenRunning: true,
+	window: 'next_restart',
+	idleMinutes: 15
+};
+
+// The persisted config is the opt-in authority. Malformed data fails closed
+// (enabled:false, malformed:true) while preserving valid task schedule fields;
+// a missing legacy config stays an unset policy. Task status is not used as an
+// enablement fallback.
+export function policyFromPersistedTask(
+	task: { config?: string; status?: number; cronExpr?: string; timezone?: string } | null
+): PolicyFormState {
+	if (!task) return { ...DEFAULT_POLICY_STATE };
+	const scheduleDefaults = {
+		cron: task.cronExpr || DEFAULT_POLICY_STATE.cron,
+		timezone: task.timezone || DEFAULT_POLICY_STATE.timezone
+	};
+	try {
+		const parsed: unknown = JSON.parse(task.config || '{}');
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+			return { ...DEFAULT_POLICY_STATE, ...scheduleDefaults, enabled: false, malformed: true };
+		}
+		const config = parsed as Record<string, unknown>;
+		const rawWindow = typeof config.window === 'string' ? config.window.trim().toLowerCase() : '';
+		return {
+			enabled: config.enabled === true,
+			...scheduleDefaults,
+			excludedProjects: Array.isArray(config.excluded_projects)
+				? config.excluded_projects.join(', ')
+				: '',
+			maxPerRun: Number(config.max_updates_per_run) || DEFAULT_POLICY_STATE.maxPerRun,
+			skipWhenRunning:
+				typeof config.skip_when_running === 'boolean'
+					? config.skip_when_running
+					: config.skip_when_running === null
+						? false
+						: config.skip_when_running === undefined
+							? undefined
+							: true,
+			window: rawWindow === 'idle' ? 'idle' : 'next_restart',
+			idleMinutes: Number(config.idle_minutes) || DEFAULT_POLICY_STATE.idleMinutes
+		};
+	} catch {
+		// Malformed policy JSON is not evidence of an opt-in. Fail closed and
+		// let the operator explicitly re-enable the schedule.
+		return { ...DEFAULT_POLICY_STATE, ...scheduleDefaults, enabled: false, malformed: true };
+	}
+}
+
+export function policyScheduleStatusLabel(
+	status: number | undefined,
+	taskStatus: { ENABLED: number; PAUSED: number; DISABLED: number },
+	malformed = false
+): string {
+	const suffix = malformed ? ' (policy unreadable; opt-in off)' : '';
+	if (status === taskStatus.ENABLED) return `Enabled${suffix}`;
+	if (status === taskStatus.PAUSED) return `Paused${suffix}`;
+	if (status === taskStatus.DISABLED) return `Disabled${suffix}`;
+	return 'Not scheduled';
+}
+
+export function isCurrentServer(capturedServerId: string, currentServerId: string): boolean {
+	return capturedServerId === currentServerId;
+}
+
+export type PolicyConfigInput = Pick<
+	PolicyFormState,
+	'enabled' | 'excludedProjects' | 'maxPerRun' | 'skipWhenRunning'
+> &
+	Partial<Pick<PolicyFormState, 'window' | 'idleMinutes'>>;
+
+export function buildPolicyConfig(form: PolicyConfigInput): string {
+	const config: {
+		enabled: boolean;
+		excluded_projects: string[];
+		max_updates_per_run: number;
+		skip_when_running?: boolean;
+		window: 'next_restart' | 'idle';
+		idle_minutes: number;
+	} = {
+		enabled: form.enabled,
+		excluded_projects: form.excludedProjects
+			.split(',')
+			.map((item) => item.trim())
+			.filter(Boolean),
+		max_updates_per_run: form.maxPerRun,
+		window: form.window ?? 'next_restart',
+		idle_minutes: form.window === 'idle' ? (form.idleMinutes ?? 15) : 0
+	};
+	if (form.skipWhenRunning !== undefined) {
+		config.skip_when_running = form.skipWhenRunning;
+	}
+	return JSON.stringify(config);
+}

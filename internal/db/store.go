@@ -10,6 +10,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -1653,6 +1654,100 @@ func (s *Store) ListDueScheduledTasks(ctx context.Context, before time.Time) ([]
 
 func (s *Store) UpdateScheduledTask(ctx context.Context, task *ScheduledTask) error {
 	return s.db.WithContext(ctx).Save(task).Error
+}
+
+// ErrModUpdateScheduleChanged indicates the scheduling state observed by a
+// writer was replaced by a schedule edit or status toggle.
+var ErrModUpdateScheduleChanged = errors.New("mod update schedule changed")
+
+func matchingTaskSchedule(tx *gorm.DB, task *ScheduledTask) *gorm.DB {
+	return tx.Where("task_type = ? AND status = ? AND schedule = ?", task.TaskType, task.Status, task.Schedule).
+		Where("COALESCE(cron_expr, '') = ? AND COALESCE(timezone, '') = ?", task.CronExpr, task.Timezone).
+		Where("COALESCE(interval_secs, 0) = ? AND run_at IS ?", task.IntervalSecs, task.RunAt)
+}
+
+// matchingTaskDefinition fences every mutable policy-definition column written
+// by UpdateModUpdatePolicy, so the definition cannot be restored from a stale
+// snapshot when a concurrent edit changed any of them. Event triggers are JSON
+// text; a legacy NULL matches the serialized nil slice.
+func matchingTaskDefinition(tx *gorm.DB, task *ScheduledTask) *gorm.DB {
+	eventTriggers := "null"
+	if encoded, err := json.Marshal(task.EventTriggers); err == nil {
+		eventTriggers = string(encoded)
+	}
+	return tx.
+		Where("server_id = ? AND name = ?", task.ServerID, task.Name).
+		Where("COALESCE(description, '') = ?", task.Description).
+		Where("COALESCE(event_triggers, 'null') = ?", eventTriggers).
+		Where("COALESCE(timeout, 0) = ? AND COALESCE(retry_count, 0) = ? AND COALESCE(retry_delay, 0) = ?", task.Timeout, task.RetryCount, task.RetryDelay).
+		Where("COALESCE(require_online, 0) = ? AND COALESCE(failure_notify, 0) = ?", task.RequireOnline, task.FailureNotify).
+		Where("parent_task_id IS ?", task.ParentTaskID).
+		Where("COALESCE(step_order, 0) = ? AND COALESCE(time_offset_secs, 0) = ? AND COALESCE(continue_on_failure, 0) = ?", task.StepOrder, task.TimeOffsetSecs, task.ContinueOnFailure)
+}
+
+// UpdateModUpdatePolicy saves a task definition only while the observed
+// schedule, status and full policy definition hold. The definition fence keeps
+// a policy edit submitted from a stale snapshot from overwriting a newer one,
+// including non-config fields such as retry_delay. Policy-only changes preserve
+// scheduler deadlines.
+func (s *Store) UpdateModUpdatePolicy(ctx context.Context, previous, task *ScheduledTask, scheduleChanged bool) (bool, error) {
+	omit := []string{"ID", "Status", "CreatedAt", "LastRun"}
+	if !scheduleChanged {
+		omit = append(omit, "NextRun")
+	}
+	result := matchingTaskDefinition(matchingTaskSchedule(s.db.WithContext(ctx).Model(task), previous).
+		Where("COALESCE(config, '') = ?", previous.Config), previous).
+		Select("*").Omit(omit...).Updates(task)
+	return result.RowsAffected != 0, result.Error
+}
+
+// AdvanceModUpdateSchedule refuses to advance a stale schedule, status,
+// policy revision, or deadline. A one-shot claim persists its terminal status
+// in the same guarded write. When the scheduled dispatcher supplies an
+// execution, it is inserted in the same transaction: either both are durable
+// or the slot stays due. SQL IS also matches a task whose observed deadline
+// was NULL.
+func (s *Store) AdvanceModUpdateSchedule(ctx context.Context, task *ScheduledTask, nextRun *time.Time, lastRun time.Time, persistStatus TaskStatus, execution *TaskExecution) error {
+	updates := map[string]any{"next_run": nextRun, "last_run": lastRun}
+	if persistStatus != "" {
+		updates["status"] = persistStatus
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := matchingTaskSchedule(tx.Model(&ScheduledTask{}), task).
+			Where("COALESCE(config, '') = ?", task.Config).
+			Where("id = ? AND next_run IS ?", task.ID, task.NextRun).
+			Updates(updates)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrModUpdateScheduleChanged
+		}
+		if execution == nil {
+			return nil
+		}
+		// A failure here rolls the claim back, leaving the task due and the
+		// run unclaimed.
+		if err := tx.Create(execution).Error; err != nil {
+			return fmt.Errorf("record claimed task execution: %w", err)
+		}
+		return nil
+	})
+}
+
+// ToggleModUpdateSchedule updates scheduling fields without writing a stale
+// policy definition or execution record.
+func (s *Store) ToggleModUpdateSchedule(ctx context.Context, previous, task *ScheduledTask) (bool, error) {
+	result := matchingTaskSchedule(s.db.WithContext(ctx).Model(&ScheduledTask{}), previous).
+		Where("id = ?", task.ID).Updates(map[string]any{"status": task.Status, "next_run": task.NextRun})
+	return result.RowsAffected != 0, result.Error
+}
+
+// DisableInvalidModUpdateSchedule avoids disabling a replacement schedule
+// when calculation from the scheduler's earlier snapshot fails.
+func (s *Store) DisableInvalidModUpdateSchedule(ctx context.Context, task *ScheduledTask) error {
+	return matchingTaskSchedule(s.db.WithContext(ctx).Model(&ScheduledTask{}), task).
+		Where("id = ? AND next_run IS ?", task.ID, task.NextRun).Update("status", TaskStatusDisabled).Error
 }
 
 func (s *Store) DeleteScheduledTask(ctx context.Context, id string) error {

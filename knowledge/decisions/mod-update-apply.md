@@ -27,9 +27,10 @@ rechecks the installed fingerprint and provider release, downloads the exact
 candidate bytes with a SHA-512 check, and stages them into the server's open
 batch without writing the live mods directory or restarting the server.
 
-Additive `UpdateMod` fields include optional `enabled` to disambiguate
-identical copies in `mods/` and `mods_disabled/`. Scheduled `mod_update`
-policies remain a separate slice.
+Additive `UpdateMod` fields include optional `enabled` for same-name copies.
+Scheduled `mod_update` policies reuse this pipeline via
+[mod-update-scheduling.md](mod-update-scheduling.md) and
+[mod-update-client.md](mod-update-client.md).
 
 # Alternatives considered
 

@@ -54,6 +54,7 @@
 - [MCP upload/commit family seam](mcp-upload-commit-family.md) — Upload and commit operations are exposed as lane-owned typed tools and a composed bounded-stream path whose descriptors are handed to the integration owner, never wired directly into shared catalog files.
 - [MCP upload/commit family seam — Choice + Alternatives rejected + Consequence + Verification + Read next](mcp-upload-commit-family-choice.md) — The upload/commit operations (SaveUploadedFile, InitUpload, UploadChunk
 - [Mod browser dependency planning guards](mod-update-panel-safety.md) — Dependency plans and browser context checks preserve the operator's install intent and refuse stale targets.
+- [Mod update scheduling and activity attribution](mod-update-scheduling.md) — Due mod_update policies claim their execution atomically, fence policy definitions, and emit system-attributed activity rows.
 - [Modpack content kinds](modpack-content-kinds.md) — Datapacks, resource packs and shader packs share one packwiz contract in Modpack Studio; a server bake installs only server-side content.
 - [Modpack display loader](modpack-display-loader.md) — A modpack server keeps its provisioning platform in ModLoader and names the real game loader in ModpackLoader for display.
 - [Modrinth dedicated server support](modpack-server-support.md) — Indexed Modrinth projects that explicitly declare dedicated servers unsupported cannot be deployed or attached to a server.
@@ -100,6 +101,7 @@
 - [Review browser driver — Choice + Evidence](review-browser-driver-choice.md) — Both browser review profiles load the exact Playwright version locked in the
 - [Review stack data ownership](review-data-ownership.md) — Review stack cleanup requires a scoped session path, matching marker and matching container label.
 - [Reviewed mod update application](mod-update-apply.md) — Manual reviewed mod updates extend UpdateMod and stage checked bytes into the server's open batch without writing the live mods directory.
+- [Reviewed mod update client and scheduled policy](mod-update-client.md) — The Mods tab policy dialog gates read-only demos, preserves omitted settings, discards unsaved edits on close, and flags malformed enabled policies.
 - [Routing browser saves require a confirmed shutdown before recreation](routing-save-stop-guard.md) — A hostname-only routing rename stays immediately savable, but a browser save whose effective update recreates the container requires the owning node to confirm the server is stopped.
 - [Ruleset files and drift check](ruleset-files-and-drift-check.md) — Record the active GitHub rulesets as files, apply changes only in the repository's settings, and report drift with a read-only scheduled check.
 - [Runtime artifact format support](runtime-artifact-formats.md) — Publish only runtime bundles whose exact manifest has reviewed deployment evidence.

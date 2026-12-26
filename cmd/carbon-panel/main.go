@@ -593,12 +593,6 @@ func main() {
 	deepSleepMgr.Start(deepSleepCtx, 60*time.Second)
 	defer deepSleepMgr.Stop()
 
-	// Start the scheduler
-	if err := taskScheduler.Start(); err != nil {
-		log.Error("Failed to start task scheduler: %v", err)
-	}
-	defer taskScheduler.Stop()
-
 	backupCtx, backupCancel := context.WithCancel(context.Background())
 	defer backupCancel()
 	startPanelDBBackup(backupCtx, store, cfg, log)
@@ -628,23 +622,45 @@ func main() {
 	taskScheduler.SetModuleRecreator(moduleManager.RecreateModule)
 
 	// Register event consumers on the event bus - EVENT CONSUMERS REGISTER HERE...
+	// Module lifecycle handling is subscribed before the RPC server is
+	// constructed, so an event emitted while its services are created is still
+	// observed. The scheduler is subscribed only after that server installs the
+	// shared mod-update planner below.
 	eventBus.Subscribe(moduleManager.HandleServerEvent)
-	eventBus.Subscribe(taskScheduler.HandleServerEvent)
-
-	// Start the metrics collector now that consumers are subscribed
-	if err := metricsCollector.Start(); err != nil {
-		log.Error("Failed to start metrics collector: %v", err)
-	}
-	defer metricsCollector.Stop()
 
 	// Initialize placement engine for multi-node support
 	placementEngine := docker.NewPlacementEngine(store)
 
-	// Initialize RPC server with full configuration
+	// Construct the RPC server before the scheduler starts or is exposed to
+	// event producers. NewServer installs the shared mod-update planner;
+	// starting the scheduler, subscribing it to the event bus, or starting the
+	// metrics collector first would let a persisted policy run without a planner.
 	rpcServer := rpc.NewServer(store, dockerClient, sender, cfg, proxyManager, taskScheduler, metricsCollector, moduleManager, eventBus, log, clientPool, placementEngine, storageResolver)
 	rpcServer.SetAdmissionCoordinator(admission)
 	rpcServer.SetHibernationManager(hibernationMgr)
 	rpcServer.SetDeepSleepManager(deepSleepMgr)
+
+	// Start the scheduler immediately after the planner is installed so orphan
+	// recovery finishes before event producers fire. Register its stop defer
+	// before metricsCollector.Start so LIFO shutdown stops metrics first and
+	// drains the scheduler before store.Close.
+	defer func() {
+		if err := taskScheduler.Stop(); err != nil {
+			log.Error("Failed to stop task scheduler: %v", err)
+		}
+	}()
+	if err := taskScheduler.Start(); err != nil {
+		log.Error("Failed to start task scheduler: %v", err)
+	}
+
+	// Register the remaining event consumer and start the metrics collector
+	// only after the planner is installed and the scheduler has started, so
+	// lifecycle events cannot reach a scheduler with no mod-update executor.
+	eventBus.Subscribe(taskScheduler.HandleServerEvent)
+	if err := metricsCollector.Start(); err != nil {
+		log.Error("Failed to start metrics collector: %v", err)
+	}
+	defer metricsCollector.Stop()
 
 	// The auth manager persists the recovery key. Announce the secret only
 	// when this process generated it; later starts log the path alone so a

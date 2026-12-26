@@ -9,6 +9,7 @@ one at https://mozilla.org/MPL/2.0/.
 -->
 
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import {
 		Upload,
 		Download,
@@ -19,7 +20,8 @@ one at https://mozilla.org/MPL/2.0/.
 		Search,
 		Check,
 		Ban,
-		RefreshCw
+		RefreshCw,
+		CalendarClock
 	} from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
@@ -28,6 +30,14 @@ one at https://mozilla.org/MPL/2.0/.
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import { ConfigApplyWindow } from '$lib/proto/carbonpanel/v1/config_pb';
 	import type { Mod } from '$lib/proto/carbonpanel/v1/mod_pb';
+	import {
+		ExecutionStatus,
+		ScheduleType,
+		TaskStatus,
+		TaskType,
+		type ScheduledTask,
+		type TaskExecution
+	} from '$lib/proto/carbonpanel/v1/task_pb';
 	import { formatBytes } from '$lib/utils';
 	import {
 		canManageContent,
@@ -35,12 +45,18 @@ one at https://mozilla.org/MPL/2.0/.
 		contentNounFor
 	} from '$lib/features/mods/loader-directories';
 	import {
+		buildPolicyConfig,
 		buildUpdateSelections,
 		currentUpdateSelectionIds,
+		DEFAULT_POLICY_STATE,
+		isCurrentServer,
 		modSelectionKey,
+		policyFromPersistedTask,
+		policyScheduleStatusLabel,
 		pruneUpdateSelections,
 		updateCandidateFingerprint,
-		updateStateClass
+		updateStateClass,
+		type PolicyFormState
 	} from '$lib/mod-update-ui';
 	import { summarizeModUpdateCheck } from '$lib/utils/mod-update-summary';
 	import { uploadFile, cancelUpload, type UploadProgress } from '$lib/utils/chunked-upload';
@@ -50,6 +66,7 @@ one at https://mozilla.org/MPL/2.0/.
 		CarbonInlineLoading,
 		CarbonButton,
 		CarbonConfirm,
+		CarbonModal,
 		CarbonSpinner,
 		CarbonDataTable,
 		CarbonEmptyState,
@@ -126,6 +143,39 @@ one at https://mozilla.org/MPL/2.0/.
 	let stagingUpdates = $state(false);
 	let stagingGeneration = 0;
 
+	// OSS-425 per-server opt-in policy. The policy is a typed mod_update task;
+	// TaskService owns schedule, timezone, next/last run and bounded retries.
+	let policyTask = $state<ScheduledTask | null>(null);
+	let savedPolicyState = $state<PolicyFormState>({ ...DEFAULT_POLICY_STATE });
+	let policyEnabled = $state(false);
+	let policyMalformed = $state(false);
+	let policyCron = $state(DEFAULT_POLICY_STATE.cron);
+	let policyTimezone = $state(DEFAULT_POLICY_STATE.timezone);
+	let policyExcluded = $state(DEFAULT_POLICY_STATE.excludedProjects);
+	let policyMax = $state(DEFAULT_POLICY_STATE.maxPerRun);
+	let policySkipRunning = $state(true);
+	// Whether the operator (or a persisted config) has an explicit value. An
+	// omitted persisted setting stays omitted on save so the scheduler's zero
+	// value is not silently replaced.
+	let policySkipRunningExplicit = $state(true);
+	let policyWindow = $state<'next_restart' | 'idle'>(DEFAULT_POLICY_STATE.window);
+	let policyIdleMinutes = $state(DEFAULT_POLICY_STATE.idleMinutes);
+	let policyValidationError = $state('');
+	let policyValidationField = $state<'max' | 'idle' | ''>('');
+	let policyLastOutcome = $state('No runs yet');
+	let policySaving = $state(false);
+	let policyLoading = $state(false);
+	// The policy form is 555 px tall on a phone. Inline it consumed the whole
+	// mods pane and left the list at 0 px, so it opens in a dialog instead.
+	let policyOpen = $state(false);
+	let policyLoadedServer = $state<string | null>(null);
+	let policyReady = $derived(policyLoadedServer === server.id);
+	let loadedPolicyOptIn = false;
+	let policyGeneration = 0;
+	onDestroy(() => {
+		policyGeneration++;
+	});
+
 	let availableUpdates = $derived(mods.filter((mod) => mod.updatePreview?.state === 'available'));
 
 	let currentSelectedUpdates = $derived(
@@ -154,6 +204,191 @@ one at https://mozilla.org/MPL/2.0/.
 		if (updateWindow === 'time') return ConfigApplyWindow.AT_TIME;
 		if (updateWindow === 'idle') return ConfigApplyWindow.IDLE;
 		return ConfigApplyWindow.NEXT_RESTART;
+	}
+
+	function timestampLabel(value: { seconds: bigint | number } | undefined): string {
+		if (!value || !value.seconds) return '—';
+		return new Date(Number(value.seconds) * 1000).toLocaleString();
+	}
+
+	function applyPolicyState(state: PolicyFormState, hasTask: boolean) {
+		policyEnabled = state.enabled;
+		loadedPolicyOptIn = state.enabled;
+		policyMalformed = state.malformed === true;
+		policyCron = state.cron;
+		policyTimezone = state.timezone;
+		policyExcluded = state.excludedProjects;
+		policyMax = state.maxPerRun;
+		policySkipRunning = state.skipWhenRunning ?? false;
+		policySkipRunningExplicit = state.skipWhenRunning !== undefined || !hasTask;
+		policyWindow = state.window;
+		policyIdleMinutes = state.idleMinutes;
+	}
+
+	function openPolicyDialog() {
+		if (readOnly) return;
+		policyValidationError = '';
+		policyValidationField = '';
+		applyPolicyState(savedPolicyState, policyTask !== null);
+		policyOpen = true;
+	}
+
+	function closePolicyDialog() {
+		if (policySaving) return;
+		policyOpen = false;
+		policyValidationError = '';
+		policyValidationField = '';
+		applyPolicyState(savedPolicyState, policyTask !== null);
+	}
+
+	function commitPolicySnapshot(savedTask: ScheduledTask | null) {
+		policyTask = savedTask;
+		savedPolicyState = policyFromPersistedTask(savedTask);
+		loadedPolicyOptIn = savedPolicyState.enabled;
+	}
+
+	let policyNextRun = $derived(
+		timestampLabel(policyTask?.status === TaskStatus.ENABLED ? policyTask.nextRun : undefined)
+	);
+	let policyScheduleStatus = $derived(
+		policyScheduleStatusLabel(policyTask?.status, TaskStatus, policyMalformed)
+	);
+	let policyLastRun = $derived(timestampLabel(policyTask?.lastRun));
+
+	async function loadPolicy() {
+		if (readOnly || !canHaveMods() || policyLoading) return;
+		const serverId = server.id;
+		const generation = policyGeneration;
+		const current = () => generation === policyGeneration && isCurrentServer(serverId, server.id);
+		try {
+			policyLoading = true;
+			const response = await rpcClient.task.listTasks({ serverId });
+			if (!current()) return;
+			const task = response.tasks.find((candidate) => candidate.taskType === TaskType.MOD_UPDATE);
+			policyTask = task ?? null;
+			const state = policyFromPersistedTask(task ?? null);
+			savedPolicyState = { ...state };
+			applyPolicyState(state, Boolean(task));
+			policyValidationError = '';
+			policyValidationField = '';
+			policyLoadedServer = serverId;
+			if (task) {
+				const history = await rpcClient.task.listTaskExecutions({ taskId: task.id, limit: 1 });
+				if (!current()) return;
+				const latest: TaskExecution | undefined = history.executions[0];
+				if (latest) {
+					const outcome =
+						latest.status === ExecutionStatus.FAILED
+							? `Failed: ${latest.error || 'unknown error'}`
+							: latest.status === ExecutionStatus.TIMEOUT
+								? 'Timed out'
+								: latest.status === ExecutionStatus.COMPLETED
+									? latest.output || 'Completed'
+									: latest.status === ExecutionStatus.SKIPPED
+										? `Skipped${latest.error ? `: ${latest.error}` : ''}`
+										: latest.status === ExecutionStatus.CANCELLED
+											? 'Cancelled'
+											: latest.status === ExecutionStatus.PENDING
+												? 'Pending'
+												: latest.status === ExecutionStatus.RUNNING
+													? 'Running'
+													: 'Last run recorded';
+					policyLastOutcome = `${outcome} (${timestampLabel(latest.startedAt)})`;
+				} else {
+					policyLastOutcome = 'No runs yet';
+				}
+			} else {
+				policyLastOutcome = 'No runs yet';
+			}
+		} catch (error) {
+			if (current() && !wasRpcErrorToasted(error))
+				toast.error('Failed to load the mod update policy');
+		} finally {
+			if (current()) policyLoading = false;
+		}
+	}
+
+	async function savePolicy() {
+		if (readOnly || !policyReady || policyLoading || policySaving) return;
+		const parsedMax = Number(policyMax);
+		if (!Number.isInteger(parsedMax) || parsedMax < 1 || parsedMax > 50) {
+			policyValidationField = 'max';
+			policyValidationError = 'Max per run must be a whole number between 1 and 50.';
+			return;
+		}
+		const parsedIdle = Number(policyIdleMinutes);
+		if (
+			policyWindow === 'idle' &&
+			(!Number.isInteger(parsedIdle) || parsedIdle < 1 || parsedIdle > 10080)
+		) {
+			policyValidationField = 'idle';
+			policyValidationError = 'Idle minutes must be a whole number between 1 and 10080.';
+			return;
+		}
+		policyValidationError = '';
+		policyValidationField = '';
+		const serverId = server.id;
+		const generation = policyGeneration;
+		const current = () => generation === policyGeneration && isCurrentServer(serverId, server.id);
+		const task = policyTask;
+		const enabled = policyEnabled;
+		const explicitOptInChange = enabled !== loadedPolicyOptIn;
+		const config = buildPolicyConfig({
+			enabled,
+			excludedProjects: policyExcluded,
+			maxPerRun: parsedMax,
+			skipWhenRunning: policySkipRunningExplicit ? policySkipRunning : undefined,
+			window: policyWindow,
+			idleMinutes: parsedIdle
+		});
+		try {
+			policySaving = true;
+			let savedTask: ScheduledTask | null;
+			if (task) {
+				const updated = await rpcClient.task.updateTask({
+					id: task.id,
+					cronExpr: policyCron,
+					timezone: policyTimezone,
+					config
+				});
+				savedTask = updated.task ?? task;
+				if (current()) {
+					commitPolicySnapshot(savedTask);
+				}
+				// Finish the mutation on the captured task even after navigation.
+				if (explicitOptInChange) {
+					const status = enabled ? TaskStatus.ENABLED : TaskStatus.DISABLED;
+					if (savedTask.status !== status) {
+						const toggled = await rpcClient.task.toggleTask({ id: task.id, status });
+						savedTask = toggled.task ?? savedTask;
+					}
+				}
+			} else {
+				const created = await rpcClient.task.createTask({
+					serverId,
+					name: 'Automatic mod updates',
+					description: 'Stages compatible Modrinth updates into the pending batch.',
+					taskType: TaskType.MOD_UPDATE,
+					schedule: ScheduleType.CRON,
+					cronExpr: policyCron,
+					timezone: policyTimezone,
+					config,
+					retryCount: 1,
+					retryDelay: 60
+				});
+				savedTask = created.task ?? null;
+			}
+			if (!current()) return;
+			commitPolicySnapshot(savedTask);
+			applyPolicyState(savedPolicyState, savedTask !== null);
+			toast.success('Mod update policy saved');
+			await loadPolicy();
+		} catch (error) {
+			if (current() && !wasRpcErrorToasted(error))
+				toast.error('Failed to save the mod update policy');
+		} finally {
+			if (current()) policySaving = false;
+		}
 	}
 
 	$effect(() => {
@@ -187,10 +422,24 @@ one at https://mozilla.org/MPL/2.0/.
 			uploadAbortController = null;
 			busyMods = {};
 			hasLoaded = false;
+			// Invalidate outstanding policy work even if navigation returns to
+			// the same server before an earlier response arrives.
+			policyGeneration++;
+			policyTask = null;
+			policyLoadedServer = null;
+			policyLoading = false;
+			savedPolicyState = { ...DEFAULT_POLICY_STATE };
+			applyPolicyState(DEFAULT_POLICY_STATE, false);
+			policyValidationError = '';
+			policyValidationField = '';
+			policyLastOutcome = 'No runs yet';
+			policySaving = false;
+			policyOpen = false;
 		}
 		if (active && !hasLoaded) {
 			hasLoaded = true;
 			loadMods();
+			loadPolicy();
 		}
 	});
 
@@ -607,6 +856,23 @@ one at https://mozilla.org/MPL/2.0/.
 				{/if}
 				<span class="sm:hidden">Upload</span>
 				<span class="hidden sm:inline">Upload .jar</span>
+			</CarbonButton>
+			<!--
+				The policy used to be an inline disclosure. Its form is taller than
+				the pane on a phone, which collapsed the list to 0 px and clipped
+				the fields. It now opens in a dialog; the narrow trigger is
+				icon-only with a stable accessible name, like Check.
+			-->
+			<CarbonButton
+				kind="secondary"
+				size="sm"
+				class="max-sm:px-2!"
+				aria-label="Automatic update policy"
+				title="Automatic update policy"
+				onclick={openPolicyDialog}
+			>
+				<CalendarClock class="h-4 w-4 sm:hidden" />
+				<span class="hidden sm:inline">Automatic update policy</span>
 			</CarbonButton>
 			<input
 				bind:this={fileInput}
@@ -1064,6 +1330,187 @@ one at https://mozilla.org/MPL/2.0/.
 </ServerTabPanel>
 
 <ModBrowserDialog bind:open={browserDialogOpen} {server} onInstalled={loadMods} />
+{#if !readOnly}
+	<CarbonModal
+		bind:open={policyOpen}
+		title="Automatic update policy"
+		description="Opt in to stage compatible Modrinth updates on a schedule for this server"
+		size="lg"
+		beforeClose={() => !policySaving}
+		onclose={closePolicyDialog}
+	>
+		<div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+			<label class="flex w-full items-center gap-2 text-xs text-foreground">
+				<input type="checkbox" bind:checked={policyEnabled} class="h-3.5 w-3.5 accent-primary" />
+				Opt in to automatic updates
+			</label>
+			<div class="min-w-0">
+				<label
+					for="mod-policy-cron"
+					class="mb-1 block font-mono text-xs text-muted-foreground uppercase"
+				>
+					Schedule (cron)
+				</label>
+				<input
+					id="mod-policy-cron"
+					bind:value={policyCron}
+					class="h-8 w-40 rounded-none border border-border bg-background px-2 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
+				/>
+			</div>
+			<div class="min-w-0">
+				<label
+					for="mod-policy-tz"
+					class="mb-1 block font-mono text-xs text-muted-foreground uppercase"
+				>
+					Timezone
+				</label>
+				<input
+					id="mod-policy-tz"
+					bind:value={policyTimezone}
+					class="h-8 w-32 rounded-none border border-border bg-background px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+				/>
+			</div>
+			<div class="min-w-0">
+				<label
+					for="mod-policy-excluded"
+					class="mb-1 block font-mono text-xs text-muted-foreground uppercase"
+				>
+					Excluded project IDs
+				</label>
+				<input
+					id="mod-policy-excluded"
+					bind:value={policyExcluded}
+					placeholder="project-a, project-b"
+					class="h-8 w-48 rounded-none border border-border bg-background px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+				/>
+			</div>
+			<div class="min-w-0">
+				<label
+					for="mod-policy-max"
+					class="mb-1 block font-mono text-xs text-muted-foreground uppercase"
+				>
+					Max per run
+				</label>
+				<input
+					id="mod-policy-max"
+					type="number"
+					min="1"
+					max="50"
+					step="1"
+					aria-invalid={policyValidationField === 'max' ? 'true' : undefined}
+					aria-describedby={policyValidationField === 'max' ? 'mod-policy-error' : undefined}
+					bind:value={policyMax}
+					class="h-8 w-20 rounded-none border border-border bg-background px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+				/>
+			</div>
+			<div class="min-w-0">
+				<label
+					for="mod-policy-window"
+					class="mb-1 block font-mono text-xs text-muted-foreground uppercase"
+				>
+					Apply window
+				</label>
+				<select
+					id="mod-policy-window"
+					bind:value={policyWindow}
+					onchange={() => {
+						if (policyWindow !== 'idle' && policyValidationField === 'idle') {
+							policyValidationError = '';
+							policyValidationField = '';
+						}
+					}}
+					class="h-8 rounded-none border border-border bg-background px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+				>
+					<option value="next_restart">Next restart</option>
+					<option value="idle">When empty</option>
+				</select>
+			</div>
+			{#if policyWindow === 'idle'}
+				<div class="min-w-0">
+					<label
+						for="mod-policy-idle"
+						class="mb-1 block font-mono text-xs text-muted-foreground uppercase"
+					>
+						Idle minutes
+					</label>
+					<input
+						id="mod-policy-idle"
+						type="number"
+						min="1"
+						max="10080"
+						step="1"
+						aria-invalid={policyValidationField === 'idle' ? 'true' : undefined}
+						aria-describedby={policyValidationField === 'idle' ? 'mod-policy-error' : undefined}
+						bind:value={policyIdleMinutes}
+						class="h-8 w-24 rounded-none border border-border bg-background px-2 text-xs text-foreground focus:border-primary focus:outline-none"
+					/>
+				</div>
+			{/if}
+			<label class="flex items-center gap-2 text-xs text-foreground">
+				<input
+					type="checkbox"
+					bind:checked={policySkipRunning}
+					onchange={() => (policySkipRunningExplicit = true)}
+					class="h-3.5 w-3.5 accent-primary"
+				/>
+				Skip while running
+			</label>
+		</div>
+		{#if policyValidationError}
+			<p id="mod-policy-error" role="alert" class="text-xs text-destructive-text">
+				{policyValidationError}
+			</p>
+		{/if}
+		{#if policyLoading && !policyReady}
+			<CarbonInlineLoading description="Loading policy" />
+		{:else if !policyReady}
+			<CarbonButton kind="ghost" size="sm" onclick={loadPolicy}>Retry loading policy</CarbonButton>
+		{/if}
+		<dl
+			class="grid grid-cols-1 gap-1 border-t border-border pt-3 font-mono text-xs text-muted-foreground sm:grid-cols-2"
+		>
+			<div>
+				<dt class="inline">Schedule:</dt>
+				<dd class="inline">{policyScheduleStatus}</dd>
+			</div>
+			<div>
+				<dt class="inline">Next run:</dt>
+				<dd class="inline">{policyNextRun}</dd>
+			</div>
+			<div>
+				<dt class="inline">Last run:</dt>
+				<dd class="inline">{policyLastRun}</dd>
+			</div>
+			<div>
+				<dt class="inline">Outcome:</dt>
+				<dd class="inline break-words">{policyLastOutcome}</dd>
+			</div>
+		</dl>
+
+		{#snippet footer()}
+			<div class="flex w-full">
+				<CarbonButton
+					kind="secondary"
+					size="lg"
+					class="w-1/2 justify-center rounded-none"
+					disabled={policySaving}
+					onclick={closePolicyDialog}
+				>
+					Close
+				</CarbonButton>
+				<CarbonButton
+					kind="primary"
+					size="lg"
+					class="w-1/2 justify-center rounded-none"
+					disabled={!policyReady || policyLoading || policySaving}
+					onclick={savePolicy}
+				>
+					Save policy
+				</CarbonButton>
+			</div>
+		{/snippet}
+	</CarbonModal>
+{/if}
 <CarbonConfirm
 	bind:open={confirmOpen}
 	title="Delete mod?"

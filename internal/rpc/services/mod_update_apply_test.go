@@ -17,7 +17,9 @@ import (
 	"github.com/athNdev/carbon-panel/internal/activity"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/indexers/modrinth"
+	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/rpc/handlers"
+	"github.com/athNdev/carbon-panel/internal/scheduler"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/stretchr/testify/require"
@@ -1284,4 +1286,451 @@ func dropContentBatch(t *testing.T, ctx context.Context, store *storage.Store, b
 		require.NoError(t, err)
 	}
 	require.NoError(t, store.CloseUpdateBatch(ctx, batchID, storage.UpdateBatchDiscarded))
+}
+
+func TestScheduledModUpdatePolicyWithoutDataRootReportsEmptyInventory(t *testing.T) {
+	ctx := context.Background()
+	store, server, um := newContentStageFixture(t, "mod-policy-no-root", storage.StatusStopped)
+	server.DataPath = filepath.Join(t.TempDir(), "not-created")
+	require.NoError(t, store.UpdateServer(ctx, server))
+
+	svc := NewModService(store, nil, um, logger.New())
+	report, err := svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{Enabled: true})
+	require.NoError(t, err)
+	require.Zero(t, report.Staged)
+	require.Zero(t, report.Skipped)
+	require.Zero(t, report.Refused)
+	require.Empty(t, report.BatchID)
+	require.Nil(t, report.Reasons)
+	require.NoDirExists(t, server.DataPath)
+}
+
+func TestScheduledModUpdatePolicyStagesOnceAndHonorsExclusions(t *testing.T) {
+	ctx := context.Background()
+	store, server, um := newContentStageFixture(t, "mod-policy", storage.StatusStopped)
+	mods := filepath.Join(server.DataPath, "mods")
+	require.NoError(t, os.MkdirAll(mods, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(mods, "mod.jar"), []byte("installed"), 0o600))
+
+	lookup := newPreviewFixture()
+	fetcher := &modUpdateFetchFixture{data: []byte("next")}
+	svc := NewModService(store, nil, um, logger.New())
+	svc.SetModUpdateLookup(lookup)
+	svc.SetModCandidateFetcher(fetcher)
+
+	report, err := svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{})
+	require.NoError(t, err)
+	require.Zero(t, report.Staged, "a disabled policy must not stage")
+	require.Zero(t, report.Refused)
+	require.Empty(t, report.Reasons)
+	require.Empty(t, report.BatchID)
+
+	report, err = svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{
+		Enabled:          true,
+		ExcludedProjects: []string{"project"},
+	})
+	require.NoError(t, err)
+	require.Zero(t, report.Staged, "an excluded project must not be staged")
+	require.Equal(t, 1, report.Refused)
+	require.NotEmpty(t, report.Reasons, "the refusal cause must be reported to the operator")
+	require.Empty(t, report.BatchID)
+	require.Zero(t, fetcher.calls)
+
+	report, err = svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{Enabled: true})
+	require.NoError(t, err)
+	require.Equal(t, 1, report.Staged)
+	require.Zero(t, report.Refused)
+	require.NotEmpty(t, report.BatchID)
+	require.Empty(t, report.Reasons)
+	require.Equal(t, 1, fetcher.calls)
+
+	report, err = svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{Enabled: true})
+	require.NoError(t, err)
+	require.Zero(t, report.Staged, "a second run must deduplicate the already staged file")
+	require.Equal(t, 1, report.Skipped, "an already staged file is recorded as skipped")
+	require.Zero(t, report.Refused, "an already staged file is not a refusal")
+	require.Empty(t, report.BatchID)
+	require.Empty(t, report.Reasons)
+	require.Equal(t, 1, fetcher.calls, "deduplication must happen before any provider download")
+
+	live, err := os.ReadFile(filepath.Join(mods, "mod.jar"))
+	require.NoError(t, err)
+	require.Equal(t, "installed", string(live), "an automatic policy must not write the live tree")
+}
+
+// TestScheduledRunningPolicyRechecksAtAdmission covers a server that starts
+// while the provider is downloading. The earlier stopped snapshot must not
+// authorize a scheduled policy that opted out of running servers, but the same
+// transition must not change manual staging behavior.
+func TestScheduledRunningPolicyRechecksAtAdmission(t *testing.T) {
+	ctx := context.Background()
+	store, server, um := newContentStageFixture(t, "mod-policy-running-admission", storage.StatusStopped)
+	mods := filepath.Join(server.DataPath, "mods")
+	require.NoError(t, os.MkdirAll(mods, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(mods, "mod.jar"), []byte("installed"), 0o600))
+
+	fetcher := &modUpdateFetchByFileFixture{
+		data: map[string][]byte{"mod-2.jar": []byte("next")},
+		onFetch: func(string) {
+			require.NoError(t, store.UpdateServerStatus(ctx, server.ID, storage.StatusRunning))
+		},
+	}
+	svc := NewModService(store, nil, um, logger.New())
+	svc.SetModUpdateLookup(newPreviewFixture())
+	svc.SetModCandidateFetcher(fetcher)
+
+	report, err := svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{
+		Enabled: true, SkipWhenRunning: true,
+	})
+	require.NoError(t, err)
+	require.Zero(t, report.Staged, "a server that started during the download must not be staged by a running-server policy")
+	require.Equal(t, 1, report.Skipped)
+	require.Zero(t, report.Refused)
+	require.Empty(t, report.BatchID)
+	require.Len(t, report.Reasons, 1)
+	require.Contains(t, report.Reasons[0], "running-server policy")
+	require.Equal(t, 1, fetcher.calls, "the transition is detected after the provider work at journal admission")
+	require.Empty(t, stagedFiles(t, server.DataPath))
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.Nil(t, batch, "a policy skip must not create an empty batch")
+
+	// An already-running server skips before provider work.
+	fetcher.calls = 0
+	report, err = svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{
+		Enabled: true, SkipWhenRunning: true,
+	})
+	require.NoError(t, err)
+	require.Zero(t, report.Staged)
+	require.Equal(t, 1, report.Skipped)
+	require.Zero(t, report.Refused)
+	require.GreaterOrEqual(t, len(report.Reasons), 1)
+	require.Contains(t, report.Reasons[0], "running-server policy")
+	require.Zero(t, fetcher.calls, "an already-running server must skip before the provider download")
+
+	// Manual review remains authoritative: it never consults the scheduler's
+	// running-server policy and still stages the reviewed bytes.
+	require.NoError(t, store.UpdateServerStatus(ctx, server.ID, storage.StatusStopped))
+	fetcher.onFetch = func(string) {
+		require.NoError(t, store.UpdateServerStatus(ctx, server.ID, storage.StatusRunning))
+	}
+	res, err := svc.UpdateMod(ctx, connect.NewRequest(modUpdateRequest(server.ID, installedModDigest("installed"))))
+	require.NoError(t, err)
+	require.Len(t, res.Msg.GetStagedUpdates(), 1)
+	require.Equal(t, "staged", res.Msg.GetStagedUpdates()[0].GetOutcome())
+	require.NotEmpty(t, res.Msg.GetUpdateBatchId())
+	require.Len(t, stagedFiles(t, server.DataPath), 1)
+}
+
+type failSecondCandidateOnce struct {
+	calls  []string
+	failed bool
+}
+
+func (f *failSecondCandidateOnce) Fetch(_ context.Context, _ *storage.ServerConfig, _, _, name, _, _, _ string, _ int64) ([]byte, int64, string, error) {
+	f.calls = append(f.calls, name)
+	if name == "b.jar" && !f.failed {
+		f.failed = true
+		return nil, 0, "transient_download", errors.New("candidate download unavailable")
+	}
+	data := []byte("next-" + name[:1])
+	return data, int64(len(data)), "", nil
+}
+
+func TestScheduledRetryDoesNotCountAlreadyStagedModAsRefused(t *testing.T) {
+	ctx := context.Background()
+	store, server, um := newContentStageFixture(t, "mod-policy-retry-report", storage.StatusStopped)
+	mods := filepath.Join(server.DataPath, "mods")
+	require.NoError(t, os.MkdirAll(mods, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(mods, "a.jar"), []byte("installed-a"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(mods, "b.jar"), []byte("installed-b"), 0o600))
+
+	fetcher := &failSecondCandidateOnce{}
+	svc := NewModService(store, nil, um, logger.New())
+	svc.SetModUpdateLookup(twoModPreviewFixture{})
+	svc.SetModCandidateFetcher(fetcher)
+	sched := scheduler.NewScheduler(store, nil, nil, nil, nil, logger.New())
+	sched.SetModUpdatePlanner(svc)
+	task := &storage.ScheduledTask{
+		ID: "retry-report", ServerID: server.ID, Name: "test staged count",
+		TaskType: storage.TaskTypeModUpdate, Status: storage.TaskStatusEnabled,
+		Schedule: storage.ScheduleTypeCron, CronExpr: "0 3 * * *", RetryCount: 1, RetryDelay: 1,
+		Config: `{"enabled":true,"max_updates_per_run":2}`,
+	}
+	require.NoError(t, store.CreateScheduledTask(ctx, task))
+	execution, err := sched.TriggerTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.ExecutionStatusCompleted, execution.Status)
+	require.Equal(t, 1, execution.RetryNum)
+	require.Equal(t, "staged 2 compatible update(s); 0 refused and left untouched", execution.Output)
+	require.Equal(t, []string{"a.jar", "b.jar", "b.jar"}, fetcher.calls)
+	require.Len(t, stagedFiles(t, server.DataPath), 2)
+	stored, err := store.GetScheduledTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stored.NextRun, "manual execution can advance an observed NULL deadline")
+	require.NotNil(t, stored.LastRun)
+}
+
+func TestScheduledStagingStorageFailureIsRetryableAndPreservesStagedItems(t *testing.T) {
+	ctx := context.Background()
+	store, server, um := newContentStageFixture(t, "mod-policy-stage-storage", storage.StatusStopped)
+	mods := filepath.Join(server.DataPath, "mods")
+	require.NoError(t, os.MkdirAll(mods, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(mods, "a.jar"), []byte("installed-a"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(mods, "b.jar"), []byte("installed-b"), 0o600))
+
+	svc := NewModService(store, nil, um, logger.New())
+	svc.SetModUpdateLookup(twoModPreviewFixture{})
+	svc.SetModCandidateFetcher(&modUpdateFetchByFileFixture{data: map[string][]byte{
+		"a.jar": []byte("next-a"), "b.jar": []byte("next-b"),
+	}})
+
+	const callbackName = "fixture:fail-second-staged-content"
+	require.NoError(t, store.DB().Callback().Create().Before("gorm:create").Register(
+		callbackName,
+		func(tx *gorm.DB) {
+			row, ok := tx.Statement.Dest.(*storage.StagedContentChange)
+			if !ok || row.FileName != "b.jar" {
+				return
+			}
+			_ = tx.AddError(errors.New("storage write failed"))
+		},
+	))
+
+	report, err := svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{
+		Enabled: true, MaxUpdatesPerRun: 2,
+	})
+	require.ErrorContains(t, err, "storage write failed", "a per-item storage failure must reach the scheduler retry policy")
+	require.Equal(t, 1, report.Staged, "items staged before the failure stay committed")
+	require.Equal(t, 1, report.Refused)
+	require.NotEmpty(t, report.BatchID)
+
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	rows, err := store.ListBatchContent(ctx, batch.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "a.jar", rows[0].FileName)
+
+	require.NoError(t, store.DB().Callback().Create().Remove(callbackName))
+	report, err = svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{
+		Enabled: true, MaxUpdatesPerRun: 2,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, report.Staged, "the retry stages only the file that failed")
+	require.Equal(t, 1, report.Skipped, "the already committed item is skipped")
+	require.Zero(t, report.Refused)
+	rows, err = store.ListBatchContent(ctx, batch.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 2, "the committed item must not be staged twice")
+}
+
+func TestScheduledStagingValidationRefusalIsNotRetryable(t *testing.T) {
+	ctx := context.Background()
+	store, server, um := newContentStageFixture(t, "mod-policy-stage-validation", storage.StatusStopped)
+	mods := filepath.Join(server.DataPath, "mods")
+	require.NoError(t, os.MkdirAll(mods, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(mods, "mod.jar"), []byte("installed"), 0o600))
+
+	// The fetcher claims success but returns bytes that do not match the
+	// reviewed digest. Staging refuses them definitively; a retry cannot help.
+	svc := NewModService(store, nil, um, logger.New())
+	svc.SetModUpdateLookup(newPreviewFixture())
+	svc.SetModCandidateFetcher(&modUpdateFetchFixture{data: []byte("tampered")})
+
+	report, err := svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{Enabled: true})
+	require.NoError(t, err, "a definitive validation refusal is an ordinary policy outcome")
+	require.Zero(t, report.Staged)
+	require.Equal(t, 1, report.Refused)
+	require.NotEmpty(t, report.Reasons)
+	require.Empty(t, stagedFiles(t, server.DataPath))
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	if batch != nil {
+		rows, err := store.ListBatchContent(ctx, batch.ID)
+		require.NoError(t, err)
+		require.Empty(t, rows)
+	}
+}
+
+func TestScheduledIdleWindowStagesThroughRealPlanner(t *testing.T) {
+	ctx := context.Background()
+	store, server, um := newContentStageFixture(t, "mod-policy-idle", storage.StatusStopped)
+	mods := filepath.Join(server.DataPath, "mods")
+	require.NoError(t, os.MkdirAll(mods, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(mods, "mod.jar"), []byte("installed"), 0o600))
+
+	svc := NewModService(store, nil, um, logger.New())
+	svc.SetModUpdateLookup(newPreviewFixture())
+	svc.SetModCandidateFetcher(&modUpdateFetchFixture{data: []byte("next")})
+
+	report, err := svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{
+		Enabled: true, Window: "idle", IdleMinutes: 15,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, report.Staged)
+	require.Zero(t, report.Refused)
+	require.NotEmpty(t, report.BatchID)
+	require.Empty(t, report.Reasons)
+
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	require.Equal(t, batch.ID, report.BatchID)
+	require.Equal(t, string(storage.UpdateWindowIdle), batch.Window)
+	require.Equal(t, 15, batch.IdleMinutes)
+	require.Nil(t, batch.ApplyAt)
+	live, err := os.ReadFile(filepath.Join(mods, "mod.jar"))
+	require.NoError(t, err)
+	require.Equal(t, "installed", string(live))
+}
+
+type scheduledLookupFailure struct {
+	*modPreviewFixture
+	failProject bool
+	failPage    int
+	calls       int
+}
+
+func (f *scheduledLookupFailure) CompatibleUpdatesByFileHash(ctx context.Context, hashes []string, loader, game string) (map[string]modrinth.Version, error) {
+	f.calls++
+	if f.calls == f.failPage {
+		return nil, errors.New("provider update lookup unavailable")
+	}
+	return f.modPreviewFixture.CompatibleUpdatesByFileHash(ctx, hashes, loader, game)
+}
+
+func (f *scheduledLookupFailure) GetProjects(ctx context.Context, ids []string) ([]modrinth.ProjectDetails, error) {
+	if f.failProject {
+		return nil, errors.New("provider project lookup unavailable")
+	}
+	return f.modPreviewFixture.GetProjects(ctx, ids)
+}
+
+func TestScheduledProviderFailuresRetryEvenWithSomeStagedUpdates(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		projects   bool
+		page, want int
+	}{
+		{name: "project lookup", projects: true},
+		{name: "partial update lookup", page: 2, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store, server, um := newContentStageFixture(t, "mod-policy-provider", storage.StatusStopped)
+			mods := filepath.Join(server.DataPath, "mods")
+			require.NoError(t, os.MkdirAll(mods, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(mods, "000.jar"), []byte("installed"), 0o600))
+			if tc.want > 0 {
+				for i := 1; i <= 100; i++ {
+					name := fmt.Sprintf("%03d.jar", i)
+					require.NoError(t, os.WriteFile(filepath.Join(mods, name), []byte(name), 0o600))
+				}
+			}
+			svc := NewModService(store, nil, um, logger.New())
+			svc.SetModUpdateLookup(&scheduledLookupFailure{
+				modPreviewFixture: newPreviewFixture(), failProject: tc.projects, failPage: tc.page,
+			})
+			svc.SetModCandidateFetcher(&modUpdateFetchFixture{data: []byte("next")})
+			report, err := svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{Enabled: true})
+			require.ErrorContains(t, err, "Provider lookup failed: Try again later.")
+			require.NotContains(t, err.Error(), "provider project lookup unavailable",
+				"provider diagnostics stay server-side and out of the refusal reason")
+			require.Equal(t, tc.want, report.Staged)
+		})
+	}
+}
+
+func TestScheduledInventoryReadFailureIsRetryable(t *testing.T) {
+	ctx := context.Background()
+	store, server, um := newContentStageFixture(t, "mod-policy-inventory", storage.StatusStopped)
+	require.NoError(t, os.WriteFile(filepath.Join(server.DataPath, "mods"), []byte("unexpected file"), 0o600))
+	svc := NewModService(store, nil, um, logger.New())
+	_, err := svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{Enabled: true})
+	require.ErrorContains(t, err, "read installed mods directory")
+}
+
+func TestTransientProviderFailureReturnsRetryableError(t *testing.T) {
+	ctx := context.Background()
+	store, server, um := newContentStageFixture(t, "mod-policy-transient", storage.StatusStopped)
+	mods := filepath.Join(server.DataPath, "mods")
+	require.NoError(t, os.MkdirAll(mods, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(mods, "mod.jar"), []byte("installed"), 0o600))
+
+	fetcher := &modUpdateFetchFixture{outcome: "transient_download", err: errors.New("provider temporarily unavailable")}
+	svc := NewModService(store, nil, um, logger.New())
+	svc.SetModUpdateLookup(newPreviewFixture())
+	svc.SetModCandidateFetcher(fetcher)
+
+	report, err := svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{Enabled: true})
+	require.Error(t, err, "a transient download must reach the scheduler retry policy")
+	require.Contains(t, err.Error(), "provider temporarily unavailable")
+	require.NotEmpty(t, report.Reasons)
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.Nil(t, batch, "no batch should be committed when nothing staged")
+
+	fetcher.outcome, fetcher.err, fetcher.data = "", nil, []byte("next")
+	report, err = svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{Enabled: true})
+	require.NoError(t, err)
+	require.Equal(t, 1, report.Staged, "the retry must stage through the real planner")
+	require.NotEmpty(t, report.BatchID)
+}
+
+func TestStageAvailableUpdatesRefusesTransportOnlyNode(t *testing.T) {
+	store, server, rt, _ := transportContentFixture(t)
+	svc := NewModService(store, nil, nil, logger.New())
+	svc.SetStorageResolver(nodestorage.NewResolver(rt))
+
+	_, err := svc.StageAvailableUpdates(context.Background(), server.ID, storage.ModUpdateTaskConfig{Enabled: true})
+	require.Error(t, err)
+	require.ErrorIs(t, err, nodestorage.ErrUnavailable)
+	require.Contains(t, err.Error(), "transport-only")
+	require.Contains(t, err.Error(), "mod update staging")
+	require.Zero(t, rt.opened, "refusal must happen before touching node storage")
+}
+
+type currentModPreviewFixture struct{}
+
+func (currentModPreviewFixture) VersionsByFileHash(_ context.Context, hashes []string) (map[string]modrinth.Version, error) {
+	out := make(map[string]modrinth.Version, len(hashes))
+	for _, hash := range hashes {
+		v := versionFor("project-current", hash, "mod.jar")
+		v.DatePublished = "2025-02-01T00:00:00Z"
+		out[hash] = v
+	}
+	return out, nil
+}
+
+func (currentModPreviewFixture) CompatibleUpdatesByFileHash(_ context.Context, hashes []string, _, _ string) (map[string]modrinth.Version, error) {
+	out := make(map[string]modrinth.Version, len(hashes))
+	for _, hash := range hashes {
+		v := versionFor("project-current", hash, "mod.jar")
+		v.DatePublished = "2025-02-01T00:00:00Z"
+		out[hash] = v
+	}
+	return out, nil
+}
+
+func (currentModPreviewFixture) GetProjects(_ context.Context, _ []string) ([]modrinth.ProjectDetails, error) {
+	return []modrinth.ProjectDetails{{ID: "project-current", ServerSide: "required"}}, nil
+}
+
+func TestScheduledModUpdateCurrentModIsNotCountedAsRefused(t *testing.T) {
+	ctx := context.Background()
+	store, server, um := newContentStageFixture(t, "mod-policy-current", storage.StatusStopped)
+	mods := filepath.Join(server.DataPath, "mods")
+	require.NoError(t, os.MkdirAll(mods, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(mods, "mod.jar"), []byte("installed"), 0o600))
+
+	svc := NewModService(store, nil, um, logger.New())
+	svc.SetModUpdateLookup(currentModPreviewFixture{})
+	report, err := svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{Enabled: true})
+	require.NoError(t, err)
+	require.Zero(t, report.Staged)
+	require.Zero(t, report.Refused, "a mod already on the compatible release is not a refusal")
+	require.Empty(t, report.BatchID)
+	require.Empty(t, report.Reasons)
 }

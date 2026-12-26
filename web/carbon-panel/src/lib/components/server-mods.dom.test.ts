@@ -94,6 +94,7 @@ class ControllableXhr implements UploadXhr {
 const { rpcClient } = await import('$lib/api/rpc-client');
 const originalModClient = rpcClient.mod;
 const originalUploadClient = rpcClient.upload;
+const originalTaskClient = { ...rpcClient.task };
 function stubUploadClient(): void {
 	(rpcClient as unknown as { upload: unknown }).upload = {
 		initUpload: async ({ filename }: { filename?: string }) => ({
@@ -110,6 +111,7 @@ afterEach(() => {
 	successToasts.length = 0;
 	(rpcClient as unknown as { mod: typeof originalModClient }).mod = originalModClient;
 	(rpcClient as unknown as { upload: typeof originalUploadClient }).upload = originalUploadClient;
+	Object.assign(rpcClient.task, originalTaskClient);
 	pendingUploads.clear();
 	localStorage.removeItem('chunked_upload_sessions');
 });
@@ -207,6 +209,13 @@ const server = create(ServerSchema, {
 });
 
 function mountUiFor(serverValue: typeof server, extraProps: Record<string, unknown> = {}) {
+	// The tab loads the per-server mod-update policy on mount. Stub the task
+	// seam so tests covering mod call sites receive an explicit empty policy
+	// instead of letting the real client fail and add a policy toast.
+	Object.assign(rpcClient.task, {
+		listTasks: async () => ({ tasks: [] }),
+		listTaskExecutions: async () => ({ executions: [] })
+	});
 	const target = document.createElement('div');
 	document.body.appendChild(target);
 	const instance = mount(ServerMods as never, {
