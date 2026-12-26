@@ -492,7 +492,38 @@ func (s *Store) DiscardUpdateBatchState(ctx context.Context, batchID string) err
 	})
 }
 
+func retainedUpdateBatchReasonTx(tx *gorm.DB, batchID string) (string, error) {
+	var batch ServerUpdateBatch
+	if err := tx.Where("id = ?", batchID).First(&batch).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	if batch.PublishedAt != nil {
+		return fmt.Sprintf("batch %s is already published and awaiting cleanup", batch.ID), nil
+	}
+	if batch.SealedAt != nil {
+		return fmt.Sprintf("batch %s is sealed for an active or incomplete publication", batch.ID), nil
+	}
+	var applied int64
+	if err := tx.Model(&StagedContentChange{}).
+		Where("batch_id = ? AND status = ?", batchID, StagedStatusApplied).
+		Count(&applied).Error; err != nil {
+		return "", err
+	}
+	if applied > 0 {
+		return fmt.Sprintf("batch %s still has %d applied content row(s) awaiting resolution", batch.ID, applied), nil
+	}
+	return "", nil
+}
+
 func discardUpdateBatchStateTx(tx *gorm.DB, batchID string) error {
+	if reason, err := retainedUpdateBatchReasonTx(tx, batchID); err != nil {
+		return err
+	} else if reason != "" {
+		return fmt.Errorf("%w: %s", ErrUpdateBatchConflict, reason)
+	}
 	applied, err := batchHasAppliedRuntimeEngineChange(tx, batchID)
 	if err != nil {
 		return err
@@ -670,28 +701,7 @@ func (s *Store) DiscardBatchItemExpecting(ctx context.Context, serverID, batchID
 			return err
 		}
 
-		contentLeft, err := hasBatchContent(tx, batchID)
-		if err != nil {
-			return err
-		}
-		configLeft, err := hasBatchConfig(tx, batchID)
-		if err != nil {
-			return err
-		}
-		runtimeLeft, err := hasPendingBatchRuntime(tx, batchID)
-		if err != nil {
-			return err
-		}
-		routingLeft, err := hasPendingBatchRouting(tx, batchID)
-		if err != nil {
-			return err
-		}
-		if !contentLeft && !configLeft && !runtimeLeft && !routingLeft {
-			return tx.Model(&ServerUpdateBatch{}).
-				Where("id = ? AND status = ?", batchID, UpdateBatchOpen).
-				Updates(map[string]any{"status": UpdateBatchDiscarded, "open_key": nil}).Error
-		}
-		return nil
+		return closeBatchIfNoPendingWork(tx, batchID)
 	})
 	if err != nil {
 		return nil, err
@@ -883,6 +893,11 @@ func hasBatchConfig(tx *gorm.DB, batchID string) (bool, error) {
 // the same outcome as discarding the last item instead of leaving an empty open
 // batch behind.
 func closeBatchIfNoPendingWork(tx *gorm.DB, batchID string) error {
+	if reason, err := retainedUpdateBatchReasonTx(tx, batchID); err != nil {
+		return err
+	} else if reason != "" {
+		return nil
+	}
 	content, err := hasBatchContent(tx, batchID)
 	if err != nil {
 		return err

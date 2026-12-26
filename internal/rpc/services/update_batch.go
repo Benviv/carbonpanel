@@ -221,6 +221,9 @@ func (s *ConfigService) runDiscard(ctx context.Context, server *storage.Server, 
 	if errors.As(err, &refusal) {
 		return refusal
 	}
+	if errors.Is(err, storage.ErrActiveOperation) || errors.Is(err, operation.ErrInProgress) {
+		return connect.NewError(connect.CodeAborted, fmt.Errorf("another operation owns the server; retry after it finishes: %w", err))
+	}
 	if errors.Is(err, storage.ErrUpdateBatchConflict) || errors.Is(err, storage.ErrNoOpenUpdateBatch) {
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	}

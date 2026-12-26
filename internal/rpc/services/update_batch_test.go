@@ -253,6 +253,20 @@ func TestUpdateBatchListsAndDiscardsWithoutTouchingLiveFiles(t *testing.T) {
 	require.Empty(t, stagedFiles(t, data))
 }
 
+func TestDiscardUpdateBatchReportsJournalContentionAsAborted(t *testing.T) {
+	ctx := context.Background()
+	svc, store := setupConfigTestService(t)
+	server := &storage.Server{ID: "discard-contended", Name: "discard-contended", DataPath: t.TempDir(), Status: storage.StatusRunning}
+	require.NoError(t, store.CreateServer(ctx, server))
+	_, _, err := store.BeginServerOperation(ctx, server.ID, server.NodeID, server.ContainerID,
+		"staging-holder", "update-mod", operation.Digest("update-mod", server))
+	require.NoError(t, err)
+
+	_, err = svc.DiscardUpdateBatch(ctx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{ServerId: server.ID}))
+	require.Equal(t, connect.CodeAborted, connect.CodeOf(err), "%v", err)
+	require.Contains(t, err.Error(), "another operation owns the server")
+}
+
 func TestStaleBatchIdentityCannotRetargetOrDeleteReplacement(t *testing.T) {
 	ctx := context.Background()
 	svc, store := setupConfigTestService(t)

@@ -8,3 +8,4 @@
 - [Known gaps — Current gaps + How to use this](known-gaps-current-gaps.md) — A bind-mounted world is not quota-limited by Docker. storage.container_writable_mb
 - [Known gaps — Read next](known-gaps-read-next.md) — Detailed guidance on read next.
 - [Remote node fallback](remote-node-fallback.md) — Operations that cannot resolve a remote node must error instead of using the controller's Docker socket.
+- [Timed/idle staged publication — missing batch phase record](staged-publication-timed-outcome.md) — Timed/idle ApplyBatch retains uncertain outcomes through RunJournaledOutcome, but lacks server_update_publications phase records, treats plain untyped errors as definite, and keeps a config-only crash window before publish.
