@@ -38,8 +38,6 @@ sources:
   honors or ignores cgroup and storage-opt flags remains OSS-247; the panel does
   not claim kernel enforcement from `/info` flags alone.
 
-- `internal/docker/freezer.go` takes a `ContainerFreezer` seam, but
-  `cmd/carbon-panel` wires it to the local client unconditionally.
 - Remote nodes without a controller-side storage mount can use the
   `carbon-storage` JSON accessor worker when `storage.worker_image` is set
   (Docker one-shot attach). File RPCs that open the injected storage resolver use it
