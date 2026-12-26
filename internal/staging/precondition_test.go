@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
@@ -159,4 +160,166 @@ func TestPublishAcceptsUnchangedLiveFile(t *testing.T) {
 	current, err := os.ReadFile(live)
 	require.NoError(t, err)
 	require.Equal(t, "candidate", string(current))
+}
+
+func TestDueModBatchPublishesWithoutApplyingFutureCronItem(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{ID: "due-mod", Name: "due-mod", DataPath: data, Status: storage.StatusRunning}
+	require.NoError(t, store.CreateServer(ctx, server))
+	cfg := store.CreateDefaultServerConfig(server.ID)
+	require.NoError(t, store.SaveServerConfig(ctx, cfg))
+	setReviewedRuntimeTarget(t, store, server.ID)
+
+	cron, err := store.StageConfigChange(ctx, server.ID,
+		map[string]any{"motd": "nightly"}, storage.StagedApplyScheduled, "0 3 * * *")
+	require.NoError(t, err)
+	when := time.Now().Add(-time.Minute).UTC()
+	_, err = store.SetOpenBatchWindow(ctx, server.ID, storage.UpdateWindowAtTime, &when, 0)
+	require.NoError(t, err)
+
+	live := filepath.Join(data, "mods", "mod.jar")
+	require.NoError(t, os.MkdirAll(filepath.Dir(live), 0o700))
+	require.NoError(t, os.WriteFile(live, []byte("installed"), 0o600))
+	require.NoError(t, store.DB().WithContext(ctx).Create(&storage.StagedContentChange{
+		ID: uuid.NewString(), ServerID: server.ID, Kind: storage.StagedKindMod,
+		BatchID: cron.BatchID, Status: storage.StagedStatusStaged,
+		Action: storage.StagedActionReplace, TargetPath: "mods/mod.jar",
+		StagePath:              ".carbon-panel/staged/candidate/mod.jar",
+		FileName:               "mod.jar",
+		ExpectedLiveSha512:     digest512("installed"),
+		ReviewedRuntimeLoader:  "fabric",
+		ReviewedRuntimeVersion: "1.21.1",
+		ApprovedSha512:         digest512("candidate"),
+		ApprovedProvider:       "modrinth",
+		ApprovedProjectID:      "project",
+		ApprovedVersionID:      "release",
+		ApprovedFilename:       "mod.jar",
+	}).Error)
+	cron, err = store.GetStagedConfigChange(ctx, cron.ID)
+	require.NoError(t, err)
+	acc, err := nodestorage.NewLocal(data)
+	require.NoError(t, err)
+	require.NoError(t, acc.MkdirAll(".carbon-panel/staged/candidate"))
+	require.NoError(t, acc.WriteFile(".carbon-panel/staged/candidate/mod.jar", []byte("candidate")))
+	require.NoError(t, acc.Close())
+
+	var publishes int
+	require.NoError(t, Sweep(ctx, store, nil, time.Now(), nil,
+		func(context.Context, *storage.Server, Plan) error { publishes++; return nil }))
+	published, err := os.ReadFile(live)
+	require.NoError(t, err)
+	require.Equal(t, "candidate", string(published), "the due mod update must publish")
+	require.GreaterOrEqual(t, publishes, 1)
+
+	staged, err := store.GetStagedConfigChange(ctx, cron.ID)
+	require.NoError(t, err)
+	require.Equal(t, cron, staged)
+	require.Equal(t, storage.StagedStatusStaged, staged.Status, "cron item must not be applied early")
+	require.Equal(t, storage.StagedApplyScheduled, staged.ApplyMode)
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch, "the cron row keeps its batch and schedule")
+	require.Equal(t, string(storage.UpdateWindowNextRestart), batch.Window)
+	current, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotEqual(t, "nightly", valueOf(current.MOTD))
+
+	_, err = store.ApplyStagedConfigChange(ctx, cron.ID)
+	require.NoError(t, err)
+	current, err = store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, "nightly", valueOf(current.MOTD))
+}
+
+func valueOf(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func TestStaleCronBaseCannotBlockDueModPublication(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{ID: "stale-cron", Name: "stale-cron", DataPath: data, Status: storage.StatusRunning}
+	require.NoError(t, store.CreateServer(ctx, server))
+	cfg := store.CreateDefaultServerConfig(server.ID)
+	require.NoError(t, store.SaveServerConfig(ctx, cfg))
+	setReviewedRuntimeTarget(t, store, server.ID)
+	cron, err := store.StageConfigChange(ctx, server.ID,
+		map[string]any{"motd": "nightly"}, storage.StagedApplyScheduled, "0 3 * * *")
+	require.NoError(t, err)
+
+	rolledBackCron := &storage.StagedConfigChange{
+		ID:          uuid.NewString(),
+		ServerID:    server.ID,
+		BatchID:     cron.BatchID,
+		Payload:     `{"difficulty":"hard"}`,
+		BasePayload: `{"difficulty":"easy"}`,
+		ApplyMode:   storage.StagedApplyScheduled,
+		CronExpr:    "30 3 * * *",
+		Status:      storage.StagedStatusStaged,
+		CreatedAt:   time.Now(),
+	}
+	require.NoError(t, store.DB().Create(rolledBackCron).Error)
+	_, err = store.ApplyStagedConfigChange(ctx, rolledBackCron.ID)
+	require.NoError(t, err)
+	rolledBackCron, err = store.RollbackStagedConfigChange(ctx, rolledBackCron.ID)
+	require.NoError(t, err)
+	rolledBackCron, err = store.GetStagedConfigChange(ctx, rolledBackCron.ID)
+	require.NoError(t, err)
+
+	cfg, err = store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	changed := "changed-since-cron-stage"
+	cfg.MOTD = &changed
+	require.NoError(t, store.SaveServerConfig(ctx, cfg))
+
+	when := time.Now().Add(-time.Minute).UTC()
+	_, err = store.SetOpenBatchWindow(ctx, server.ID, storage.UpdateWindowAtTime, &when, 0)
+	require.NoError(t, err)
+	live := filepath.Join(data, "mods", "mod.jar")
+	require.NoError(t, os.MkdirAll(filepath.Dir(live), 0o700))
+	require.NoError(t, os.WriteFile(live, []byte("installed"), 0o600))
+	require.NoError(t, store.DB().WithContext(ctx).Create(&storage.StagedContentChange{
+		ID: uuid.NewString(), ServerID: server.ID, Kind: storage.StagedKindMod,
+		BatchID: cron.BatchID, Status: storage.StagedStatusStaged,
+		Action: storage.StagedActionReplace, TargetPath: "mods/mod.jar",
+		StagePath:              ".carbon-panel/staged/candidate/mod.jar",
+		FileName:               "mod.jar",
+		ExpectedLiveSha512:     digest512("installed"),
+		ReviewedRuntimeLoader:  "fabric",
+		ReviewedRuntimeVersion: "1.21.1",
+		ApprovedSha512:         digest512("candidate"),
+		ApprovedProvider:       "modrinth",
+		ApprovedProjectID:      "project",
+		ApprovedVersionID:      "release",
+		ApprovedFilename:       "mod.jar",
+	}).Error)
+	cron, err = store.GetStagedConfigChange(ctx, cron.ID)
+	require.NoError(t, err)
+	acc, err := nodestorage.NewLocal(data)
+	require.NoError(t, err)
+	require.NoError(t, acc.MkdirAll(".carbon-panel/staged/candidate"))
+	require.NoError(t, acc.WriteFile(".carbon-panel/staged/candidate/mod.jar", []byte("candidate")))
+	require.NoError(t, acc.Close())
+
+	require.NoError(t, Sweep(ctx, store, nil, time.Now(), nil,
+		func(context.Context, *storage.Server, Plan) error { return nil }))
+	published, err := os.ReadFile(live)
+	require.NoError(t, err)
+	require.Equal(t, "candidate", string(published), "a stale cron base must not block the due mod batch")
+	staged, err := store.GetStagedConfigChange(ctx, cron.ID)
+	require.NoError(t, err)
+	require.Equal(t, cron, staged)
+	require.Equal(t, storage.StagedStatusStaged, staged.Status)
+	stillRolledBack, err := store.GetStagedConfigChange(ctx, rolledBackCron.ID)
+	require.NoError(t, err)
+	require.Equal(t, rolledBackCron, stillRolledBack)
+
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	require.Equal(t, string(storage.UpdateWindowNextRestart), batch.Window)
 }

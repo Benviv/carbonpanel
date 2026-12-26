@@ -305,6 +305,182 @@ func (x *InstalledModUpdate) GetCandidateFilename() string {
 	return ""
 }
 
+// One operator-reviewed replacement. The service re-verifies the installed
+// fingerprint and the provider release before it stages any bytes.
+type ModUpdateSelection struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	ModId              string                 `protobuf:"bytes,1,opt,name=mod_id,json=modId,proto3" json:"mod_id,omitempty"`
+	FileName           string                 `protobuf:"bytes,2,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"`
+	InstalledSha512    string                 `protobuf:"bytes,3,opt,name=installed_sha512,json=installedSha512,proto3" json:"installed_sha512,omitempty"`
+	CandidateVersionId string                 `protobuf:"bytes,4,opt,name=candidate_version_id,json=candidateVersionId,proto3" json:"candidate_version_id,omitempty"`
+	CandidateSha512    string                 `protobuf:"bytes,5,opt,name=candidate_sha512,json=candidateSha512,proto3" json:"candidate_sha512,omitempty"`
+	CandidateFilename  string                 `protobuf:"bytes,6,opt,name=candidate_filename,json=candidateFilename,proto3" json:"candidate_filename,omitempty"`
+	// Distinguishes active (mods/) vs disabled (mods_disabled/) copies when
+	// both share the same filename and bytes.
+	Enabled       *bool `protobuf:"varint,7,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ModUpdateSelection) Reset() {
+	*x = ModUpdateSelection{}
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModUpdateSelection) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModUpdateSelection) ProtoMessage() {}
+
+func (x *ModUpdateSelection) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModUpdateSelection.ProtoReflect.Descriptor instead.
+func (*ModUpdateSelection) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *ModUpdateSelection) GetModId() string {
+	if x != nil {
+		return x.ModId
+	}
+	return ""
+}
+
+func (x *ModUpdateSelection) GetFileName() string {
+	if x != nil {
+		return x.FileName
+	}
+	return ""
+}
+
+func (x *ModUpdateSelection) GetInstalledSha512() string {
+	if x != nil {
+		return x.InstalledSha512
+	}
+	return ""
+}
+
+func (x *ModUpdateSelection) GetCandidateVersionId() string {
+	if x != nil {
+		return x.CandidateVersionId
+	}
+	return ""
+}
+
+func (x *ModUpdateSelection) GetCandidateSha512() string {
+	if x != nil {
+		return x.CandidateSha512
+	}
+	return ""
+}
+
+func (x *ModUpdateSelection) GetCandidateFilename() string {
+	if x != nil {
+		return x.CandidateFilename
+	}
+	return ""
+}
+
+func (x *ModUpdateSelection) GetEnabled() bool {
+	if x != nil && x.Enabled != nil {
+		return *x.Enabled
+	}
+	return false
+}
+
+// Per-selection outcome of a staging request.
+type StagedModUpdate struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	ModId    string                 `protobuf:"bytes,1,opt,name=mod_id,json=modId,proto3" json:"mod_id,omitempty"`
+	FileName string                 `protobuf:"bytes,2,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"`
+	StagedId string                 `protobuf:"bytes,3,opt,name=staged_id,json=stagedId,proto3" json:"staged_id,omitempty"`
+	// staged, already_staged, already_selected, retryable, transient_download,
+	// refused_drift, refused_provider, refused_download, refused_checksum,
+	// refused_stale_preview, refused_limit, error
+	Outcome       string `protobuf:"bytes,4,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	Reason        string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StagedModUpdate) Reset() {
+	*x = StagedModUpdate{}
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StagedModUpdate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StagedModUpdate) ProtoMessage() {}
+
+func (x *StagedModUpdate) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StagedModUpdate.ProtoReflect.Descriptor instead.
+func (*StagedModUpdate) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *StagedModUpdate) GetModId() string {
+	if x != nil {
+		return x.ModId
+	}
+	return ""
+}
+
+func (x *StagedModUpdate) GetFileName() string {
+	if x != nil {
+		return x.FileName
+	}
+	return ""
+}
+
+func (x *StagedModUpdate) GetStagedId() string {
+	if x != nil {
+		return x.StagedId
+	}
+	return ""
+}
+
+func (x *StagedModUpdate) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+func (x *StagedModUpdate) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 // Server mods request
 type ListModsRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
@@ -317,7 +493,7 @@ type ListModsRequest struct {
 
 func (x *ListModsRequest) Reset() {
 	*x = ListModsRequest{}
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[2]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -329,7 +505,7 @@ func (x *ListModsRequest) String() string {
 func (*ListModsRequest) ProtoMessage() {}
 
 func (x *ListModsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[2]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -342,7 +518,7 @@ func (x *ListModsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListModsRequest.ProtoReflect.Descriptor instead.
 func (*ListModsRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{2}
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ListModsRequest) GetServerId() string {
@@ -369,7 +545,7 @@ type ListModsResponse struct {
 
 func (x *ListModsResponse) Reset() {
 	*x = ListModsResponse{}
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[3]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -381,7 +557,7 @@ func (x *ListModsResponse) String() string {
 func (*ListModsResponse) ProtoMessage() {}
 
 func (x *ListModsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[3]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -394,7 +570,7 @@ func (x *ListModsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListModsResponse.ProtoReflect.Descriptor instead.
 func (*ListModsResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{3}
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ListModsResponse) GetMods() []*Mod {
@@ -415,7 +591,7 @@ type GetModRequest struct {
 
 func (x *GetModRequest) Reset() {
 	*x = GetModRequest{}
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[4]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -427,7 +603,7 @@ func (x *GetModRequest) String() string {
 func (*GetModRequest) ProtoMessage() {}
 
 func (x *GetModRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[4]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -440,7 +616,7 @@ func (x *GetModRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetModRequest.ProtoReflect.Descriptor instead.
 func (*GetModRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{4}
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GetModRequest) GetServerId() string {
@@ -467,7 +643,7 @@ type GetModResponse struct {
 
 func (x *GetModResponse) Reset() {
 	*x = GetModResponse{}
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[5]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -479,7 +655,7 @@ func (x *GetModResponse) String() string {
 func (*GetModResponse) ProtoMessage() {}
 
 func (x *GetModResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[5]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -492,7 +668,7 @@ func (x *GetModResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetModResponse.ProtoReflect.Descriptor instead.
 func (*GetModResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{5}
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *GetModResponse) GetMod() *Mod {
@@ -519,7 +695,7 @@ type ImportUploadedModRequest struct {
 
 func (x *ImportUploadedModRequest) Reset() {
 	*x = ImportUploadedModRequest{}
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[6]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -531,7 +707,7 @@ func (x *ImportUploadedModRequest) String() string {
 func (*ImportUploadedModRequest) ProtoMessage() {}
 
 func (x *ImportUploadedModRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[6]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -544,7 +720,7 @@ func (x *ImportUploadedModRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportUploadedModRequest.ProtoReflect.Descriptor instead.
 func (*ImportUploadedModRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{6}
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ImportUploadedModRequest) GetServerId() string {
@@ -594,7 +770,7 @@ type ImportUploadedModResponse struct {
 
 func (x *ImportUploadedModResponse) Reset() {
 	*x = ImportUploadedModResponse{}
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[7]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -606,7 +782,7 @@ func (x *ImportUploadedModResponse) String() string {
 func (*ImportUploadedModResponse) ProtoMessage() {}
 
 func (x *ImportUploadedModResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[7]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -619,7 +795,7 @@ func (x *ImportUploadedModResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportUploadedModResponse.ProtoReflect.Descriptor instead.
 func (*ImportUploadedModResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{7}
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ImportUploadedModResponse) GetMod() *Mod {
@@ -645,19 +821,25 @@ func (x *ImportUploadedModResponse) GetStaged() bool {
 
 // Mod fields to update
 type UpdateModRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ServerId      string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
-	ModId         string                 `protobuf:"bytes,2,opt,name=mod_id,json=modId,proto3" json:"mod_id,omitempty"`
-	DisplayName   *string                `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3,oneof" json:"display_name,omitempty"`
-	Description   *string                `protobuf:"bytes,4,opt,name=description,proto3,oneof" json:"description,omitempty"`
-	Enabled       *bool                  `protobuf:"varint,5,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	ServerId    string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	ModId       string                 `protobuf:"bytes,2,opt,name=mod_id,json=modId,proto3" json:"mod_id,omitempty"`
+	DisplayName *string                `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3,oneof" json:"display_name,omitempty"`
+	Description *string                `protobuf:"bytes,4,opt,name=description,proto3,oneof" json:"description,omitempty"`
+	Enabled     *bool                  `protobuf:"varint,5,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
+	// A reviewed provider update stages exact replacement bytes into the
+	// server's open batch. This reuses this procedure's mods/update scope.
+	UpdateSelections  []*ModUpdateSelection `protobuf:"bytes,6,rep,name=update_selections,json=updateSelections,proto3" json:"update_selections,omitempty"`
+	UpdateWindow      ConfigApplyWindow     `protobuf:"varint,7,opt,name=update_window,json=updateWindow,proto3,enum=carbonpanel.v1.ConfigApplyWindow" json:"update_window,omitempty"`
+	UpdateApplyAtUnix int64                 `protobuf:"varint,8,opt,name=update_apply_at_unix,json=updateApplyAtUnix,proto3" json:"update_apply_at_unix,omitempty"`
+	UpdateIdleMinutes int32                 `protobuf:"varint,9,opt,name=update_idle_minutes,json=updateIdleMinutes,proto3" json:"update_idle_minutes,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *UpdateModRequest) Reset() {
 	*x = UpdateModRequest{}
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[8]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -669,7 +851,7 @@ func (x *UpdateModRequest) String() string {
 func (*UpdateModRequest) ProtoMessage() {}
 
 func (x *UpdateModRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[8]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -682,7 +864,7 @@ func (x *UpdateModRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateModRequest.ProtoReflect.Descriptor instead.
 func (*UpdateModRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{8}
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *UpdateModRequest) GetServerId() string {
@@ -720,17 +902,47 @@ func (x *UpdateModRequest) GetEnabled() bool {
 	return false
 }
 
+func (x *UpdateModRequest) GetUpdateSelections() []*ModUpdateSelection {
+	if x != nil {
+		return x.UpdateSelections
+	}
+	return nil
+}
+
+func (x *UpdateModRequest) GetUpdateWindow() ConfigApplyWindow {
+	if x != nil {
+		return x.UpdateWindow
+	}
+	return ConfigApplyWindow_CONFIG_APPLY_WINDOW_UNSPECIFIED
+}
+
+func (x *UpdateModRequest) GetUpdateApplyAtUnix() int64 {
+	if x != nil {
+		return x.UpdateApplyAtUnix
+	}
+	return 0
+}
+
+func (x *UpdateModRequest) GetUpdateIdleMinutes() int32 {
+	if x != nil {
+		return x.UpdateIdleMinutes
+	}
+	return 0
+}
+
 // Updated mod
 type UpdateModResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Mod           *Mod                   `protobuf:"bytes,1,opt,name=mod,proto3" json:"mod,omitempty"`
+	StagedUpdates []*StagedModUpdate     `protobuf:"bytes,2,rep,name=staged_updates,json=stagedUpdates,proto3" json:"staged_updates,omitempty"`
+	UpdateBatchId string                 `protobuf:"bytes,3,opt,name=update_batch_id,json=updateBatchId,proto3" json:"update_batch_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UpdateModResponse) Reset() {
 	*x = UpdateModResponse{}
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[9]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -742,7 +954,7 @@ func (x *UpdateModResponse) String() string {
 func (*UpdateModResponse) ProtoMessage() {}
 
 func (x *UpdateModResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[9]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -755,7 +967,7 @@ func (x *UpdateModResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateModResponse.ProtoReflect.Descriptor instead.
 func (*UpdateModResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{9}
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *UpdateModResponse) GetMod() *Mod {
@@ -763,6 +975,20 @@ func (x *UpdateModResponse) GetMod() *Mod {
 		return x.Mod
 	}
 	return nil
+}
+
+func (x *UpdateModResponse) GetStagedUpdates() []*StagedModUpdate {
+	if x != nil {
+		return x.StagedUpdates
+	}
+	return nil
+}
+
+func (x *UpdateModResponse) GetUpdateBatchId() string {
+	if x != nil {
+		return x.UpdateBatchId
+	}
+	return ""
 }
 
 // Mod to delete
@@ -776,7 +1002,7 @@ type DeleteModRequest struct {
 
 func (x *DeleteModRequest) Reset() {
 	*x = DeleteModRequest{}
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[10]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -788,7 +1014,7 @@ func (x *DeleteModRequest) String() string {
 func (*DeleteModRequest) ProtoMessage() {}
 
 func (x *DeleteModRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[10]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -801,7 +1027,7 @@ func (x *DeleteModRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteModRequest.ProtoReflect.Descriptor instead.
 func (*DeleteModRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{10}
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *DeleteModRequest) GetServerId() string {
@@ -828,7 +1054,7 @@ type DeleteModResponse struct {
 
 func (x *DeleteModResponse) Reset() {
 	*x = DeleteModResponse{}
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[11]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -840,7 +1066,7 @@ func (x *DeleteModResponse) String() string {
 func (*DeleteModResponse) ProtoMessage() {}
 
 func (x *DeleteModResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[11]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -853,7 +1079,7 @@ func (x *DeleteModResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteModResponse.ProtoReflect.Descriptor instead.
 func (*DeleteModResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{11}
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *DeleteModResponse) GetMessage() string {
@@ -881,7 +1107,7 @@ type FabricOptimizationMod struct {
 
 func (x *FabricOptimizationMod) Reset() {
 	*x = FabricOptimizationMod{}
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[12]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -893,7 +1119,7 @@ func (x *FabricOptimizationMod) String() string {
 func (*FabricOptimizationMod) ProtoMessage() {}
 
 func (x *FabricOptimizationMod) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[12]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -906,7 +1132,7 @@ func (x *FabricOptimizationMod) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FabricOptimizationMod.ProtoReflect.Descriptor instead.
 func (*FabricOptimizationMod) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{12}
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *FabricOptimizationMod) GetModId() string {
@@ -982,7 +1208,7 @@ type GetFabricOptimizationStackRequest struct {
 
 func (x *GetFabricOptimizationStackRequest) Reset() {
 	*x = GetFabricOptimizationStackRequest{}
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[13]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -994,7 +1220,7 @@ func (x *GetFabricOptimizationStackRequest) String() string {
 func (*GetFabricOptimizationStackRequest) ProtoMessage() {}
 
 func (x *GetFabricOptimizationStackRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[13]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1007,7 +1233,7 @@ func (x *GetFabricOptimizationStackRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use GetFabricOptimizationStackRequest.ProtoReflect.Descriptor instead.
 func (*GetFabricOptimizationStackRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{13}
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GetFabricOptimizationStackRequest) GetServerId() string {
@@ -1029,7 +1255,7 @@ type GetFabricOptimizationStackResponse struct {
 
 func (x *GetFabricOptimizationStackResponse) Reset() {
 	*x = GetFabricOptimizationStackResponse{}
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[14]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1041,7 +1267,7 @@ func (x *GetFabricOptimizationStackResponse) String() string {
 func (*GetFabricOptimizationStackResponse) ProtoMessage() {}
 
 func (x *GetFabricOptimizationStackResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[14]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1054,7 +1280,7 @@ func (x *GetFabricOptimizationStackResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use GetFabricOptimizationStackResponse.ProtoReflect.Descriptor instead.
 func (*GetFabricOptimizationStackResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{14}
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GetFabricOptimizationStackResponse) GetIsFabric() bool {
@@ -1089,7 +1315,7 @@ type InstallFabricOptimizationStackRequest struct {
 
 func (x *InstallFabricOptimizationStackRequest) Reset() {
 	*x = InstallFabricOptimizationStackRequest{}
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[15]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1101,7 +1327,7 @@ func (x *InstallFabricOptimizationStackRequest) String() string {
 func (*InstallFabricOptimizationStackRequest) ProtoMessage() {}
 
 func (x *InstallFabricOptimizationStackRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[15]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1114,7 +1340,7 @@ func (x *InstallFabricOptimizationStackRequest) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use InstallFabricOptimizationStackRequest.ProtoReflect.Descriptor instead.
 func (*InstallFabricOptimizationStackRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{15}
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *InstallFabricOptimizationStackRequest) GetServerId() string {
@@ -1143,7 +1369,7 @@ type InstallFabricOptimizationStackResponse struct {
 
 func (x *InstallFabricOptimizationStackResponse) Reset() {
 	*x = InstallFabricOptimizationStackResponse{}
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[16]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1155,7 +1381,7 @@ func (x *InstallFabricOptimizationStackResponse) String() string {
 func (*InstallFabricOptimizationStackResponse) ProtoMessage() {}
 
 func (x *InstallFabricOptimizationStackResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_mod_proto_msgTypes[16]
+	mi := &file_carbonpanel_v1_mod_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1168,7 +1394,7 @@ func (x *InstallFabricOptimizationStackResponse) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use InstallFabricOptimizationStackResponse.ProtoReflect.Descriptor instead.
 func (*InstallFabricOptimizationStackResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{16}
+	return file_carbonpanel_v1_mod_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *InstallFabricOptimizationStackResponse) GetInstalledMods() []*FabricOptimizationMod {
@@ -1196,7 +1422,7 @@ var File_carbonpanel_v1_mod_proto protoreflect.FileDescriptor
 
 const file_carbonpanel_v1_mod_proto_rawDesc = "" +
 	"\n" +
-	"\x18carbonpanel/v1/mod.proto\x12\x0ecarbonpanel.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf1\x03\n" +
+	"\x18carbonpanel/v1/mod.proto\x12\x0ecarbonpanel.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1bcarbonpanel/v1/config.proto\"\xf1\x03\n" +
 	"\x03Mod\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x1b\n" +
@@ -1228,7 +1454,23 @@ const file_carbonpanel_v1_mod_proto_rawDesc = "" +
 	"\x11candidate_version\x18\t \x01(\tR\x10candidateVersion\x12)\n" +
 	"\x10candidate_sha512\x18\n" +
 	" \x01(\tR\x0fcandidateSha512\x12-\n" +
-	"\x12candidate_filename\x18\v \x01(\tR\x11candidateFilename\"S\n" +
+	"\x12candidate_filename\x18\v \x01(\tR\x11candidateFilename\"\xaa\x02\n" +
+	"\x12ModUpdateSelection\x12\x15\n" +
+	"\x06mod_id\x18\x01 \x01(\tR\x05modId\x12\x1b\n" +
+	"\tfile_name\x18\x02 \x01(\tR\bfileName\x12)\n" +
+	"\x10installed_sha512\x18\x03 \x01(\tR\x0finstalledSha512\x120\n" +
+	"\x14candidate_version_id\x18\x04 \x01(\tR\x12candidateVersionId\x12)\n" +
+	"\x10candidate_sha512\x18\x05 \x01(\tR\x0fcandidateSha512\x12-\n" +
+	"\x12candidate_filename\x18\x06 \x01(\tR\x11candidateFilename\x12\x1d\n" +
+	"\aenabled\x18\a \x01(\bH\x00R\aenabled\x88\x01\x01B\n" +
+	"\n" +
+	"\b_enabled\"\x94\x01\n" +
+	"\x0fStagedModUpdate\x12\x15\n" +
+	"\x06mod_id\x18\x01 \x01(\tR\x05modId\x12\x1b\n" +
+	"\tfile_name\x18\x02 \x01(\tR\bfileName\x12\x1b\n" +
+	"\tstaged_id\x18\x03 \x01(\tR\bstagedId\x12\x18\n" +
+	"\aoutcome\x18\x04 \x01(\tR\aoutcome\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\"S\n" +
 	"\x0fListModsRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12#\n" +
 	"\rcheck_updates\x18\x02 \x01(\bR\fcheckUpdates\";\n" +
@@ -1248,19 +1490,25 @@ const file_carbonpanel_v1_mod_proto_rawDesc = "" +
 	"\x19ImportUploadedModResponse\x12%\n" +
 	"\x03mod\x18\x01 \x01(\v2\x13.carbonpanel.v1.ModR\x03mod\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x16\n" +
-	"\x06staged\x18\x03 \x01(\bR\x06staged\"\xe1\x01\n" +
+	"\x06staged\x18\x03 \x01(\bR\x06staged\"\xdb\x03\n" +
 	"\x10UpdateModRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x15\n" +
 	"\x06mod_id\x18\x02 \x01(\tR\x05modId\x12&\n" +
 	"\fdisplay_name\x18\x03 \x01(\tH\x00R\vdisplayName\x88\x01\x01\x12%\n" +
 	"\vdescription\x18\x04 \x01(\tH\x01R\vdescription\x88\x01\x01\x12\x1d\n" +
-	"\aenabled\x18\x05 \x01(\bH\x02R\aenabled\x88\x01\x01B\x0f\n" +
+	"\aenabled\x18\x05 \x01(\bH\x02R\aenabled\x88\x01\x01\x12O\n" +
+	"\x11update_selections\x18\x06 \x03(\v2\".carbonpanel.v1.ModUpdateSelectionR\x10updateSelections\x12F\n" +
+	"\rupdate_window\x18\a \x01(\x0e2!.carbonpanel.v1.ConfigApplyWindowR\fupdateWindow\x12/\n" +
+	"\x14update_apply_at_unix\x18\b \x01(\x03R\x11updateApplyAtUnix\x12.\n" +
+	"\x13update_idle_minutes\x18\t \x01(\x05R\x11updateIdleMinutesB\x0f\n" +
 	"\r_display_nameB\x0e\n" +
 	"\f_descriptionB\n" +
 	"\n" +
-	"\b_enabled\":\n" +
+	"\b_enabled\"\xaa\x01\n" +
 	"\x11UpdateModResponse\x12%\n" +
-	"\x03mod\x18\x01 \x01(\v2\x13.carbonpanel.v1.ModR\x03mod\"F\n" +
+	"\x03mod\x18\x01 \x01(\v2\x13.carbonpanel.v1.ModR\x03mod\x12F\n" +
+	"\x0estaged_updates\x18\x02 \x03(\v2\x1f.carbonpanel.v1.StagedModUpdateR\rstagedUpdates\x12&\n" +
+	"\x0fupdate_batch_id\x18\x03 \x01(\tR\rupdateBatchId\"F\n" +
 	"\x10DeleteModRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x15\n" +
 	"\x06mod_id\x18\x02 \x01(\tR\x05modId\"-\n" +
@@ -1314,56 +1562,62 @@ func file_carbonpanel_v1_mod_proto_rawDescGZIP() []byte {
 	return file_carbonpanel_v1_mod_proto_rawDescData
 }
 
-var file_carbonpanel_v1_mod_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_carbonpanel_v1_mod_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_carbonpanel_v1_mod_proto_goTypes = []any{
 	(*Mod)(nil),                                    // 0: carbonpanel.v1.Mod
 	(*InstalledModUpdate)(nil),                     // 1: carbonpanel.v1.InstalledModUpdate
-	(*ListModsRequest)(nil),                        // 2: carbonpanel.v1.ListModsRequest
-	(*ListModsResponse)(nil),                       // 3: carbonpanel.v1.ListModsResponse
-	(*GetModRequest)(nil),                          // 4: carbonpanel.v1.GetModRequest
-	(*GetModResponse)(nil),                         // 5: carbonpanel.v1.GetModResponse
-	(*ImportUploadedModRequest)(nil),               // 6: carbonpanel.v1.ImportUploadedModRequest
-	(*ImportUploadedModResponse)(nil),              // 7: carbonpanel.v1.ImportUploadedModResponse
-	(*UpdateModRequest)(nil),                       // 8: carbonpanel.v1.UpdateModRequest
-	(*UpdateModResponse)(nil),                      // 9: carbonpanel.v1.UpdateModResponse
-	(*DeleteModRequest)(nil),                       // 10: carbonpanel.v1.DeleteModRequest
-	(*DeleteModResponse)(nil),                      // 11: carbonpanel.v1.DeleteModResponse
-	(*FabricOptimizationMod)(nil),                  // 12: carbonpanel.v1.FabricOptimizationMod
-	(*GetFabricOptimizationStackRequest)(nil),      // 13: carbonpanel.v1.GetFabricOptimizationStackRequest
-	(*GetFabricOptimizationStackResponse)(nil),     // 14: carbonpanel.v1.GetFabricOptimizationStackResponse
-	(*InstallFabricOptimizationStackRequest)(nil),  // 15: carbonpanel.v1.InstallFabricOptimizationStackRequest
-	(*InstallFabricOptimizationStackResponse)(nil), // 16: carbonpanel.v1.InstallFabricOptimizationStackResponse
-	(*timestamppb.Timestamp)(nil),                  // 17: google.protobuf.Timestamp
+	(*ModUpdateSelection)(nil),                     // 2: carbonpanel.v1.ModUpdateSelection
+	(*StagedModUpdate)(nil),                        // 3: carbonpanel.v1.StagedModUpdate
+	(*ListModsRequest)(nil),                        // 4: carbonpanel.v1.ListModsRequest
+	(*ListModsResponse)(nil),                       // 5: carbonpanel.v1.ListModsResponse
+	(*GetModRequest)(nil),                          // 6: carbonpanel.v1.GetModRequest
+	(*GetModResponse)(nil),                         // 7: carbonpanel.v1.GetModResponse
+	(*ImportUploadedModRequest)(nil),               // 8: carbonpanel.v1.ImportUploadedModRequest
+	(*ImportUploadedModResponse)(nil),              // 9: carbonpanel.v1.ImportUploadedModResponse
+	(*UpdateModRequest)(nil),                       // 10: carbonpanel.v1.UpdateModRequest
+	(*UpdateModResponse)(nil),                      // 11: carbonpanel.v1.UpdateModResponse
+	(*DeleteModRequest)(nil),                       // 12: carbonpanel.v1.DeleteModRequest
+	(*DeleteModResponse)(nil),                      // 13: carbonpanel.v1.DeleteModResponse
+	(*FabricOptimizationMod)(nil),                  // 14: carbonpanel.v1.FabricOptimizationMod
+	(*GetFabricOptimizationStackRequest)(nil),      // 15: carbonpanel.v1.GetFabricOptimizationStackRequest
+	(*GetFabricOptimizationStackResponse)(nil),     // 16: carbonpanel.v1.GetFabricOptimizationStackResponse
+	(*InstallFabricOptimizationStackRequest)(nil),  // 17: carbonpanel.v1.InstallFabricOptimizationStackRequest
+	(*InstallFabricOptimizationStackResponse)(nil), // 18: carbonpanel.v1.InstallFabricOptimizationStackResponse
+	(*timestamppb.Timestamp)(nil),                  // 19: google.protobuf.Timestamp
+	(ConfigApplyWindow)(0),                         // 20: carbonpanel.v1.ConfigApplyWindow
 }
 var file_carbonpanel_v1_mod_proto_depIdxs = []int32{
-	17, // 0: carbonpanel.v1.Mod.uploaded_at:type_name -> google.protobuf.Timestamp
-	17, // 1: carbonpanel.v1.Mod.updated_at:type_name -> google.protobuf.Timestamp
+	19, // 0: carbonpanel.v1.Mod.uploaded_at:type_name -> google.protobuf.Timestamp
+	19, // 1: carbonpanel.v1.Mod.updated_at:type_name -> google.protobuf.Timestamp
 	1,  // 2: carbonpanel.v1.Mod.update_preview:type_name -> carbonpanel.v1.InstalledModUpdate
 	0,  // 3: carbonpanel.v1.ListModsResponse.mods:type_name -> carbonpanel.v1.Mod
 	0,  // 4: carbonpanel.v1.GetModResponse.mod:type_name -> carbonpanel.v1.Mod
 	0,  // 5: carbonpanel.v1.ImportUploadedModResponse.mod:type_name -> carbonpanel.v1.Mod
-	0,  // 6: carbonpanel.v1.UpdateModResponse.mod:type_name -> carbonpanel.v1.Mod
-	12, // 7: carbonpanel.v1.GetFabricOptimizationStackResponse.mods:type_name -> carbonpanel.v1.FabricOptimizationMod
-	12, // 8: carbonpanel.v1.InstallFabricOptimizationStackResponse.installed_mods:type_name -> carbonpanel.v1.FabricOptimizationMod
-	2,  // 9: carbonpanel.v1.ModService.ListMods:input_type -> carbonpanel.v1.ListModsRequest
-	4,  // 10: carbonpanel.v1.ModService.GetMod:input_type -> carbonpanel.v1.GetModRequest
-	6,  // 11: carbonpanel.v1.ModService.ImportUploadedMod:input_type -> carbonpanel.v1.ImportUploadedModRequest
-	8,  // 12: carbonpanel.v1.ModService.UpdateMod:input_type -> carbonpanel.v1.UpdateModRequest
-	10, // 13: carbonpanel.v1.ModService.DeleteMod:input_type -> carbonpanel.v1.DeleteModRequest
-	13, // 14: carbonpanel.v1.ModService.GetFabricOptimizationStack:input_type -> carbonpanel.v1.GetFabricOptimizationStackRequest
-	15, // 15: carbonpanel.v1.ModService.InstallFabricOptimizationStack:input_type -> carbonpanel.v1.InstallFabricOptimizationStackRequest
-	3,  // 16: carbonpanel.v1.ModService.ListMods:output_type -> carbonpanel.v1.ListModsResponse
-	5,  // 17: carbonpanel.v1.ModService.GetMod:output_type -> carbonpanel.v1.GetModResponse
-	7,  // 18: carbonpanel.v1.ModService.ImportUploadedMod:output_type -> carbonpanel.v1.ImportUploadedModResponse
-	9,  // 19: carbonpanel.v1.ModService.UpdateMod:output_type -> carbonpanel.v1.UpdateModResponse
-	11, // 20: carbonpanel.v1.ModService.DeleteMod:output_type -> carbonpanel.v1.DeleteModResponse
-	14, // 21: carbonpanel.v1.ModService.GetFabricOptimizationStack:output_type -> carbonpanel.v1.GetFabricOptimizationStackResponse
-	16, // 22: carbonpanel.v1.ModService.InstallFabricOptimizationStack:output_type -> carbonpanel.v1.InstallFabricOptimizationStackResponse
-	16, // [16:23] is the sub-list for method output_type
-	9,  // [9:16] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	2,  // 6: carbonpanel.v1.UpdateModRequest.update_selections:type_name -> carbonpanel.v1.ModUpdateSelection
+	20, // 7: carbonpanel.v1.UpdateModRequest.update_window:type_name -> carbonpanel.v1.ConfigApplyWindow
+	0,  // 8: carbonpanel.v1.UpdateModResponse.mod:type_name -> carbonpanel.v1.Mod
+	3,  // 9: carbonpanel.v1.UpdateModResponse.staged_updates:type_name -> carbonpanel.v1.StagedModUpdate
+	14, // 10: carbonpanel.v1.GetFabricOptimizationStackResponse.mods:type_name -> carbonpanel.v1.FabricOptimizationMod
+	14, // 11: carbonpanel.v1.InstallFabricOptimizationStackResponse.installed_mods:type_name -> carbonpanel.v1.FabricOptimizationMod
+	4,  // 12: carbonpanel.v1.ModService.ListMods:input_type -> carbonpanel.v1.ListModsRequest
+	6,  // 13: carbonpanel.v1.ModService.GetMod:input_type -> carbonpanel.v1.GetModRequest
+	8,  // 14: carbonpanel.v1.ModService.ImportUploadedMod:input_type -> carbonpanel.v1.ImportUploadedModRequest
+	10, // 15: carbonpanel.v1.ModService.UpdateMod:input_type -> carbonpanel.v1.UpdateModRequest
+	12, // 16: carbonpanel.v1.ModService.DeleteMod:input_type -> carbonpanel.v1.DeleteModRequest
+	15, // 17: carbonpanel.v1.ModService.GetFabricOptimizationStack:input_type -> carbonpanel.v1.GetFabricOptimizationStackRequest
+	17, // 18: carbonpanel.v1.ModService.InstallFabricOptimizationStack:input_type -> carbonpanel.v1.InstallFabricOptimizationStackRequest
+	5,  // 19: carbonpanel.v1.ModService.ListMods:output_type -> carbonpanel.v1.ListModsResponse
+	7,  // 20: carbonpanel.v1.ModService.GetMod:output_type -> carbonpanel.v1.GetModResponse
+	9,  // 21: carbonpanel.v1.ModService.ImportUploadedMod:output_type -> carbonpanel.v1.ImportUploadedModResponse
+	11, // 22: carbonpanel.v1.ModService.UpdateMod:output_type -> carbonpanel.v1.UpdateModResponse
+	13, // 23: carbonpanel.v1.ModService.DeleteMod:output_type -> carbonpanel.v1.DeleteModResponse
+	16, // 24: carbonpanel.v1.ModService.GetFabricOptimizationStack:output_type -> carbonpanel.v1.GetFabricOptimizationStackResponse
+	18, // 25: carbonpanel.v1.ModService.InstallFabricOptimizationStack:output_type -> carbonpanel.v1.InstallFabricOptimizationStackResponse
+	19, // [19:26] is the sub-list for method output_type
+	12, // [12:19] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_carbonpanel_v1_mod_proto_init() }
@@ -1371,14 +1625,16 @@ func file_carbonpanel_v1_mod_proto_init() {
 	if File_carbonpanel_v1_mod_proto != nil {
 		return
 	}
-	file_carbonpanel_v1_mod_proto_msgTypes[8].OneofWrappers = []any{}
+	file_carbonpanel_v1_config_proto_init()
+	file_carbonpanel_v1_mod_proto_msgTypes[2].OneofWrappers = []any{}
+	file_carbonpanel_v1_mod_proto_msgTypes[10].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_carbonpanel_v1_mod_proto_rawDesc), len(file_carbonpanel_v1_mod_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   17,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

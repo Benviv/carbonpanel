@@ -529,6 +529,28 @@ test('the compact detail and table keep a contiguous heading outline with no new
 	}
 });
 
+test('a completed update check announces its summary from one live region', async () => {
+	stubModClient();
+	const ui = mountUi();
+	try {
+		await flush();
+		const check = ui.target.querySelector(
+			'button[aria-label="Check for updates"]'
+		) as HTMLButtonElement | null;
+		assert.ok(check, 'the check trigger is present');
+		check.click();
+		await flush();
+		// The summarizer counts the single installed file with no preview state.
+		const summary = 'Checked 1 installed file.';
+		const announcing = [...ui.target.querySelectorAll('[role="status"]')].filter((node) =>
+			(node.textContent ?? '').includes(summary)
+		);
+		assert.equal(announcing.length, 1, 'the check summary is announced exactly once');
+	} finally {
+		ui.unmount();
+	}
+});
+
 test('a tagged mod-listing failure adds no component toast', async () => {
 	stubModClient({
 		listMods: async () => {
@@ -673,7 +695,9 @@ test('a failed update check keeps the installed rows and reports on the strip (i
 			/Couldn't load installed mods/,
 			'a check failure must not replace the list with the load-error state'
 		);
-		const status = ui.target.querySelector('[role="status"]');
+		// Slice 4 adds a separate persistent selection-notice live region ahead
+		// of the update strip; both are role=status, so target the strip element.
+		const status = ui.target.querySelector('div[role="status"]');
 		assert.ok(status, 'the status strip renders');
 		assert.equal(
 			status.querySelector('h1, h2, h3, h4, h5, h6'),

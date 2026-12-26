@@ -8,11 +8,14 @@ package services
 import (
 	"bytes"
 	"context"
+	"crypto/sha512"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"path"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 	storage "github.com/athNdev/carbon-panel/internal/db"
@@ -31,6 +34,10 @@ const stagedContentRoot = ".carbon-panel/staged"
 var maxStagedContentBytes int64 = storageworker.MaxStreamBytes
 
 var errStagedPath = errors.New("invalid staged path")
+
+// errStagedModValidation marks a definitive refusal of the reviewed mod bytes
+// or identity. It is not a storage failure and must not be retried.
+var errStagedModValidation = errors.New("invalid staged mod")
 
 // contentStageFence is the batch identity an operator reviewed before staging
 // content. A nil fence keeps the unfenced test seam.
@@ -146,6 +153,79 @@ func stageContentReaderExpectingRevision(ctx context.Context, store *storage.Sto
 	return row, nil
 }
 
+// approvedModRelease is the provider release the operator reviewed. Admission
+// records it only after the staged bytes match SHA512, so publication can rely
+// on the durable row instead of a mutable sidecar.
+type approvedModRelease struct {
+	SHA512    string
+	Provider  string
+	ProjectID string
+	VersionID string
+	Filename  string
+}
+
+// stageModContentToBatch writes candidate bytes and inserts the staged row
+// only while the reviewed batch is still open with the reviewed window.
+func stageModContentToBatch(ctx context.Context, store *storage.Store, server *storage.Server, resolver *nodestorage.Resolver,
+	batchID string, window storage.UpdateWindow, applyAt *time.Time, idleMinutes int,
+	targetRel, fileName string, data []byte, expectedLiveSha512 string, approved approvedModRelease,
+	reviewedLoader storage.ModLoader, reviewedVersion string) (*storage.StagedContentChange, error) {
+	target, err := safeStageTarget(targetRel)
+	if err != nil {
+		return nil, err
+	}
+	base, err := stagedFileBase(fileName)
+	if err != nil {
+		return nil, err
+	}
+	if approved.SHA512 != "" {
+		sum := sha512.Sum512(data)
+		if !strings.EqualFold(hex.EncodeToString(sum[:]), approved.SHA512) {
+			return nil, fmt.Errorf("%w: candidate bytes do not match the approved SHA-512", errStagedModValidation)
+		}
+		approved.SHA512 = strings.ToLower(approved.SHA512)
+		approved.Provider = strings.ToLower(strings.TrimSpace(approved.Provider))
+		approved.ProjectID = strings.TrimSpace(approved.ProjectID)
+		approved.VersionID = strings.TrimSpace(approved.VersionID)
+		approved.Filename = strings.TrimSpace(approved.Filename)
+		if approved.Filename != "" && (strings.ContainsAny(approved.Filename, "/\\") || !strings.HasSuffix(strings.ToLower(approved.Filename), ".jar")) {
+			return nil, fmt.Errorf("%w: approved candidate filename is not a bare JAR name", errStagedModValidation)
+		}
+	}
+	acc, err := serverAccessor(ctx, store, server, resolver)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = acc.Close() }()
+	id := uuid.New().String()
+	stagePath := stagedContentRoot + "/" + id + "/" + base
+	if _, err := nodestorage.WriteFrom(ctx, acc, stagePath, bytes.NewReader(data), 64<<30); err != nil {
+		return nil, err
+	}
+	row := &storage.StagedContentChange{
+		ID:                     id,
+		ServerID:               server.ID,
+		Kind:                   storage.StagedKindMod,
+		Action:                 storage.StagedActionReplace,
+		TargetPath:             target,
+		StagePath:              stagePath,
+		FileName:               base,
+		ExpectedLiveSha512:     expectedLiveSha512,
+		ReviewedRuntimeLoader:  string(reviewedLoader),
+		ReviewedRuntimeVersion: reviewedVersion,
+		ApprovedSha512:         approved.SHA512,
+		ApprovedProvider:       approved.Provider,
+		ApprovedProjectID:      approved.ProjectID,
+		ApprovedVersionID:      approved.VersionID,
+		ApprovedFilename:       approved.Filename,
+	}
+	if err := store.AddStagedContentToBatch(ctx, row, batchID, window, applyAt, idleMinutes); err != nil {
+		_ = acc.RemoveAll(stagedContentRoot + "/" + id)
+		return nil, err
+	}
+	return row, nil
+}
+
 // discardStagedContent replaces the row before it removes staged bytes. The row
 // update is the durable effect: a crash after it leaves only unreferenced
 // bytes, which startup reconciliation removes. A discarded DELETE row therefore
@@ -180,12 +260,17 @@ func removeStagedContentBytes(ctx context.Context, store *storage.Store, server 
 }
 
 func stageContentError(err error) error {
+	switch connect.CodeOf(err) {
+	case connect.CodeAborted, connect.CodeFailedPrecondition:
+		return err
+	}
 	switch {
 	case nodestorage.IsUnavailable(err):
 		return connect.NewError(connect.CodeUnavailable, err)
 	case nodestorage.IsEscape(err), errors.Is(err, errStagedPath):
 		return connect.NewError(connect.CodeInvalidArgument, err)
-	case errors.Is(err, storage.ErrUpdateBatchConflict), errors.Is(err, storage.ErrNoOpenUpdateBatch):
+	case errors.Is(err, storage.ErrUpdateBatchConflict), errors.Is(err, storage.ErrNoOpenUpdateBatch),
+		errors.Is(err, storage.ErrDuplicateStagedTarget), errors.Is(err, storage.ErrModpackBatchConflict):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	default:
 		return connect.NewError(connect.CodeInternal, err)

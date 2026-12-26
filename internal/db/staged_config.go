@@ -139,6 +139,48 @@ func validateStagedConfigFields(config *ServerConfig, changes map[string]any) er
 	return nil
 }
 
+// ValidateUpdateWindow checks an apply window before any bytes are staged, so
+// an invalid at_time/idle request cannot leave an open batch behind.
+func ValidateUpdateWindow(window UpdateWindow, applyAt *time.Time, idleMinutes int) error {
+	_, err := modeForWindow(window, applyAt, idleMinutes)
+	return err
+}
+
+// StagedConfigConflictForIDs validates only the config rows this operation will
+// actually publish. An independently scheduled row in the same batch owns a
+// different base and must not block a due mod update.
+func (s *Store) StagedConfigConflictForIDs(ctx context.Context, serverID string, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	var rows []StagedConfigChange
+	if err := s.db.WithContext(ctx).
+		Where("server_id = ? AND id IN ? AND status = ?", serverID, ids, StagedStatusStaged).
+		Find(&rows).Error; err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	live := &ServerConfig{}
+	err := s.db.WithContext(ctx).Where("server_id = ?", serverID).First(live).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		live = s.CreateDefaultServerConfig(serverID)
+	} else if err != nil {
+		return err
+	}
+	base, err := ServerConfigToMap(live)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		if err := stagedConfigStillMatches(base, rows[i].BasePayload); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ErrStagedConfigMoved is returned when a live field changed after it was staged.
 var ErrStagedConfigMoved = errors.New("staged config field changed since it was recorded")
 

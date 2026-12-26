@@ -23,23 +23,6 @@ import (
 // TestSaveServerConfigTakesWriterLockWithoutConfigRow proves the writer lock
 // does not depend on the row existing: a legacy server can reach the guard and
 // the save with no persisted config yet.
-func reviewedModCandidateRow(serverID string) *StagedContentChange {
-	return &StagedContentChange{
-		ServerID:           serverID,
-		Kind:               StagedKindMod,
-		Action:             StagedActionReplace,
-		TargetPath:         "mods/mod.jar",
-		StagePath:          ".carbon-panel/staged/reviewed/mod.jar",
-		FileName:           "mod.jar",
-		ExpectedLiveSha512: "deadbeef",
-		ApprovedSha512:     strings.Repeat("ab", 64),
-		ApprovedProvider:   "modrinth",
-		ApprovedProjectID:  "project",
-		ApprovedVersionID:  "release",
-		ApprovedFilename:   "mod.jar",
-	}
-}
-
 func TestSaveServerConfigTakesWriterLockWithoutConfigRow(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "panel.db")
