@@ -44,6 +44,16 @@ func (s *Store) ListBackupRecords(ctx context.Context, serverID string, limit in
 		Order("created_at DESC").Limit(limit).Find(&out).Error
 }
 
+// ListAllBackupRecords returns every backup of a server, newest first. It has
+// no limit: retention removes the record of a backup only when it has read it.
+func (s *Store) ListAllBackupRecords(ctx context.Context, serverID string) ([]*BackupRecord, error) {
+	var out []*BackupRecord
+	err := s.db.WithContext(ctx).
+		Where("server_id = ?", serverID).
+		Order("created_at DESC").Find(&out).Error
+	return out, err
+}
+
 // ListLockedBackupRecords returns every backup of a server that retention must
 // keep: those that are locked, and those whose name says so.
 func (s *Store) ListLockedBackupRecords(ctx context.Context, serverID string) ([]*BackupRecord, error) {
