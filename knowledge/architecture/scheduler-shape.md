@@ -53,7 +53,7 @@ streamed through the WebSocket hub.
 - A modpack task that stages into the batch reports "up to date" only for a
   commit its Git clone records as delivered by that task. A commit whose
   staging was refused or interrupted stays due without a new push. The commit of a
-  clone without the mark (a Git setting that every new clone gets) or any trace of records counts as delivered by the tasks that exist at its first use.
+  clone without the mark (a Git setting that every new clone gets) or any trace of records counts as delivered by the tasks that exist at its first use. Runs of a server's modpack tasks take turns on that clone: a run waits before it looks for the clone, keeps its turn until its files are staged or copied, and fails without fetching if its time ends first. A snapshot rollback after a failed restart still replaces the data folder, clone included, outside any turn.
 - Validate cron expressions before persisting them.
 - Scheduled start and restart verify live host memory and node limits before
   starting, stopping or recreating a container (unknown capacity refuses).

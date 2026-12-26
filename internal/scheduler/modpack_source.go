@@ -189,6 +189,21 @@ func defaultGitFetch(ctx context.Context, dir, branch string) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
+// takeModpackCloneTurn waits until no other run uses the clone in cacheDir, and
+// returns what ends the turn of this run. The clone's FETCH_HEAD, HEAD and work
+// tree are those of the run that wrote them last, so a run that shared them could
+// stage or copy the commit of another task. The wait ends when ctx does.
+func (s *Scheduler) takeModpackCloneTurn(ctx context.Context, cacheDir string) (func(), error) {
+	loaded, _ := s.modpackCloneTurns.LoadOrStore(cacheDir, make(chan struct{}, 1))
+	turn := loaded.(chan struct{})
+	select {
+	case turn <- struct{}{}:
+		return sync.OnceFunc(func() { <-turn }), nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for a turn on the modpack clone, which the modpack tasks of a server use one at a time: %w", ctx.Err())
+	}
+}
+
 // deliveredModpackRef names the commit that a task last staged into the batch or
 // synced into the live tree. The clone's HEAD moves to a commit before its files
 // are delivered, so HEAD alone cannot tell a later run that staging was refused

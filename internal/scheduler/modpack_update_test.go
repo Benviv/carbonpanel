@@ -17,10 +17,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/internal/snapshot"
 	"github.com/athNdev/carbon-panel/internal/staging"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	"github.com/google/uuid"
@@ -741,7 +743,8 @@ func TestModpackUpdate_DamagedLegacyCommit(t *testing.T) {
 	}
 }
 
-// A run waits only for runs that use the same legacy clone for the first time.
+// The lock of a legacy clone holds up only runs that use that clone for the
+// first time.
 func TestModpackUpdate_LegacyLockStopsNoOtherClone(t *testing.T) {
 	for _, clone := range []string{"marked", "legacy, counted", "legacy, another clone is locked"} {
 		t.Run(clone, func(t *testing.T) {
@@ -780,30 +783,38 @@ func TestModpackUpdate_LegacyLockStopsNoOtherClone(t *testing.T) {
 	}
 }
 
-// Two runs can reach a legacy clone together. The one that comes second must not
-// count the commit that the first has moved the clone to as delivered.
+// Two runs can come to a legacy clone together. The one that comes second waits
+// for its turn, and must not count the commit that the first has moved the clone
+// to as delivered. The first goes on when the commit was counted under it, which
+// only something outside the scheduler can do now.
 func TestModpackUpdate_LegacyCloneReachedByTwoRuns(t *testing.T) {
-	f := newModpackStageFixture(t)
-	first, second := f.task("git-modpack-first"), f.task("git-modpack-second")
-	f.oldClone()
-	f.push(`{"version": "1.1.0"}`)
-	met := false
-	f.onTaskList(func() error {
-		if !met {
-			met = true
-			f.refused(first, []string{})
-			require.DirExists(t, legacyModpackDir(f.cacheDir))
-		}
-		return nil
+	synctest.Test(t, func(t *testing.T) {
+		f := newModpackStageFixture(t)
+		first, second := f.task("git-modpack-first"), f.task("git-modpack-second")
+		f.oldClone()
+		old := f.git(f.cacheDir, "rev-parse", "HEAD")
+		f.push(`{"version": "1.1.0"}`)
+		var beside <-chan *storage.TaskExecution
+		met := false
+		f.onTaskList(func() error {
+			if !met {
+				met = true
+				beside = f.beside(second)
+				require.Empty(t, beside, "the second run did not wait")
+				require.NoError(t, f.s.countLegacyModpackCommit(context.Background(), f.cacheDir, f.server.ID, old))
+				require.DirExists(t, legacyModpackDir(f.cacheDir))
+			}
+			return nil
+		})
+		f.completed(first)
+		require.True(t, met)
+		require.Equal(t, storage.ExecutionStatusCompleted, (<-beside).Status)
+		left, err := filepath.Glob(legacyModpackDir(f.cacheDir) + "-*")
+		require.NoError(t, err)
+		require.Empty(t, left)
+		settled := f.run(second, storage.ExecutionStatusCompleted, []string{`{"version": "1.1.0"}`, `{"version": "1.1.0"}`})
+		require.Contains(t, settled.Output, "is up to date at commit")
 	})
-	want := []string{`{"version": "1.1.0"}`}
-	f.run(second, storage.ExecutionStatusCompleted, want)
-	require.True(t, met)
-	left, err := filepath.Glob(legacyModpackDir(f.cacheDir) + "-*")
-	require.NoError(t, err)
-	require.Empty(t, left)
-	want = append(want, `{"version": "1.1.0"}`)
-	f.run(first, storage.ExecutionStatusCompleted, want)
 }
 
 // If the kept commit of a legacy clone can be neither read nor removed, nothing
@@ -869,4 +880,268 @@ func TestModpackUpdate_SwitchFromDirectToStaged(t *testing.T) {
 	delivered, err := deliveredModpackCommit(context.Background(), f.cacheDir, task.ID)
 	require.NoError(t, err)
 	require.Empty(t, delivered)
+}
+
+// otherBranch gives the remote a second branch and a task that stages it.
+func (f *modpackStageFixture) otherBranch() *storage.ScheduledTask {
+	f.t.Helper()
+	f.git(f.remoteRepo, "checkout", "-b", "other")
+	f.push(`{"version": "other"}`)
+	f.git(f.remoteRepo, "checkout", "main")
+	task := f.task("git-modpack-other-branch")
+	task.Config = `{"git_url":"https://example.invalid/modpack.git","branch":"other","stage_into_batch":true}`
+	return task
+}
+
+func (f *modpackStageFixture) version(root string) string {
+	f.t.Helper()
+	body, err := os.ReadFile(filepath.Join(root, "config", "modpack.json"))
+	require.NoError(f.t, err)
+	return string(body)
+}
+
+// beforeCopy gives the scheduler a snapshot engine and calls fn once, when a
+// sync writes the record of its snapshot. The sync has reset the clone to its
+// commit by then and has not copied from it yet.
+func (f *modpackStageFixture) beforeCopy(fn func()) {
+	f.t.Helper()
+	f.s.SetSnapshotEngine(snapshot.NewEngine(f.store, nil, nil, logger.New(), snapshot.Config{BackupDir: f.t.TempDir()}))
+	called := false
+	require.NoError(f.t, f.store.DB().Callback().Create().Before("gorm:begin_transaction").Register("test:snapshot", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*storage.ServerSnapshot); ok && !called {
+			called = true
+			fn()
+		}
+	}))
+	f.t.Cleanup(func() { require.True(f.t, called, "no snapshot was made") })
+}
+
+// beside starts a scheduled run of task next to the run that calls it. It
+// returns when that run has ended or cannot go on before the caller does, and
+// gives the run's record once it has ended. It needs a synctest bubble.
+func (f *modpackStageFixture) beside(task *storage.ScheduledTask) <-chan *storage.TaskExecution {
+	ended := make(chan *storage.TaskExecution, 1)
+	go func() {
+		execution, _ := f.s.executeTask(context.Background(), task, "scheduled", 0, nil)
+		ended <- execution
+	}()
+	synctest.Wait()
+	return ended
+}
+
+// completed runs the task as the schedule does. Unlike run it does not look at
+// what is staged, which a run beside it may be changing.
+func (f *modpackStageFixture) completed(task *storage.ScheduledTask) {
+	f.t.Helper()
+	execution, _ := f.s.executeTask(context.Background(), task, "scheduled", 0, nil)
+	require.NotNil(f.t, execution)
+	require.Equal(f.t, storage.ExecutionStatusCompleted, execution.Status, "%s%s", execution.Output, execution.Error)
+}
+
+// turnTaken reports whether a run has its turn on the clone of the server.
+func (f *modpackStageFixture) turnTaken() bool {
+	turn, ok := f.s.modpackCloneTurns.Load(f.cacheDir)
+	return ok && len(turn.(chan struct{})) == 1
+}
+
+// A task of another branch may come due while a sync makes its snapshot. The
+// sync has reset the clone to its commit by then. The other run waits, so the
+// sync copies its own commit and not the one of the other branch.
+func TestModpackUpdate_RunWaitsWhileAnotherCopiesFromTheClone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newModpackStageFixture(t)
+		direct, other := f.task("git-modpack-direct"), f.otherBranch()
+		f.setStaged(direct, false)
+		f.run(direct, storage.ExecutionStatusCompleted, []string{})
+		f.push(`{"version": "2.0.0"}`)
+
+		var beside <-chan *storage.TaskExecution
+		f.beforeCopy(func() { beside = f.beside(other) })
+		f.completed(direct)
+		require.Equal(t, storage.ExecutionStatusCompleted, (<-beside).Status)
+		require.Equal(t, `{"version": "2.0.0"}`, f.version(f.server.DataPath))
+		require.Equal(t, f.git(f.remoteRepo, "rev-parse", "main"), f.git(f.cacheDir, "rev-parse", deliveredModpackRef(direct.ID)))
+
+		// The other run had its turn after the sync and staged its own commit.
+		settled := f.run(other, storage.ExecutionStatusCompleted, []string{`{"version": "other"}`})
+		require.Contains(t, settled.Output, "is up to date at commit")
+	})
+}
+
+// A task of another branch may come due right after a run has fetched. Its
+// fetch would replace FETCH_HEAD, which the run has yet to read.
+func TestModpackUpdate_RunWaitsWhileAnotherReadsItsFetch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newModpackStageFixture(t)
+		direct, other := f.task("git-modpack-direct"), f.otherBranch()
+		f.setStaged(direct, false)
+		f.run(direct, storage.ExecutionStatusCompleted, []string{})
+		f.push(`{"version": "2.0.0"}`)
+
+		var beside <-chan *storage.TaskExecution
+		fetch, met := fetchFn, false
+		fetchFn = func(ctx context.Context, dir, branch string) ([]byte, error) {
+			out, err := fetch(ctx, dir, branch)
+			if !met {
+				met = true
+				beside = f.beside(other)
+			}
+			return out, err
+		}
+		f.completed(direct)
+		require.Equal(t, storage.ExecutionStatusCompleted, (<-beside).Status)
+		require.Equal(t, `{"version": "2.0.0"}`, f.version(f.server.DataPath))
+		f.run(other, storage.ExecutionStatusCompleted, []string{`{"version": "other"}`})
+	})
+}
+
+// Two tasks may come due on a server that has no clone yet. The second waits
+// for the clone of the first and then fetches into it.
+func TestModpackUpdate_RunWaitsWhileAnotherMakesTheClone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newModpackStageFixture(t)
+		first, second := f.task("git-modpack-first"), f.task("git-modpack-second")
+
+		var beside <-chan *storage.TaskExecution
+		clone, met := cloneFn, false
+		cloneFn = func(ctx context.Context, url, branch, dir string) ([]byte, error) {
+			if !met {
+				met = true
+				beside = f.beside(second)
+			}
+			return clone(ctx, url, branch, dir)
+		}
+		f.completed(first)
+		execution := <-beside
+		require.Equal(t, storage.ExecutionStatusCompleted, execution.Status, "%s%s", execution.Output, execution.Error)
+		require.Contains(t, execution.Output, "was fetched earlier, with no record that this task staged it")
+		f.run(first, storage.ExecutionStatusCompleted, []string{`{"version": "1.0.0"}`, `{"version": "1.0.0"}`})
+	})
+}
+
+// A run whose time is up before its turn says so. It has not fetched, has not
+// moved the clone, and has left its delivery record and the staged content.
+func TestModpackUpdate_RunOutOfTimeBeforeItsTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newModpackStageFixture(t)
+		direct, waiting := f.task("git-modpack-direct"), f.task("git-modpack-waiting")
+		f.setStaged(direct, false)
+		waiting.Timeout = 60
+		f.run(direct, storage.ExecutionStatusCompleted, []string{})
+		want := []string{`{"version": "1.0.0"}`}
+		f.run(waiting, storage.ExecutionStatusCompleted, want)
+		f.push(`{"version": "2.0.0"}`)
+
+		f.beforeCopy(func() {
+			clone := func() string {
+				return f.git(f.cacheDir, "rev-parse", "HEAD", "FETCH_HEAD", deliveredModpackRef(waiting.ID))
+			}
+			before := clone()
+			late := f.run(waiting, storage.ExecutionStatusTimeout, want)
+			require.Equal(t, "execution timed out", late.Error)
+			require.Equal(t, "This attempt fetched, staged and copied nothing: it ended before its turn on the server's modpack clone", late.Output)
+			// So does a run whose caller has left.
+			gone, leave := context.WithCancel(context.Background())
+			leave()
+			_, err := f.s.executeModpackUpdateTask(gone, f.server, waiting)
+			require.ErrorIs(t, err, context.Canceled)
+			require.ErrorContains(t, err, "wait for a turn on the modpack clone")
+			require.Equal(t, before, clone())
+			require.Equal(t, `{"version": "1.0.0"}`, f.version(f.server.DataPath))
+		})
+		f.run(direct, storage.ExecutionStatusCompleted, want)
+		require.Equal(t, `{"version": "2.0.0"}`, f.version(f.server.DataPath))
+
+		// The commit is still due for the task that waited.
+		f.run(waiting, storage.ExecutionStatusCompleted, append(want, `{"version": "2.0.0"}`))
+	})
+}
+
+// A run waits only for runs on the same server.
+func TestModpackUpdate_RunsOfTwoServersDoNotWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newModpackStageFixture(t)
+		ctx := context.Background()
+		here, there := f.task("git-modpack-here"), f.task("git-modpack-there")
+		elsewhere := &storage.Server{ID: uuid.NewString(), Name: "modpack-elsewhere", DataPath: t.TempDir(), Status: storage.StatusRunning}
+		require.NoError(t, f.store.CreateServer(ctx, elsewhere))
+		there.ServerID = elsewhere.ID
+		require.NoError(t, f.store.UpdateScheduledTask(ctx, there))
+
+		clone, met := cloneFn, false
+		cloneFn = func(ctx context.Context, url, branch, dir string) ([]byte, error) {
+			if !met {
+				met = true
+				require.True(t, f.turnTaken())
+				f.completed(there)
+			}
+			return clone(ctx, url, branch, dir)
+		}
+		f.run(here, storage.ExecutionStatusCompleted, []string{`{"version": "1.0.0"}`})
+		require.True(t, met)
+		staged, err := f.store.ListStagedContent(ctx, elsewhere.ID)
+		require.NoError(t, err)
+		require.Len(t, staged, 1)
+	})
+}
+
+// A run that fails ends its turn, so the next run does not wait for it.
+func TestModpackUpdate_FailedRunEndsItsTurn(t *testing.T) {
+	for name, fail := range map[string]func(*modpackStageFixture, *storage.ScheduledTask) string{
+		"the fetch fails": func(f *modpackStageFixture, task *storage.ScheduledTask) string {
+			fetch := fetchFn
+			fetchFn = func(context.Context, string, string) ([]byte, error) {
+				fetchFn = fetch
+				return nil, errors.New("the remote does not answer")
+			}
+			return "git fetch failed"
+		},
+		"staging is refused": func(f *modpackStageFixture, task *storage.ScheduledTask) string {
+			op, _, err := f.store.BeginServerOperation(context.Background(), f.server.ID, f.server.NodeID, "", uuid.NewString(), "restore", "digest")
+			require.NoError(f.t, err)
+			f.t.Cleanup(func() {
+				require.NoError(f.t, f.store.AdvanceServerOperation(context.Background(), op.ID, op.Phase, storage.ServerOperationComplete, ""))
+			})
+			return "stage modpack into batch"
+		},
+		"the copy fails": func(f *modpackStageFixture, task *storage.ScheduledTask) string {
+			f.setStaged(task, false)
+			inTheWay := filepath.Join(f.server.DataPath, "config", "modpack.json", "in-the-way")
+			require.NoError(f.t, os.MkdirAll(inTheWay, 0o755))
+			return "failed to copy modpack files"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newModpackStageFixture(t)
+				task := f.task("git-modpack-failing")
+				want := []string{`{"version": "1.0.0"}`}
+				f.run(task, storage.ExecutionStatusCompleted, want)
+				f.push(`{"version": "2.0.0"}`)
+				reason := fail(f, task)
+				failed := f.run(task, storage.ExecutionStatusFailed, want)
+				require.Contains(t, failed.Error, reason)
+				require.False(t, f.turnTaken())
+			})
+		})
+	}
+}
+
+// A sync keeps its turn until its copy has ended, so no other run resets the
+// work tree under the copy. It ends the turn before the restart, which can
+// take long and does not use the clone.
+func TestModpackUpdate_TurnEndsBetweenCopyAndRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newModpackStageFixture(t)
+		direct := f.task("git-modpack-direct")
+		direct.Config = `{"git_url":"https://example.invalid/modpack.git","restart_immediately":true}`
+		taken := []bool{}
+		docker.SetTransitionEndNotifier(func(string) { taken = append(taken, f.turnTaken()) })
+		t.Cleanup(func() { docker.SetTransitionEndNotifier(nil) })
+
+		failed := f.run(direct, storage.ExecutionStatusFailed, []string{})
+		require.Contains(t, failed.Error, "server has no container")
+		require.Equal(t, `{"version": "1.0.0"}`, f.version(f.server.DataPath))
+		require.Equal(t, []bool{true, false}, taken, "when the copy gives up the server, and when the restart does")
+	})
 }
