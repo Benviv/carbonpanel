@@ -5,7 +5,40 @@
 
 package db
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
+
+// sqliteBusy is SQLITE_BUSY, the primary result code of "database is locked".
+const sqliteBusy = 5
+
+// IsDatabaseLocked reports whether err is SQLite's own "database is locked".
+// Between connections it means that another one held the write lock for longer
+// than the busy timeout, or committed after this transaction's first read,
+// which the busy timeout does not retry: the statement did not run, and the
+// same call can succeed later. SQLite gives the same code to a commit made
+// while a statement of its own connection is still running. Neither is a fault in
+// what the caller asked for.
+//
+// The driver's error is recognised by its result code and its own text
+// together, so an error that carries the words without the code, or the code
+// without the words, is not reported. SQLITE_LOCKED, the table lock of a
+// shared cache, is a different code and is not reported. The error is matched
+// by method so that this package does not import the driver's module, which
+// the gorm dialector brings in.
+func IsDatabaseLocked(err error) bool {
+	var driverErr interface {
+		error
+		Code() int
+	}
+	if !errors.As(err, &driverErr) {
+		return false
+	}
+	// The low byte is the primary code. SQLITE_BUSY_SNAPSHOT and the other
+	// extended codes of a lock keep SQLITE_BUSY there.
+	return driverErr.Code()&0xff == sqliteBusy && strings.HasPrefix(driverErr.Error(), "database is locked")
+}
 
 // ErrScheduledTaskNotFound is returned when a scheduled task ID does not exist.
 // It lets the RPC layer map a missing task to connect.CodeNotFound instead of

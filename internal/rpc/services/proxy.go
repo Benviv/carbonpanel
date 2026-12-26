@@ -756,11 +756,13 @@ func (s *ProxyService) StageServerRouting(ctx context.Context, req *connect.Requ
 	if batch == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("no scheduled next-restart batch is open; add another scheduled change first"))
 	}
+	// These two refusals use the code and text the store gives a batch that is
+	// not the reviewed one, as staged config and staged content report it.
 	if msg.ExpectedBatchId != "" && msg.ExpectedBatchId != batch.ID {
-		return nil, connect.NewError(connect.CodeAborted, fmt.Errorf("the scheduled batch changed since it was reviewed; reload before scheduling routing"))
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%w: batch %s is not the reviewed batch %s", storage.ErrUpdateBatchConflict, batch.ID, msg.ExpectedBatchId))
 	}
 	if msg.ExpectedBatchRevision != 0 && msg.ExpectedBatchRevision != batch.Revision {
-		return nil, connect.NewError(connect.CodeAborted, fmt.Errorf("the scheduled batch changed since it was reviewed; reload before scheduling routing"))
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%w: batch %s changed since it was reviewed", storage.ErrUpdateBatchConflict, batch.ID))
 	}
 
 	patch := map[string]any{
@@ -777,7 +779,9 @@ func (s *ProxyService) StageServerRouting(ctx context.Context, req *connect.Requ
 		case errors.Is(stageErr, storage.ErrRoutingClaimMoved):
 			return nil, connect.NewError(connect.CodeAborted, fmt.Errorf("routing changed since it was reviewed: %w", stageErr))
 		case errors.Is(stageErr, storage.ErrUpdateBatchConflict):
-			return nil, connect.NewError(connect.CodeAborted, fmt.Errorf("%w: reload the scheduled batch before scheduling routing", stageErr))
+			// The store's text names the refusal. Most of them are not cured
+			// by reloading the batch, so no advice is added to it.
+			return nil, connect.NewError(connect.CodeFailedPrecondition, stageErr)
 		case errors.Is(stageErr, storage.ErrRoutingNoChanges):
 			return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("routing already matches the live hostname and listener"))
 		case errors.Is(stageErr, storage.ErrRoutingWindowUnsupported):

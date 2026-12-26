@@ -7,7 +7,9 @@ package services
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/config"
@@ -192,4 +194,114 @@ func TestUpdateServerRoutingReportsListenerFailure(t *testing.T) {
 	assert.Equal(t, "old.example.com", live.ProxyHostname,
 		"a listener that did not apply the route must not leave the new claim stored")
 	assert.Equal(t, "primary", live.ProxyListenerID)
+}
+
+// A refused stage tells the caller which of several things is in the way: the
+// batch is not the one that was reviewed, or a publish, a discard or a backup
+// restore owns the server, or the batch waits on another window. Staged config
+// already reports each with the store's own reason as a failed precondition.
+// Staged routing reports the same reason with the same code and text, and does
+// not tell a caller to reload a batch that reloading cannot change.
+func TestStageServerRoutingReportsWhyTheBatchRefused(t *testing.T) {
+	activeOperation := func(kind string) func(*testing.T, *storage.Store, *storage.ServerUpdateBatch) (string, int64) {
+		return func(t *testing.T, store *storage.Store, batch *storage.ServerUpdateBatch) (string, int64) {
+			owner := batch.ServerID
+			require.NoError(t, store.DB().Create(&storage.ServerOperation{
+				ID: "op-" + kind, ServerID: batch.ServerID, RequestKey: "request-" + kind,
+				Kind: kind, Phase: storage.ServerOperationExecuting, ActiveServer: &owner,
+			}).Error)
+			return batch.ID, batch.Revision
+		}
+	}
+	stamp := func(column string) func(*testing.T, *storage.Store, *storage.ServerUpdateBatch) (string, int64) {
+		return func(t *testing.T, store *storage.Store, batch *storage.ServerUpdateBatch) (string, int64) {
+			require.NoError(t, store.DB().Model(&storage.ServerUpdateBatch{}).
+				Where("id = ?", batch.ID).Update(column, time.Now().UTC()).Error)
+			return batch.ID, batch.Revision
+		}
+	}
+	cases := []struct {
+		name string
+		// arrange puts the refusal in place and returns the batch id and
+		// revision the caller sends as the ones it reviewed.
+		arrange func(*testing.T, *storage.Store, *storage.ServerUpdateBatch) (string, int64)
+		// want is the whole refusal, with {batch} for the open batch's id.
+		want string
+		// stagedConfig is false where the store words the refusal for the
+		// kind of change, so staged config has no identical text to compare.
+		stagedConfig bool
+	}{
+		{name: "a backup restore owns the server", arrange: activeOperation("restore"),
+			want: "staged update batch conflict: server operation op-restore (restore) is active; retry after it finishes or is resolved", stagedConfig: true},
+		{name: "a publish owns the server", arrange: activeOperation("apply-batch"),
+			want: "staged update batch conflict: server operation op-apply-batch (apply-batch) is active; retry after it finishes or is resolved", stagedConfig: true},
+		{name: "a discard owns the server", arrange: activeOperation("discard-update-batch"),
+			want: "staged update batch conflict: server operation op-discard-update-batch (discard-update-batch) is active; retry after it finishes or is resolved", stagedConfig: true},
+		{name: "the batch is published and awaits cleanup", arrange: stamp("published_at"),
+			want: "staged update batch conflict: open batch {batch} is already published and awaiting cleanup; retry after cleanup finishes", stagedConfig: true},
+		{name: "the batch is sealed for a publication", arrange: stamp("sealed_at"),
+			want: "staged update batch conflict: open batch {batch} is sealed for an active or incomplete publication; retry after it resolves", stagedConfig: true},
+		{name: "another batch was reviewed", arrange: func(_ *testing.T, _ *storage.Store, batch *storage.ServerUpdateBatch) (string, int64) {
+			return "reviewed-earlier", batch.Revision
+		}, want: "staged update batch conflict: batch {batch} is not the reviewed batch reviewed-earlier", stagedConfig: true},
+		{name: "the batch changed since it was reviewed", arrange: func(_ *testing.T, _ *storage.Store, batch *storage.ServerUpdateBatch) (string, int64) {
+			return batch.ID, batch.Revision + 1
+		}, want: "staged update batch conflict: batch {batch} changed since it was reviewed", stagedConfig: true},
+		{name: "the batch waits on another window", arrange: func(t *testing.T, store *storage.Store, batch *storage.ServerUpdateBatch) (string, int64) {
+			require.NoError(t, store.DB().Model(&storage.ServerUpdateBatch{}).
+				Where("id = ?", batch.ID).Updates(map[string]any{"window": string(storage.UpdateWindowIdle), "idle_minutes": 10}).Error)
+			return batch.ID, batch.Revision
+		}, want: `staged update batch conflict: open batch {batch} has window "idle" (at <nil>, idle 10) with reviewed changes; refusing conflicting window "next_restart" (at <nil>, idle 0)`},
+		{name: "the batch holds a config row with its own schedule", arrange: func(t *testing.T, store *storage.Store, batch *storage.ServerUpdateBatch) (string, int64) {
+			require.NoError(t, store.DB().Create(&storage.StagedConfigChange{
+				ID: "cron-row", ServerID: batch.ServerID, BatchID: batch.ID, Payload: `{"motd":"later"}`,
+				ApplyMode: storage.StagedApplyScheduled, CronExpr: "0 4 * * *", Status: storage.StagedStatusStaged,
+			}).Error)
+			return batch.ID, batch.Revision
+		}, want: "staged update batch conflict: open batch {batch} has an independently scheduled config row; apply or discard that config before staging routing changes"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			const serverID = "stage-refused"
+			store := newRoutingRPCFixture(t, serverID, "play.example.com", "primary")
+			createRoutingRPCListener(t, store, "primary", 25565)
+			createRoutingRPCListener(t, store, "secondary", 25566)
+			require.NoError(t, store.DB().Create(&storage.ServerConfig{ID: serverID, ServerID: serverID}).Error)
+			batch := openRoutingRPCBatch(t, store, serverID)
+			reviewedID, reviewedRevision := tc.arrange(t, store, batch)
+
+			_, err := NewProxyService(store, nil, nil, nil, nil, nil, logger.New()).StageServerRouting(ctx, connect.NewRequest(&v1.StageServerRoutingRequest{
+				ServerId:              serverID,
+				ProxyHostname:         "play.example.com",
+				ProxyListenerId:       "secondary",
+				ExpectedBatchId:       reviewedID,
+				ExpectedBatchRevision: reviewedRevision,
+			}))
+			var refusal *connect.Error
+			require.ErrorAs(t, err, &refusal)
+			assert.Equal(t, connect.CodeFailedPrecondition, refusal.Code())
+			assert.ErrorIs(t, err, storage.ErrUpdateBatchConflict)
+			assert.Equal(t, strings.ReplaceAll(tc.want, "{batch}", batch.ID), refusal.Message())
+
+			if tc.stagedConfig {
+				_, err = NewConfigService(store, &config.Config{}, nil, nil, logger.New()).UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+					ServerId:              serverID,
+					Updates:               map[string]string{"motd": "later"},
+					Stage:                 true,
+					Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+					ExpectedBatchId:       reviewedID,
+					ExpectedBatchRevision: reviewedRevision,
+				}))
+				var sibling *connect.Error
+				require.ErrorAs(t, err, &sibling)
+				assert.Equal(t, sibling.Code(), refusal.Code(), "staged config reports this refusal as %s", sibling.Code())
+				assert.Equal(t, sibling.Message(), refusal.Message())
+			}
+
+			rows, err := store.ListBatchRouting(ctx, batch.ID)
+			require.NoError(t, err)
+			assert.Empty(t, rows, "a refused stage records nothing")
+		})
+	}
 }
