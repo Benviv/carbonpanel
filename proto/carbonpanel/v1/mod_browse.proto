@@ -10,9 +10,9 @@ package carbonpanel.v1;
 option go_package = "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1;carbonpanelv1";
 
 // ModBrowseService is the generated control contract for online mod browse,
-// version lookup and one-click install. The legacy /api/v1/servers/{id}/mods/*
-// JSON routes remain as compatibility adapters during the deprecation window;
-// both transports share one application operation and permission scope.
+// version lookup and one-click install. The retired /api/v1/servers/{id}/mods/*
+// JSON routes now answer 410 Gone with a Link header naming this service; the
+// two paths share one application operation and permission scope.
 service ModBrowseService {
   // SearchMods queries a mod index for installable mods.
   rpc SearchMods(SearchModsRequest) returns (SearchModsResponse);

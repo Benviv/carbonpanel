@@ -26,6 +26,7 @@ const (
 	httpRouteProtectedRPC      httpRouteClass = "protected_connect_rpc"
 	httpRouteProtectedResource httpRouteClass = "protected_resource"
 	httpRouteProtectedSpecial  httpRouteClass = "protected_special"
+	httpRouteDeprecated        httpRouteClass = "deprecated_gone"
 	httpRouteFrontend          httpRouteClass = "frontend"
 )
 
@@ -62,7 +63,7 @@ var productionHTTPRegistrations = []httpRegistration{
 	{Pattern: "/api/v1/openapi.yaml", Class: httpRoutePublicSpec, Methods: []string{"GET"}, PublicException: true, Policy: "public API specification document; security metadata reflects auth configuration"},
 	{Pattern: "/api/v1/settings/validate-key", Class: httpRouteProtectedResource, Methods: []string{"POST"}, Policy: "global settings/read via shared fail-closed policy helper; no provider egress before authorization"},
 	{Pattern: "/api/v1/nodes/scan", Class: httpRouteProtectedResource, Methods: []string{"GET"}, Policy: "global nodes/read with fail-closed auth/enforcer handling; denied requests do not probe network"},
-	{Pattern: "/api/v1/servers/", Class: httpRouteProtectedResource, Methods: []string{"GET", "POST"}, Policy: "legacy mod browse/install adapter shares ModOnlineManager operation: mods/read for browse, mods/create for install (global object, fail-closed when auth enabled)"},
+	{Pattern: "/api/v1/servers/", Class: httpRouteDeprecated, Methods: []string{"GET", "POST"}, PublicException: true, Policy: "retired mod browse/install REST routes answer 410 Gone with the generated ModBrowseService successor (/SearchMods, /GetModVersions, /InstallMods); no authentication, store access, provider call or write occurs"},
 	{Pattern: "/api/v1/packwiz/loaders/{loader}/versions", Class: httpRoutePublicBootstrap, Methods: []string{"GET"}, PublicException: true, Policy: "public loader version metadata for Studio/bootstrap clients", Notes: "served by PackwizHandler before auth"},
 	{Pattern: "/api/v1/packwiz/{packId}/{file...}", Class: httpRoutePublicBootstrap, Methods: []string{"GET"}, PublicException: true, Policy: "public pack file serving for container/runtime bootstrap (pack.toml/index/files); no studio management data mutation", Notes: "served by PackwizHandler before auth"},
 	{Pattern: "/api/v1/packwiz/packs...", Class: httpRouteProtectedResource, Methods: []string{"GET", "POST", "PUT", "PATCH", "DELETE"}, Policy: "studio management routes require authenticated user and modpacks/read or modpacks/create on global * via shared fail-closed policy helper; binary/content routes remain HTTP per ADR 0012"},
@@ -102,7 +103,7 @@ func TestHTTPRegistrationInventoryCoversProductionRoutes(t *testing.T) {
 		}
 
 		switch route.Class {
-		case httpRoutePublicProbe, httpRoutePublicAuthFlow, httpRoutePublicSpec, httpRoutePublicBootstrap:
+		case httpRoutePublicProbe, httpRoutePublicAuthFlow, httpRoutePublicSpec, httpRoutePublicBootstrap, httpRouteDeprecated:
 			if !route.PublicException {
 				t.Fatalf("public route %s must be marked as an explicit public exception", route.Pattern)
 			}

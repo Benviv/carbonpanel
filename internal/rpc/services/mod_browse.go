@@ -18,10 +18,10 @@ import (
 )
 
 // ModBrowseService exposes the generated contract for mod browse, version
-// lookup and install. It delegates to handlers.ModOnlineManager, the same
-// shared operation the legacy /api/v1/servers/{id}/mods/* JSON adapter uses,
-// so authorization, provider policy, error semantics and audit entries cannot
-// diverge between transports.
+// lookup and install. It delegates to handlers.ModOnlineManager, the operation
+// behind the retired /api/v1/servers/{id}/mods/* JSON adapter, so
+// authorization, provider policy, error semantics and audit entries are shared
+// with the rest of the mod pipeline rather than reimplemented per transport.
 type ModBrowseService struct {
 	store   *storage.Store
 	manager *handlers.ModOnlineManager

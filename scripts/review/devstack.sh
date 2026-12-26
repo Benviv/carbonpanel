@@ -361,9 +361,12 @@ seed_showcase_pack() {
 		return 0
 	fi
 	for mod in 9s6osm5g mOgUt4GM P7dR8mSH; do
-		ver=$(curl -fsS --max-time 30 "${base}/api/v1/servers/none/mods/${mod}/versions?platform=modrinth&loader=fabric&mc_version=1.21.1" \
-			-H "Authorization: Bearer ${token}" 2>/dev/null |
-			MOD="${mod}" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const v=(JSON.parse(s).versions||[])[0];if(!v||!v.file_name||!v.download_url)return;console.log(JSON.stringify({slug:String(v.name||process.env.MOD).toLowerCase().replace(/[^a-z0-9]+/g,"-"),name:v.name||v.version_number,file_name:v.file_name,side:"both",platform:"modrinth",project_id:process.env.MOD,version_id:v.id,download_url:v.download_url,file_size:v.file_size||0,pinned:false}))}catch(e){}})') || true
+		# Browse through the proto procedures; the REST browse routes answer 410.
+		search=$(rpc /carbonpanel.v1.ModBrowseService/SearchMods \
+			"{\"serverId\":\"none\",\"query\":\"${mod}\",\"platform\":\"modrinth\",\"loader\":\"fabric\",\"mc_version\":\"1.21.1\"}" "${token}" 2>/dev/null) || true
+		vers=$(rpc /carbonpanel.v1.ModBrowseService/GetModVersions \
+			"{\"serverId\":\"none\",\"project\":\"${mod}\",\"platform\":\"modrinth\",\"loader\":\"fabric\",\"mc_version\":\"1.21.1\"}" "${token}" 2>/dev/null) || true
+		ver=$(printf '%s' "${vers}" | SEARCH="${search}" MOD="${mod}" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const v=(JSON.parse(s).versions||[])[0];if(!v||!v.fileName||!v.downloadUrl)return;const r=((JSON.parse(process.env.SEARCH||"{}").results)||[]).find((x)=>x&&x.id===process.env.MOD)||{};const title=String(r.title||v.name||process.env.MOD);console.log(JSON.stringify({slug:title.toLowerCase().replace(/[^a-z0-9]+/g,"-"),name:title,file_name:v.fileName,side:r.serverSide&&!r.clientSide?"server":r.clientSide&&!r.serverSide?"client":"both",platform:"modrinth",project_id:String(r.id||process.env.MOD),version_id:v.id,download_url:v.downloadUrl,file_size:Number(v.fileSize||0),pinned:false}))}catch(e){}})') || true
 		if [ -n "${ver}" ]; then
 			curl -fsS --max-time 30 -X POST "${base}/api/v1/packwiz/packs/${pack_id}/mods" \
 				-H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' \

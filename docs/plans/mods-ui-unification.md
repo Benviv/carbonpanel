@@ -174,7 +174,7 @@ Severity: 🔴 user-visible data/misleading state, 🟡 friction/confusing, 🟢
 | E17 | D | **Batch `Remove` is immediate and unconfirmed** (single-file deletes elsewhere use `CarbonConfirm`). | 🔴 |
 | E18 | D | `updatesMap` survives MC-version/loader changes and pack reloads; the "Updates" filter and "Update Ready" badges can be stale until the next manual check. | 🟡 |
 | E19 | D | Auto-picking `versions[0]` means the operator never chooses release/beta or dependency set — divergence from B and a compat foot-gun. | 🟡 |
-| E20 | D | Studio search still uses the legacy REST route `/api/v1/servers/none/mods/search` (with the documented parse-before-ok quirk) while B uses the generated RPC — two transports for one operation during the deprecation window. | 🟡 |
+| E20 | D | **Resolved.** Studio search uses the generated `ModBrowseService`; the legacy `/api/v1/servers/none/mods/search` route was retired and now answers 410 with the successor procedure (OSS-337). | — |
 | E21 | F | `DatapackSearch` has no sequence/abort guard (same race as E15) and fixed `limit:20, offset:0`. | 🟡 |
 | E22 | A/B | Dialog open across a server prop change (server switched behind an open dialog): dialog state is not reset by prop change; `installed` flags and the target loader/MC copy go stale until a new search. | 🟡 |
 | E23 | A | Policy form: cron/timezone strings sent unvalidated; save failure mid `toggleTask` leaves `loadedPolicyOptIn` out of sync until next load. | 🟡 |
