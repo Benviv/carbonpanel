@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -55,7 +56,7 @@ type ModService struct {
 	// optimizationMu serializes Fabric optimization installs per server so two
 	// requests cannot interleave old-jar cleanup. optimizationFetch and
 	// optimizationClient are fixture seams for the same install path.
-	optimizationMu     keyedMutex
+	optimizationMu     ctxKeyedMutex
 	optimizationFetch  func(context.Context, string, string) (*modrinthVersionItem, error)
 	optimizationClient *http.Client
 }
@@ -805,11 +806,71 @@ func fabricOptimizationHTTPClient() *http.Client {
 	return guardedProviderHTTPClient(fabricOptimizationDownloadTimeout)
 }
 
+// ctxKeyedMutex serializes operations sharing a key while letting waiters
+// abort on context cancellation or deadline expiry.
+type ctxKeyedMutex struct {
+	mu      sync.Mutex
+	entries map[string]*ctxKeyedMutexEntry
+}
+
+type ctxKeyedMutexEntry struct {
+	ch   chan struct{}
+	refs int
+}
+
+func (k *ctxKeyedMutex) lock(ctx context.Context, key string) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	k.mu.Lock()
+	if k.entries == nil {
+		k.entries = make(map[string]*ctxKeyedMutexEntry)
+	}
+	entry := k.entries[key]
+	if entry == nil {
+		entry = &ctxKeyedMutexEntry{ch: make(chan struct{}, 1)}
+		k.entries[key] = entry
+	}
+	entry.refs++
+	k.mu.Unlock()
+
+	dropRef := func() {
+		k.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(k.entries, key)
+		}
+		k.mu.Unlock()
+	}
+
+	select {
+	case entry.ch <- struct{}{}:
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				<-entry.ch
+				dropRef()
+			})
+		}, nil
+	case <-ctx.Done():
+		dropRef()
+		return nil, ctx.Err()
+	}
+}
+
+func lockError(err error) error {
+	code := connect.CodeCanceled
+	if errors.Is(err, context.DeadlineExceeded) {
+		code = connect.CodeDeadlineExceeded
+	}
+	return connect.NewError(code, err)
+}
+
 // fabricOptimizationInstallMu serializes standalone optimization installs that
 // share one mods directory. InstallFabricOptimizationStack also holds a
 // per-server lock across its complete sequence; this inner lock keeps a direct
 // install from interleaving with it or with another direct install.
-var fabricOptimizationInstallMu keyedMutex
+var fabricOptimizationInstallMu ctxKeyedMutex
 
 // installFabricOptimizationJar downloads one optimization mod through a
 // context-bound, bounded request and only replaces the live jar after the
@@ -822,7 +883,10 @@ func installFabricOptimizationJar(ctx context.Context, modsDir string, target mo
 }
 
 func installFabricOptimizationJarWithClient(ctx context.Context, modsDir string, target modrinthVersionFile, prefix string, client *http.Client) error {
-	release := fabricOptimizationInstallMu.Lock(filepath.Clean(modsDir))
+	release, err := fabricOptimizationInstallMu.lock(ctx, filepath.Clean(modsDir))
+	if err != nil {
+		return err
+	}
 	defer release()
 	targetPath, err := modInstallPath(modsDir, target.Filename)
 	if err != nil {
@@ -885,10 +949,16 @@ func installFabricOptimizationJarWithClient(ctx context.Context, modsDir string,
 	installed = true
 	// Old versions are removed only after the replacement is committed, so a
 	// failed download cannot strand the server without an installed jar.
+	destInfo, destErr := os.Stat(targetPath)
 	if entries, err := os.ReadDir(modsDir); err == nil {
 		for _, entry := range entries {
-			if entry.IsDir() || strings.EqualFold(entry.Name(), target.Filename) {
+			if entry.IsDir() || entry.Name() == target.Filename {
 				continue
+			}
+			if destErr == nil {
+				if info, infoErr := os.Stat(filepath.Join(modsDir, entry.Name())); infoErr == nil && os.SameFile(destInfo, info) {
+					continue
+				}
 			}
 			lower := strings.ToLower(entry.Name())
 			if strings.HasSuffix(lower, ".jar") && strings.Contains(lower, strings.ToLower(prefix)) {
@@ -1039,7 +1109,10 @@ func (s *ModService) InstallFabricOptimizationStack(ctx context.Context, req *co
 	// and old-jar cleanup so two stacks cannot delete each other's jars. It is
 	// taken before the shared data-write lease; no lifecycle or publication
 	// path takes this lock, so there is no ordering cycle.
-	releaseInstall := s.optimizationMu.Lock(server.ID)
+	releaseInstall, err := s.optimizationMu.lock(ctx, server.ID)
+	if err != nil {
+		return nil, lockError(err)
+	}
 	defer releaseInstall()
 
 	releaseWrite, err := beginDataWrite(server.ID)

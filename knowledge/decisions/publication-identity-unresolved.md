@@ -42,8 +42,11 @@ nothing is compensated or acknowledged while the identity is unknown.
 
 - A transient identity write failure no longer leaves an unrecoverable
   dispatched record that refuses every retry.
-- A durable marker is required before discovery can be adopted; a process that
-  never recorded it cannot silently acknowledge an unrelated container.
+- A durable marker is required before an unpersisted identity can be adopted;
+  adoption requires the `identity_unresolved` phase marker, a non-empty
+  canonical container identity, and a container different from the recorded
+  baseline (it does not separately prove that the container came from this
+  dispatch rather than another container labelled for the same server).
 - Generic compensation (`AbandonUpdatePublication`) cannot erase a dispatch.
   Only `AbandonPreflightDispatch` may release a `dispatched` or
   `identity_unresolved` attempt, and only when every attempt proved no

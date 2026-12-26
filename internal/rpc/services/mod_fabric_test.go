@@ -271,6 +271,9 @@ func TestFabricOptimizationDirectInstallsSerializePerModsDir(t *testing.T) {
 	requests := 0
 	requestStarted := make(chan int, 2)
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseHandler := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseHandler)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
 		requests++
@@ -311,7 +314,7 @@ func TestFabricOptimizationDirectInstallsSerializePerModsDir(t *testing.T) {
 		t.Fatalf("second direct install reached the provider (%d) before the first released the mods-dir lock", count)
 	case <-time.After(200 * time.Millisecond):
 	}
-	close(release)
+	releaseHandler()
 	for i := 0; i < 2; i++ {
 		select {
 		case err := <-results:
