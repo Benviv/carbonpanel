@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Resolve an unpersisted replacement identity through an explicit marker
-description: A created replacement whose identity write fails is retried, then recorded as identity-unresolved; a retry may adopt that dispatch's canonical container and verify it, never the baseline or an unrelated discovery.
+description: A created replacement whose identity write fails is retried, then recorded as identity_unresolved; a retry may adopt that dispatch's canonical container and verify it, never the baseline or an unrelated discovery.
 status: stable
 owners: [oss-runtime]
 code_refs:
@@ -19,11 +19,15 @@ sources:
 
 The replacement identity returned at creation is written with a bounded context
 detached from caller cancellation and a short idempotent retry: repeating the
-same identity cannot duplicate a mutation. If the write still fails, the record
-moves from `dispatched` to `identity-unresolved` instead of staying dispatched
-with an empty expected identity.
+same identity cannot duplicate a mutation. Permanent refusals
+(`ErrPublicationTransition` and `ErrPublicationStaleAttempt`) mean the record
+already holds different evidence or belongs to another attempt; they stop
+retrying and do not overwrite the record with `identity_unresolved`. If a
+transient write error persists, the record moves from `dispatched` to
+`identity_unresolved` instead of staying dispatched with an empty expected
+identity.
 
-A retry at `identity-unresolved` may adopt the canonical container the dispatch
+A retry at `identity_unresolved` may adopt the canonical container the dispatch
 created as the expected identity, then verify it exactly like a recorded
 dispatch. Adoption requires the durable marker, a non-empty observed container
 and a container different from the recorded baseline. It never turns ordinary
@@ -41,5 +45,6 @@ nothing is compensated or acknowledged while the identity is unknown.
 - A durable marker is required before discovery can be adopted; a process that
   never recorded it cannot silently acknowledge an unrelated container.
 - Generic compensation (`AbandonUpdatePublication`) cannot erase a dispatch.
-  Only the explicit typed-preflight transition may release one, and only when
-  every attempt proved no container mutation began.
+  Only `AbandonPreflightDispatch` may release a `dispatched` or
+  `identity_unresolved` attempt, and only when every attempt proved no
+  container mutation began and `COALESCE(expected_container_id, '') = ''`.

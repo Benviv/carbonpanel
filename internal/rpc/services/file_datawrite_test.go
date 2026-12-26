@@ -128,6 +128,9 @@ func TestStagedBulkDeleteHoldsOneDataWriteLease(t *testing.T) {
 
 	firstEntered := make(chan struct{})
 	releaseFirst := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseFirst) }) }
+	t.Cleanup(release)
 	var once sync.Once
 	const callbackName = "fixture:block-first-staged-delete"
 	require.NoError(t, store.DB().Callback().Create().Before("gorm:create").Register(callbackName, func(tx *gorm.DB) {
@@ -160,7 +163,7 @@ func TestStagedBulkDeleteHoldsOneDataWriteLease(t *testing.T) {
 	_, err = module.TryBeginServerModuleArchive(server.ID)
 	require.ErrorIs(t, err, module.ErrServerDataWrite, "archive export must be blocked during bulk staged delete")
 
-	close(releaseFirst)
+	release()
 	require.NoError(t, <-done, "the whole bulk delete must finish under one lease")
 
 	pub, err := module.TryBeginServerStagedPublication(server.ID)

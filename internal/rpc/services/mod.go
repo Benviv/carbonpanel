@@ -822,7 +822,7 @@ func installFabricOptimizationJar(ctx context.Context, modsDir string, target mo
 }
 
 func installFabricOptimizationJarWithClient(ctx context.Context, modsDir string, target modrinthVersionFile, prefix string, client *http.Client) error {
-	release := fabricOptimizationInstallMu.Lock(modsDir)
+	release := fabricOptimizationInstallMu.Lock(filepath.Clean(modsDir))
 	defer release()
 	targetPath, err := modInstallPath(modsDir, target.Filename)
 	if err != nil {
@@ -887,10 +887,11 @@ func installFabricOptimizationJarWithClient(ctx context.Context, modsDir string,
 	// failed download cannot strand the server without an installed jar.
 	if entries, err := os.ReadDir(modsDir); err == nil {
 		for _, entry := range entries {
-			if entry.IsDir() || entry.Name() == target.Filename {
+			if entry.IsDir() || strings.EqualFold(entry.Name(), target.Filename) {
 				continue
 			}
-			if strings.Contains(strings.ToLower(entry.Name()), strings.ToLower(prefix)) {
+			lower := strings.ToLower(entry.Name())
+			if strings.HasSuffix(lower, ".jar") && strings.Contains(lower, strings.ToLower(prefix)) {
 				_ = os.Remove(filepath.Join(modsDir, entry.Name()))
 			}
 		}

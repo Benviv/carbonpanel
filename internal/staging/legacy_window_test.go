@@ -38,6 +38,7 @@ func TestLegacyOnRestartBatchPublishesOnRestart(t *testing.T) {
 	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, commit)
+	t.Cleanup(commit.Finish)
 	require.Equal(t, 1, commit.ConfigSnapshot(), "the legacy batch config must join the restart")
 	body, err := os.ReadFile(filepath.Join(data, "legacy.jar"))
 	require.NoError(t, err)
@@ -49,7 +50,6 @@ func TestLegacyOnRestartBatchPublishesOnRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, live.MOTD)
 	require.Equal(t, "legacy", *live.MOTD)
-	commit.Finish()
 }
 
 func legacyRuntimeConfigRow(t *testing.T, store *storage.Store, serverID string) *storage.StagedConfigChange {

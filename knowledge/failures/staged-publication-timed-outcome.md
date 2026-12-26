@@ -1,58 +1,60 @@
 ---
 type: Failure Mode
-title: "Timed/idle staged publication — ambiguous runtime outcome"
-description: "The timed/idle publisher records every error as definite and cannot distinguish a crash before its container mutation from one after it."
+title: "Timed/idle staged publication — missing batch phase record"
+description: "Timed/idle ApplyBatch retains uncertain outcomes through RunJournaledOutcome, but lacks server_update_publications phase records, treats plain untyped errors as definite, and keeps a config-only crash window before publish."
 status: stable
 owners: [oss-runtime]
-code_refs: [internal/staging/apply.go, internal/operation, internal/scheduler/scheduler.go]
+code_refs: [internal/staging/apply.go, internal/operation/journal.go, internal/scheduler/scheduler.go, internal/scheduler/staged_config.go]
 sources:
   - title: Staged server updates
     resource: ../invariants/staged-updates.md
   - title: Publication phase record ADR
     resource: ../../docs/adr/0060-staged-publication-phase-record.md
-verified: { by: agent:opencode, at: 2026-11-27 }
+verified: { by: agent:opencode, at: 2026-12-26 }
 ---
-# Gap
+# Current behavior and gap
 
-`ApplyBatch` publishes timed and idle batches through `operation.RunJournaled`.
-That journal treats every publisher error as a definite failure, so it frees the
-server lock and lets the caller restore the undo snapshot. A Docker transport
-timeout can be ambiguous: the daemon may already have accepted the restart even
-though the panel saw an error. Restoring the snapshot then leaves a running
-container on a spec the staged rows no longer describe.
+Timed and idle `ApplyBatch` runs through `operation.RunJournaledOutcome`
+(`internal/staging/apply.go`). When the publisher returns an error matching
+`IsUncertainPublish(pubErr)` (as `internal/scheduler/staged_config.go` produces
+via `staging.UncertainPublishError(...)`), `ApplyBatch` returns `true, pubErr`
+without running `undoApply`, and `internal/operation/journal.go` keeps the
+active server lock with `UncertainOutcomeMarker`.
 
-A crash after a config-only timed batch has been applied but before its publish
-is also indistinguishable from a completed publish. On retry the batch has no
-staged row left, so finalization can close it without repeating the container
-mutation. Content rows avoid this particular window because they stay staged
-until after the publish. Durable operation-journal recovery observes the
-container and releases its lock; it does not settle this staged phase.
+What remains unclosed is the batch-bound phase record itself:
 
-# Limit
+- `ApplyBatch` does not write `server_update_publications` rows
+  (`preparing`, `prepared`, `applying`, `dispatched`, `identity_unresolved`,
+  `verified`, `cleaned`, `abandoned`), so it cannot resume or acknowledge a
+  timed/idle attempt using the next-restart contract.
+- A plain untyped publisher error still compensates through `undoApply` as a
+  definite failure; only typed uncertain errors retain the batch and lock.
+- A crash after a config-only timed batch is applied but before its publish is
+  indistinguishable from a completed publish: on retry no staged row remains,
+  so finalization can close the batch without repeating the container mutation.
+  Content rows avoid this window because they stay staged until after publish.
+- Startup operation-journal recovery compares the observed canonical container
+  identity against the recorded replacement or baseline and retains the lock
+  when identity is unobservable, changed, or absent; it does not populate or
+  settle a `server_update_publications` phase record for timed/idle batches.
 
-Automatic compensation is only claimed for a typed Docker preflight failure and
-for the next-restart snapshot path. The next-restart path now has a durable
-batch-bound phase record (`server_update_publications`) that separates the
-prepared snapshot, the applying marker, the dispatch intent, the replacement
-identity captured at creation, the verified outcome and cleanup. A timed/idle
-ambiguous outcome or a crash in that config-only window still requires operator
-review; the panel does not report it as a safe retry. `ApplyBatch` does not
-write the phase record, so no timed/idle acknowledgement or resumption is
-claimed here. Closing this gap needs the same phases around `ApplyBatch`'s
-publisher plus an observed container identity that a retry can verify.
+# Limit and next seam
 
-The next seam for timed/idle publication is to write the same record around its
-publisher: `prepared` once files, config and module rows are on the live tree;
-`applying` before the first live write; `dispatched` with the exact applied row
-ids immediately before the Docker call; and `verified` only after a positive
-runtime observation. A retry at `prepared`/`applying` must reuse or restore the
-recorded snapshot without recopying files or reapplying modules. A retry at
-`dispatched` must observe the recorded replacement identity instead of rolling
-back or closing the batch, and an unrecorded or unrelated identity stays sealed.
-A module mutation needs durable module intent first, exactly as in the
-next-restart path. Required tests before claiming scheduled acceptance: a crash
-between each phase transition, an ambiguous publisher error that leaves
-`publishing`, a config-only crash after apply but before publish, a mixed
-content-plus-config resume, and startup recovery settling an unknown operation
-against an observed container. Until those exist, scheduled timed/idle
-publication is not a safe automatic retry path.
+Full phase-record compensation and resumption apply only to the next-restart
+path (`docs/adr/0060-staged-publication-phase-record.md`). Extending that
+contract to timed/idle `ApplyBatch` requires writing `prepared` once the
+recovery snapshot is durable and before any live write starts, `applying`
+before the first live write, `dispatched` with the exact applied row ids
+immediately before the Docker call, and `verified` only after a positive
+runtime observation.
+
+A retry at `prepared` may discard or reuse the unused snapshot without
+recopying files or reapplying modules; a retry at `applying` must restore the
+recorded snapshot and restage restored rows; a retry at `dispatched` must
+verify the recorded replacement identity instead of rolling back or closing
+the batch (leaving unrecorded or unrelated identities sealed). Module mutations
+require durable module intent first. Required tests before claiming parity:
+crashes between each phase transition, an ambiguous error leaving the batch
+retained with an uncertain outcome, a config-only crash after apply before
+publish, a mixed content-plus-config resume, and startup recovery settling an
+unknown operation against an observed container.
