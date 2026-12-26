@@ -1999,7 +1999,8 @@ func (s *Scheduler) CalculateNextRun(task *storage.ScheduledTask) (*time.Time, e
 }
 
 func hasExplicitCronTimezone(expr string) bool {
-	return strings.HasPrefix(expr, "TZ=") || strings.HasPrefix(expr, "CRON_TZ=")
+	trimmed := strings.TrimSpace(expr)
+	return strings.HasPrefix(trimmed, "TZ=") || strings.HasPrefix(trimmed, "CRON_TZ=")
 }
 
 // ValidateCronExpr validates a cron expression
@@ -2080,9 +2081,18 @@ func ValidateModUpdateConfigJSON(raw string) error {
 }
 
 // ParseModUpdateConfigJSON returns the validated policy used to create a task.
+// An empty string represents an unset (disabled) policy, matching execution.
+// Null and non-object JSON values are rejected.
 func ParseModUpdateConfigJSON(raw string) (storage.ModUpdateTaskConfig, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return storage.ModUpdateTaskConfig{}, nil
+	}
+	if trimmed[0] != '{' {
+		return storage.ModUpdateTaskConfig{}, errors.New("invalid mod update policy: expected JSON object")
+	}
 	var cfg storage.ModUpdateTaskConfig
-	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+	if err := json.Unmarshal([]byte(trimmed), &cfg); err != nil {
 		return cfg, fmt.Errorf("invalid mod update policy: %w", err)
 	}
 	return cfg, ValidateModUpdateConfig(cfg)
@@ -2112,17 +2122,12 @@ func (s *Scheduler) executeModUpdateTask(ctx context.Context, server *storage.Se
 	if budget == nil {
 		budget = &modUpdateRunBudget{}
 	}
-	var cfg storage.ModUpdateTaskConfig
-	if task.Config != "" {
-		if err := json.Unmarshal([]byte(task.Config), &cfg); err != nil {
-			return "", fmt.Errorf("invalid mod update policy: %w", err)
-		}
+	cfg, err := ParseModUpdateConfigJSON(task.Config)
+	if err != nil {
+		return "", err
 	}
 	if !cfg.Enabled {
 		return "mod update policy is disabled; nothing staged", nil
-	}
-	if err := ValidateModUpdateConfig(cfg); err != nil {
-		return "", fmt.Errorf("invalid mod update policy: %w", err)
 	}
 	if cfg.SkipWhenRunning && server.Status == storage.StatusRunning {
 		report := ModUpdateStageReport{

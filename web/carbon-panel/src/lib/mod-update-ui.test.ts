@@ -304,10 +304,10 @@ test('buildUpdateSelections preserves enabled state when present and omits it wh
 });
 
 test('a disabled first save reloads unchecked and idle duration is persisted', () => {
-	const disabled = policyFromPersistedTask(
-		{ config: JSON.stringify({ enabled: false, window: 'idle', idle_minutes: 30 }), status: 1 },
-		1
-	);
+	const disabled = policyFromPersistedTask({
+		config: JSON.stringify({ enabled: false, window: ' IDLE ', idle_minutes: 30 }),
+		status: 1
+	});
 	assert.equal(disabled.enabled, false, 'the persisted opt-in must beat task status');
 	assert.equal(disabled.window, 'idle');
 	assert.equal(disabled.idleMinutes, 30);
@@ -325,12 +325,12 @@ test('a disabled first save reloads unchecked and idle duration is persisted', (
 		false,
 		'an untouched omitted setting must not be re-saved as an explicit true'
 	);
-	assert.deepEqual(policyFromPersistedTask(null, 1), DEFAULT_POLICY_STATE);
+	assert.deepEqual(policyFromPersistedTask(null), DEFAULT_POLICY_STATE);
 });
 
 test('an omitted skip_when_running setting keeps its absent meaning', () => {
 	const persisted = { enabled: true };
-	const state = policyFromPersistedTask({ config: JSON.stringify(persisted), status: 1 }, 1);
+	const state = policyFromPersistedTask({ config: JSON.stringify(persisted), status: 1 });
 
 	assert.equal(state.skipWhenRunning, undefined, 'the absent setting must remain distinguishable');
 	assert.equal(state.skipWhenRunning === true, false, 'the effective stored value is false');
@@ -346,18 +346,23 @@ test('an omitted skip_when_running setting keeps its absent meaning', () => {
 
 test('an explicit skip_when_running choice survives a save round trip', () => {
 	for (const choice of [true, false]) {
-		const state = policyFromPersistedTask(
-			{ config: JSON.stringify({ enabled: true, skip_when_running: choice }), status: 1 },
-			1
-		);
+		const state = policyFromPersistedTask({
+			config: JSON.stringify({ enabled: true, skip_when_running: choice }),
+			status: 1
+		});
 		assert.equal(state.skipWhenRunning, choice, 'an explicit stored value is loaded as-is');
 		const saved = JSON.parse(buildPolicyConfig(state));
 		assert.equal(saved.skip_when_running, choice, `an explicit ${choice} must still be persisted`);
 	}
+	const nullSkip = policyFromPersistedTask({
+		config: JSON.stringify({ enabled: true, skip_when_running: null }),
+		status: 1
+	});
+	assert.equal(nullSkip.skipWhenRunning, false, 'null matches Go false zero value');
 });
 
 test('an absent persisted max uses the scheduler default and round-trips it', () => {
-	const state = policyFromPersistedTask({ config: JSON.stringify({ enabled: true }) }, 0);
+	const state = policyFromPersistedTask({ config: JSON.stringify({ enabled: true }) });
 	assert.equal(state.enabled, true);
 	assert.equal(state.maxPerRun, 10, 'the scheduler applies 10 when the field is absent');
 	const saved = JSON.parse(buildPolicyConfig(state));
@@ -370,25 +375,47 @@ test('an absent persisted max uses the scheduler default and round-trips it', ()
 
 test('malformed persisted policy fails closed and legacy empty config stays unset', () => {
 	const statuses = { ENABLED: 1, DISABLED: 2, PAUSED: 3 };
-	const malformed = policyFromPersistedTask({ config: '{not-json', status: 1 }, 1);
+	const malformed = policyFromPersistedTask({
+		config: '{not-json',
+		status: 1,
+		cronExpr: '15 4 * * *',
+		timezone: 'Europe/London'
+	});
 	assert.equal(malformed.enabled, false, 'task status is not evidence of an opt-in');
 	assert.equal(malformed.malformed, true);
+	assert.equal(malformed.cron, '15 4 * * *', 'valid schedule fields are preserved');
+	assert.equal(malformed.timezone, 'Europe/London');
 	assert.equal(
 		policyScheduleStatusLabel(1, statuses, malformed.malformed),
 		'Enabled (policy unreadable; opt-in off)'
 	);
+	assert.equal(
+		policyScheduleStatusLabel(3, statuses, malformed.malformed),
+		'Paused (policy unreadable; opt-in off)'
+	);
+	assert.equal(
+		policyScheduleStatusLabel(2, statuses, malformed.malformed),
+		'Disabled (policy unreadable; opt-in off)'
+	);
 	assert.equal(policyScheduleStatusLabel(1, statuses, false), 'Enabled');
-	const nonObject = policyFromPersistedTask({ config: '[]', status: 1 }, 1);
+	const nonObject = policyFromPersistedTask({
+		config: '[]',
+		status: 1,
+		cronExpr: '30 2 * * *',
+		timezone: 'America/New_York'
+	});
 	assert.equal(nonObject.enabled, false);
 	assert.equal(nonObject.malformed, true);
-	const legacyEmpty = policyFromPersistedTask({ config: '', status: 1 }, 1);
+	assert.equal(nonObject.cron, '30 2 * * *');
+	assert.equal(nonObject.timezone, 'America/New_York');
+	const legacyEmpty = policyFromPersistedTask({ config: '', status: 1 });
 	assert.equal(legacyEmpty.enabled, false, 'an empty legacy config stays a valid unset policy');
 	assert.equal(legacyEmpty.malformed, undefined);
 	assert.equal(legacyEmpty.maxPerRun, 10);
-	const malformedSkip = policyFromPersistedTask(
-		{ config: JSON.stringify({ enabled: true, skip_when_running: 'yes' }), status: 1 },
-		1
-	);
+	const malformedSkip = policyFromPersistedTask({
+		config: JSON.stringify({ enabled: true, skip_when_running: 'yes' }),
+		status: 1
+	});
 	assert.equal(
 		malformedSkip.skipWhenRunning,
 		true,
@@ -397,7 +424,7 @@ test('malformed persisted policy fails closed and legacy empty config stays unse
 	assert.equal(JSON.parse(buildPolicyConfig(malformedSkip)).skip_when_running, true);
 });
 
-test('policy config is opt-in, excludes blank IDs and bounds the batch', () => {
+test('policy config is opt-in, trims blank project IDs, and keeps maxPerRun', () => {
 	const config = JSON.parse(
 		buildPolicyConfig({
 			enabled: true,

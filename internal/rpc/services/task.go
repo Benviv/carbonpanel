@@ -605,7 +605,7 @@ func (s *TaskService) UpdateTask(ctx context.Context, req *connect.Request[v1.Up
 		}
 	}
 
-	policy := task.TaskType == storage.TaskTypeModUpdate
+	policy := previous.TaskType == storage.TaskTypeModUpdate || task.TaskType == storage.TaskTypeModUpdate
 	scheduleChanged := !sameTaskTiming(&previous, task)
 	if !policy || scheduleChanged {
 		nextRun, err := s.scheduler.CalculateNextRun(task)
@@ -713,8 +713,14 @@ func (s *TaskService) ToggleTask(ctx context.Context, req *connect.Request[v1.To
 
 	// Recalculate next run if enabling
 	if task.Status == storage.TaskStatusEnabled {
-		nextRun, _ := s.scheduler.CalculateNextRun(task)
-		task.NextRun = nextRun
+		nextRun, err := s.scheduler.CalculateNextRun(task)
+		if err != nil {
+			if task.TaskType == storage.TaskTypeModUpdate {
+				return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid schedule configuration: %w", err))
+			}
+		} else {
+			task.NextRun = nextRun
+		}
 	} else if task.TaskType == storage.TaskTypeModUpdate {
 		task.NextRun = nil
 	}

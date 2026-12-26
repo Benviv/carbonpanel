@@ -161,6 +161,7 @@ one at https://mozilla.org/MPL/2.0/.
 	let policyWindow = $state<'next_restart' | 'idle'>(DEFAULT_POLICY_STATE.window);
 	let policyIdleMinutes = $state(DEFAULT_POLICY_STATE.idleMinutes);
 	let policyValidationError = $state('');
+	let policyValidationField = $state<'max' | 'idle' | ''>('');
 	let policyLastOutcome = $state('No runs yet');
 	let policySaving = $state(false);
 	let policyLoading = $state(false);
@@ -227,14 +228,23 @@ one at https://mozilla.org/MPL/2.0/.
 	function openPolicyDialog() {
 		if (readOnly) return;
 		policyValidationError = '';
+		policyValidationField = '';
 		applyPolicyState(savedPolicyState, policyTask !== null);
 		policyOpen = true;
 	}
 
 	function closePolicyDialog() {
+		if (policySaving) return;
 		policyOpen = false;
 		policyValidationError = '';
+		policyValidationField = '';
 		applyPolicyState(savedPolicyState, policyTask !== null);
+	}
+
+	function commitPolicySnapshot(savedTask: ScheduledTask | null) {
+		policyTask = savedTask;
+		savedPolicyState = policyFromPersistedTask(savedTask);
+		loadedPolicyOptIn = savedPolicyState.enabled;
 	}
 
 	let policyNextRun = $derived(
@@ -256,13 +266,14 @@ one at https://mozilla.org/MPL/2.0/.
 			if (!current()) return;
 			const task = response.tasks.find((candidate) => candidate.taskType === TaskType.MOD_UPDATE);
 			policyTask = task ?? null;
-			const state = policyFromPersistedTask(task ?? null, TaskStatus.ENABLED);
+			const state = policyFromPersistedTask(task ?? null);
 			savedPolicyState = { ...state };
 			applyPolicyState(state, Boolean(task));
 			policyValidationError = '';
+			policyValidationField = '';
 			policyLoadedServer = serverId;
 			if (task) {
-				const history = await rpcClient.task.listTaskExecutions({ taskId: task.id });
+				const history = await rpcClient.task.listTaskExecutions({ taskId: task.id, limit: 1 });
 				if (!current()) return;
 				const latest: TaskExecution | undefined = history.executions[0];
 				if (latest) {
@@ -273,7 +284,15 @@ one at https://mozilla.org/MPL/2.0/.
 								? 'Timed out'
 								: latest.status === ExecutionStatus.COMPLETED
 									? latest.output || 'Completed'
-									: 'Last run recorded';
+									: latest.status === ExecutionStatus.SKIPPED
+										? `Skipped${latest.error ? `: ${latest.error}` : ''}`
+										: latest.status === ExecutionStatus.CANCELLED
+											? 'Cancelled'
+											: latest.status === ExecutionStatus.PENDING
+												? 'Pending'
+												: latest.status === ExecutionStatus.RUNNING
+													? 'Running'
+													: 'Last run recorded';
 					policyLastOutcome = `${outcome} (${timestampLabel(latest.startedAt)})`;
 				} else {
 					policyLastOutcome = 'No runs yet';
@@ -293,6 +312,7 @@ one at https://mozilla.org/MPL/2.0/.
 		if (readOnly || !policyReady || policyLoading || policySaving) return;
 		const parsedMax = Number(policyMax);
 		if (!Number.isInteger(parsedMax) || parsedMax < 1 || parsedMax > 50) {
+			policyValidationField = 'max';
 			policyValidationError = 'Max per run must be a whole number between 1 and 50.';
 			return;
 		}
@@ -301,10 +321,12 @@ one at https://mozilla.org/MPL/2.0/.
 			policyWindow === 'idle' &&
 			(!Number.isInteger(parsedIdle) || parsedIdle < 1 || parsedIdle > 10080)
 		) {
+			policyValidationField = 'idle';
 			policyValidationError = 'Idle minutes must be a whole number between 1 and 10080.';
 			return;
 		}
 		policyValidationError = '';
+		policyValidationField = '';
 		const serverId = server.id;
 		const generation = policyGeneration;
 		const current = () => generation === policyGeneration && isCurrentServer(serverId, server.id);
@@ -330,6 +352,9 @@ one at https://mozilla.org/MPL/2.0/.
 					config
 				});
 				savedTask = updated.task ?? task;
+				if (current()) {
+					commitPolicySnapshot(savedTask);
+				}
 				// Finish the mutation on the captured task even after navigation.
 				if (explicitOptInChange) {
 					const status = enabled ? TaskStatus.ENABLED : TaskStatus.DISABLED;
@@ -354,8 +379,8 @@ one at https://mozilla.org/MPL/2.0/.
 				savedTask = created.task ?? null;
 			}
 			if (!current()) return;
-			policyTask = savedTask;
-			loadedPolicyOptIn = enabled;
+			commitPolicySnapshot(savedTask);
+			applyPolicyState(savedPolicyState, savedTask !== null);
 			toast.success('Mod update policy saved');
 			await loadPolicy();
 		} catch (error) {
@@ -406,6 +431,7 @@ one at https://mozilla.org/MPL/2.0/.
 			savedPolicyState = { ...DEFAULT_POLICY_STATE };
 			applyPolicyState(DEFAULT_POLICY_STATE, false);
 			policyValidationError = '';
+			policyValidationField = '';
 			policyLastOutcome = 'No runs yet';
 			policySaving = false;
 			policyOpen = false;
@@ -1310,6 +1336,7 @@ one at https://mozilla.org/MPL/2.0/.
 		title="Automatic update policy"
 		description="Opt in to stage compatible Modrinth updates on a schedule for this server"
 		size="lg"
+		beforeClose={() => !policySaving}
 		onclose={closePolicyDialog}
 	>
 		<div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
@@ -1369,6 +1396,9 @@ one at https://mozilla.org/MPL/2.0/.
 					type="number"
 					min="1"
 					max="50"
+					step="1"
+					aria-invalid={policyValidationField === 'max' ? 'true' : undefined}
+					aria-describedby={policyValidationField === 'max' ? 'mod-policy-error' : undefined}
 					bind:value={policyMax}
 					class="h-8 w-20 rounded-none border border-border bg-background px-2 text-xs text-foreground focus:border-primary focus:outline-none"
 				/>
@@ -1383,6 +1413,12 @@ one at https://mozilla.org/MPL/2.0/.
 				<select
 					id="mod-policy-window"
 					bind:value={policyWindow}
+					onchange={() => {
+						if (policyWindow !== 'idle' && policyValidationField === 'idle') {
+							policyValidationError = '';
+							policyValidationField = '';
+						}
+					}}
 					class="h-8 rounded-none border border-border bg-background px-2 text-xs text-foreground focus:border-primary focus:outline-none"
 				>
 					<option value="next_restart">Next restart</option>
@@ -1402,6 +1438,9 @@ one at https://mozilla.org/MPL/2.0/.
 						type="number"
 						min="1"
 						max="10080"
+						step="1"
+						aria-invalid={policyValidationField === 'idle' ? 'true' : undefined}
+						aria-describedby={policyValidationField === 'idle' ? 'mod-policy-error' : undefined}
 						bind:value={policyIdleMinutes}
 						class="h-8 w-24 rounded-none border border-border bg-background px-2 text-xs text-foreground focus:border-primary focus:outline-none"
 					/>
@@ -1418,7 +1457,9 @@ one at https://mozilla.org/MPL/2.0/.
 			</label>
 		</div>
 		{#if policyValidationError}
-			<p role="alert" class="text-xs text-destructive-text">{policyValidationError}</p>
+			<p id="mod-policy-error" role="alert" class="text-xs text-destructive-text">
+				{policyValidationError}
+			</p>
 		{/if}
 		{#if policyLoading && !policyReady}
 			<CarbonInlineLoading description="Loading policy" />
@@ -1452,6 +1493,7 @@ one at https://mozilla.org/MPL/2.0/.
 					kind="secondary"
 					size="lg"
 					class="w-1/2 justify-center rounded-none"
+					disabled={policySaving}
 					onclick={closePolicyDialog}
 				>
 					Close

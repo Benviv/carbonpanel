@@ -664,7 +664,7 @@ func (s *ModService) stageReviewedModUpdates(ctx context.Context, serverID strin
 		}
 		return nil
 	}); err != nil {
-		return results, nil, nil, err
+		return results, batch, nil, err
 	}
 	return results, batch, transient, nil
 }

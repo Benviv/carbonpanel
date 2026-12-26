@@ -214,6 +214,69 @@ func TestModUpdatePolicyEditPreservesConcurrentDeadline(t *testing.T) {
 	require.True(t, recalculated.Equal(*stored.NextRun))
 }
 
+func TestModUpdateTaskConversionUsesPolicyFence(t *testing.T) {
+	svc, server, _ := setupTaskTestServiceAuthorized(t)
+	ctx, cancel := context.WithTimeout(taskAdminContext(), 10*time.Second)
+	defer cancel()
+	created, err := svc.CreateTask(ctx, connect.NewRequest(&v1.CreateTaskRequest{
+		ServerId: server.ID, Name: "Automatic mod updates", TaskType: v1.TaskType_TASK_TYPE_MOD_UPDATE,
+		Schedule: v1.ScheduleType_SCHEDULE_TYPE_CRON, CronExpr: "0 3 * * *", Config: `{"enabled":true}`,
+	}))
+	require.NoError(t, err)
+	taskID := created.Msg.GetTask().GetId()
+
+	var paused bool
+	const cbName = "fixture:pause-before-type-conversion"
+	require.NoError(t, svc.store.DB().Callback().Update().Before("gorm:update").Register(cbName, func(tx *gorm.DB) {
+		if paused {
+			return
+		}
+		if _, ok := tx.Statement.Dest.(*storage.ScheduledTask); !ok {
+			return
+		}
+		paused = true
+		_, err := svc.ToggleTask(ctx, connect.NewRequest(&v1.ToggleTaskRequest{
+			Id: taskID, Status: v1.TaskStatus_TASK_STATUS_PAUSED,
+		}))
+		require.NoError(t, err)
+	}))
+	defer func() { _ = svc.store.DB().Callback().Update().Remove(cbName) }()
+
+	backupType := v1.TaskType_TASK_TYPE_BACKUP
+	emptyCfg := `{}`
+	_, err = svc.UpdateTask(ctx, connect.NewRequest(&v1.UpdateTaskRequest{
+		Id: taskID, TaskType: &backupType, Config: &emptyCfg,
+	}))
+	require.Equal(t, connect.CodeAborted, connect.CodeOf(err), "converting away from mod_update must use the policy fence")
+	require.True(t, paused)
+	stored, err := svc.store.GetScheduledTask(ctx, taskID)
+	require.NoError(t, err)
+	require.Equal(t, storage.TaskTypeModUpdate, stored.TaskType)
+	require.Equal(t, storage.TaskStatusPaused, stored.Status)
+}
+
+func TestModUpdateToggleTaskRejectsInvalidCronOnEnable(t *testing.T) {
+	svc, server, _ := setupTaskTestServiceAuthorized(t)
+	ctx := taskAdminContext()
+	created, err := svc.CreateTask(ctx, connect.NewRequest(&v1.CreateTaskRequest{
+		ServerId: server.ID, Name: "Automatic mod updates", TaskType: v1.TaskType_TASK_TYPE_MOD_UPDATE,
+		Schedule: v1.ScheduleType_SCHEDULE_TYPE_CRON, CronExpr: "0 3 * * *", Config: `{"enabled":false}`,
+	}))
+	require.NoError(t, err)
+	taskID := created.Msg.GetTask().GetId()
+	require.NoError(t, svc.store.DB().Model(&storage.ScheduledTask{}).
+		Where("id = ?", taskID).Update("cron_expr", "0 3 31 2 *").Error)
+
+	_, err = svc.ToggleTask(ctx, connect.NewRequest(&v1.ToggleTaskRequest{
+		Id: taskID, Status: v1.TaskStatus_TASK_STATUS_ENABLED,
+	}))
+	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	stored, err := svc.store.GetScheduledTask(ctx, taskID)
+	require.NoError(t, err)
+	require.Equal(t, storage.TaskStatusDisabled, stored.Status)
+	require.Nil(t, stored.NextRun)
+}
+
 func TestTaskService_CreateTask_CronValidation(t *testing.T) {
 	svc, server := setupTaskTestService(t)
 	ctx := context.Background()

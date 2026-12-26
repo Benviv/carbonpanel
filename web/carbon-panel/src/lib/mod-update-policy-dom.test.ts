@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import test, { after } from 'node:test';
+import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import '../../test/dom-setup.mjs';
 import { create } from '@bufbuild/protobuf';
@@ -14,7 +14,7 @@ import {
 
 const { mock } = await import('bun:test' as string);
 type TaskResponse = { task?: ScheduledTask };
-const taskClient = {
+const defaultTaskClient = {
 	listTasks: async (_request: { serverId: string }): Promise<{ tasks: ScheduledTask[] }> => ({
 		tasks: []
 	}),
@@ -23,6 +23,10 @@ const taskClient = {
 	createTask: async (_request: { serverId: string; config: string }): Promise<TaskResponse> => ({}),
 	toggleTask: async (_request: { id: string; status: TaskStatus }): Promise<TaskResponse> => ({})
 };
+const taskClient = { ...defaultTaskClient };
+beforeEach(() => {
+	Object.assign(taskClient, defaultTaskClient);
+});
 // The mounted tab's child component graph imports the SvelteKit auth store.
 // Bun's module mocks are process-wide, so a mock registered here is also what
 // later test files' mounted components link against. Every named export those
@@ -387,82 +391,186 @@ test('mounted first opt-out saves disabled and explicit opt-in enables the sched
 	}
 });
 
-test('closing the policy dialog without saving discards unsaved draft edits and validation errors', async () => {
-	const persisted = create(ScheduledTaskSchema, {
-		id: 'existing-draft',
+test('closing the policy dialog without saving discards unsaved draft edits and validation errors across all close paths', async () => {
+	for (const closePath of ['footer', 'x', 'escape', 'backdrop'] as const) {
+		const persisted = create(ScheduledTaskSchema, {
+			id: `existing-draft-${closePath}`,
+			serverId: 'a',
+			status: TaskStatus.ENABLED,
+			taskType: TaskType.MOD_UPDATE,
+			cronExpr: '0 4 * * *',
+			timezone: 'UTC',
+			config: JSON.stringify({
+				enabled: true,
+				excluded_projects: ['keep-me'],
+				max_updates_per_run: 5,
+				window: 'next_restart'
+			})
+		});
+		const savedConfigs: Record<string, unknown>[] = [];
+		taskClient.listTasks = async () => ({ tasks: [persisted] });
+		taskClient.updateTask = async ({ config }) => {
+			savedConfigs.push(JSON.parse(config));
+			return { task: persisted };
+		};
+		const ui = renderPolicy('a');
+		try {
+			await settle();
+			const dialog = ui.open();
+			const cron = dialog.querySelector<HTMLInputElement>('#mod-policy-cron')!;
+			const tz = dialog.querySelector<HTMLInputElement>('#mod-policy-tz')!;
+			const excluded = dialog.querySelector<HTMLInputElement>('#mod-policy-excluded')!;
+			const max = dialog.querySelector<HTMLInputElement>('#mod-policy-max')!;
+			const win = dialog.querySelector<HTMLSelectElement>('#mod-policy-window')!;
+
+			cron.value = '15 9 * * *';
+			cron.dispatchEvent(new Event('input', { bubbles: true }));
+			tz.value = 'America/New_York';
+			tz.dispatchEvent(new Event('input', { bubbles: true }));
+			excluded.value = 'drop-me';
+			excluded.dispatchEvent(new Event('input', { bubbles: true }));
+			win.value = 'idle';
+			win.dispatchEvent(new Event('change', { bubbles: true }));
+			max.value = '99';
+			max.dispatchEvent(new Event('input', { bubbles: true }));
+			ui.optIn().click();
+			ui.skipWhileRunning().click();
+			await settle();
+
+			// Trigger validation error on the unsaved draft.
+			ui.save().click();
+			await settle();
+			assert.ok(
+				dialog.querySelector('#mod-policy-error[role="alert"]'),
+				`${closePath}: validation message renders for invalid max`
+			);
+			assert.equal(max.getAttribute('aria-invalid'), 'true');
+			assert.equal(max.getAttribute('aria-describedby'), 'mod-policy-error');
+			assert.equal(savedConfigs.length, 0);
+
+			// Dismiss via each supported close path without saving.
+			if (closePath === 'footer') {
+				ui.close();
+			} else if (closePath === 'x') {
+				const x = dialog.querySelector<HTMLButtonElement>('button[aria-label="Close modal"]');
+				assert.ok(x, 'header close button is present');
+				flushSync(() => x.click());
+			} else if (closePath === 'escape') {
+				flushSync(() => {
+					window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+				});
+			} else {
+				const overlay = dialog.parentElement;
+				assert.ok(overlay, 'backdrop overlay wraps the dialog');
+				flushSync(() => {
+					overlay.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+				});
+			}
+			await settle();
+
+			const reopened = ui.open();
+			assert.equal(reopened.querySelector('[role="alert"]'), null, `${closePath}: alert cleared`);
+			assert.equal(
+				reopened.querySelector<HTMLInputElement>('#mod-policy-cron')!.value,
+				'0 4 * * *',
+				`${closePath}: cron reverted`
+			);
+			assert.equal(reopened.querySelector<HTMLInputElement>('#mod-policy-tz')!.value, 'UTC');
+			assert.equal(
+				reopened.querySelector<HTMLInputElement>('#mod-policy-excluded')!.value,
+				'keep-me'
+			);
+			assert.equal(reopened.querySelector<HTMLInputElement>('#mod-policy-max')!.value, '5');
+			assert.equal(
+				reopened.querySelector<HTMLSelectElement>('#mod-policy-window')!.value,
+				'next_restart'
+			);
+			assert.equal(reopened.querySelector('#mod-policy-idle'), null);
+			assert.equal(ui.optIn().checked, true);
+			assert.equal(ui.skipWhileRunning().checked, false);
+
+			// Saving the reverted form must still omit skip_when_running.
+			ui.save().click();
+			await settle();
+			assert.equal(savedConfigs.length, 1);
+			assert.equal(Object.hasOwn(savedConfigs[0], 'skip_when_running'), false);
+		} finally {
+			await ui.destroy();
+		}
+	}
+});
+
+test('savePolicy keeps committed state if follow-up reload or toggle fails', async () => {
+	const initial = create(ScheduledTaskSchema, {
+		id: 'partial-save',
 		serverId: 'a',
-		status: TaskStatus.ENABLED,
+		status: TaskStatus.DISABLED,
 		taskType: TaskType.MOD_UPDATE,
-		cronExpr: '0 4 * * *',
+		cronExpr: '0 3 * * *',
 		timezone: 'UTC',
-		config: JSON.stringify({
-			enabled: true,
-			excluded_projects: ['keep-me'],
-			max_updates_per_run: 5,
-			window: 'next_restart'
-		})
+		config: JSON.stringify({ enabled: false, excluded_projects: ['old'], max_updates_per_run: 5 })
 	});
-	const savedConfigs: Record<string, unknown>[] = [];
-	taskClient.listTasks = async () => ({ tasks: [persisted] });
-	taskClient.updateTask = async ({ config }) => {
-		savedConfigs.push(JSON.parse(config));
-		return { task: persisted };
+	const committed = create(ScheduledTaskSchema, {
+		id: 'partial-save',
+		serverId: 'a',
+		status: TaskStatus.DISABLED,
+		taskType: TaskType.MOD_UPDATE,
+		cronExpr: '0 6 * * *',
+		timezone: 'UTC',
+		config: JSON.stringify({ enabled: true, excluded_projects: ['new'], max_updates_per_run: 8 })
+	});
+	let listCalls = 0;
+	taskClient.listTasks = async () => {
+		if (++listCalls === 1) return { tasks: [initial] };
+		throw new Error('reload failed');
+	};
+	taskClient.updateTask = async () => ({ task: committed });
+	taskClient.toggleTask = async () => {
+		throw new Error('toggle failed');
 	};
 	const ui = renderPolicy('a');
 	try {
 		await settle();
 		const dialog = ui.open();
 		const cron = dialog.querySelector<HTMLInputElement>('#mod-policy-cron')!;
-		const tz = dialog.querySelector<HTMLInputElement>('#mod-policy-tz')!;
 		const excluded = dialog.querySelector<HTMLInputElement>('#mod-policy-excluded')!;
 		const max = dialog.querySelector<HTMLInputElement>('#mod-policy-max')!;
-		const win = dialog.querySelector<HTMLSelectElement>('#mod-policy-window')!;
-
-		cron.value = '15 9 * * *';
+		cron.value = '0 6 * * *';
 		cron.dispatchEvent(new Event('input', { bubbles: true }));
-		tz.value = 'America/New_York';
-		tz.dispatchEvent(new Event('input', { bubbles: true }));
-		excluded.value = 'drop-me';
+		excluded.value = 'new';
 		excluded.dispatchEvent(new Event('input', { bubbles: true }));
-		win.value = 'idle';
-		win.dispatchEvent(new Event('change', { bubbles: true }));
-		max.value = '99';
+		max.value = '8';
 		max.dispatchEvent(new Event('input', { bubbles: true }));
 		ui.optIn().click();
-		ui.skipWhileRunning().click();
 		await settle();
 
-		// Trigger validation error on the unsaved draft.
 		ui.save().click();
 		await settle();
-		assert.ok(dialog.querySelector('[role="alert"]'), 'validation message renders for invalid max');
-		assert.equal(savedConfigs.length, 0);
-
-		// Close without saving and reopen: every field and alert must revert.
 		ui.close();
 		await settle();
 		const reopened = ui.open();
-		assert.equal(reopened.querySelector('[role="alert"]'), null);
-		assert.equal(reopened.querySelector<HTMLInputElement>('#mod-policy-cron')!.value, '0 4 * * *');
-		assert.equal(reopened.querySelector<HTMLInputElement>('#mod-policy-tz')!.value, 'UTC');
-		assert.equal(
-			reopened.querySelector<HTMLInputElement>('#mod-policy-excluded')!.value,
-			'keep-me'
-		);
-		assert.equal(reopened.querySelector<HTMLInputElement>('#mod-policy-max')!.value, '5');
-		assert.equal(
-			reopened.querySelector<HTMLSelectElement>('#mod-policy-window')!.value,
-			'next_restart'
-		);
-		assert.equal(reopened.querySelector('#mod-policy-idle'), null);
-		assert.equal(ui.optIn().checked, true);
-		assert.equal(ui.skipWhileRunning().checked, false);
+		assert.equal(reopened.querySelector<HTMLInputElement>('#mod-policy-cron')!.value, '0 6 * * *');
+		assert.equal(reopened.querySelector<HTMLInputElement>('#mod-policy-excluded')!.value, 'new');
+		assert.equal(reopened.querySelector<HTMLInputElement>('#mod-policy-max')!.value, '8');
 
-		// Saving the reverted form must still omit skip_when_running.
+		// Reload failure after create/update+toggle still keeps committed state.
+		taskClient.toggleTask = async () => ({
+			task: create(ScheduledTaskSchema, { ...committed, status: TaskStatus.ENABLED })
+		});
 		ui.save().click();
 		await settle();
-		assert.equal(savedConfigs.length, 1);
-		assert.equal(Object.hasOwn(savedConfigs[0], 'skip_when_running'), false);
+		ui.close();
+		await settle();
+		const reopenedAfterReloadFail = ui.open();
+		assert.equal(
+			reopenedAfterReloadFail.querySelector<HTMLInputElement>('#mod-policy-cron')!.value,
+			'0 6 * * *'
+		);
+		assert.equal(
+			reopenedAfterReloadFail.querySelector<HTMLInputElement>('#mod-policy-excluded')!.value,
+			'new'
+		);
+		assert.equal(ui.optIn().checked, true);
 	} finally {
 		await ui.destroy();
 	}
@@ -487,7 +595,7 @@ test('malformed policy JSON on an enabled task shows unreadable copy and keeps o
 	}
 });
 
-test('readOnly mode hides the policy button and skips loading policies', async () => {
+test('readOnly mode hides the policy button, omits the dialog, and skips loading policies', async () => {
 	let listCalls = 0;
 	taskClient.listTasks = async () => {
 		listCalls++;
@@ -501,6 +609,7 @@ test('readOnly mode hides the policy button and skips loading policies', async (
 			null,
 			'readOnly mode must hide the automatic update policy trigger'
 		);
+		assert.equal(document.querySelector('[role="dialog"]'), null, 'readOnly mode must omit modal');
 		assert.equal(listCalls, 0, 'readOnly mode must not fetch scheduled tasks');
 	} finally {
 		await ui.destroy();

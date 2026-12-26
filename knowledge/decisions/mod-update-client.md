@@ -25,9 +25,9 @@ an untouched save leaves the key out, and the editor only re-emits it after the
 operator makes an explicit choice.
 
 Malformed or non-object persisted JSON loads disabled with `malformed: true`
-even when the task status is enabled; the schedule status displays
-`"Enabled (policy unreadable; opt-in off)"` instead of bare `"Enabled"`. An
-empty legacy config remains a valid unset policy.
+while preserving valid `cronExpr`/`timezone`, and appends
+`"(policy unreadable; opt-in off)"` to `Enabled`, `Paused`, or `Disabled` status
+labels. Empty legacy config remains a valid unset policy.
 
 Closing the policy dialog without saving (Close button, header X, Escape, or
 backdrop) resets draft fields, `policySkipRunningExplicit`, and validation

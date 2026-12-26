@@ -183,23 +183,27 @@ export const DEFAULT_POLICY_STATE: PolicyFormState = {
 };
 
 // The persisted config is the opt-in authority. Malformed data fails closed
-// (enabled:false, malformed:true); a missing legacy config stays an unset policy.
-// Task status is not used as an enablement fallback.
+// (enabled:false, malformed:true) while preserving valid task schedule fields;
+// a missing legacy config stays an unset policy. Task status is not used as an
+// enablement fallback.
 export function policyFromPersistedTask(
-	task: { config?: string; status?: number; cronExpr?: string; timezone?: string } | null,
-	_enabledStatus: number
+	task: { config?: string; status?: number; cronExpr?: string; timezone?: string } | null
 ): PolicyFormState {
 	if (!task) return { ...DEFAULT_POLICY_STATE };
+	const scheduleDefaults = {
+		cron: task.cronExpr || DEFAULT_POLICY_STATE.cron,
+		timezone: task.timezone || DEFAULT_POLICY_STATE.timezone
+	};
 	try {
 		const parsed: unknown = JSON.parse(task.config || '{}');
 		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-			return { ...DEFAULT_POLICY_STATE, enabled: false, malformed: true };
+			return { ...DEFAULT_POLICY_STATE, ...scheduleDefaults, enabled: false, malformed: true };
 		}
 		const config = parsed as Record<string, unknown>;
+		const rawWindow = typeof config.window === 'string' ? config.window.trim().toLowerCase() : '';
 		return {
 			enabled: config.enabled === true,
-			cron: task.cronExpr || DEFAULT_POLICY_STATE.cron,
-			timezone: task.timezone || DEFAULT_POLICY_STATE.timezone,
+			...scheduleDefaults,
 			excludedProjects: Array.isArray(config.excluded_projects)
 				? config.excluded_projects.join(', ')
 				: '',
@@ -207,16 +211,18 @@ export function policyFromPersistedTask(
 			skipWhenRunning:
 				typeof config.skip_when_running === 'boolean'
 					? config.skip_when_running
-					: config.skip_when_running === undefined
-						? undefined
-						: true,
-			window: config.window === 'idle' ? 'idle' : 'next_restart',
+					: config.skip_when_running === null
+						? false
+						: config.skip_when_running === undefined
+							? undefined
+							: true,
+			window: rawWindow === 'idle' ? 'idle' : 'next_restart',
 			idleMinutes: Number(config.idle_minutes) || DEFAULT_POLICY_STATE.idleMinutes
 		};
 	} catch {
 		// Malformed policy JSON is not evidence of an opt-in. Fail closed and
 		// let the operator explicitly re-enable the schedule.
-		return { ...DEFAULT_POLICY_STATE, enabled: false, malformed: true };
+		return { ...DEFAULT_POLICY_STATE, ...scheduleDefaults, enabled: false, malformed: true };
 	}
 }
 
@@ -225,11 +231,10 @@ export function policyScheduleStatusLabel(
 	taskStatus: { ENABLED: number; PAUSED: number; DISABLED: number },
 	malformed = false
 ): string {
-	if (status === taskStatus.ENABLED) {
-		return malformed ? 'Enabled (policy unreadable; opt-in off)' : 'Enabled';
-	}
-	if (status === taskStatus.PAUSED) return 'Paused';
-	if (status === taskStatus.DISABLED) return 'Disabled';
+	const suffix = malformed ? ' (policy unreadable; opt-in off)' : '';
+	if (status === taskStatus.ENABLED) return `Enabled${suffix}`;
+	if (status === taskStatus.PAUSED) return `Paused${suffix}`;
+	if (status === taskStatus.DISABLED) return `Disabled${suffix}`;
 	return 'Not scheduled';
 }
 

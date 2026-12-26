@@ -44,6 +44,9 @@ func (s *ModService) StageAvailableUpdates(ctx context.Context, serverID string,
 	if err != nil {
 		return scheduler.ModUpdateStageReport{}, err
 	}
+	if err := refuseContentIO(ctx, s.store, server, "mod update staging"); err != nil {
+		return scheduler.ModUpdateStageReport{}, err
+	}
 	dataRoot, err := dataRootFor(ctx, s.store, server, false, s.storageResolver)
 	if err != nil {
 		return scheduler.ModUpdateStageReport{}, err
@@ -123,6 +126,9 @@ func (s *ModService) StageAvailableUpdates(ctx context.Context, serverID string,
 	for _, mod := range mods {
 		preview := mod.GetUpdatePreview()
 		if preview == nil || preview.GetState() != "available" || preview.GetCandidateSha512() == "" {
+			if preview != nil && preview.GetState() == "current" {
+				continue
+			}
 			refused++
 			if preview != nil {
 				reason := preview.GetReason()

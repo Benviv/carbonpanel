@@ -119,9 +119,9 @@ request.
    `EventModuleHostExtensionProvisionDenied`), `SubjectTyp: "server"`,
    `SubjectID` and `ServerID` set to the owning server ID, and properties
    containing `"operation": "scheduled_stage_updates"`, `"task_id"`,
-   `"execution_id"`, `"batch_id"` (when staged), and `staged`, `skipped` and
-   `refused` counts. Scheduled runs never attribute actions to an operator who
-   previously edited the policy.
+   `"execution_id"`, `"batch_id"` (when staged), `staged`, `skipped` and
+   `refused` counts, and `"error"` when the run returns an error. Scheduled runs
+   never attribute actions to an operator who previously edited the policy.
 
 ## Consequences
 

@@ -17,6 +17,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/activity"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/indexers/modrinth"
+	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/rpc/handlers"
 	"github.com/athNdev/carbon-panel/internal/scheduler"
 	"github.com/athNdev/carbon-panel/pkg/logger"
@@ -1676,4 +1677,60 @@ func TestTransientProviderFailureReturnsRetryableError(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, report.Staged, "the retry must stage through the real planner")
 	require.NotEmpty(t, report.BatchID)
+}
+
+func TestStageAvailableUpdatesRefusesTransportOnlyNode(t *testing.T) {
+	store, server, rt, _ := transportContentFixture(t)
+	svc := NewModService(store, nil, nil, logger.New())
+	svc.SetStorageResolver(nodestorage.NewResolver(rt))
+
+	_, err := svc.StageAvailableUpdates(context.Background(), server.ID, storage.ModUpdateTaskConfig{Enabled: true})
+	require.Error(t, err)
+	require.ErrorIs(t, err, nodestorage.ErrUnavailable)
+	require.Contains(t, err.Error(), "transport-only")
+	require.Contains(t, err.Error(), "mod update staging")
+	require.Zero(t, rt.opened, "refusal must happen before touching node storage")
+}
+
+type currentModPreviewFixture struct{}
+
+func (currentModPreviewFixture) VersionsByFileHash(_ context.Context, hashes []string) (map[string]modrinth.Version, error) {
+	out := make(map[string]modrinth.Version, len(hashes))
+	for _, hash := range hashes {
+		v := versionFor("project-current", hash, "mod.jar")
+		v.DatePublished = "2025-02-01T00:00:00Z"
+		out[hash] = v
+	}
+	return out, nil
+}
+
+func (currentModPreviewFixture) CompatibleUpdatesByFileHash(_ context.Context, hashes []string, _, _ string) (map[string]modrinth.Version, error) {
+	out := make(map[string]modrinth.Version, len(hashes))
+	for _, hash := range hashes {
+		v := versionFor("project-current", hash, "mod.jar")
+		v.DatePublished = "2025-02-01T00:00:00Z"
+		out[hash] = v
+	}
+	return out, nil
+}
+
+func (currentModPreviewFixture) GetProjects(_ context.Context, _ []string) ([]modrinth.ProjectDetails, error) {
+	return []modrinth.ProjectDetails{{ID: "project-current", ServerSide: "required"}}, nil
+}
+
+func TestScheduledModUpdateCurrentModIsNotCountedAsRefused(t *testing.T) {
+	ctx := context.Background()
+	store, server, um := newContentStageFixture(t, "mod-policy-current", storage.StatusStopped)
+	mods := filepath.Join(server.DataPath, "mods")
+	require.NoError(t, os.MkdirAll(mods, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(mods, "mod.jar"), []byte("installed"), 0o600))
+
+	svc := NewModService(store, nil, um, logger.New())
+	svc.SetModUpdateLookup(currentModPreviewFixture{})
+	report, err := svc.StageAvailableUpdates(ctx, server.ID, storage.ModUpdateTaskConfig{Enabled: true})
+	require.NoError(t, err)
+	require.Zero(t, report.Staged)
+	require.Zero(t, report.Refused, "a mod already on the compatible release is not a refusal")
+	require.Empty(t, report.BatchID)
+	require.Empty(t, report.Reasons)
 }
