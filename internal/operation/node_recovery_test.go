@@ -550,23 +550,12 @@ func TestRecoverInterruptedUnboundJournalReadsTheNode(t *testing.T) {
 	cases := []struct {
 		name      string
 		node      *db.Node
-		recorded  map[string]any
 		recovered bool
 		held      string
 	}{
 		{name: "canonical local node", node: &db.Node{ID: "node-1", Name: "node-1", IsLocal: true}, recovered: true},
 		{name: "remote node", node: &db.Node{ID: "node-1", Name: "node-1"}, held: "different node"},
 		{name: "missing node row", held: "different node"},
-		{
-			name:     "local node at another recorded generation",
-			node:     &db.Node{ID: "node-1", Name: "node-1", IsLocal: true, EndpointGeneration: 2},
-			recorded: map[string]any{"endpoint_generation": 1}, held: "endpoint generation",
-		},
-		{
-			name:     "local node with another recorded daemon",
-			node:     &db.Node{ID: "node-1", Name: "node-1", IsLocal: true, DaemonID: "daemon-b"},
-			recorded: map[string]any{"daemon_id": "daemon-a"}, held: "daemon identity",
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -578,10 +567,8 @@ func TestRecoverInterruptedUnboundJournalReadsTheNode(t *testing.T) {
 				}
 			}
 			op := beginUnboundOperation(t, store, "server-1", "node-1")
-			if tc.recorded != nil {
-				if err := store.DB().Model(&db.ServerOperation{}).Where("id = ?", op.ID).Updates(tc.recorded).Error; err != nil {
-					t.Fatalf("record identity: %v", err)
-				}
+			if op.EndpointGeneration != 0 || op.DaemonID != "" {
+				t.Fatalf("operation recorded generation %d and daemon %q, want neither without a node", op.EndpointGeneration, op.DaemonID)
 			}
 
 			observer := &oss545Observer{}
@@ -608,6 +595,89 @@ func TestRecoverInterruptedUnboundJournalReadsTheNode(t *testing.T) {
 			}
 			if len(summary.ReviewIDs) != 0 {
 				t.Fatalf("ReviewIDs = %v, want a confirmed mismatch left to an operator", summary.ReviewIDs)
+			}
+			if got.ActiveServer == nil || !strings.Contains(got.LastError, tc.held) {
+				t.Fatalf("operation = active %v, LastError %q; want the lock held for %q", got.ActiveServer, got.LastError, tc.held)
+			}
+		})
+	}
+}
+
+// The local shortcut is for a journal that names no node or a local alias. A
+// journal that names a node gets nothing from the server's node being marked
+// local: its recorded endpoint is still compared, and a journal from another
+// node is still a node change.
+//
+// A journal has an endpoint to compare only if it names a node that has a row.
+// BeginServerOperation reads the generation and the daemon ID from that row,
+// and records neither when it is given no node or finds no row. So these
+// journals are written for a node, and the change comes after.
+func TestRecoverInterruptedChecksANamedJournalOnALocalNode(t *testing.T) {
+	const local, other = "node-1", "node-old"
+	daemons := map[string]string{local: "daemon-a", other: ""}
+	editLocal := func(edit func(node *db.Node)) func(t *testing.T, store *db.Store) {
+		return func(t *testing.T, store *db.Store) {
+			node, err := store.GetNode(context.Background(), local)
+			if err != nil {
+				t.Fatalf("GetNode: %v", err)
+			}
+			edit(node)
+			if err := store.UpdateNode(context.Background(), node); err != nil {
+				t.Fatalf("UpdateNode: %v", err)
+			}
+		}
+	}
+	cases := []struct {
+		name string
+		// journal is the node the operation is recorded on.
+		journal string
+		// change is what happens after the journal is written.
+		change func(t *testing.T, store *db.Store)
+		held   string
+	}{
+		{"endpoint edited", local, editLocal(func(node *db.Node) { node.Host = "unix:///run/other.sock" }), "endpoint generation"},
+		{"daemon ID changed", local, editLocal(func(node *db.Node) { node.DaemonID = "daemon-b" }), "daemon identity"},
+		{"recorded on another node", other, func(t *testing.T, store *db.Store) {
+			if err := store.UpdateServerFields(context.Background(), "server-1", map[string]interface{}{"node_id": local}); err != nil {
+				t.Fatalf("UpdateServerFields: %v", err)
+			}
+		}, "different node"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store := newRealOperationStore(t)
+			for _, node := range []*db.Node{
+				{ID: local, Name: local, Host: "unix:///var/run/docker.sock", IsLocal: true, DaemonID: daemons[local]},
+				{ID: other, Name: other, Host: "tcp://192.0.2.1:2376", DaemonID: daemons[other]},
+			} {
+				if err := store.CreateNode(ctx, node); err != nil {
+					t.Fatalf("CreateNode: %v", err)
+				}
+			}
+			if err := store.CreateServer(ctx, &db.Server{ID: "server-1", Name: "server-1", NodeID: tc.journal}); err != nil {
+				t.Fatalf("CreateServer: %v", err)
+			}
+			op := beginInterruptedOperation(t, store, "server-1", tc.journal)
+			if op.NodeID != tc.journal || op.EndpointGeneration != 1 || op.DaemonID != daemons[tc.journal] {
+				t.Fatalf("operation recorded node %q at generation %d with daemon %q, want %q at 1 with %q", op.NodeID, op.EndpointGeneration, op.DaemonID, tc.journal, daemons[tc.journal])
+			}
+			tc.change(t, store)
+
+			observer := &oss545Observer{}
+			summary, err := RecoverInterrupted(ctx, store, observer, logger.New())
+			if err != nil {
+				t.Fatalf("RecoverInterrupted: %v", err)
+			}
+			if summary.Recovered != 0 || summary.NeedsReview != 1 || observer.calls != 0 {
+				t.Fatalf("summary = %+v, observer calls = %d; want the operation held without an observation", summary, observer.calls)
+			}
+			if len(summary.ReviewIDs) != 0 {
+				t.Fatalf("ReviewIDs = %v, want a confirmed mismatch left to an operator", summary.ReviewIDs)
+			}
+			got, err := store.GetServerOperation(ctx, op.ID)
+			if err != nil {
+				t.Fatalf("GetServerOperation: %v", err)
 			}
 			if got.ActiveServer == nil || !strings.Contains(got.LastError, tc.held) {
 				t.Fatalf("operation = active %v, LastError %q; want the lock held for %q", got.ActiveServer, got.LastError, tc.held)

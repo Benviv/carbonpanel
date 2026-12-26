@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -964,6 +965,83 @@ func TestInitCommandSkipsAReplacedContainer(t *testing.T) {
 	}
 	if pending := f.row(t).PendingStartContainerID; pending != "replacement" {
 		t.Fatalf("pending = %q, want the replacement's start still pending", pending)
+	}
+}
+
+// An init run that is over, whether its command ran or was skipped, is dropped
+// before its lifecycle gate is released. The next to take the gate may be a
+// START hook. If the run were still recorded as due then, the hook would leave
+// a start that is still pending to a later hook.
+//
+// Each case locks the gate's own mutex while the run talks to the daemon. From
+// then on the run cannot release the gate, so a run that is dropped while the
+// test holds that mutex was dropped first.
+func TestInitRunIsDroppedBeforeItsGateIsReleased(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// request is the run's daemon request during which the mutex is locked.
+		request string
+		paused  bool
+		// commands and pending are what the run leaves behind.
+		commands int
+		pending  string
+	}{
+		{"command ran", "/exec/setup-exec/json", false, 1, ""},
+		{"skipped, container not running", "/containers/" + startSetupContainer + "/json", true, 0, startSetupContainer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newStartSetupFixture(t)
+			f.startWithInitDue(t)
+			if tc.paused {
+				f.setState(`"Status":"running"`, `"Status":"paused"`)
+			}
+			gate := moduleGateFor(f.module.ServerID)
+			locked := make(chan struct{})
+			var lock sync.Once
+			f.onRequest = func(path string) {
+				if strings.HasSuffix(path, tc.request) {
+					lock.Do(func() {
+						gate.mu.Lock()
+						close(locked)
+					})
+				}
+			}
+			unlock := sync.OnceFunc(func() {
+				lock.Do(func() {}) // a run that has not got that far must not lock later
+				select {
+				case <-locked:
+					gate.mu.Unlock()
+				default:
+				}
+			})
+			run := f.lastRun(t)
+			commands, done := 0, make(chan struct{})
+			go func() {
+				defer close(done)
+				commands = f.runNow(t, run)
+			}()
+			defer func() {
+				unlock()
+				<-done
+			}()
+
+			select {
+			case <-locked:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the init run did not make the daemon request")
+			}
+			if !gate.mutation {
+				t.Fatal("the init run did not hold the lifecycle gate during its daemon request")
+			}
+			// This returns only if the run is dropped while it cannot release the gate.
+			f.waitForInitRun(t)
+
+			unlock()
+			<-done
+			if row := f.row(t); commands != tc.commands || row.PendingStartContainerID != tc.pending {
+				t.Fatalf("the run ran %d commands and left pending %q; want %d and %q", commands, row.PendingStartContainerID, tc.commands, tc.pending)
+			}
+		})
 	}
 }
 
