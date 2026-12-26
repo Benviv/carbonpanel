@@ -97,7 +97,7 @@ func (s *ConfigService) GetServerConfig(ctx context.Context, req *connect.Reques
 	// Get server to ensure it exists
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	// Ensure config is synced with server
@@ -138,7 +138,7 @@ func (s *ConfigService) UpdateServerConfig(ctx context.Context, req *connect.Req
 	// Get server info
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	// Scheduling stays available while the instance is active: these branches

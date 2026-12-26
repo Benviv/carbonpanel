@@ -133,7 +133,7 @@ func (s *ModService) ListMods(ctx context.Context, req *connect.Request[v1.ListM
 	// Get server to find data path and mod loader
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	if err := refuseContentIO(ctx, s.store, server, "mod listing"); err != nil {
@@ -270,7 +270,7 @@ func (s *ModService) GetMod(ctx context.Context, req *connect.Request[v1.GetModR
 	// Get server to validate and find mod
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	if err := refuseContentIO(ctx, s.store, server, "mod lookup"); err != nil {
@@ -364,7 +364,7 @@ func (s *ModService) ImportUploadedMod(ctx context.Context, req *connect.Request
 	// Get server to find data path and mod loader
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	// Get temp file path and original filename from upload manager. Ownership
@@ -499,7 +499,7 @@ func (s *ModService) UpdateMod(ctx context.Context, req *connect.Request[v1.Upda
 	if len(msg.GetUpdateSelections()) > 0 {
 		server, err := s.store.GetServer(ctx, msg.ServerId)
 		if err != nil {
-			return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+			return nil, serverReadError(ctx, s.log, err)
 		}
 		if err := refuseContentIO(ctx, s.store, server, "mod update staging"); err != nil {
 			return nil, storageError(err)
@@ -552,7 +552,7 @@ func (s *ModService) UpdateMod(ctx context.Context, req *connect.Request[v1.Upda
 	// Get server to find mod path
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	if err := refuseContentIO(ctx, s.store, server, "mod update"); err != nil {
@@ -687,7 +687,7 @@ func (s *ModService) DeleteMod(ctx context.Context, req *connect.Request[v1.Dele
 	// Get server to find file path
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	if err := refuseContentIO(ctx, s.store, server, "mod delete"); err != nil {
@@ -1020,7 +1020,7 @@ func (s *ModService) GetFabricOptimizationStack(ctx context.Context, req *connec
 	msg := req.Msg
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	if err := refuseContentIO(ctx, s.store, server, "mod optimization stack"); err != nil {
@@ -1093,7 +1093,7 @@ func (s *ModService) InstallFabricOptimizationStack(ctx context.Context, req *co
 	peerIP := req.Peer().Addr
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	if err := refuseContentIO(ctx, s.store, server, "mod optimization stack install"); err != nil {

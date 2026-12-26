@@ -241,7 +241,7 @@ func (s *FileService) ListFiles(ctx context.Context, req *connect.Request[v1.Lis
 	// Get server
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	// Get path parameter
@@ -357,7 +357,7 @@ func (s *FileService) GetFile(ctx context.Context, req *connect.Request[v1.GetFi
 	// Get server
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	// Resolve the owning node's root before any path check, so a controller
@@ -446,7 +446,10 @@ func (s *FileService) SaveUploadedFile(ctx context.Context, req *connect.Request
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("upload_session_id is required"))
 	}
 
-	// Get server
+	// Get server. Any failure of this read is still NotFound, unlike the other
+	// reads in this file: the MCP upload commit takes every code that can mean
+	// "the save may have been written" as an unknown outcome and gives up the
+	// bytes it staged. Nothing is written before this point.
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
@@ -544,7 +547,7 @@ func (s *FileService) UpdateFile(ctx context.Context, req *connect.Request[v1.Up
 	// Get server
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	releaseWrite, err := s.beginServerDataWrite(server.ID)
@@ -600,7 +603,7 @@ func (s *FileService) DeleteFile(ctx context.Context, req *connect.Request[v1.De
 	// Get server
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	// Build list of paths to delete: prefer bulk paths, fall back to single path
@@ -682,7 +685,7 @@ func (s *FileService) RenameFile(ctx context.Context, req *connect.Request[v1.Re
 	// Get server
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	releaseWrite, err := s.beginServerDataWrite(server.ID)
@@ -756,7 +759,7 @@ func (s *FileService) ExtractArchive(ctx context.Context, req *connect.Request[v
 	// Get server
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	info, err := storageNodeInfo(ctx, s.store, server.NodeID)
@@ -1003,7 +1006,7 @@ func (s *FileService) DownloadRemoteArchive(ctx context.Context, req *connect.Re
 
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	// Archive egress is its own policy: private RFC1918 targets require the
@@ -1429,7 +1432,7 @@ func (s *FileService) CreateFolder(ctx context.Context, req *connect.Request[v1.
 
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	releaseWrite, err := s.beginServerDataWrite(server.ID)
@@ -1465,7 +1468,7 @@ func (s *FileService) MoveFile(ctx context.Context, req *connect.Request[v1.Move
 
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	releaseWrite, err := s.beginServerDataWrite(server.ID)
@@ -1527,7 +1530,7 @@ func (s *FileService) CopyFile(ctx context.Context, req *connect.Request[v1.Copy
 
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	releaseWrite, err := s.beginServerDataWrite(server.ID)
@@ -1592,7 +1595,7 @@ func (s *FileService) CreateArchive(ctx context.Context, req *connect.Request[v1
 
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	if len(msg.Paths) == 0 {
@@ -1706,7 +1709,7 @@ func (s *FileService) DownloadArchive(ctx context.Context, req *connect.Request[
 
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	if len(msg.Paths) == 0 {
@@ -1838,7 +1841,7 @@ func (s *FileService) ExportWorld(ctx context.Context, req *connect.Request[v1.E
 	}
 	server, err := s.store.GetServer(ctx, req.Msg.GetServerId())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	if strings.TrimSpace(server.DataPath) == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("server data path is empty"))
@@ -2016,7 +2019,7 @@ func (s *FileService) InitFileDownload(ctx context.Context, req *connect.Request
 
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	if s.downloadManager == nil {
