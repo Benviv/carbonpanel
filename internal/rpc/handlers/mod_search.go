@@ -28,6 +28,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/indexers/hangar"
 	"github.com/athNdev/carbon-panel/internal/indexers/modrinth"
 	"github.com/athNdev/carbon-panel/internal/minecraft"
+	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/internal/storageworker"
@@ -1113,6 +1114,11 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 	if server == nil {
 		return InstallModsResponse{}, &ModBrowseError{Status: http.StatusBadRequest, Message: "cannot install mods without a target server"}
 	}
+	dataWrite, err := module.TryBeginServerDataWrite(server.ID)
+	if err != nil {
+		return InstallModsResponse{}, &ModBrowseError{Status: http.StatusConflict, Message: err.Error()}
+	}
+	defer dataWrite.Release()
 
 	info, transport, err := serverStorageNode(ctx, m.store, server)
 	if err != nil {

@@ -177,3 +177,124 @@ func TestRecoverInterruptedDiscardRefusesForeignBatch(t *testing.T) {
 		t.Fatalf("foreign batch's staged bytes were removed: %v", err)
 	}
 }
+
+func TestRecoverInterruptedDiscardRefusesBatchWithAppliedRow(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{ID: "discard-applied-batch", Name: "discard-applied-batch", DataPath: data, Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	row, err := store.AddStagedContent(ctx, &storage.StagedContentChange{
+		ServerID:   server.ID,
+		Kind:       storage.StagedKindFile,
+		Action:     storage.StagedActionDelete,
+		TargetPath: "live.txt",
+		FileName:   "live.txt",
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.MarkStagedContentApplied(ctx, row.ID))
+
+	op, _, err := store.BeginServerOperation(ctx, server.ID, server.NodeID, server.ContainerID, "discard-applied", operation.KindDiscardBatch, operation.DiscardBatchPayload(row.BatchID))
+	require.NoError(t, err)
+
+	summary, err := RecoverInterruptedDiscards(ctx, store, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, summary.Scanned)
+	require.Zero(t, summary.Reconciled)
+	require.Equal(t, 1, summary.NeedsReview)
+
+	active, err := store.GetServerOperation(ctx, op.ID)
+	require.NoError(t, err)
+	require.NotNil(t, active.ActiveServer)
+	require.Contains(t, active.LastError, "applied content row(s)")
+	batch, err := store.GetUpdateBatch(ctx, row.BatchID)
+	require.NoError(t, err)
+	require.Equal(t, storage.UpdateBatchOpen, batch.Status)
+}
+
+func TestRecoverInterruptedDiscardRefusesSealedAndPublishedBatches(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		setup     func(t *testing.T, ctx context.Context, store *storage.Store, batchID string)
+		wantError string
+	}{
+		{
+			name: "sealed",
+			setup: func(t *testing.T, ctx context.Context, store *storage.Store, batchID string) {
+				require.NoError(t, store.SealUpdateBatch(ctx, batchID))
+			},
+			wantError: "sealed for an active or incomplete publication",
+		},
+		{
+			name: "published",
+			setup: func(t *testing.T, ctx context.Context, store *storage.Store, batchID string) {
+				require.NoError(t, store.MarkUpdateBatchPublished(ctx, batchID))
+			},
+			wantError: "already published and awaiting cleanup",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store, data := newStageStore(t)
+			server := &storage.Server{ID: "discard-" + tc.name, Name: "discard-" + tc.name, DataPath: data, Status: storage.StatusStopped}
+			require.NoError(t, store.CreateServer(ctx, server))
+			row, err := store.AddStagedContent(ctx, &storage.StagedContentChange{
+				ServerID:   server.ID,
+				Kind:       storage.StagedKindFile,
+				Action:     storage.StagedActionDelete,
+				TargetPath: "live.txt",
+				FileName:   "live.txt",
+			})
+			require.NoError(t, err)
+			tc.setup(t, ctx, store, row.BatchID)
+
+			op, _, err := store.BeginServerOperation(ctx, server.ID, server.NodeID, server.ContainerID, "discard-"+tc.name, operation.KindDiscardBatch, operation.DiscardBatchPayload(row.BatchID))
+			require.NoError(t, err)
+
+			summary, err := RecoverInterruptedDiscards(ctx, store, nil)
+			require.NoError(t, err)
+			require.Equal(t, 1, summary.Scanned)
+			require.Zero(t, summary.Reconciled)
+			require.Equal(t, 1, summary.NeedsReview)
+
+			active, err := store.GetServerOperation(ctx, op.ID)
+			require.NoError(t, err)
+			require.NotNil(t, active.ActiveServer)
+			require.Contains(t, active.LastError, tc.wantError)
+			batch, err := store.GetUpdateBatch(ctx, row.BatchID)
+			require.NoError(t, err)
+			require.Equal(t, storage.UpdateBatchOpen, batch.Status)
+		})
+	}
+}
+
+func TestRecoverInterruptedDiscardItemEmptyingSealedBatchKeepsBatchOpen(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{ID: "discard-sealed-empty", Name: "discard-sealed-empty", DataPath: data, Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	row, err := store.AddStagedContent(ctx, &storage.StagedContentChange{
+		ServerID:   server.ID,
+		Kind:       storage.StagedKindFile,
+		Action:     storage.StagedActionDelete,
+		TargetPath: "live.txt",
+		FileName:   "live.txt",
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.SealUpdateBatch(ctx, row.BatchID))
+
+	_, _, err = store.BeginServerOperation(ctx, server.ID, server.NodeID, server.ContainerID, "discard-item-sealed", operation.KindDiscardBatch, operation.DiscardItemPayload(row.ID))
+	require.NoError(t, err)
+
+	summary, err := RecoverInterruptedDiscards(ctx, store, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, summary.Scanned)
+	require.Equal(t, 1, summary.Reconciled)
+	require.Zero(t, summary.NeedsReview)
+
+	discarded, err := store.GetStagedContent(ctx, row.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.StagedStatusDiscarded, discarded.Status)
+	batch, err := store.GetUpdateBatch(ctx, row.BatchID)
+	require.NoError(t, err)
+	require.Equal(t, storage.UpdateBatchOpen, batch.Status, "emptying a sealed batch must leave it open for recovery")
+}
