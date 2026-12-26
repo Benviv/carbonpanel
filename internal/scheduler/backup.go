@@ -507,9 +507,15 @@ func (s *Scheduler) backupKey() (*backupcrypt.Key, error) {
 	return backupcrypt.ResolveKey(enc.KeyID, enc.Key)
 }
 
+// maxBackupsPrunedPerRun is the most backup records one prune removes. The
+// prune runs before world saves are turned back on or the server is
+// restarted, so a long backlog is removed over several runs.
+const maxBackupsPrunedPerRun = 100
+
 // pruneServerBackups enforces backup retention rules (retentionDays, minBackups, maxBackups)
 // across both database records (including remote S3 copies) and local disk files.
 // Files and records marked locked or ending in .locked.zip are sticky and never pruned.
+// One run removes at most maxBackupsPrunedPerRun records, the oldest first.
 func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Server, destDir, prefix string, retentionDays, minBackups, maxBackups int) (int, error) {
 	if retentionDays <= 0 && maxBackups <= 0 {
 		return 0, nil
@@ -522,7 +528,7 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 	if s.store != nil && server != nil {
 		// The backup is finished, so its caller may have left.
 		listCtx, listed := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		recs, err := s.store.ListBackupRecords(listCtx, server.ID, 0)
+		recs, err := s.store.ListAllBackupRecords(listCtx, server.ID)
 		var locked []*storage.BackupRecord
 		if err == nil {
 			locked, err = s.store.ListLockedBackupRecords(listCtx, server.ID)
@@ -553,7 +559,7 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 				eligible = append(eligible, r)
 			}
 
-			// ListBackupRecords is newest-first (Order("created_at DESC")).
+			// ListAllBackupRecords is newest-first (Order("created_at DESC")).
 			toDelete := make(map[string]*storage.BackupRecord)
 			if maxBackups > 0 && len(eligible) > maxBackups {
 				for _, r := range eligible[maxBackups:] {
@@ -578,6 +584,21 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 				if r.Status == "complete" {
 					delete(toDelete, r.ID)
 					break
+				}
+			}
+			// Only the oldest maxBackupsPrunedPerRun of the records due are
+			// removed now. The newer ones are kept, with their archives, for
+			// a later run. eligible is newest first.
+			if left := len(toDelete) - maxBackupsPrunedPerRun; left > 0 {
+				s.log.Info("Backup prune for server %s removes %d old backups in this run and leaves %d for later runs", server.ID, maxBackupsPrunedPerRun, left)
+				for _, r := range eligible {
+					if left == 0 {
+						break
+					}
+					if _, due := toDelete[r.ID]; due {
+						delete(toDelete, r.ID)
+						left--
+					}
 				}
 			}
 			// The disk pass below chooses again from the files alone: by file

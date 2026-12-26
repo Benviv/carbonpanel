@@ -58,6 +58,8 @@ For a running server, the task reports **verified quiesced** when it confirms bo
 
 Retention is scoped to the task's backup name, so multiple backup tasks for the same server (e.g. an hourly world backup and a weekly full backup) never prune each other's archives.
 
+One run removes at most 100 old backups, oldest first. When more are due, for example after Max Backups is lowered by more than 100, the following runs remove the rest.
+
 ## Where backups are stored
 
 Backups are written as `.zip` files to Carbon Panel's backup directory, grouped per server:
