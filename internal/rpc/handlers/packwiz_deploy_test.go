@@ -511,15 +511,26 @@ func TestPackwizDeployCanRunAgain(t *testing.T) {
 	}
 }
 
-func TestPackwizDeployDoesNotBringBackADeletedServer(t *testing.T) {
-	for _, mode := range []string{"sync", "bake"} {
-		t.Run(mode, func(t *testing.T) {
+// A deploy that changes the runtime of a server deleted after the deploy read
+// it and its config answers as for a server that was never there, and does not
+// bring it back.
+func TestPackwizDeployToAServerDeletedMeanwhile(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		transport  bool
+	}{
+		{name: "sync", mode: "sync"},
+		{name: "bake", mode: "bake"},
+		{name: "bake on a transport-only node", mode: "bake", transport: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			f := newDeployFixture(t, false)
+			f := newDeployFixture(t, tc.transport)
 			f.afterRead(t, func() { require.NoError(t, f.store.DeleteServer(ctx, f.server.ID)) })
 
-			rec := f.deploy(t, mode)
-			require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+			rec := f.deploy(t, tc.mode)
+			require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+			require.Equal(t, "server not found\n", rec.Body.String())
 			_, err := f.store.GetServer(ctx, f.server.ID)
 			require.ErrorIs(t, err, storage.ErrServerNotFound)
 			_, err = f.store.GetServerConfig(ctx, f.server.ID)
