@@ -140,7 +140,7 @@ func (s *WorldService) ListWorldEntries(ctx context.Context, req *connect.Reques
 func (s *WorldService) GetWorldEntry(ctx context.Context, req *connect.Request[v1.GetWorldEntryRequest]) (*connect.Response[v1.GetWorldEntryResponse], error) {
 	entry, err := s.store.GetWorldEntry(ctx, req.Msg.GetWorldEntryId())
 	if err != nil {
-		return nil, notFoundOrInternal(err, "world entry not found")
+		return nil, s.readError(err, "world entry", "world entry not found")
 	}
 	proto, err := s.entryProto(ctx, *entry)
 	if err != nil {
@@ -166,7 +166,7 @@ func (s *WorldService) ListRevisions(ctx context.Context, req *connect.Request[v
 func (s *WorldService) GetRevision(ctx context.Context, req *connect.Request[v1.GetRevisionRequest]) (*connect.Response[v1.GetRevisionResponse], error) {
 	revision, err := s.store.GetWorldRevision(ctx, req.Msg.GetRevisionId())
 	if err != nil {
-		return nil, notFoundOrInternal(err, "revision not found")
+		return nil, s.readError(err, "revision", "revision not found")
 	}
 	return connect.NewResponse(&v1.GetRevisionResponse{Revision: s.revisionProto(ctx, *revision)}), nil
 }
@@ -195,7 +195,7 @@ func (s *WorldService) ListBindings(ctx context.Context, req *connect.Request[v1
 func (s *WorldService) GetBinding(ctx context.Context, req *connect.Request[v1.GetBindingRequest]) (*connect.Response[v1.GetBindingResponse], error) {
 	binding, err := s.store.GetWorldBinding(ctx, req.Msg.GetServerId(), req.Msg.GetLevelName())
 	if err != nil {
-		return nil, notFoundOrInternal(err, "no active world binding")
+		return nil, s.readError(err, "world binding", "no active world binding")
 	}
 	return connect.NewResponse(&v1.GetBindingResponse{Binding: bindingProto(*binding)}), nil
 }
@@ -217,7 +217,7 @@ func (s *WorldService) ListImportJobs(ctx context.Context, req *connect.Request[
 func (s *WorldService) GetImportJob(ctx context.Context, req *connect.Request[v1.GetImportJobRequest]) (*connect.Response[v1.GetImportJobResponse], error) {
 	job, err := s.store.GetWorldImportJob(ctx, req.Msg.GetJobId())
 	if err != nil {
-		return nil, notFoundOrInternal(err, "import job not found")
+		return nil, s.readError(err, "import job", "import job not found")
 	}
 	return connect.NewResponse(&v1.GetImportJobResponse{Job: importJobProto(*job)}), nil
 }
@@ -268,7 +268,7 @@ func (s *WorldService) CheckCompatibility(ctx context.Context, req *connect.Requ
 	msg := req.Msg
 	revision, err := s.store.GetWorldRevision(ctx, msg.GetRevisionId())
 	if err != nil {
-		return nil, notFoundOrInternal(err, "revision not found")
+		return nil, s.readError(err, "revision", "revision not found")
 	}
 	// Keep the caller's explicit target separate from the fallbacks below:
 	// a version-only preview must name its target, and the revision's own
@@ -281,7 +281,7 @@ func (s *WorldService) CheckCompatibility(ctx context.Context, req *connect.Requ
 	if msg.GetServerId() != "" {
 		server, err := s.store.GetServer(ctx, msg.GetServerId())
 		if err != nil {
-			return nil, notFoundOrInternal(err, "server not found")
+			return nil, s.readError(err, "server", "server not found")
 		}
 		if targetMC == "" {
 			targetMC = server.MCVersion
@@ -301,7 +301,7 @@ func (s *WorldService) CheckCompatibility(ctx context.Context, req *connect.Requ
 	// does not require a configured level (proto allows either target form).
 	var levelName string
 	if msg.GetServerId() != "" {
-		cfg, cfgErr := authoritativeWorldConfig(ctx, s.store, msg.GetServerId())
+		cfg, cfgErr := s.authoritativeWorldConfig(ctx, msg.GetServerId())
 		if cfgErr != nil {
 			return nil, cfgErr
 		}
@@ -359,7 +359,7 @@ func (s *WorldService) BindWorld(ctx context.Context, req *connect.Request[v1.Bi
 	msg := req.Msg
 	server, err := s.store.GetServer(ctx, msg.GetServerId())
 	if err != nil {
-		return nil, notFoundOrInternal(err, "server not found")
+		return nil, s.readError(err, "server", "server not found")
 	}
 	generation, err := s.nodeGenerationForServer(ctx, server)
 	if err != nil {
@@ -794,19 +794,32 @@ func notFoundOrInternal(err error, message string) error {
 	return connect.NewError(connect.CodeInternal, errors.New(message))
 }
 
+// readError maps a failed read of one row, as ProxyService.readError does. A
+// missing row is NotFound and a finished context keeps its own code. Any other
+// failure is logged here and reported as a failed read without its cause.
+func (s *WorldService) readError(err error, what, notFound string) error {
+	if isRecordNotFound(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return notFoundOrInternal(err, notFound)
+	}
+	if s.log != nil {
+		s.log.Error("Failed to get %s: %v", what, err)
+	}
+	return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get %s", what))
+}
+
 // authoritativeWorldConfig is the single target-configuration policy for
 // preview and bind. A missing config or unknown level fails closed instead of
 // silently disabling target-family or identity checks.
-func authoritativeWorldConfig(ctx context.Context, store *storage.Store, serverID string) (*storage.ServerConfig, error) {
+func (s *WorldService) authoritativeWorldConfig(ctx context.Context, serverID string) (*storage.ServerConfig, error) {
 	if strings.TrimSpace(serverID) == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("server_id is required"))
 	}
-	cfg, err := store.GetServerConfig(ctx, serverID)
+	cfg, err := s.store.GetServerConfig(ctx, serverID)
 	if errors.Is(err, storage.ErrServerConfigNotFound) || (err == nil && cfg == nil) {
 		return nil, worldError(storage.ErrServerConfigNotFound)
 	}
 	if err != nil {
-		return nil, notFoundOrInternal(err, "server world configuration not found")
+		return nil, s.readError(err, "server world configuration", "server world configuration not found")
 	}
 	if worldview.ActualLevelName(cfg) == "" {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("server actual level name is unknown"))
