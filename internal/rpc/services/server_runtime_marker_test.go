@@ -21,7 +21,7 @@ import (
 // newRuntimeMarkerDockerAPI serves just enough Docker API for a lifecycle
 // recreation: no labelled containers, one resolvable tracked container, and
 // replacement containers created with unique IDs.
-func newRuntimeMarkerDockerAPI(t *testing.T, failCreate *atomic.Bool, creates, observedStarts *atomic.Int32) *httptest.Server {
+func newRuntimeMarkerDockerAPI(t *testing.T, failCreate, failInspect *atomic.Bool, creates, observedStarts *atomic.Int32) *httptest.Server {
 	t.Helper()
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -36,6 +36,10 @@ func newRuntimeMarkerDockerAPI(t *testing.T, failCreate *atomic.Bool, creates, o
 		case strings.HasSuffix(r.URL.Path, "/containers/json"):
 			_, _ = w.Write([]byte(`[]`))
 		case strings.Contains(r.URL.Path, "/containers/") && strings.HasSuffix(r.URL.Path, "/json"):
+			if failInspect != nil && failInspect.Load() {
+				http.Error(w, `{"message":"injected inspect failure"}`, http.StatusInternalServerError)
+				return
+			}
 			_, _ = w.Write([]byte(`{"Id":"observed","Name":"/observed","State":{"Running":false,"Status":"exited"}}`))
 		case strings.HasSuffix(r.URL.Path, "/containers/create"):
 			if failCreate != nil && failCreate.Load() {
@@ -67,7 +71,7 @@ func newRuntimeMarkerDockerAPI(t *testing.T, failCreate *atomic.Bool, creates, o
 func TestStartServerRecreatesUntrackedContainerForAppliedRuntimeMarker(t *testing.T) {
 	ctx := context.Background()
 	var creates, observedStarts atomic.Int32
-	api := newRuntimeMarkerDockerAPI(t, nil, &creates, &observedStarts)
+	api := newRuntimeMarkerDockerAPI(t, nil, nil, &creates, &observedStarts)
 
 	svc, _ := newDockerPrivilegeTestService(t)
 	_ = svc.docker.Close()
@@ -117,15 +121,18 @@ func TestStartServerRecreatesUntrackedContainerForAppliedRuntimeMarker(t *testin
 }
 
 // TestStartServerFailureRetainsAppliedRuntimeMarker proves a failed replacement
-// or a failed marker consume leaves the row applied and the batch retryable.
+// or a failed marker consume leaves the row applied. A typed preflight failure
+// releases the dispatch so retry succeeds; an ambiguous post-dispatch failure
+// keeps the dispatch sealed and refuses an unrelated container identity.
 func TestStartServerFailureRetainsAppliedRuntimeMarker(t *testing.T) {
-	for _, failure := range []string{"recreate", "consume"} {
+	for _, failure := range []string{"preflight", "recreate", "consume"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := context.Background()
-			var failCreate atomic.Bool
+			var failCreate, failInspect atomic.Bool
 			failCreate.Store(failure == "recreate")
+			failInspect.Store(failure == "preflight")
 			var creates, observedStarts atomic.Int32
-			api := newRuntimeMarkerDockerAPI(t, &failCreate, &creates, &observedStarts)
+			api := newRuntimeMarkerDockerAPI(t, &failCreate, &failInspect, &creates, &observedStarts)
 
 			svc, _ := newDockerPrivilegeTestService(t)
 			_ = svc.docker.Close()
@@ -171,11 +178,22 @@ func TestStartServerFailureRetainsAppliedRuntimeMarker(t *testing.T) {
 			require.NotNil(t, open, "the batch stays open and retryable")
 
 			failCreate.Store(false)
+			failInspect.Store(false)
 			if failure == "consume" {
 				require.NoError(t, svc.store.DB().Exec(`DROP TRIGGER fail_runtime_consume`).Error)
 			}
 			_, err = svc.StartServer(ctxWithRole("operator"), connect.NewRequest(&v1.StartServerRequest{Id: server.ID}))
+			if failure == "recreate" {
+				require.ErrorContains(t, err, "refusing to acknowledge the publication", "an ambiguous post-dispatch failure must not accept an unrelated container identity")
+				pending, err = svc.store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+				require.NoError(t, err)
+				require.True(t, pending, "the marker stays retained until identity verification resolves")
+				return
+			}
 			require.NoError(t, err, "the retained marker makes the batch retryable")
+			if failure == "consume" {
+				require.EqualValues(t, 1, creates.Load(), "retry after verified publication must consume without recreating a second time")
+			}
 			pending, err = svc.store.HasAppliedRuntimeEngineChange(ctx, server.ID)
 			require.NoError(t, err)
 			require.False(t, pending)

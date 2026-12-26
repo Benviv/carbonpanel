@@ -3140,6 +3140,48 @@ func unsafeDataRemoval(path string) bool {
 	return rest == ""
 }
 
+// errLifecycleRequestCompleted refuses a replay whose journaled callback was
+// suppressed: the runtime mutation already ran for this request ID and no
+// staged row may be published under it.
+var errLifecycleRequestCompleted = errors.New("this lifecycle request ID was already completed; retry the staged change with a new request ID")
+
+// refuseCompletedLifecycleRequest refuses a replay of a request whose journaled
+// step already completed. The journal key carries the step kind, so checking
+// only the kind the current state would select would let a replay of the same
+// request ID select another kind (unpause, create, recreate or in-place
+// restart) and mutate the runtime. This gate spans every kind and runs before
+// the first live write or dispatch.
+func (s *ServerService) refuseCompletedLifecycleRequest(ctx context.Context, serverID, requestID string) error {
+	completed, err := s.store.HasCompletedServerOperationForRequest(ctx, serverID, requestID)
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to check the lifecycle request journal: %w", err))
+	}
+	if completed {
+		return connect.NewError(connect.CodeInternal, errLifecycleRequestCompleted)
+	}
+	return nil
+}
+
+// A completed request ID may suppress the mutation callback. It cannot
+// acknowledge fresh staged changes that were published by this attempt. The
+// dispatch intent is written inside the journaled callback so a suppressed
+// request cannot leave a durable dispatch for bytes that were never sent to a
+// runtime.
+func (s *ServerService) runPublicationMutation(ctx context.Context, publication *staging.RestartPublication, server *storage.Server, kind, requestID string, mutate func() error) error {
+	ran := false
+	err := s.runJournaledMutation(ctx, server, kind, requestID, func() error {
+		if dispatchErr := publication.BeginDispatch(ctx); dispatchErr != nil {
+			return fmt.Errorf("failed to record staged publication dispatch: %w", dispatchErr)
+		}
+		ran = true
+		return mutate()
+	})
+	if err == nil && !ran && publication.HasChanges() {
+		return errLifecycleRequestCompleted
+	}
+	return err
+}
+
 // startRecreateSettleWindow bounds how long a failed start waits for a
 // mid-termination container to settle before recreation takes over.
 const startRecreateSettleWindow = 30 * time.Second
@@ -3286,19 +3328,6 @@ func awaitTerminatingContainer(ctx context.Context, dockerCli *docker.Client, co
 
 // StartServer starts a server
 func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1.StartServerRequest]) (out *connect.Response[v1.StartServerResponse], retErr error) {
-	defer func() {
-		if retErr == nil && out != nil {
-			if _, err := s.store.ConsumeAppliedRuntimeEngineChanges(ctx, req.Msg.GetId()); err != nil {
-				out = nil
-				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the applied runtime marker could not be consumed: %w", err))
-				return
-			}
-			if err := staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver); err != nil {
-				out = nil
-				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the staged batch could not be closed: %w", err))
-			}
-		}
-	}()
 	requestID, reqErr := lifecycleRequestID(req.Msg.GetRequestId())
 	if reqErr != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, reqErr)
@@ -3325,6 +3354,9 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	if err := s.refuseActiveOperation(ctx, server.ID); err != nil {
 		return nil, err
 	}
+	if err := s.refuseCompletedLifecycleRequest(ctx, server.ID, requestID); err != nil {
+		return nil, err
+	}
 
 	dockerCli, err := s.getDockerClientStrict(server.NodeID)
 	if err != nil {
@@ -3344,151 +3376,11 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	// Apply staged configs on restart/start (STAGED-CONFIG). Content waiting
 	// for a clock time or an idle window stays staged. Re-authorize every
 	// staged container recreate before the commit writes live files or module
-	// rows: the commit path can only undo after mutating.
+	// rows, or any container lookup runs: the commit path can only undo after
+	// mutating.
 	if err := staging.PreflightStagedModules(ctx, s.store, server, s.checkStagedModuleConfinement, s.storageResolver); err != nil {
 		s.log.Error("Refused staged content on start for server %s: %v", server.ID, err)
 		return nil, stagedContentError(err)
-	}
-	undoFiles, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, nil, s.storageResolver)
-	if fileErr != nil {
-		s.log.Error("Failed to apply staged content on start for server %s: %v", server.ID, fileErr)
-		return nil, stagedContentError(fileErr)
-	}
-	contentReady := undoFiles.ContentReady()
-	runtimeRecreate := undoFiles.RuntimeRecreate()
-	// A staged memory value is now on the live row. Revalidate the node's
-	// capacity against that requested allocation before any container mutation;
-	// a refusal compensates the committed runtime/content and leaves the batch
-	// staged for review.
-	if err := s.checkServerStartCapacity(ctx, server); err != nil {
-		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start staged memory capacity")
-		if undoErr != nil {
-			return nil, connect.NewError(connect.CodeInternal, errors.Join(err, undoErr))
-		}
-		return nil, err
-	}
-	appliedStaged, err := scheduler.ApplyOnRestartStagedConfigRecords(ctx, s.store, server.ID)
-	if err != nil {
-		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start config apply")
-		s.log.Error("Failed to apply staged config changes on start for server %s: %v", server.ID, err)
-		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to apply staged config changes: %w", err), undoErr))
-	}
-	n := len(appliedStaged)
-	if n > 0 {
-		s.log.Info("Applied %d staged config change(s) on start for server %s", n, server.ID)
-	}
-	pendingRecreate, err := scheduler.HasPendingRestartStagedConfigRecreate(ctx, s.store, server.ID, server.LastStarted)
-	if err != nil {
-		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start pending check")
-		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check staged config recovery: %w", err), undoErr))
-	}
-	pendingRuntime, err := s.store.HasAppliedRuntimeEngineChange(ctx, server.ID)
-	if err != nil {
-		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start runtime recovery check")
-		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check applied runtime recovery: %w", err), undoErr))
-	}
-	needsStagedRecreate := n > 0 || pendingRecreate || pendingRuntime || contentReady || runtimeRecreate
-	stagedContainerStarted := false
-
-	// If server was in deep sleep, release direct knock listener before starting
-	if server.Status == storage.StatusDeepSleep && s.proxy != nil {
-		s.proxy.StopDirectKnock(server.ID)
-	}
-
-	// Resume a paused container directly only when no staged changes require
-	// replacement. For staged replacement, keep it frozen until config loading
-	// succeeds and RecreateContainer owns the stop/remove transition.
-	if server.Status == storage.StatusPaused && server.ContainerID != "" && !needsStagedRecreate {
-		if err := s.runJournaledMutation(ctx, server, "start_unpause", requestID, func() error {
-			return dockerCli.UnpauseContainer(ctx, server.ContainerID)
-		}); err != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to resume server: %w", err))
-		}
-		server.Status = storage.StatusRunning
-		// Unpause owns only the status it established. A whole-row save of the
-		// pre-unpause snapshot would roll back a routing claim made while Docker
-		// was resuming the container (OSS-508).
-		if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
-			"status": storage.StatusRunning,
-		}); err != nil {
-			resumeErr := fmt.Errorf("server resumed but status could not be saved: %w", err)
-			rollbackErr := s.rollbackPausedResume(ctx, dockerCli, server)
-			return nil, connect.NewError(connect.CodeInternal, errors.Join(resumeErr, rollbackErr))
-		}
-		// Reload the authoritative row: a routing claim may have landed while
-		// Docker was resuming the container, and reprogramming from the
-		// pre-unpause snapshot would restore the stale route (OSS-508).
-		s.refreshProxyRouteAfterLifecycle(ctx, server, "unpause")
-		// Unpause lands on running inside this RPC, so it announces here.
-		// Create and StartServer announce from the reconciler when it records running.
-		if s.bus != nil {
-			s.bus.Emit(ctx, events.Event{
-				Type:     v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_SERVER_START,
-				ServerID: server.ID,
-			})
-		}
-		undoFiles.Finish()
-		return connect.NewResponse(&v1.StartServerResponse{Status: "running"}), nil
-	}
-
-	// An applied engine row is a durable promise that the container still has to
-	// be replaced. If its tracked identity was lost, resolve the untracked old
-	// container first so this start replaces it instead of starting the stale
-	// spec and then consuming the marker.
-	if pendingRuntime && server.ContainerID == "" {
-		if resolved, resolveErr := dockerCli.ResolveContainer(ctx, server.ID); resolveErr == nil && resolved != nil {
-			s.log.Info("Recovered untracked container %s for server %s via label/name resolution", resolved.ID, server.ID)
-			server.ContainerID = resolved.ID
-			// The resolved identity is the only column this recovery owns. A
-			// whole-row save would roll back a routing claim made while the
-			// lookup was in flight (OSS-508).
-			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
-				"container_id": server.ContainerID,
-			}); err != nil {
-				s.log.Error("Failed to update server with resolved container ID: %v", err)
-				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
-			}
-		}
-	}
-
-	if needsStagedRecreate && server.ContainerID != "" {
-		serverConfig, err := s.store.GetServerConfig(ctx, server.ID)
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get server configuration: %w", err))
-		}
-		s.prepareServerConfig(ctx, server, serverConfig)
-		result, recreateErr := serverruntime.Recreate(ctx, s.store, dockerCli, server, serverConfig)
-		if recreateErr != nil {
-			var outcomeErr *serverruntime.RecreationError
-			if errors.As(recreateErr, &outcomeErr) && outcomeErr.Operation == nil {
-				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("container recreated but its ID could not be saved: %w", recreateErr))
-			}
-			undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start recreate")
-			for _, rec := range appliedStaged {
-				if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
-					s.log.Error("Failed to auto-rollback staged config %s after start recreate error: %v", rec.ID, rbErr)
-				} else {
-					s.log.Warn("Auto-rolled back staged config %s due to start recreate failure", rec.ID)
-				}
-			}
-			return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to recreate server with staged configuration: %w", recreateErr), undoErr))
-		}
-		if !result.WasRunning {
-			if err := serverruntime.Start(ctx, s.store, dockerCli, server); err != nil {
-				server.Status = storage.StatusError
-				_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
-				undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start")
-				for _, rec := range appliedStaged {
-					if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
-						s.log.Error("Failed to auto-rollback staged config %s after start error: %v", rec.ID, rbErr)
-					} else {
-						s.log.Warn("Auto-rolled back staged config %s due to start failure", rec.ID)
-					}
-				}
-				return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to start recreated server: %w", err), undoErr))
-			}
-		}
-		stagedContainerStarted = true
 	}
 
 	// If container doesn't exist (e.g. ContainerID lost/never persisted), try to recover an
@@ -3509,6 +3401,186 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		}
 	}
 
+	// The preflight above already ran the read-only module check on this batch,
+	// so the commit passes no second one.
+	commit, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, nil, s.storageResolver)
+	if fileErr != nil {
+		s.log.Error("Failed to apply staged content on start for server %s: %v", server.ID, fileErr)
+		return nil, stagedContentError(fileErr)
+	}
+	// Applied content whose publication an earlier lifecycle already accepted
+	// owes cleanup only. It must not trigger a new recreation; the normal start
+	// below still starts the existing container when the user asked for one.
+	contentReady := commit.NeedsRuntimePublication()
+	runtimeRecreate := commit.RuntimeRecreate()
+	publication := staging.RestartPublication{
+		Commit: commit,
+	}
+	defer func() {
+		if retErr == nil && out != nil && publication.RuntimeAccepted {
+			if _, err := s.store.ConsumeAppliedRuntimeEngineChanges(ctx, server.ID); err != nil {
+				out = nil
+				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the applied runtime marker could not be consumed: %w", err))
+			}
+		}
+		if finishErr := publication.Resolve(ctx, s.store, retErr); finishErr != nil {
+			out = nil
+			retErr = connect.NewError(connect.CodeInternal, errors.Join(retErr, finishErr))
+		}
+	}()
+	// A staged memory value is now on the live row. Revalidate the node's
+	// capacity against that requested allocation before any container mutation;
+	// a refusal compensates the committed runtime/content via publication.Resolve.
+	if !commit.NeedsIdentityVerification() {
+		if err := s.checkServerStartCapacity(ctx, server); err != nil {
+			return nil, err
+		}
+	}
+	appliedStaged, err := commit.ApplyConfigs(ctx, s.store)
+	publication.Configs = appliedStaged
+	if err != nil {
+		s.log.Error("Failed to apply staged config changes on start for server %s: %v", server.ID, err)
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to apply staged config changes: %w", err))
+	}
+	appliedNow := commit.AppliedConfigsThisAttempt()
+	if n := len(appliedStaged); n > 0 {
+		s.log.Info("Applied %d staged config change(s) on start for server %s", n, server.ID)
+	}
+	pendingRecreate, err := scheduler.HasPendingRestartStagedConfigRecreate(ctx, s.store, server.ID, server.LastStarted)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to check staged config recovery: %w", err))
+	}
+	pendingRuntime, err := s.store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to check applied runtime recovery: %w", err))
+	}
+	needsStagedRecreate := appliedNow > 0 || pendingRecreate || pendingRuntime || contentReady || runtimeRecreate
+	if commit.NeedsIdentityVerification() {
+		// A dispatch intent is durable but unverified. Repair the tracked
+		// identity if needed, then accept only the exact replacement identity
+		// captured at creation. Any other canonical container is drift.
+		if _, reconcileErr := serverruntime.ReconcileContainerIdentity(ctx, s.store, dockerCli, server); reconcileErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.Join(commit.Retain(ctx), fmt.Errorf("failed to reconcile server container identity: %w", reconcileErr)))
+		}
+		verified, verifyErr := commit.VerifyExpectedReplacement(ctx, server.ContainerID)
+		if verifyErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to verify the recorded container replacement: %w", verifyErr))
+		}
+		if !verified {
+			return nil, connect.NewError(connect.CodeInternal, errors.Join(commit.Retain(ctx),
+				fmt.Errorf("canonical container %q is not the recorded replacement %q; refusing to acknowledge the publication", server.ContainerID, commit.ExpectedReplacementID())))
+		}
+		// The runtime is verified; this attempt owes cleanup, not another
+		// replacement. The operator's explicit start continues below.
+		publication.RuntimeAccepted = true
+		needsStagedRecreate = false
+	} else if phase := commit.PublicationPhase(); phase == storage.PublicationVerified || phase == storage.PublicationCleaned {
+		// An earlier attempt already verified this publication; finish
+		// consuming markers and closing the batch without recreating again.
+		publication.RuntimeAccepted = true
+		needsStagedRecreate = false
+	}
+	stagedContainerStarted := false
+
+	// If server was in deep sleep, release direct knock listener before starting
+	if server.Status == storage.StatusDeepSleep && s.proxy != nil {
+		s.proxy.StopDirectKnock(server.ID)
+	}
+
+	// Resume a paused container directly only when no staged changes require
+	// replacement. For staged replacement, keep it frozen until config loading
+	// succeeds and RecreateContainer owns the stop/remove transition.
+	if server.Status == storage.StatusPaused && server.ContainerID != "" && !needsStagedRecreate {
+		if err := s.runPublicationMutation(ctx, &publication, server, "start_unpause", requestID, func() error {
+			publication.RuntimeAttempted = true
+			return resumePausedContainer(ctx, dockerCli, server.ContainerID)
+		}); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to resume server: %w", err))
+		}
+		server.Status = storage.StatusRunning
+		// Unpause owns only the status it established. A whole-row save of the
+		// pre-unpause snapshot would roll back a routing claim made while Docker
+		// was resuming the container (OSS-508).
+		if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"status": storage.StatusRunning,
+		}); err != nil {
+			resumeErr := fmt.Errorf("server resumed but status could not be saved: %w", err)
+			rollbackErr := s.rollbackPausedResume(ctx, dockerCli, server)
+			return nil, connect.NewError(connect.CodeInternal, errors.Join(resumeErr, rollbackErr))
+		}
+		// Reload the authoritative row: a routing claim may have landed while
+		// Docker was resuming the container, and reprogramming from the
+		// pre-unpause snapshot would restore the stale route (OSS-508).
+		s.refreshProxyRouteAfterLifecycle(ctx, server, "unpause")
+		// Unpause lands on running inside this RPC, so it announces here.
+		// Create and StartServer announce from the reconciler when it records running.
+		publication.RuntimeAccepted = true
+		if s.bus != nil {
+			s.bus.Emit(ctx, events.Event{
+				Type:     v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_SERVER_START,
+				ServerID: server.ID,
+			})
+		}
+		return connect.NewResponse(&v1.StartServerResponse{Status: "running"}), nil
+	}
+
+	if needsStagedRecreate && server.ContainerID != "" {
+		serverConfig, err := s.store.GetServerConfig(ctx, server.ID)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get server configuration: %w", err))
+		}
+		if serverConfig == nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("server configuration is empty"))
+		}
+		s.prepareServerConfig(ctx, server, serverConfig)
+		// The dispatch and the replacement share the journaled mutation: a
+		// completed request ID suppresses both, so fresh rows are never
+		// published under a runtime this request did not touch.
+		var result *docker.RecreateContainerResult
+		recreateRan := false
+		recreateErr := s.runPublicationMutation(ctx, &publication, server, "start_recreate", requestID, func() error {
+			publication.RuntimeAttempted = true
+			recreateRan = true
+			var err error
+			result, err = serverruntime.Recreate(ctx, s.store, dockerCli, server, serverConfig)
+			return err
+		})
+		if recreateErr == nil && !recreateRan {
+			// The request ID already completed and nothing needed publishing:
+			// never recreate or start a runtime for a replayed request.
+			return nil, connect.NewError(connect.CodeInternal, errLifecycleRequestCompleted)
+		}
+		if recreateErr != nil {
+			var outcomeErr *serverruntime.RecreationError
+			if errors.As(recreateErr, &outcomeErr) {
+				if outcomeErr.Operation == nil {
+					publication.RuntimeIdentityUnresolved = true
+				}
+				// A typed preflight proves no container mutation began; set the
+				// flag before deciding whether to record an identity.
+				publication.RuntimePreflight = outcomeErr.Preflight
+			}
+		}
+		if result != nil && result.NewContainerID != "" && !publication.RuntimePreflight {
+			if recordErr := publication.RecordReplacement(ctx, result.NewContainerID); recordErr != nil {
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record the replacement identity: %w", recordErr))
+			}
+		}
+		if recreateErr != nil {
+			if publication.RuntimeIdentityUnresolved {
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("container recreated but its ID could not be saved: %w", recreateErr))
+			}
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to recreate server with staged configuration: %w", recreateErr))
+		}
+		if !result.WasRunning {
+			if err := serverruntime.Start(ctx, s.store, dockerCli, server); err != nil {
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start recreated server: %w", err))
+			}
+		}
+		publication.RuntimeAccepted = true
+		stagedContainerStarted = true
+	}
+
 	// Still no container - create it
 	if server.ContainerID == "" {
 		serverConfig, err := s.store.GetServerConfig(ctx, server.ID)
@@ -3517,11 +3589,32 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get server configuration"))
 		}
 
+		if serverConfig == nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("server configuration is empty"))
+		}
 		s.prepareServerConfig(ctx, server, serverConfig)
-		containerID, err := dockerCli.CreateContainer(ctx, server, serverConfig)
-		if err != nil {
-			s.log.Error("Failed to create container: %v", err)
-			return nil, createContainerError(err)
+		// A completed request ID suppresses this journaled mutation before the
+		// dispatch and the create, so a replay cannot build a container for
+		// freshly applied rows.
+		var containerID string
+		createRan := false
+		if createErr := s.runPublicationMutation(ctx, &publication, server, "start_create", requestID, func() error {
+			publication.RuntimeAttempted = true
+			createRan = true
+			var err error
+			containerID, err = dockerCli.CreateContainer(ctx, server, serverConfig)
+			return err
+		}); createErr != nil {
+			s.log.Error("Failed to create container: %v", createErr)
+			return nil, createContainerError(createErr)
+		}
+		if !createRan {
+			// The request ID already completed and nothing needed publishing:
+			// never create or start a runtime for a replayed request.
+			return nil, connect.NewError(connect.CodeInternal, errLifecycleRequestCompleted)
+		}
+		if recordErr := publication.RecordReplacement(ctx, containerID); recordErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record the replacement identity: %w", recordErr))
 		}
 
 		server.ContainerID = containerID
@@ -3537,18 +3630,30 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 			fields["applied_repo_digest"] = server.AppliedRepoDigest
 		}
 		if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
+			// A recorded replacement identity is recovery evidence. Keep the
+			// created container: it may already contain the staged bytes and it
+			// is the only object that identity can verify on retry. The deferred
+			// resolution seals the batch. Without that evidence the container is
+			// untracked and is removed instead of becoming an orphan.
 			s.log.Error("Failed to update server with container ID: %v", err)
-			_ = dockerCli.RemoveContainer(ctx, containerID)
+			if !publication.Commit.NeedsIdentityVerification() {
+				_ = dockerCli.RemoveContainer(ctx, containerID)
+			}
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
 		}
 	}
 
 	if !stagedContainerStarted {
-
-		// Start container
-		if err := s.runJournaledMutation(ctx, server, "start", requestID, func() error {
+		// Start container. The dispatch is written inside the journaled
+		// mutation, immediately before this live write, and only for a request
+		// that still runs.
+		if err := s.runPublicationMutation(ctx, &publication, server, "start", requestID, func() error {
+			publication.RuntimeAttempted = true
 			return serverruntime.Start(ctx, s.store, dockerCli, server)
 		}); err != nil {
+			if publication.HasChanges() {
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start staged server: %w", err))
+			}
 			s.log.Error("Failed to start container, attempting to recreate: %v", err)
 
 			// A start that races an unfinished stop finds the old container
@@ -3569,8 +3674,26 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 			}
 
 			// Recreate container
+			if serverConfig == nil {
+				return nil, connect.NewError(connect.CodeInternal, errors.New("server configuration is empty"))
+			}
 			s.prepareServerConfig(ctx, server, serverConfig)
+			publication.RuntimeAttempted = true
 			result, err := serverruntime.Recreate(ctx, s.store, dockerCli, server, serverConfig)
+			if err != nil {
+				var outcomeErr *serverruntime.RecreationError
+				if errors.As(err, &outcomeErr) {
+					if outcomeErr.Operation == nil {
+						publication.RuntimeIdentityUnresolved = true
+					}
+					publication.RuntimePreflight = outcomeErr.Preflight
+				}
+			}
+			if result != nil && result.NewContainerID != "" && !publication.RuntimePreflight {
+				if recordErr := publication.RecordReplacement(ctx, result.NewContainerID); recordErr != nil {
+					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record the replacement identity: %w", recordErr))
+				}
+			}
 			if err != nil {
 				s.log.Error("Failed to recreate container: %v", err)
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start server: %w", err))
@@ -3587,6 +3710,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 				}
 			}
 
+			publication.RuntimeAccepted = true
 			// Record the replacement identity without saving the pre-operation
 			// snapshot back over concurrent routing claims.
 			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
@@ -3599,6 +3723,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 
 	}
 
+	publication.RuntimeAccepted = true
 	// Update server status
 	now := time.Now()
 	server.Status = storage.StatusStarting
@@ -3624,21 +3749,31 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	// Audit trail (MINE-141): never break the op on audit failure.
 	s.auditPower(ctx, req.Peer().Addr, activity.EventServerStart, server.ID, requestID)
 
-	undoFiles.Finish()
 	return connect.NewResponse(&v1.StartServerResponse{
 		Status: "starting",
 	}), nil
 }
 
-// rollbackStagedFiles runs the caller-side rollback for a committed next-restart
-// batch. The rollback takes the data-path publication claim itself, so a direct
-// panel write or archive export refuses it and the batch stays recoverable.
-func (s *ServerService) rollbackStagedFiles(undo *staging.NextRestartUndo, serverID, operation string) error {
-	err := undo.Undo()
-	if err != nil && s.log != nil {
-		s.log.Error("Failed to roll back staged content after %s failure on server %s: %v", operation, serverID, err)
+// resumePausedContainer is the idempotent unpause step for lifecycle requests.
+// Docker refuses an unpause when the container is not frozen. A completed
+// unpause whose status write was interrupted leaves the database PAUSED while
+// the container is already running, so a new request ID must observe the
+// running state and continue instead of failing the lifecycle. Only a live
+// observed state (running or unhealthy) is accepted; paused, stopped, error and
+// absent containers keep the original unpause error so a stopped runtime is
+// never mistaken for a successful resume.
+func resumePausedContainer(ctx context.Context, dockerCli *docker.Client, containerID string) error {
+	if err := dockerCli.UnpauseContainer(ctx, containerID); err != nil {
+		observed, observeErr := dockerCli.GetContainerStatus(ctx, containerID)
+		if observeErr != nil {
+			return errors.Join(err, fmt.Errorf("failed to verify the container state after the unpause was refused: %w", observeErr))
+		}
+		if observed == storage.StatusRunning || observed == storage.StatusUnhealthy {
+			return nil
+		}
+		return err
 	}
-	return err
+	return nil
 }
 
 // rollbackPausedResume keeps the persisted PAUSED intent aligned with Docker
@@ -3943,19 +4078,6 @@ func (s *ServerService) DeepSleepServer(ctx context.Context, req *connect.Reques
 
 // RestartServer restarts a server
 func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[v1.RestartServerRequest]) (out *connect.Response[v1.RestartServerResponse], retErr error) {
-	defer func() {
-		if retErr == nil && out != nil {
-			if _, err := s.store.ConsumeAppliedRuntimeEngineChanges(ctx, req.Msg.GetId()); err != nil {
-				out = nil
-				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the applied runtime marker could not be consumed: %w", err))
-				return
-			}
-			if err := staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver); err != nil {
-				out = nil
-				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the staged batch could not be closed: %w", err))
-			}
-		}
-	}()
 	requestID, reqErr := lifecycleRequestID(req.Msg.GetRequestId())
 	if reqErr != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, reqErr)
@@ -3971,6 +4093,9 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
 	}
 	if err := s.refuseActiveOperation(ctx, server.ID); err != nil {
+		return nil, err
+	}
+	if err := s.refuseCompletedLifecycleRequest(ctx, server.ID, requestID); err != nil {
 		return nil, err
 	}
 
@@ -3995,50 +4120,84 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		s.log.Error("Refused staged content on restart for server %s: %v", server.ID, err)
 		return nil, stagedContentError(err)
 	}
-	undoFiles, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, nil, s.storageResolver)
+	// The preflight above already ran the read-only module check on this batch,
+	// so the commit passes no second one.
+	commit, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, nil, s.storageResolver)
 	if fileErr != nil {
 		s.log.Error("Failed to apply staged content on restart for server %s: %v", server.ID, fileErr)
 		return nil, stagedContentError(fileErr)
 	}
-	runtimeRecreate := undoFiles.RuntimeRecreate()
+	runtimeRecreate := commit.RuntimeRecreate()
+	publication := staging.RestartPublication{
+		Commit: commit,
+	}
+	defer func() {
+		if retErr == nil && out != nil && publication.RuntimeAccepted {
+			if _, err := s.store.ConsumeAppliedRuntimeEngineChanges(ctx, server.ID); err != nil {
+				out = nil
+				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the applied runtime marker could not be consumed: %w", err))
+			}
+		}
+		if finishErr := publication.Resolve(ctx, s.store, retErr); finishErr != nil {
+			out = nil
+			retErr = connect.NewError(connect.CodeInternal, errors.Join(retErr, finishErr))
+		}
+	}()
 	// The commit may have applied a requested memory value. Revalidate it
 	// against the owning node before applying config records or mutating the
-	// container; a refusal compensates the committed runtime/content and keeps
-	// the whole mixed batch staged.
-	if err := s.checkServerStartCapacity(ctx, server); err != nil {
-		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart staged memory capacity")
-		if undoErr != nil {
-			return nil, connect.NewError(connect.CodeInternal, errors.Join(err, undoErr))
+	// container; a refusal compensates via publication.Resolve.
+	if !commit.NeedsIdentityVerification() {
+		if err := s.checkServerStartCapacity(ctx, server); err != nil {
+			return nil, err
 		}
-		return nil, err
 	}
-	appliedStaged, err := scheduler.ApplyOnRestartStagedConfigRecords(ctx, s.store, server.ID)
+	appliedStaged, err := commit.ApplyConfigs(ctx, s.store)
+	publication.Configs = appliedStaged
 	if err != nil {
-		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart config apply")
 		s.log.Error("Failed to apply staged config changes on restart for server %s: %v", server.ID, err)
-		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to apply staged config changes: %w", err), undoErr))
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to apply staged config changes: %w", err))
 	}
-	stagedApplied := len(appliedStaged)
+	stagedApplied := commit.AppliedConfigsThisAttempt()
 	// If server is in deep sleep, release direct knock listener before starting
 	if server.Status == storage.StatusDeepSleep && s.proxy != nil {
 		s.proxy.StopDirectKnock(server.ID)
 	}
-	// If server is paused, unpause it first so Docker can restart it
-	if server.Status == storage.StatusPaused && server.ContainerID != "" {
-		if err := dockerCli.UnpauseContainer(ctx, server.ContainerID); err != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to resume server before restarting: %w", err))
-		}
-	}
-
 	pendingRecreate, err := scheduler.HasPendingRestartStagedConfigRecreate(ctx, s.store, server.ID, server.LastStarted)
 	if err != nil {
-		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart pending check")
-		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check staged config recovery: %w", err), undoErr))
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to check staged config recovery: %w", err))
 	}
 	pendingRuntime, err := s.store.HasAppliedRuntimeEngineChange(ctx, server.ID)
 	if err != nil {
-		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart runtime recovery check")
-		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check applied runtime recovery: %w", err), undoErr))
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to check applied runtime recovery: %w", err))
+	}
+	if commit.NeedsIdentityVerification() {
+		// A previous attempt recorded a dispatch but the canonical outcome was
+		// not verified. Repair the tracked ID if needed, then accept only the
+		// exact captured replacement identity; anything else is drift.
+		if _, reconcileErr := serverruntime.ReconcileContainerIdentity(ctx, s.store, dockerCli, server); reconcileErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.Join(commit.Retain(ctx), fmt.Errorf("failed to reconcile server container identity: %w", reconcileErr)))
+		}
+		verified, verifyErr := commit.VerifyExpectedReplacement(ctx, server.ContainerID)
+		if verifyErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to verify the recorded container replacement: %w", verifyErr))
+		}
+		if !verified {
+			return nil, connect.NewError(connect.CodeInternal, errors.Join(commit.Retain(ctx),
+				fmt.Errorf("canonical container %q is not the recorded replacement %q; refusing to acknowledge the publication", server.ContainerID, commit.ExpectedReplacementID())))
+		}
+		publication.RuntimeAccepted = true
+		stagedApplied = 0
+		pendingRecreate = false
+		pendingRuntime = false
+		runtimeRecreate = false
+	} else if phase := commit.PublicationPhase(); phase == storage.PublicationVerified || phase == storage.PublicationCleaned {
+		// An earlier attempt already verified this publication; finish
+		// consuming markers and closing the batch without recreating again.
+		publication.RuntimeAccepted = true
+		stagedApplied = 0
+		pendingRecreate = false
+		pendingRuntime = false
+		runtimeRecreate = false
 	}
 
 	// If staged config changes were applied and container exists, recreate it with new config
@@ -4047,40 +4206,56 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get server configuration: %w", err))
 		}
+		if serverConfig == nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("server configuration is empty"))
+		}
 		s.prepareServerConfig(ctx, server, serverConfig)
-		result, err := serverruntime.Recreate(ctx, s.store, dockerCli, server, serverConfig)
-		if err != nil {
+		// The dispatch and the replacement share the journaled mutation: a
+		// completed request ID suppresses both, so fresh config is never
+		// published under a runtime this request did not touch.
+		var result *docker.RecreateContainerResult
+		recreateRan := false
+		recreateErr := s.runPublicationMutation(ctx, &publication, server, "restart_recreate", requestID, func() error {
+			publication.RuntimeAttempted = true
+			recreateRan = true
+			var err error
+			result, err = serverruntime.Recreate(ctx, s.store, dockerCli, server, serverConfig)
+			return err
+		})
+		if recreateErr == nil && !recreateRan {
+			// The request ID already completed and nothing needed publishing:
+			// never recreate or start a runtime for a replayed request.
+			return nil, connect.NewError(connect.CodeInternal, errLifecycleRequestCompleted)
+		}
+		if recreateErr != nil {
 			var outcomeErr *serverruntime.RecreationError
-			if errors.As(err, &outcomeErr) && outcomeErr.Operation == nil {
-				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("container recreated but its ID could not be saved: %w", err))
-			}
-			undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart recreate")
-			for _, rec := range appliedStaged {
-				if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
-					s.log.Error("Failed to auto-rollback staged config %s after restart recreate error: %v", rec.ID, rbErr)
-				} else {
-					s.log.Warn("Auto-rolled back staged config %s due to restart recreate failure", rec.ID)
+			if errors.As(recreateErr, &outcomeErr) {
+				if outcomeErr.Operation == nil {
+					publication.RuntimeIdentityUnresolved = true
 				}
+				publication.RuntimePreflight = outcomeErr.Preflight
 			}
-			return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to recreate server with staged configuration: %w", err), undoErr))
+		}
+		if result != nil && result.NewContainerID != "" && !publication.RuntimePreflight {
+			if recordErr := publication.RecordReplacement(ctx, result.NewContainerID); recordErr != nil {
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record the replacement identity: %w", recordErr))
+			}
+		}
+		if recreateErr != nil {
+			if publication.RuntimeIdentityUnresolved {
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("container recreated but its ID could not be saved: %w", recreateErr))
+			}
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to recreate server with staged configuration: %w", recreateErr))
 		}
 		if !result.WasRunning {
-			if err := s.runJournaledMutation(ctx, server, "restart_start", requestID, func() error {
+			if err := s.runPublicationMutation(ctx, &publication, server, "restart_start", requestID, func() error {
+				publication.RuntimeAttempted = true
 				return serverruntime.Start(ctx, s.store, dockerCli, server)
 			}); err != nil {
-				server.Status = storage.StatusError
-				_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
-				undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart")
-				for _, rec := range appliedStaged {
-					if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
-						s.log.Error("Failed to auto-rollback staged config %s after restart start error: %v", rec.ID, rbErr)
-					} else {
-						s.log.Warn("Auto-rolled back staged config %s due to restart start failure", rec.ID)
-					}
-				}
-				return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to start recreated server: %w", err), undoErr))
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start recreated server: %w", err))
 			}
 		}
+		publication.RuntimeAccepted = true
 		now := time.Now()
 		server.Status = storage.StatusStarting
 		server.LastStarted = &now
@@ -4098,7 +4273,6 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 			})
 		}
 		s.auditPower(ctx, req.Peer().Addr, activity.EventServerRestart, server.ID, requestID)
-		undoFiles.Finish()
 		return connect.NewResponse(&v1.RestartServerResponse{Status: "starting"}), nil
 	}
 	// If container doesn't exist, create it and start it
@@ -4111,15 +4285,27 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		}
 
 		// Create container
+		if serverConfig == nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("server configuration is empty"))
+		}
 		s.prepareServerConfig(ctx, server, serverConfig)
 		var containerID string
-		if err := s.runJournaledMutation(ctx, server, "restart_create", requestID, func() error {
+		createRan := false
+		if err := s.runPublicationMutation(ctx, &publication, server, "restart_create", requestID, func() error {
+			publication.RuntimeAttempted = true
+			createRan = true
 			var createErr error
 			containerID, createErr = dockerCli.CreateContainer(ctx, server, serverConfig)
 			return createErr
 		}); err != nil {
 			s.log.Error("Failed to create container: %v", err)
 			return nil, createContainerError(err)
+		}
+		if !createRan {
+			return nil, connect.NewError(connect.CodeInternal, errLifecycleRequestCompleted)
+		}
+		if recordErr := publication.RecordReplacement(ctx, containerID); recordErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record the replacement identity: %w", recordErr))
 		}
 
 		server.ContainerID = containerID
@@ -4135,20 +4321,29 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 			fields["applied_repo_digest"] = server.AppliedRepoDigest
 		}
 		if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
+			// A recorded replacement identity is recovery evidence. Keep the
+			// created container: it may already contain the staged bytes and it
+			// is the only object that identity can verify on retry. The deferred
+			// resolution seals the batch. Without that evidence the container is
+			// untracked and is removed instead of becoming an orphan.
 			s.log.Error("Failed to update server with container ID: %v", err)
-			_ = dockerCli.RemoveContainer(ctx, containerID)
+			if !publication.Commit.NeedsIdentityVerification() {
+				_ = dockerCli.RemoveContainer(ctx, containerID)
+			}
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
 		}
 
 		// Now start the container. These kinds stay distinct from StartServer
 		// so a reused request id cannot replay a completed start as this restart.
-		if err := s.runJournaledMutation(ctx, server, "restart_start", requestID, func() error {
+		if err := s.runPublicationMutation(ctx, &publication, server, "restart_start", requestID, func() error {
+			publication.RuntimeAttempted = true
 			return serverruntime.Start(ctx, s.store, dockerCli, server)
 		}); err != nil {
 			s.log.Error("Failed to start container: %v", err)
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start server"))
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start server: %w", err))
 		}
 
+		publication.RuntimeAccepted = true
 		// Update server status
 		now := time.Now()
 		server.Status = storage.StatusStarting
@@ -4176,19 +4371,50 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		// Update proxy route if enabled
 		s.refreshProxyRouteAfterLifecycle(ctx, server, "restart")
 
-		undoFiles.Finish()
 		return connect.NewResponse(&v1.RestartServerResponse{
 			Status: "starting",
 		}), nil
 	}
 
-	// Restart container. The inner stop uses the same short interactive
-	// window as StopServer — RestartContainer would use DefaultStopWindow
-	// (60s) and hold the lifecycle lock for a full minute.
+	// If server is paused, unpause it first so Docker can restart it. The
+	// unpause is a journaled mutation: a completed request ID must not resume
+	// the container or record a dispatch for freshly staged rows.
+	if server.Status == storage.StatusPaused && server.ContainerID != "" {
+		if err := s.runPublicationMutation(ctx, &publication, server, "restart_unpause", requestID, func() error {
+			publication.RuntimeAttempted = true
+			publication.RuntimeInPlaceMayHaveMutated = true
+			return resumePausedContainer(ctx, dockerCli, server.ContainerID)
+		}); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to resume server before restarting: %w", err))
+		}
+		// Record RUNNING before the restart so an interruption after the
+		// unpause is recovered by a new request ID instead of being stranded
+		// as PAUSED over a running container. A failed write is an error, not
+		// a success claim; the retained publication can be retried.
+		server.Status = storage.StatusRunning
+		if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status}); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server resumed but status could not be saved before restarting: %w", err))
+		}
+		s.refreshProxyRouteAfterLifecycle(ctx, server, "unpause")
+	}
+
+	// Restart container. The request stays inside the publication mutation so
+	// a consumed request ID cannot silently skip freshly published changes.
+	// The inner stop uses the same short interactive window as StopServer -
+	// RestartContainer would use DefaultStopWindow (60s) and hold the lifecycle
+	// lock for a full minute.
 	restartWindow := s.interactiveStopWindow(ctx, server)
-	if err := s.runJournaledMutation(ctx, server, "restart", requestID, func() error {
-		if _, stopErr := dockerCli.StopContainerWithin(ctx, server.ContainerID, restartWindow); stopErr != nil {
+	if err := s.runPublicationMutation(ctx, &publication, server, "restart", requestID, func() error {
+		publication.RuntimeAttempted = true
+		found, stopErr := dockerCli.StopContainerWithin(ctx, server.ContainerID, restartWindow)
+		if stopErr != nil {
 			return stopErr
+		}
+		if !found {
+			// Nothing was stopped and no start was attempted: Docker has no
+			// such container, so the caller can safely fall back to recreation
+			// without treating the restart as a possibly accepted mutation.
+			return fmt.Errorf("%w: container %s is absent before the restart", docker.ErrRecreatePreflight, server.ContainerID)
 		}
 		select {
 		case <-ctx.Done():
@@ -4197,15 +4423,53 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		}
 		return dockerCli.StartContainer(ctx, server.ContainerID)
 	}); err != nil {
+		// Record what the in-place attempt actually proved. A typed preflight
+		// means Docker never stopped or started the container; every other
+		// failure may already have exposed the staged bytes and survives any
+		// later fallback preflight.
+		if publication.RuntimeAttempted {
+			if errors.Is(err, docker.ErrRecreatePreflight) {
+				publication.RuntimePreflight = true
+			} else {
+				publication.RuntimeInPlaceMayHaveMutated = true
+			}
+		}
+		if publication.HasChanges() && !publication.RuntimePreflight {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to restart staged server: %w", err))
+		}
 		s.log.Warn("Failed to restart container directly (%v), attempting recreation", err)
 		serverConfig, cfgErr := s.store.GetServerConfig(ctx, server.ID)
 		if cfgErr == nil {
+			if serverConfig == nil {
+				return nil, connect.NewError(connect.CodeInternal, errors.New("server configuration is empty"))
+			}
 			s.prepareServerConfig(ctx, server, serverConfig)
+			// The fallback is a separate runtime attempt. It starts without the
+			// in-place preflight's proof; only its own typed preflight may
+			// restore it.
+			publication.RuntimePreflight = false
+			publication.RuntimeAttempted = true
 			recResult, recErr := serverruntime.Recreate(ctx, s.store, dockerCli, server, serverConfig)
+			if recErr != nil {
+				var outcomeErr *serverruntime.RecreationError
+				if errors.As(recErr, &outcomeErr) {
+					if outcomeErr.Operation == nil {
+						publication.RuntimeIdentityUnresolved = true
+					} else {
+						publication.RuntimePreflight = outcomeErr.Preflight
+					}
+				}
+			}
+			if recResult != nil && recResult.NewContainerID != "" && !publication.RuntimePreflight {
+				if recordErr := publication.RecordReplacement(ctx, recResult.NewContainerID); recordErr != nil {
+					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record the replacement identity: %w", recordErr))
+				}
+			}
 			if recErr == nil && !recResult.WasRunning {
 				recErr = serverruntime.Start(ctx, s.store, dockerCli, server)
 			}
 			if recErr == nil {
+				publication.RuntimeAccepted = true
 				server.ContainerID = recResult.NewContainerID
 				now := time.Now()
 				server.Status = storage.StatusStarting
@@ -4223,7 +4487,6 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 					})
 				}
 				s.refreshProxyRouteAfterLifecycle(ctx, server, "restart")
-				undoFiles.Finish()
 				return connect.NewResponse(&v1.RestartServerResponse{
 					Status: "starting",
 				}), nil
@@ -4238,6 +4501,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to restart server: %w", err))
 	}
 
+	publication.RuntimeAccepted = true
 	// Update server status
 	now := time.Now()
 	server.Status = storage.StatusStarting
@@ -4266,7 +4530,6 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 
 	s.auditPower(ctx, req.Peer().Addr, activity.EventServerRestart, server.ID, requestID)
 
-	undoFiles.Finish()
 	return connect.NewResponse(&v1.RestartServerResponse{
 		Status: "restarting",
 	}), nil

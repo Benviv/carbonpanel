@@ -26,10 +26,14 @@ type SleeperStore interface {
 	UpdateServerStatus(ctx context.Context, id string, status db.ServerStatus) error
 }
 
+// WakeCompletion settles a wake preparation once WakeServer knows whether it
+// attempted to start the container and whether the wake succeeded.
+type WakeCompletion func(startAttempted bool, wakeErr error) error
+
 // WakePreparer applies any configuration that requires container replacement
 // before the sleeping container is started. It may update server.ContainerID
-// after persisting the replacement identity.
-type WakePreparer func(ctx context.Context, server *db.Server) error
+// after persisting the replacement identity and may return a completion hook.
+type WakePreparer func(ctx context.Context, server *db.Server) (WakeCompletion, error)
 
 // SleepController defines container start/stop/status capabilities for deep sleep.
 type SleepController interface {
@@ -505,7 +509,7 @@ func refuseActiveOperation(ctx context.Context, store any, serverID string) erro
 // WakeServer boots a deeply asleep server. Concurrent callers wait for the
 // current lifecycle transition, then re-read state; a completed wake is
 // idempotent while an in-flight sleep is followed by a wake.
-func (m *DeepSleepManager) WakeServer(ctx context.Context, serverID string) error {
+func (m *DeepSleepManager) WakeServer(ctx context.Context, serverID string) (retErr error) {
 	if m.store == nil {
 		return fmt.Errorf("store is nil")
 	}
@@ -548,8 +552,17 @@ func (m *DeepSleepManager) WakeServer(ctx context.Context, serverID string) erro
 		defer release()
 	}
 
+	startAttempted := false
+	var completeWake WakeCompletion
 	if prepareWake != nil {
-		if err := prepareWake(ctx, srv); err != nil {
+		complete, err := prepareWake(ctx, srv)
+		completeWake = complete
+		if completeWake != nil {
+			defer func() {
+				retErr = errors.Join(retErr, completeWake(startAttempted, retErr))
+			}()
+		}
+		if err != nil {
 			m.rollbackWake(ctx, serverID)
 			return fmt.Errorf("failed to prepare server %s for wake: %w", serverID, err)
 		}
@@ -571,6 +584,7 @@ func (m *DeepSleepManager) WakeServer(ctx context.Context, serverID string) erro
 	}
 
 	start := time.Now()
+	startAttempted = true
 	if err := ctrl.StartContainer(ctx, srv.ContainerID); err != nil {
 		m.rollbackWake(ctx, serverID)
 		return fmt.Errorf("container start failed for server %s: %w", serverID, err)
@@ -593,7 +607,7 @@ func (m *DeepSleepManager) WakeServer(ctx context.Context, serverID string) erro
 		}
 		if time.Now().After(deadline) {
 			m.rollbackWake(ctx, serverID)
-			return fmt.Errorf("container for server %s did not reach running in time", serverID)
+			return fmt.Errorf("container for server %s did not reach running in time: %w", serverID, context.DeadlineExceeded)
 		}
 		select {
 		case <-ctx.Done():

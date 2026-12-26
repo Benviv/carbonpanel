@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/container"
 	"github.com/robfig/cron/v3"
 
 	"github.com/athNdev/carbon-panel/internal/activity"
@@ -1371,93 +1372,119 @@ func (s *Scheduler) checkNodeMemoryCapacity(ctx context.Context, server *storage
 	})
 }
 
-type stagedLifecycleStore interface {
-	stagedConfigStore
-	GetServerConfig(ctx context.Context, serverID string) (*storage.ServerConfig, error)
-	GetGlobalSettings(ctx context.Context) (*storage.ServerConfig, bool, error)
-	UpdateServer(ctx context.Context, server *storage.Server) error
-	UpdateServerFields(ctx context.Context, id string, fields map[string]interface{}) error
-	ClearEphemeralConfigFields(ctx context.Context, serverID string) error
-	HasAppliedRuntimeEngineChange(ctx context.Context, serverID string) (bool, error)
-	ConsumeAppliedRuntimeEngineChanges(ctx context.Context, serverID string) (int64, error)
-}
-
 type stagedLifecycleDocker interface {
 	RecreateContainer(ctx context.Context, oldContainerID string, server *storage.Server, serverConfig *storage.ServerConfig) (*docker.RecreateContainerResult, error)
 	StartContainer(ctx context.Context, containerID string) error
+	ResolveContainer(ctx context.Context, serverID string) (*container.Summary, error)
 }
 
 // recreateForPendingStagedConfig ensures scheduled lifecycle operations cannot
 // start an old container and advance LastStarted past an applied on-restart
 // change. A replacement ID is persisted even when Docker reports a partial
 // recreate failure, allowing the next attempt to recover from the right object.
-func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleStore, dockerClient stagedLifecycleDocker, log *logger.Logger, server *storage.Server, startReplacement, markStarted bool, recreateModule func(context.Context, string) error, checkCapacity func(context.Context, *storage.Server) error, resolvers ...*nodestorage.Resolver) (bool, error) {
+func recreateForPendingStagedConfig(ctx context.Context, store *storage.Store, dockerClient stagedLifecycleDocker, log *logger.Logger, server *storage.Server, startReplacement, markStarted bool, recreateModule func(context.Context, string) error, checkCapacity func(context.Context, *storage.Server) error, resolvers ...*nodestorage.Resolver) (bool, error) {
+	return prepareStagedLifecycle(ctx, store, dockerClient, log, server, startReplacement, markStarted, recreateModule, checkCapacity, nil, resolvers...)
+}
+
+func prepareStagedLifecycle(ctx context.Context, store *storage.Store, dockerClient stagedLifecycleDocker, log *logger.Logger, server *storage.Server, startReplacement, markStarted bool, recreateModule func(context.Context, string) error, checkCapacity func(context.Context, *storage.Server) error, transfer func(*staging.RestartPublication), resolvers ...*nodestorage.Resolver) (handled bool, retErr error) {
 	var resolver *nodestorage.Resolver
 	if len(resolvers) > 0 {
 		resolver = resolvers[0]
 	}
-	undoFiles := (*staging.NextRestartUndo)(nil)
-	contentReady := false
-	rollback := func(undoErr error) error {
-		if undoErr != nil && log != nil {
-			log.Error("Failed to roll back staged content on server %s: %v", server.ID, undoErr)
-		}
-		return undoErr
+	publication := &staging.RestartPublication{}
+	// Scheduled restart/deep-sleep has no user identity. The commit runs this
+	// read-only check on the exact batch content it is about to publish, before
+	// live files or module rows change, so a denial never depends on the undo
+	// path.
+	preflight := func(ctx context.Context, moduleID string) error {
+		return module.CheckHostExtensionProvisioning(ctx, store, moduleID, log)
 	}
-	if concrete, ok := store.(*storage.Store); ok {
-		// Scheduled restart/deep-sleep has no user identity. CommitNextRestartFiles
-		// runs this read-only check on the exact batch content it is about to
-		// commit, before live files or module rows change, so a denial never
-		// depends on the undo path.
-		preflight := func(ctx context.Context, moduleID string) error {
-			return module.CheckHostExtensionProvisioning(ctx, concrete, moduleID, log)
+	recreate := recreateModule
+	if recreate != nil {
+		recreate = func(ctx context.Context, moduleID string) error {
+			// Scheduled restart/deep-sleep has no user identity. A host-
+			// extension module may only be recreated when its persisted
+			// marker still matches the current template/profile.
+			if err := module.EnforceHostExtensionProvisioning(ctx, store, moduleID, log); err != nil {
+				return err
+			}
+			return recreateModule(ctx, moduleID)
 		}
-		recreate := recreateModule
-		if recreate != nil {
-			recreate = func(ctx context.Context, moduleID string) error {
-				// Scheduled restart/deep-sleep has no user identity. A host-
-				// extension module may only be recreated when its persisted
-				// marker still matches the current template/profile.
-				if err := module.EnforceHostExtensionProvisioning(ctx, concrete, moduleID, log); err != nil {
-					return err
-				}
-				return recreateModule(ctx, moduleID)
+	}
+	commit, err := staging.CommitNextRestartFiles(ctx, store, server, recreate, preflight, resolver)
+	if err != nil {
+		return true, fmt.Errorf("failed to apply staged content: %w", err)
+	}
+	publication.Commit = commit
+	defer func() {
+		if retErr == nil && handled && transfer != nil {
+			transfer(publication)
+			return
+		}
+		if retErr == nil && publication.RuntimeAccepted {
+			if _, err := store.ConsumeAppliedRuntimeEngineChanges(ctx, server.ID); err != nil {
+				retErr = fmt.Errorf("server restarted but the applied runtime marker could not be consumed: %w", err)
 			}
 		}
-		undo, fileErr := staging.CommitNextRestartFiles(ctx, concrete, server, recreate, preflight, resolver)
-		if fileErr != nil {
-			return true, fmt.Errorf("failed to apply staged content: %w", fileErr)
+		if finishErr := publication.Resolve(ctx, store, retErr); finishErr != nil {
+			handled = true
+			retErr = errors.Join(retErr, finishErr)
 		}
-		if undo != nil {
-			undoFiles = undo
-			contentReady = undo.ContentReady()
-		}
-	}
+	}()
+	needsIdentityVerification := publication.Commit.NeedsIdentityVerification()
 	// A staged runtime memory value is now on the live row. Revalidate the
-	// owning node before any container mutation; a refusal compensates the
-	// committed runtime/content and leaves the batch staged for review.
-	if checkCapacity != nil {
+	// owning node before applying configs or mutating the container; a refusal
+	// compensates the committed runtime/content and leaves the batch staged.
+	if checkCapacity != nil && !needsIdentityVerification {
 		if err := checkCapacity(ctx, server); err != nil {
-			return true, errors.Join(err, rollback(undoFiles.Undo()))
+			return true, err
 		}
 	}
-	appliedRecords, err := ApplyOnRestartStagedConfigRecords(ctx, store, server.ID)
+	appliedRecords, err := publication.Commit.ApplyConfigs(ctx, store)
+	publication.Configs = appliedRecords
 	if err != nil {
-		return true, errors.Join(fmt.Errorf("failed to apply staged server configuration: %w", err), rollback(undoFiles.Undo()))
+		return true, fmt.Errorf("failed to apply staged server configuration: %w", err)
 	}
+	appliedNow := publication.Commit.AppliedConfigsThisAttempt()
 	pending, err := HasPendingRestartStagedConfigRecreate(ctx, store, server.ID, server.LastStarted)
 	if err != nil {
-		return true, errors.Join(fmt.Errorf("failed to check staged configuration recovery: %w", err), rollback(undoFiles.Undo()))
+		return true, fmt.Errorf("failed to check staged configuration recovery: %w", err)
 	}
 	pendingRuntime, err := store.HasAppliedRuntimeEngineChange(ctx, server.ID)
 	if err != nil {
-		return true, errors.Join(fmt.Errorf("failed to check applied runtime recovery: %w", err), rollback(undoFiles.Undo()))
+		return true, fmt.Errorf("failed to check applied runtime recovery: %w", err)
 	}
-	runtimeRecreate := undoFiles.RuntimeRecreate()
-	if len(appliedRecords) == 0 && !pending && !pendingRuntime && !contentReady && !runtimeRecreate {
-		// A name-only runtime patch is committed without a container recreate.
-		// The caller closes the batch after its lifecycle operation so a crash
-		// before that operation still leaves the applied row visible.
+	runtimeRecreate := publication.Commit.RuntimeRecreate()
+	// An acknowledged publication only owes cleanup. It must not recreate the
+	// container again; the caller's normal start/wake proceeds on the current
+	// replacement and the deferred Resolve finishes the batch.
+	if phase := publication.Commit.PublicationPhase(); phase == storage.PublicationVerified || phase == storage.PublicationCleaned {
+		publication.RuntimeAccepted = true
+		return false, nil
+	}
+	needsPublication := publication.Commit.NeedsRuntimePublication()
+	if appliedNow == 0 && !pending && !pendingRuntime && !runtimeRecreate && !needsPublication && !needsIdentityVerification {
+		return false, nil
+	}
+	if needsIdentityVerification {
+		// A dispatch intent is durable but its outcome was not verified. Repair
+		// the tracked identity if the canonical container differs, then accept
+		// only the exact replacement identity captured at creation. Discovery of
+		// any other container is identity repair, never publication evidence.
+		if _, reconcileErr := serverruntime.ReconcileContainerIdentity(ctx, store, dockerClient, server); reconcileErr != nil {
+			return true, errors.Join(publication.Commit.Retain(ctx), reconcileErr)
+		}
+		verified, verifyErr := publication.Commit.VerifyExpectedReplacement(ctx, server.ContainerID)
+		if verifyErr != nil {
+			return true, verifyErr
+		}
+		if !verified {
+			return true, errors.Join(publication.Commit.Retain(ctx),
+				fmt.Errorf("canonical container %q is not the recorded replacement %q; refusing to acknowledge the publication", server.ContainerID, publication.Commit.ExpectedReplacementID()))
+		}
+		// The runtime is verified. Let the caller's normal lifecycle operate on
+		// that container; this attempt owes cleanup, not another replacement.
+		publication.RuntimeAccepted = true
 		return false, nil
 	}
 
@@ -1470,73 +1497,82 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 	}
 	serverruntime.PrepareConfig(ctx, store, server, serverConfig)
 
+	if err := publication.BeginDispatch(ctx); err != nil {
+		return true, fmt.Errorf("failed to record staged publication dispatch: %w", err)
+	}
+	publication.RuntimeAttempted = true
 	result, recreateErr := serverruntime.Recreate(ctx, store, dockerClient, server, serverConfig)
 	if recreateErr != nil {
 		var outcomeErr *serverruntime.RecreationError
-		if errors.As(recreateErr, &outcomeErr) && outcomeErr.Operation == nil {
+		if errors.As(recreateErr, &outcomeErr) {
+			if outcomeErr.Operation == nil {
+				publication.RuntimeIdentityUnresolved = true
+			}
+			// A typed preflight ended before any container mutation; the old
+			// container may still be running and that is not evidence about the
+			// failed replacement. Record the flag before any identity write.
+			publication.RuntimePreflight = outcomeErr.Preflight
+		}
+	}
+	if result != nil && result.NewContainerID != "" && !publication.RuntimePreflight {
+		if recordErr := publication.RecordReplacement(ctx, result.NewContainerID); recordErr != nil {
+			return true, errors.Join(recordErr, fmt.Errorf("failed to record the replacement identity: %w", recordErr))
+		}
+	}
+	if recreateErr != nil {
+		if publication.RuntimeIdentityUnresolved {
 			// Docker already runs the applied spec. Preserve the pending marker
 			// for retry/reconciliation rather than roll back only the database.
 			return true, fmt.Errorf("replacement container created but ID could not be saved: %w", recreateErr)
 		}
-		undoErr := rollback(undoFiles.Undo())
-		// Rollback newly applied staged configs on container recreate failure (SCH-1)
-		for _, rec := range appliedRecords {
-			if _, rbErr := store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil && log != nil {
-				log.Error("Failed to auto-rollback staged config %s after scheduled recreate error: %v", rec.ID, rbErr)
-			} else if log != nil {
-				log.Warn("Auto-rolled back staged config %s due to scheduled recreate failure on server %s", rec.ID, server.ID)
-			}
-		}
-		return true, errors.Join(
-			fmt.Errorf("failed to recreate server with staged configuration: %w", recreateErr),
-			undoErr,
-		)
+		return true, fmt.Errorf("failed to recreate server with staged configuration: %w", recreateErr)
 	}
 	if startReplacement && !result.WasRunning {
 		if err := serverruntime.Start(ctx, store, dockerClient, server); err != nil {
-			server.Status = storage.StatusError
-			_ = store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
-			undoErr := rollback(undoFiles.Undo())
-			for _, rec := range appliedRecords {
-				if _, rbErr := store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil && log != nil {
-					log.Error("Failed to auto-rollback staged config %s after scheduled start failure: %v", rec.ID, rbErr)
-				} else if log != nil {
-					log.Warn("Auto-rolled back staged config %s due to scheduled start failure on server %s", rec.ID, server.ID)
-				}
-			}
-			return true, errors.Join(
-				fmt.Errorf("failed to start recreated server: %w", err),
-				undoErr,
-			)
+			return true, fmt.Errorf("failed to start recreated server: %w", err)
 		}
 	}
-	undoFiles.Finish()
-	// The replacement now runs the applied engine spec. Mark the marker consumed
-	// so a later start/restart does not recreate a second time; other staged
-	// items in the batch stay open.
-	if _, err := store.ConsumeAppliedRuntimeEngineChanges(ctx, server.ID); err != nil {
-		return true, fmt.Errorf("server restarted but the applied runtime marker could not be consumed: %w", err)
-	}
+	// A reached-and-running replacement was positively observed. A stopped
+	// replacement created for a deep-sleep wake is acknowledged by the wake
+	// completion once its start is observed; a caller with no completion owner
+	// accepts the created replacement directly.
+	publication.RuntimeAccepted = startReplacement || result.WasRunning || transfer == nil
 	if err := store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
 		return true, fmt.Errorf("server restarted but temporary config could not be cleared: %w", err)
 	}
-	if markStarted {
-		server.Status = storage.StatusStarting
-		now := time.Now()
-		server.LastStarted = &now
-		if err := store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
-			"status":       server.Status,
-			"last_started": now,
-		}); err != nil {
-			return true, fmt.Errorf("server restarted but status could not be saved: %w", err)
-		}
+	if !markStarted {
+		return true, nil
 	}
-	if concrete, ok := store.(*storage.Store); ok {
-		if err := staging.FinishNextRestartBatch(ctx, concrete, server.ID, resolver); err != nil {
-			return true, fmt.Errorf("server restarted but the staged batch could not be closed: %w", err)
-		}
+	server.Status = storage.StatusStarting
+	now := time.Now()
+	server.LastStarted = &now
+	if err := serverruntime.PersistStarted(ctx, store, server); err != nil {
+		return true, fmt.Errorf("server restarted but status could not be saved: %w", err)
 	}
 	return true, nil
+}
+
+// stagedWakeCompletion is the real DeepSleep wake completion callback. A
+// successful recreate already mutated the runtime, so a later start failure
+// must not erase that fact or the stopped replacement can outlive a config
+// rollback.
+func stagedWakeCompletion(ctx context.Context, store *storage.Store, serverID string, p *staging.RestartPublication) docker.WakeCompletion {
+	return func(startAttempted bool, wakeErr error) error {
+		if startAttempted {
+			p.RuntimeAttempted = true
+		}
+		if wakeErr == nil {
+			// A nil wake error is a positive runtime observation: the
+			// replacement contains the batch and was started (or was already
+			// running). It may acknowledge the publication.
+			p.RuntimeAccepted = true
+			if _, err := store.ConsumeAppliedRuntimeEngineChanges(ctx, serverID); err != nil {
+				consumeErr := fmt.Errorf("server woke but the applied runtime marker could not be consumed: %w", err)
+				return errors.Join(consumeErr, p.Resolve(ctx, store, consumeErr))
+			}
+		}
+		return p.Resolve(ctx, store, wakeErr)
+	}
 }
 
 // persistContainerIdentity records only the resolved or created container ID of
@@ -1549,20 +1585,23 @@ func (s *Scheduler) persistContainerIdentity(ctx context.Context, server *storag
 // PrepareDeepSleepWake applies restart-only staged changes and replaces the
 // stopped container before DeepSleepManager starts it. The manager records
 // LastStarted only after Docker reports the replacement running.
-func (s *Scheduler) PrepareDeepSleepWake(ctx context.Context, server *storage.Server) error {
+func (s *Scheduler) PrepareDeepSleepWake(ctx context.Context, server *storage.Server) (docker.WakeCompletion, error) {
 	if server == nil || server.ID == "" {
-		return fmt.Errorf("server ID is required")
+		return nil, fmt.Errorf("server ID is required")
 	}
 	if err := s.checkNodeMemoryCapacity(ctx, server); err != nil {
-		return err
+		return nil, err
 	}
 	dockerCli, err := s.dockerForNode(server.NodeID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, false, false, s.recreateModule, s.checkNodeMemoryCapacity, s.storageResolver)
+	var complete docker.WakeCompletion
+	handled, err := prepareStagedLifecycle(ctx, s.store, dockerCli, s.log, server, false, false, s.recreateModule, s.checkNodeMemoryCapacity, func(p *staging.RestartPublication) {
+		complete = stagedWakeCompletion(ctx, s.store, server.ID, p)
+	}, s.storageResolver)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !handled && dockerCli != nil {
 		needsCreate := server.ContainerID == ""
@@ -1575,28 +1614,25 @@ func (s *Scheduler) PrepareDeepSleepWake(ctx context.Context, server *storage.Se
 			if resolved, resolveErr := dockerCli.ResolveContainer(ctx, server.ID); resolveErr == nil && resolved != nil && resolved.ID != "" {
 				server.ContainerID = resolved.ID
 				if err := s.persistContainerIdentity(ctx, server); err != nil {
-					return fmt.Errorf("resolved container for deep-sleep wake but ID could not be saved: %w", err)
+					return nil, fmt.Errorf("resolved container for deep-sleep wake but ID could not be saved: %w", err)
 				}
 			} else {
 				serverConfig, cfgErr := s.store.GetServerConfig(ctx, server.ID)
 				if cfgErr != nil || serverConfig == nil {
-					return fmt.Errorf("failed to get server configuration for deep-sleep wake container creation: %w", cfgErr)
+					return nil, fmt.Errorf("failed to get server configuration for deep-sleep wake container creation: %w", cfgErr)
 				}
 				containerID, createErr := dockerCli.CreateContainer(ctx, server, serverConfig)
 				if createErr != nil {
-					return fmt.Errorf("failed to create missing container during deep-sleep wake: %w", createErr)
+					return nil, fmt.Errorf("failed to create missing container during deep-sleep wake: %w", createErr)
 				}
 				server.ContainerID = containerID
 				if err := s.persistContainerIdentity(ctx, server); err != nil {
-					return fmt.Errorf("created container for deep-sleep wake but ID could not be saved: %w", err)
+					return nil, fmt.Errorf("created container for deep-sleep wake but ID could not be saved: %w", err)
 				}
 			}
 		}
 	}
-	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
-		return err
-	}
-	return nil
+	return complete, nil
 }
 
 func (s *Scheduler) executeStopTask(ctx context.Context, server *storage.Server, _ *storage.ScheduledTask) (string, error) {
