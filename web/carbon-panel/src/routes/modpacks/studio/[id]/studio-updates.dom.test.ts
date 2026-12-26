@@ -136,11 +136,6 @@ async function fakeApiFetch(input: RequestInfo | URL, init: RequestInit = {}): P
 	if (url.endsWith('/pack.toml')) {
 		return { ok: true, status: 200, text: async () => '', json: async () => ({}) } as Response;
 	}
-	if (url.endsWith('/updates')) {
-		if (updateGate) await updateGate;
-		return json({ updates });
-	}
-	if (url.endsWith('/refresh')) return json({});
 	if (url.endsWith('/migrate')) {
 		return json({
 			compatible_count: 1,

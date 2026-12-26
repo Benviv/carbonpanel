@@ -35,8 +35,8 @@ via `actionErrorMessage`. The `/modpacks` preset is labelled `demo`/`Demo librar
 The `/modpacks` Import trigger refuses before opening the dialog ("Importing
 modpacks from a URL is not available in the public demo.") and its handler
 repeats the guard. Local no-ops remain deliberate: `CheckUpdates` and
-`GET /updates` return empty lists, and `RefreshPack`/`POST /refresh` re-read
-the unchanged pack without claiming a remote catalog change.
+`GET /updates` return empty lists, and `RefreshPack`/`POST /refresh` advances
+`updated_at` without changing pack content or contacting a remote catalog.
 
 # Alternatives
 

@@ -84,15 +84,16 @@ export function mapProtoPackMod(mod: ProtoPackMod): StudioPackMod {
 /** Parse the proto JSON-encoded `[options]` table back into an object for PUT. */
 export function parsePackOptions(raw: string): Record<string, unknown> | undefined {
 	if (!raw) return undefined;
+	let parsed: unknown;
 	try {
-		const parsed = JSON.parse(raw) as unknown;
-		if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-			return parsed as Record<string, unknown>;
-		}
-	} catch {
-		return undefined;
+		parsed = JSON.parse(raw);
+	} catch (cause) {
+		throw new Error('Pack options could not be parsed as JSON', { cause });
 	}
-	return undefined;
+	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+		throw new Error('Pack options must be a JSON object');
+	}
+	return parsed as Record<string, unknown>;
 }
 
 /** Map a generated Pack onto the Studio project shape. */

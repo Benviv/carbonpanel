@@ -103,8 +103,8 @@ export function nextModSide(side: string): 'both' | 'client' | 'server' {
 /** Map a Studio mod entry onto the generated PackMod wire input shape. */
 export function toProtoPackMod(mod: ModItem): MessageInitShape<typeof PackModSchema> {
 	const size = mod.file_size;
-	const fileSize =
-		typeof size === 'number' && Number.isFinite(size) ? BigInt(Math.trunc(size)) : 0n;
+	const truncated = typeof size === 'number' && Number.isFinite(size) ? Math.trunc(size) : NaN;
+	const fileSize = Number.isSafeInteger(truncated) && truncated >= 0 ? BigInt(truncated) : 0n;
 	return {
 		slug: mod.slug,
 		name: mod.name,

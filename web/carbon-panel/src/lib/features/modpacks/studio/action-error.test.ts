@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Display-copy regression for Studio action failures. Each case drives the real
-// feature helper against the public-demo REST adapter, then asserts the exact
-// sentence the route/content panel shows via `actionErrorMessage` — not generic
-// copy and not a raw transport status.
+// feature helper against the public-demo PackwizService (Connect) or remaining
+// REST adapter endpoints, then asserts the exact sentence the route/content
+// panel shows via `actionErrorMessage` — not generic copy or raw status text.
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PublicDemoRuntime as DemoRuntime } from '$lib/public-demo/runtime';

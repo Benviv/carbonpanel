@@ -145,7 +145,8 @@ async function resolveAndAddDependencies(
 					},
 					silentCallOptions
 				);
-			} catch {
+			} catch (err) {
+				console.warn(`Skipping dependency ${depSlug} after install error:`, err);
 				continue;
 			}
 			added++;

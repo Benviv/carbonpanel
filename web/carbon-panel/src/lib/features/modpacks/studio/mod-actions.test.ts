@@ -43,7 +43,8 @@ const {
 	nextModSide,
 	patchMod,
 	removeModFromPack,
-	searchOnlineMods
+	searchOnlineMods,
+	toProtoPackMod
 } = await import('./mod-actions');
 
 interface BrowseRequest {
@@ -453,6 +454,18 @@ describe('studio mod management', () => {
 			}
 		]);
 		assert.deepEqual(optionsSeen, [silentCallOptions]);
+	});
+
+	test('clamps invalid, negative and unsafe fileSize values to 0n', () => {
+		const baseMod = modFromSearch(item(), { id: 'v1' }, 'both');
+		for (const file_size of [undefined, Number.NaN, Number.POSITIVE_INFINITY, -5, 1e20]) {
+			assert.equal(toProtoPackMod({ ...baseMod, file_size }).fileSize, 0n);
+		}
+		assert.equal(toProtoPackMod({ ...baseMod, file_size: 42.9 }).fileSize, 42n);
+		assert.equal(
+			toProtoPackMod({ ...baseMod, file_size: Number.MAX_SAFE_INTEGER }).fileSize,
+			BigInt(Number.MAX_SAFE_INTEGER)
+		);
 	});
 
 	test('adds a URL mod with trimmed fields and returns the created name', async () => {

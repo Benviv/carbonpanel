@@ -218,6 +218,16 @@ describe('studio metadata/content workflow', () => {
 		assert.equal('options' in loaded, false);
 	});
 
+	test('throws on malformed or non-object options JSON instead of dropping options', async () => {
+		stubGetPack(async () => ({ pack: protoPack({ options: '{bad' }) }));
+		await assert.rejects(fetchStudioPack('pack-1'), /could not be parsed as JSON/);
+
+		for (const raw of ['[]', '"str"', 'null', '42']) {
+			stubGetPack(async () => ({ pack: protoPack({ options: raw }) }));
+			await assert.rejects(fetchStudioPack('pack-1'), /must be a JSON object/);
+		}
+	});
+
 	test('returns null when GetPack omits pack', async () => {
 		stubGetPack(async () => ({ pack: undefined }));
 		assert.equal(await fetchStudioPack('pack-1'), null);

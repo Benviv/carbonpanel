@@ -646,3 +646,37 @@ test('registered PackwizService serves local pack lifecycle and refuses mod muta
 		);
 	}
 });
+
+test('PackwizService respects reset and isolates state across runtimes', async () => {
+	const packwizOf = (runtime: PublicDemoRuntime) => {
+		const registration = runtime
+			.getServiceRegistrations()
+			.find((entry) => entry.service.typeName === 'carbonpanel.v1.PackwizService');
+		assert.ok(registration, 'the demo registers PackwizService');
+		return registration.implementation as Record<string, (...args: unknown[]) => unknown>;
+	};
+	const listIds = async (packwiz: Record<string, (...args: unknown[]) => unknown>) => {
+		const listed = (await packwiz.listPacks({})) as { packs: Array<{ id: string }> };
+		return listed.packs.map((pack) => pack.id);
+	};
+
+	const first = runtimeWithStudio();
+	const second = runtimeWithStudio();
+	const firstPackwiz = packwizOf(first);
+	const secondPackwiz = packwizOf(second);
+
+	await firstPackwiz.clonePack({ packId: 'sample', name: 'Isolated RPC Clone' });
+	assert.ok((await listIds(firstPackwiz)).includes('isolated-rpc-clone'));
+	assert.deepEqual(await listIds(secondPackwiz), SEED_IDS);
+	assert.throws(
+		() => secondPackwiz.getPack({ packId: 'isolated-rpc-clone' }),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.NotFound
+	);
+
+	first.reset();
+	assert.deepEqual(await listIds(firstPackwiz), SEED_IDS);
+	assert.throws(
+		() => firstPackwiz.getPack({ packId: 'isolated-rpc-clone' }),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.NotFound
+	);
+});
