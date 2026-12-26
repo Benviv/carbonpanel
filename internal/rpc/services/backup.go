@@ -346,8 +346,8 @@ func (s *BackupService) auditRestore(ctx context.Context, req connect.AnyRequest
 }
 
 // refuseOpenBatch refuses a restore while the server's open update batch holds
-// config or runtime work. A restore replaces data and restarts the server
-// outside that batch, which would invalidate the staged work.
+// config, content or runtime work. A restore replaces data and restarts the
+// server outside that batch, which would invalidate the staged work.
 func (s *BackupService) refuseOpenBatch(ctx context.Context, req connect.AnyRequest, serverID, backupID string) error {
 	pending, err := s.store.HasPendingStagedBatch(ctx, serverID)
 	if err != nil {

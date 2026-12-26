@@ -98,8 +98,8 @@ func TestStagingRefusedDuringRestoreOperation(t *testing.T) {
 			createRoutingTestListener(t, store, "primary", 25565)
 			server := createRoutingTestServer(t, store, "restore-admission", "play.example.com", "primary")
 
-			// Staged content alone does not stop a restore, so a batch can be
-			// open while one runs.
+			// The restore's operation is recorded here directly, so its own
+			// check of the batch does not run and the batch stays open under it.
 			_, err := store.AddStagedContent(ctx, stagedDatapackRow(server.ID, "first.zip"))
 			require.NoError(t, err)
 			batch, err := store.OpenUpdateBatch(ctx, server.ID)
@@ -114,6 +114,53 @@ func TestStagingRefusedDuringRestoreOperation(t *testing.T) {
 			require.NoError(t, stage(ctx, store, server.ID, batch), "staging resumes once the restore is done")
 		})
 	}
+}
+
+// A restore replaces the data that holds staged content files, so staged content
+// is pending work for it, like staged config. Content that is no longer staged
+// is not, even while its batch is still open.
+func TestHasPendingStagedBatchCountsStagedContent(t *testing.T) {
+	ctx := context.Background()
+	const serverID, otherID = "srv-pending-content", "srv-pending-content-other"
+	store := newStagedTestStore(t, serverID)
+	require.NoError(t, store.CreateServer(ctx, &Server{ID: otherID, Name: "other"}))
+
+	_, err := store.AddStagedContent(ctx, stagedDatapackRow(otherID, "other.zip"))
+	require.NoError(t, err)
+	pending, err := store.HasPendingStagedBatch(ctx, serverID)
+	require.NoError(t, err)
+	require.False(t, pending, "another server's batch is not this server's work")
+
+	row, err := store.AddStagedContent(ctx, stagedDatapackRow(serverID, "pack.zip"))
+	require.NoError(t, err)
+	pending, err = store.HasPendingStagedBatch(ctx, serverID)
+	require.NoError(t, err)
+	require.True(t, pending, "staged content is pending work")
+
+	for _, status := range []StagedStatus{StagedStatusApplied, StagedStatusDiscarded} {
+		require.NoError(t, store.DB().Model(&StagedContentChange{}).Where("id = ?", row.ID).Update("status", status).Error)
+		batch, err := store.OpenUpdateBatch(ctx, serverID)
+		require.NoError(t, err)
+		require.NotNil(t, batch, "the batch is still open")
+		pending, err = store.HasPendingStagedBatch(ctx, serverID)
+		require.NoError(t, err)
+		require.False(t, pending, "%s content is not pending work", status)
+	}
+}
+
+// A content read that fails is not an answer that nothing is staged.
+func TestHasPendingStagedBatchReportsContentReadError(t *testing.T) {
+	ctx := context.Background()
+	const serverID = "srv-pending-content-error"
+	store := newStagedTestStore(t, serverID)
+
+	_, err := store.AddStagedContent(ctx, stagedDatapackRow(serverID, "pack.zip"))
+	require.NoError(t, err)
+	require.NoError(t, store.DB().Migrator().DropTable(&StagedContentChange{}))
+
+	pending, err := store.HasPendingStagedBatch(ctx, serverID)
+	require.Error(t, err)
+	require.False(t, pending)
 }
 
 func stagedDatapackRow(serverID, fileName string) *StagedContentChange {
