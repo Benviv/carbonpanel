@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -212,13 +213,40 @@ func TestNodeControlHandlerEndToEndAndFailClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := challenge.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("BeginEnrollmentChallenge Cache-Control = %q, want no-store", got)
+	}
 	claimMsg, err := bundle.BuildClaim(enrollID, challenge.Msg, createMsg.GetRequiredCapabilities())
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// Bootstrap RPCs must refuse Authorization and Cookie headers even on valid payloads.
+	for _, hdr := range []struct {
+		name, value string
+	}{
+		{"Authorization", "Bearer " + token},
+		{"Cookie", "carbonpanel_session=synthetic"},
+	} {
+		beginHdrReq := connect.NewRequest(&v1.BeginEnrollmentChallengeRequest{EnrollmentId: enrollID})
+		beginHdrReq.Header().Set(hdr.name, hdr.value)
+		if _, err := bootstrap.BeginEnrollmentChallenge(ctx, beginHdrReq); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "bootstrap domain required") {
+			t.Fatalf("BeginEnrollmentChallenge with %s returned %v, want PermissionDenied/bootstrap domain required", hdr.name, err)
+		}
+		claimHdrReq := connect.NewRequest(proto.CloneOf(claimMsg))
+		claimHdrReq.Header().Set(hdr.name, hdr.value)
+		if _, err := bootstrap.ClaimEnrollment(ctx, claimHdrReq); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "bootstrap domain required") {
+			t.Fatalf("ClaimEnrollment with %s returned %v, want PermissionDenied/bootstrap domain required", hdr.name, err)
+		}
+	}
+
+	// Clean claim succeeds afterwards, proving the refused calls did not consume the challenge.
 	claimed, err := bootstrap.ClaimEnrollment(ctx, connect.NewRequest(claimMsg))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := claimed.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("ClaimEnrollment Cache-Control = %q, want no-store", got)
 	}
 	if claimed.Msg.GetIdentity().GetEndpointGeneration() != 2 {
 		t.Fatalf("EndpointGeneration = %d, want 2", claimed.Msg.GetIdentity().GetEndpointGeneration())
@@ -330,6 +358,18 @@ func TestNodeControlHandlerEndToEndAndFailClosed(t *testing.T) {
 	if _, err := nodeClient.DispatchOperation(ctx, dispatchNodeReq); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("node-cert DispatchOperation returned %v, want PermissionDenied", err)
 	}
+	createNodeCertReq := connect.NewRequest(createMsg)
+	createNodeCertReq.Header().Set("Authorization", "Bearer "+token)
+	if _, err := nodeClient.CreateEnrollment(ctx, createNodeCertReq); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "operator domain required") {
+		t.Fatalf("node-cert CreateEnrollment returned %v, want PermissionDenied/operator domain required", err)
+	}
+	revokeNodeCertReq := connect.NewRequest(&v1.RevokeCredentialRequest{
+		NodeId: nodeID, ConfirmationPhrase: "REVOKE " + nodeID,
+	})
+	revokeNodeCertReq.Header().Set("Authorization", "Bearer "+token)
+	if _, err := nodeClient.RevokeCredential(ctx, revokeNodeCertReq); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "operator domain required") {
+		t.Fatalf("node-cert RevokeCredential returned %v, want PermissionDenied/operator domain required", err)
+	}
 	dispatchOpReq := connect.NewRequest(&v1.DispatchOperationRequest{Target: &v1.NodeIdentity{NodeId: nodeID}})
 	dispatchOpReq.Header().Set("Authorization", "Bearer "+token)
 	disp, err := bootstrap.DispatchOperation(ctx, dispatchOpReq)
@@ -384,7 +424,7 @@ func TestNodeControlSecurityHardening(t *testing.T) {
 	store := newTestStore(t)
 	t.Cleanup(func() { _ = store.Close() })
 	panel := &Server{store: store}
-	handler, _, err := panel.NodeControlHandler(t.Context(), ncCfg)
+	handler, tlsCfg, err := panel.NodeControlHandler(t.Context(), ncCfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,6 +434,9 @@ func TestNodeControlSecurityHardening(t *testing.T) {
 	if notFoundRec.Code != http.StatusNotFound {
 		t.Fatalf("unknown path returned %d, want 404", notFoundRec.Code)
 	}
+	if notFoundRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("404 Cache-Control = %q, want no-store", notFoundRec.Header().Get("Cache-Control"))
+	}
 	tls12Rec := httptest.NewRecorder()
 	tls12Req := httptest.NewRequest(http.MethodPost, conn.NodeControlServiceNegotiateVersionProcedure, nil)
 	tls12Req.TLS = &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS12}
@@ -401,9 +444,23 @@ func TestNodeControlSecurityHardening(t *testing.T) {
 	if tls12Rec.Code != http.StatusForbidden {
 		t.Fatalf("TLS 1.2 returned %d, want 403", tls12Rec.Code)
 	}
+	if tls12Rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("403 Cache-Control = %q, want no-store", tls12Rec.Header().Get("Cache-Control"))
+	}
+	unavailHandler := panel.newNodeControlHandler(nil, nil)
+	unavailRec := httptest.NewRecorder()
+	unavailReq := httptest.NewRequest(http.MethodPost, conn.NodeControlServiceNegotiateVersionProcedure, nil)
+	unavailReq.TLS = &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS13}
+	unavailHandler.ServeHTTP(unavailRec, unavailReq)
+	if unavailRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("nil-authority handler returned %d, want 503", unavailRec.Code)
+	}
+	if unavailRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("503 Cache-Control = %q, want no-store", unavailRec.Header().Get("Cache-Control"))
+	}
 
 	// Challenge rate limiter enforces per-IP limit before hitting SQLite.
-	limiter := &challengeRateLimiter{}
+	limiter := newChallengeRateLimiter(nodeControlChallengePerIPLimit, nodeControlChallengeGlobalLimit)
 	now := time.Now()
 	for i := range nodeControlChallengePerIPLimit {
 		if !limiter.allow("192.0.2.10:12345", now) {
@@ -412,5 +469,408 @@ func TestNodeControlSecurityHardening(t *testing.T) {
 	}
 	if limiter.allow("192.0.2.10:12346", now) {
 		t.Fatal("expected per-IP challenge rate limit to trigger")
+	}
+
+	// Non-CA client certificate, BasicConstraintsValid=false, and CA without KeyUsageCertSign must be rejected.
+	writeTestCertKey := func(dir, prefix string, tmpl *x509.Certificate, parent *x509.Certificate, signer any, pub any) (string, string) {
+		t.Helper()
+		if parent == nil {
+			parent = tmpl
+		}
+		der, cErr := x509.CreateCertificate(rand.Reader, tmpl, parent, pub, signer)
+		if cErr != nil {
+			t.Fatal(cErr)
+		}
+		keyDER, kErr := x509.MarshalPKCS8PrivateKey(signer)
+		if kErr != nil {
+			t.Fatal(kErr)
+		}
+		certPath := filepath.Join(dir, prefix+".crt")
+		keyPath := filepath.Join(dir, prefix+".key")
+		if wErr := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); wErr != nil {
+			t.Fatal(wErr)
+		}
+		if wErr := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); wErr != nil {
+			t.Fatal(wErr)
+		}
+		return certPath, keyPath
+	}
+
+	tmp := t.TempDir()
+	nonCAPub, nonCAKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonCATmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(10), Subject: pkix.Name{CommonName: "not-a-ca"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(48 * time.Hour),
+		IsCA: false, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageDigitalSignature,
+	}
+	nonCACertFile, nonCAKeyFile := writeTestCertKey(tmp, "non-ca", nonCATmpl, nil, nonCAKey, nonCAPub)
+	if _, _, _, err := loadNodeControlCA(nonCACertFile, nonCAKeyFile); err == nil || !strings.Contains(err.Error(), "CA certificate") {
+		t.Fatalf("non-CA loadNodeControlCA error = %v, want CA certificate error", err)
+	}
+	nonCACfg := ncCfg
+	nonCACfg.ClientCAFile = nonCACertFile
+	nonCACfg.ClientCAKeyFile = nonCAKeyFile
+	if _, _, err := panel.NodeControlHandler(t.Context(), nonCACfg); err == nil || !strings.Contains(err.Error(), "CA certificate") {
+		t.Fatalf("non-CA NodeControlHandler error = %v, want CA certificate error", err)
+	}
+
+	noBasicPub, noBasicKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noBasicTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(13), Subject: pkix.Name{CommonName: "ca-no-basic-constraints"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(48 * time.Hour),
+		IsCA: true, BasicConstraintsValid: false,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+	}
+	noBasicFile, noBasicKeyFile := writeTestCertKey(tmp, "no-basic", noBasicTmpl, nil, noBasicKey, noBasicPub)
+	if _, _, _, err := loadNodeControlCA(noBasicFile, noBasicKeyFile); err == nil || !strings.Contains(err.Error(), "CA certificate") {
+		t.Fatalf("BasicConstraintsValid=false loadNodeControlCA error = %v, want CA certificate error", err)
+	}
+
+	noCertSignPub, noCertSignKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noCertSignTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(11), Subject: pkix.Name{CommonName: "ca-no-cert-sign"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(48 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageDigitalSignature,
+	}
+	noCertSignFile, noCertSignKeyFile := writeTestCertKey(tmp, "no-cert-sign", noCertSignTmpl, nil, noCertSignKey, noCertSignPub)
+	if _, _, _, err := loadNodeControlCA(noCertSignFile, noCertSignKeyFile); err == nil || !strings.Contains(err.Error(), "CA certificate") {
+		t.Fatalf("no KeyUsageCertSign loadNodeControlCA error = %v, want CA certificate error", err)
+	}
+
+	// Reusing the client CA cert/key directly as the TLS server cert/key must be rejected.
+	reuseDirectCfg := ncCfg
+	reuseDirectCfg.ServerCertFile = ncCfg.ClientCAFile
+	reuseDirectCfg.ServerKeyFile = ncCfg.ClientCAKeyFile
+	if _, _, err := panel.NodeControlHandler(t.Context(), reuseDirectCfg); err == nil || !strings.Contains(err.Error(), "must not reuse the client CA") {
+		t.Fatalf("direct CA reuse error = %v, want must not reuse the client CA", err)
+	}
+
+	// Reusing the client CA private/public key in a separately issued server cert must be rejected.
+	caKeyPEM, err := os.ReadFile(ncCfg.ClientCAKeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caKeyBlock, _ := pem.Decode(caKeyPEM)
+	if caKeyBlock == nil {
+		t.Fatal("failed to decode test CA key PEM")
+	}
+	parsedCAKey, err := x509.ParsePKCS8PrivateKey(caKeyBlock.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caEdKey, ok := parsedCAKey.(ed25519.PrivateKey)
+	if !ok {
+		t.Fatalf("unexpected CA key type %T", parsedCAKey)
+	}
+	reusedKeySrvTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(12), Subject: pkix.Name{CommonName: "127.0.0.1"},
+		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+		NotBefore:   now.Add(-time.Hour), NotAfter: now.Add(48 * time.Hour),
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	reusedKeySrvFile, reusedKeySrvKeyFile := writeTestCertKey(tmp, "reused-key-srv", reusedKeySrvTmpl, nil, caEdKey, caEdKey.Public())
+	reuseKeyCfg := ncCfg
+	reuseKeyCfg.ServerCertFile = reusedKeySrvFile
+	reuseKeyCfg.ServerKeyFile = reusedKeySrvKeyFile
+	if _, _, err := panel.NodeControlHandler(t.Context(), reuseKeyCfg); err == nil || !strings.Contains(err.Error(), "must not reuse the client CA") {
+		t.Fatalf("reused CA key error = %v, want must not reuse the client CA", err)
+	}
+
+	// Valid server leaf with client CA appended in the chain must also be rejected.
+	srvPEM, err := os.ReadFile(ncCfg.ServerCertFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chainWithCAFile := filepath.Join(tmp, "server-chain-with-ca.crt")
+	if err := os.WriteFile(chainWithCAFile, append(append([]byte{}, srvPEM...), caPEM...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	chainReuseCfg := ncCfg
+	chainReuseCfg.ServerCertFile = chainWithCAFile
+	if _, _, err := panel.NodeControlHandler(t.Context(), chainReuseCfg); err == nil || !strings.Contains(err.Error(), "must not reuse the client CA") {
+		t.Fatalf("chain CA reuse error = %v, want must not reuse the client CA", err)
+	}
+
+	// Missing server private key must fail closed.
+	caCertLoaded, caKeyLoaded, _, err := loadNodeControlCA(ncCfg.ClientCAFile, ncCfg.ClientCAKeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvBlock, _ := pem.Decode(srvPEM)
+	if srvBlock == nil {
+		t.Fatal("failed to decode server cert PEM")
+	}
+	if err := validateNodeControlServerCert(tls.Certificate{Certificate: [][]byte{srvBlock.Bytes}, PrivateKey: nil}, caCertLoaded, caKeyLoaded); err == nil || !strings.Contains(err.Error(), "required") {
+		t.Fatalf("nil PrivateKey error = %v, want required error", err)
+	}
+
+	// BeginEnrollmentChallenge and ClaimEnrollment use separate rate-limit buckets,
+	// ignore forwarded headers, and set Cache-Control: no-store and Retry-After: 60 on 429.
+	// Use a real TLS 1.3 server so tls.ConnectionState.ExportKeyingMaterial is populated.
+	rlSrv := httptest.NewUnstartedServer(handler)
+	rlSrv.TLS = tlsCfg
+	rlSrv.EnableHTTP2 = true
+	rlSrv.StartTLS()
+	t.Cleanup(rlSrv.Close)
+	rlRoots := x509.NewCertPool()
+	if !rlRoots.AppendCertsFromPEM(srvPEM) {
+		t.Fatal("failed to trust test serving certificate")
+	}
+	rlClient := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig:   &tls.Config{RootCAs: rlRoots, MinVersion: tls.VersionTLS13},
+			ForceAttemptHTTP2: true,
+		},
+	}
+	doJSONReq := func(procedure string, spoofForwarded bool) *http.Response {
+		t.Helper()
+		req, rErr := http.NewRequest(http.MethodPost, rlSrv.URL+procedure, strings.NewReader(`{"enrollmentId":"unknown-enrollment"}`))
+		if rErr != nil {
+			t.Fatal(rErr)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if spoofForwarded {
+			req.Header.Set("X-Forwarded-For", "203.0.113.1")
+			req.Header.Set("X-Real-IP", "203.0.113.2")
+			req.Header.Set("Forwarded", "for=203.0.113.3")
+		}
+		resp, dErr := rlClient.Do(req)
+		if dErr != nil {
+			t.Fatal(dErr)
+		}
+		_ = resp.Body.Close()
+		return resp
+	}
+
+	for i := range nodeControlChallengePerIPLimit {
+		resp := doJSONReq(conn.NodeControlServiceBeginEnrollmentChallengeProcedure, false)
+		if resp.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("begin request %d missing Cache-Control: no-store, got %q", i, resp.Header.Get("Cache-Control"))
+		}
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("begin request %d returned status %d, want 403", i, resp.StatusCode)
+		}
+	}
+	beginLimitedResp := doJSONReq(conn.NodeControlServiceBeginEnrollmentChallengeProcedure, true)
+	if beginLimitedResp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("rate-limited BeginEnrollmentChallenge returned %d, want 429 (forwarded headers must be ignored)", beginLimitedResp.StatusCode)
+	}
+	if beginLimitedResp.Header.Get("Cache-Control") != "no-store" || beginLimitedResp.Header.Get("Retry-After") != "60" {
+		t.Fatalf("begin 429 headers = Cache-Control:%q Retry-After:%q, want no-store / 60", beginLimitedResp.Header.Get("Cache-Control"), beginLimitedResp.Header.Get("Retry-After"))
+	}
+
+	// Exhausting BeginEnrollmentChallenge must NOT block ClaimEnrollment.
+	for i := range nodeControlClaimPerIPLimit {
+		resp := doJSONReq(conn.NodeControlServiceClaimEnrollmentProcedure, false)
+		if resp.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("claim request %d missing Cache-Control: no-store, got %q", i, resp.Header.Get("Cache-Control"))
+		}
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("claim request %d returned status %d, want 403 (begin exhaustion must not starve claim)", i, resp.StatusCode)
+		}
+	}
+	claimLimitedResp := doJSONReq(conn.NodeControlServiceClaimEnrollmentProcedure, true)
+	if claimLimitedResp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("rate-limited ClaimEnrollment returned %d, want 429 (forwarded headers must be ignored)", claimLimitedResp.StatusCode)
+	}
+	if claimLimitedResp.Header.Get("Cache-Control") != "no-store" || claimLimitedResp.Header.Get("Retry-After") != "60" {
+		t.Fatalf("claim 429 headers = Cache-Control:%q Retry-After:%q, want no-store / 60", claimLimitedResp.Header.Get("Cache-Control"), claimLimitedResp.Header.Get("Retry-After"))
+	}
+}
+
+func TestNodeControlL4PassThroughAndClaimFailClosed(t *testing.T) {
+	ctx := t.Context()
+	const nodeID = "managed-node-l4"
+	const password = "NodeControlPass123!"
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.CreateNode(ctx, &storage.Node{
+		ID: nodeID, Name: "Managed Node L4", Host: "agent://managed-node-l4",
+		EndpointGeneration: 1, Enabled: true, Status: storage.NodeStatusOffline,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	enforcer, err := rbac.NewEnforcer(store.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := enforcer.SeedDefaultPolicies(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := enforcer.SetPermissionsForRole("user", []rbac.Permission{
+		{Resource: rbac.ResourceNodes, Action: rbac.ActionCreate, ObjectID: nodeID},
+		{Resource: rbac.ResourceNodes, Action: rbac.ActionUpdate, ObjectID: nodeID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := auth.NewManager(store, enforcer, &config.AuthConfig{
+		Local: config.LocalConfig{Enabled: true}, AnonymousAccess: true, SessionTimeout: 300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator, err := manager.CreateLocalUser(ctx, "nc-l4-operator", "", password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AssignRole(ctx, operator.ID, "user", "local"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, token, _, err := manager.Login(ctx, operator.Username, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ncCfg := writeNodeControlTestPKI(t)
+	ncCfg.Topology = "l4_passthrough"
+	panel := &Server{store: store, authManager: manager, enforcer: enforcer}
+	handler, tlsCfg, err := panel.NodeControlHandler(ctx, ncCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(handler)
+	srv.TLS = tlsCfg
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	srvPEM, err := os.ReadFile(ncCfg.ServerCertFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(srvPEM) {
+		t.Fatal("failed to trust test serving certificate")
+	}
+	makeClient := func(cert *tls.Certificate) conn.NodeControlServiceClient {
+		tc := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}
+		if cert != nil {
+			tc.Certificates = []tls.Certificate{*cert}
+		}
+		return conn.NewNodeControlServiceClient(&http.Client{
+			Transport: &http.Transport{TLSClientConfig: tc, ForceAttemptHTTP2: true},
+		}, srv.URL)
+	}
+	bootstrap := makeClient(nil)
+
+	runtimeDir := t.TempDir()
+	bundle, createMsg, err := enroll.GenerateNodeBundle(runtimeDir, nodeID, "Managed Node L4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	createReq := connect.NewRequest(createMsg)
+	createReq.Header().Set("Authorization", "Bearer "+token)
+	created, err := bootstrap.CreateEnrollment(ctx, createReq)
+	if err != nil {
+		t.Fatalf("l4_passthrough CreateEnrollment failed: %v", err)
+	}
+	enrollID := created.Msg.GetEnrollment().GetEnrollmentId()
+	challenge, err := bootstrap.BeginEnrollmentChallenge(ctx, connect.NewRequest(&v1.BeginEnrollmentChallengeRequest{EnrollmentId: enrollID}))
+	if err != nil {
+		t.Fatalf("l4_passthrough BeginEnrollmentChallenge failed: %v", err)
+	}
+	claimMsg, err := bundle.BuildClaim(enrollID, challenge.Msg, createMsg.GetRequiredCapabilities())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Superseded/unknown enrollment_id must fail closed with PermissionDenied without consuming the grant.
+	if err := store.DB().Model(&storage.Node{}).Where("id = ?", nodeID).Update("enrollment_id", "superseded-enrollment").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bootstrap.ClaimEnrollment(ctx, connect.NewRequest(proto.CloneOf(claimMsg))); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "enrollment refused") {
+		t.Fatalf("superseded ClaimEnrollment returned %v, want PermissionDenied/enrollment refused", err)
+	}
+	if err := store.DB().Model(&storage.Node{}).Where("id = ?", nodeID).Update("enrollment_id", enrollID).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Disabled node and endpoint_generation <= 0 must return FailedPrecondition without consuming the grant.
+	if err := store.DB().Model(&storage.Node{}).Where("id = ?", nodeID).Update("enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bootstrap.ClaimEnrollment(ctx, connect.NewRequest(proto.CloneOf(claimMsg))); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("disabled-node ClaimEnrollment returned %v, want FailedPrecondition", err)
+	}
+	if err := store.DB().Model(&storage.Node{}).Where("id = ?", nodeID).Updates(map[string]any{"enabled": true, "endpoint_generation": 0}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bootstrap.ClaimEnrollment(ctx, connect.NewRequest(proto.CloneOf(claimMsg))); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("endpoint_generation=0 ClaimEnrollment returned %v, want FailedPrecondition", err)
+	}
+	if err := store.DB().Model(&storage.Node{}).Where("id = ?", nodeID).Update("endpoint_generation", 1).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Restoring node eligibility lets the untouched authority grant succeed.
+	claimed, err := bootstrap.ClaimEnrollment(ctx, connect.NewRequest(claimMsg))
+	if err != nil {
+		t.Fatalf("l4_passthrough ClaimEnrollment failed: %v", err)
+	}
+
+	privRaw, err := os.ReadFile(filepath.Join(runtimeDir, "enrollment.private"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodeKey := ed25519.PrivateKey(privRaw[len(privRaw)-ed25519.PrivateKeySize:])
+	nodeCert := tls.Certificate{
+		Certificate: [][]byte{claimed.Msg.GetEnrolledClientCertificateDer()},
+		PrivateKey:  nodeKey,
+	}
+	neg, err := makeClient(&nodeCert).NegotiateVersion(ctx, connect.NewRequest(&v1.NegotiateVersionRequest{
+		NodeId: nodeID,
+		Endpoint: &v1.VersionNegotiation{
+			ProtocolVersion:     native.ProtocolVersion,
+			MinSupportedVersion: native.MinSupportedVersion,
+			MaxSupportedVersion: native.MaxSupportedVersion,
+		},
+	}))
+	if err != nil || !neg.Msg.GetSupported() {
+		t.Fatalf("l4_passthrough NegotiateVersion failed: resp=%v err=%v", neg, err)
+	}
+
+	// ClaimEnrollment must fail closed when GetNodeByEnrollmentID returns an unexpected DB error.
+	dbErrStore := newTestStore(t)
+	dbErrPanel := &Server{store: dbErrStore}
+	dbErrHandler, dbErrTLS, err := dbErrPanel.NodeControlHandler(ctx, ncCfg)
+	if err != nil {
+		_ = dbErrStore.Close()
+		t.Fatal(err)
+	}
+	dbErrSrv := httptest.NewUnstartedServer(dbErrHandler)
+	dbErrSrv.TLS = dbErrTLS
+	dbErrSrv.EnableHTTP2 = true
+	dbErrSrv.StartTLS()
+	t.Cleanup(dbErrSrv.Close)
+	if err := dbErrStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dbErrClient := conn.NewNodeControlServiceClient(&http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig:   &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13},
+			ForceAttemptHTTP2: true,
+		},
+	}, dbErrSrv.URL)
+	_, err = dbErrClient.ClaimEnrollment(ctx, connect.NewRequest(&v1.ClaimEnrollmentRequest{EnrollmentId: "enr-db-failure"}))
+	if connect.CodeOf(err) != connect.CodeInternal {
+		t.Fatalf("ClaimEnrollment with DB failure returned code %v (%v), want Internal", connect.CodeOf(err), err)
+	}
+	if !strings.Contains(err.Error(), "failed to verify target node eligibility") {
+		t.Fatalf("ClaimEnrollment with DB failure returned %q, want eligibility verification error", err.Error())
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "closed") {
+		t.Fatalf("ClaimEnrollment with DB failure leaked raw DB error: %q", err.Error())
 	}
 }

@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -24,7 +25,34 @@ var (
 	// ErrNodeDaemonMismatch is returned when a managed node reports or requests
 	// a daemon identity that does not match the pinned daemon_id.
 	ErrNodeDaemonMismatch = errors.New("node daemon identity mismatch")
+
+	// ErrDuplicateNodeEnrollmentID is returned when more than one node row
+	// references the same non-empty enrollment_id.
+	ErrDuplicateNodeEnrollmentID = errors.New("duplicate node enrollment id")
 )
+
+// GetNodeByEnrollmentID returns the node record associated with enrollmentID,
+// returning ErrNodeNotFound when enrollmentID is blank or no node matches, and
+// ErrDuplicateNodeEnrollmentID when multiple rows match.
+func (s *Store) GetNodeByEnrollmentID(ctx context.Context, enrollmentID string) (*Node, error) {
+	enrollmentID = strings.TrimSpace(enrollmentID)
+	if enrollmentID == "" {
+		return nil, ErrNodeNotFound
+	}
+	var nodes []Node
+	err := s.db.WithContext(ctx).Limit(2).Find(&nodes, "enrollment_id = ?", enrollmentID).Error
+	if err != nil {
+		return nil, err
+	}
+	switch len(nodes) {
+	case 0:
+		return nil, ErrNodeNotFound
+	case 1:
+		return &nodes[0], nil
+	default:
+		return nil, ErrDuplicateNodeEnrollmentID
+	}
+}
 
 // RecordNodeEnrollmentPending atomically records pending enrollment metadata
 // without overwriting unrelated node columns or an already-active enrollment.
