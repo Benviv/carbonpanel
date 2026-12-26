@@ -16,6 +16,7 @@ import (
 
 	"github.com/athNdev/carbon-panel/internal/activity"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/operation"
 	"github.com/athNdev/carbon-panel/pkg/logger"
@@ -77,7 +78,18 @@ func RecoverInterruptedPublications(ctx context.Context, store *storage.Store, o
 			}
 			continue
 		}
+		publication, gateErr := module.TryBeginServerStagedPublication(op.ServerID)
+		if gateErr != nil {
+			// Leave the journal lock held while an archive export, another
+			// publication, or a direct data write owns the server path.
+			summary.NeedsReview++
+			if noteErr := notePublicationReview(ctx, store, log, op, gateErr); noteErr != nil && log != nil {
+				log.Error("Interrupted staged publication %s for server %s stays locked: %v", op.ID, op.ServerID, noteErr)
+			}
+			continue
+		}
 		result, recoverErr := recoverPublication(ctx, store, observer, op, resolver)
+		publication.Release()
 		if recoverErr != nil {
 			summary.NeedsReview++
 			if noteErr := notePublicationReview(ctx, store, log, op, recoverErr); noteErr != nil && log != nil {

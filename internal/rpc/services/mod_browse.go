@@ -61,6 +61,8 @@ func modBrowseConnectError(err error) error {
 	switch browseErr.Status {
 	case http.StatusBadRequest:
 		code = connect.CodeInvalidArgument
+	case http.StatusConflict:
+		code = connect.CodeFailedPrecondition
 	case http.StatusNotFound:
 		code = connect.CodeNotFound
 	case http.StatusInternalServerError:

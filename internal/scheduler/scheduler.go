@@ -59,6 +59,7 @@ var errInvalidTaskSchedule = errors.New("invalid task schedule")
 const (
 	publicationRecoveryMaxRetries = 3
 	publicationRecoveryRetryDelay = 30 * time.Second
+	stagedConfigSweepTimeout      = 5 * time.Minute
 )
 
 // publicationRecoveryFunc is the staged-publication recovery entry point. It is
@@ -479,6 +480,23 @@ func (s *Scheduler) runLoop() {
 	}
 }
 
+func (s *Scheduler) stagedConfigSweepContext() (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.Background(), stagedConfigSweepTimeout)
+	s.mu.RLock()
+	shutDown := s.shutDown
+	s.mu.RUnlock()
+	if shutDown != nil {
+		go func() {
+			select {
+			case <-shutDown:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
+	return ctx, cancel
+}
+
 // checkAndRunDueTasks checks for due tasks and executes them
 func (s *Scheduler) checkAndRunDueTasks() {
 	s.mu.Lock()
@@ -518,8 +536,12 @@ func (s *Scheduler) checkAndRunDueTasks() {
 		}
 	}
 
-	// Apply only staged batches whose window has arrived.
-	s.applyDueStagedConfigs(ctx)
+	// Apply only staged batches whose window has arrived under a bounded context
+	// that also cancels when shutdown begins so Stop() does not wait forever on
+	// an in-flight writer or slow Docker operation.
+	sweepCtx, cancelSweep := s.stagedConfigSweepContext()
+	s.applyDueStagedConfigs(sweepCtx)
+	cancelSweep()
 
 	// Get all due tasks
 	tasks, err := s.store.ListDueScheduledTasks(ctx, time.Now())
