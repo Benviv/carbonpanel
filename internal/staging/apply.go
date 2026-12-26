@@ -384,12 +384,13 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 				return nil, err
 			}
 			commit := &NextRestartCommit{
-				store: store, release: releasePath, configs: appliedConfigsOnly(configs),
-				published:   publicationRecord.Phase != storage.PublicationDispatched,
+				store: store, serverID: server.ID, claim: claim, release: releasePath, configs: appliedConfigsOnly(configs),
+				published:   publicationRecord.Phase == storage.PublicationVerified || publicationRecord.Phase == storage.PublicationCleaned,
 				batchID:     batchID,
 				publication: newPublicationAttempt(store, publicationRecord),
 			}
 			commit.pendingContent = appliedContent > 0
+			commit.pendingRuntime = pendingRuntime
 			commit.setBatchActions(ctx, store, server, batchID, resolver)
 			owned = true
 			return commit, nil
@@ -419,7 +420,7 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 		return nil, nil
 	}
 	commit := &NextRestartCommit{
-		store: store, release: releasePath, configs: configs, published: published,
+		store: store, serverID: server.ID, claim: claim, release: releasePath, configs: configs, published: published,
 		batchID: batchID, publication: newPublicationAttempt(store, publicationRecord),
 	}
 	commit.pendingContent = appliedContent > 0
@@ -461,11 +462,22 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 		commit.contentReady = true
 	}
 
+	abandonIfCompensated := func(undoErr error) error {
+		if undoErr != nil || commit.publication == nil || commit.publication.phase() != storage.PublicationApplying {
+			return undoErr
+		}
+		if err := store.AbandonUpdatePublication(ctx, batchID, commit.publication.attempt()); err != nil {
+			return err
+		}
+		commit.publication.record.Phase = storage.PublicationAbandoned
+		return nil
+	}
 	oldHostname, oldListener := server.ProxyHostname, server.ProxyListenerID
 	for _, row := range routings {
 		rec, updated, applyErr := store.ApplyStagedRoutingChange(ctx, row.ID)
 		if applyErr != nil {
-			return nil, errors.Join(applyErr, undoApply(ctx, store, contentUndo, nil, runtimeApplied, appliedContentIDs, routingApplied))
+			undoErr := undoApply(ctx, store, contentUndo, nil, runtimeApplied, appliedContentIDs, routingApplied)
+			return nil, errors.Join(applyErr, undoErr, abandonIfCompensated(undoErr))
 		}
 		*server = *updated
 		routingApplied = append(routingApplied, rec)
@@ -476,7 +488,8 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 	for _, row := range runtimes {
 		rec, updated, applyErr := store.ApplyStagedRuntimeChange(ctx, row.ID)
 		if applyErr != nil {
-			return nil, errors.Join(applyErr, undoApply(ctx, store, contentUndo, nil, runtimeApplied, appliedContentIDs, routingApplied))
+			undoErr := undoApply(ctx, store, contentUndo, nil, runtimeApplied, appliedContentIDs, routingApplied)
+			return nil, errors.Join(applyErr, undoErr, abandonIfCompensated(undoErr))
 		}
 		*server = *updated
 		runtimeApplied = append(runtimeApplied, rec)
@@ -503,6 +516,8 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 type NextRestartCommit struct {
 	mu              sync.Mutex
 	store           *storage.Store
+	serverID        string
+	claim           *module.StagedPublication
 	publication     *publicationAttempt
 	batchID         string
 	undo            func() error
@@ -978,12 +993,24 @@ func commitNextRestartFilesHeld(ctx context.Context, store *storage.Store, serve
 	if err != nil {
 		return nil, nil, err
 	}
+	abandonAfterRestore := func(restoreErr error) error {
+		if restoreErr != nil || publication == nil || publication.phase() != storage.PublicationApplying {
+			return restoreErr
+		}
+		if err := store.AbandonUpdatePublication(ctx, publication.record.BatchID, publication.attempt()); err != nil {
+			return err
+		}
+		publication.record.Phase = storage.PublicationAbandoned
+		return nil
+	}
 	for _, id := range moduleIDs {
 		if recreateModule == nil {
-			return nil, nil, errors.Join(errors.New("staged module needs a container recreate"), moduleRestore(undoModules, restoreFilesNow)())
+			restoreErr := moduleRestore(undoModules, restoreFilesNow)()
+			return nil, nil, errors.Join(errors.New("staged module needs a container recreate"), restoreErr, abandonAfterRestore(restoreErr))
 		}
 		if err := recreateModule(ctx, id); err != nil {
-			return nil, nil, errors.Join(err, moduleRestore(undoModules, restoreFilesNow)())
+			restoreErr := moduleRestore(undoModules, restoreFilesNow)()
+			return nil, nil, errors.Join(err, restoreErr, abandonAfterRestore(restoreErr))
 		}
 	}
 	applied := make([]string, 0, len(content))

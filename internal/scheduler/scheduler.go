@@ -1458,6 +1458,10 @@ func prepareStagedLifecycle(ctx context.Context, store *storage.Store, dockerCli
 	// An acknowledged publication only owes cleanup. It must not recreate the
 	// container again; the caller's normal start/wake proceeds on the current
 	// replacement and the deferred Resolve finishes the batch.
+	if phase := publication.Commit.PublicationPhase(); phase == storage.PublicationVerified || phase == storage.PublicationCleaned {
+		publication.RuntimeAccepted = true
+		return false, nil
+	}
 	needsPublication := publication.Commit.NeedsRuntimePublication()
 	if appliedNow == 0 && !pending && !pendingRuntime && !runtimeRecreate && !needsPublication && !needsIdentityVerification {
 		return false, nil

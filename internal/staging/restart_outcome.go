@@ -46,7 +46,7 @@ type RestartPublication struct {
 }
 
 func (p *RestartPublication) HasChanges() bool {
-	return p != nil && p.Commit != nil && (p.Commit.HasContent() || p.Commit.undo != nil || p.Commit.runtimeRecreate || p.Commit.pendingRuntime || len(p.Configs) != 0)
+	return p != nil && p.Commit != nil && (p.Commit.HasContent() || p.Commit.undo != nil || p.Commit.runtimeRecreate || p.Commit.pendingRuntime || p.Commit.ConfigSnapshot() > 0 || len(p.Configs) != 0)
 }
 
 // BeginDispatch durably records the exact applied identities and dispatch

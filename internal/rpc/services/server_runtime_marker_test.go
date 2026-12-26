@@ -191,6 +191,9 @@ func TestStartServerFailureRetainsAppliedRuntimeMarker(t *testing.T) {
 				return
 			}
 			require.NoError(t, err, "the retained marker makes the batch retryable")
+			if failure == "consume" {
+				require.EqualValues(t, 1, creates.Load(), "retry after verified publication must consume without recreating a second time")
+			}
 			pending, err = svc.store.HasAppliedRuntimeEngineChange(ctx, server.ID)
 			require.NoError(t, err)
 			require.False(t, pending)

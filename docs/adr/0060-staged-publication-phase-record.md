@@ -40,10 +40,12 @@ not safe evidence:
    outcome. `server_update_batches` keeps `published_at` as the acknowledgement
    timestamp used by existing queries.
 2. Phases are explicit: `preparing`, `prepared`, `applying`, `dispatched`,
-   `verified`, `cleaned`, `abandoned`. `preparing` is the only phase that proves
-   no live write began. `applying` is persisted before the first live write.
-   `dispatched` is persisted before the Docker call. `verified` and `cleaned`
-   are written only after a positive observation.
+   `identity_unresolved`, `verified`, `cleaned`, `abandoned`. `preparing` and
+   `prepared` both prove no live write began. `applying` is persisted before the
+   first live write. `dispatched` is persisted before the Docker call, and
+   `identity_unresolved` records a created replacement whose canonical ID could
+   not be saved. `verified` and `cleaned` are written only after a positive
+   observation.
 3. Recovery reads only the DB snapshot. Before mutating, it proves every entry's
    row id belongs to the batch, every target is the owned target (or a safe
    pack-derived path), and every backup reference is the exact indexed backup

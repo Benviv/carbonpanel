@@ -3474,6 +3474,11 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		// replacement. The operator's explicit start continues below.
 		publication.RuntimeAccepted = true
 		needsStagedRecreate = false
+	} else if phase := commit.PublicationPhase(); phase == storage.PublicationVerified || phase == storage.PublicationCleaned {
+		// An earlier attempt already verified this publication; finish
+		// consuming markers and closing the batch without recreating again.
+		publication.RuntimeAccepted = true
+		needsStagedRecreate = false
 	}
 	stagedContainerStarted := false
 
@@ -4185,6 +4190,14 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		pendingRecreate = false
 		pendingRuntime = false
 		runtimeRecreate = false
+	} else if phase := commit.PublicationPhase(); phase == storage.PublicationVerified || phase == storage.PublicationCleaned {
+		// An earlier attempt already verified this publication; finish
+		// consuming markers and closing the batch without recreating again.
+		publication.RuntimeAccepted = true
+		stagedApplied = 0
+		pendingRecreate = false
+		pendingRuntime = false
+		runtimeRecreate = false
 	}
 
 	// If staged config changes were applied and container exists, recreate it with new config
@@ -4277,14 +4290,19 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		}
 		s.prepareServerConfig(ctx, server, serverConfig)
 		var containerID string
+		createRan := false
 		if err := s.runPublicationMutation(ctx, &publication, server, "restart_create", requestID, func() error {
 			publication.RuntimeAttempted = true
+			createRan = true
 			var createErr error
 			containerID, createErr = dockerCli.CreateContainer(ctx, server, serverConfig)
 			return createErr
 		}); err != nil {
 			s.log.Error("Failed to create container: %v", err)
 			return nil, createContainerError(err)
+		}
+		if !createRan {
+			return nil, connect.NewError(connect.CodeInternal, errLifecycleRequestCompleted)
 		}
 		if recordErr := publication.RecordReplacement(ctx, containerID); recordErr != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record the replacement identity: %w", recordErr))

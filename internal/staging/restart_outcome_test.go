@@ -512,6 +512,34 @@ func TestPersistedMixedNextRestartRowsResolveByDiscardThenRetry(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(data, "mixed.txt"))
 }
 
+// A config-only batch whose capacity check or first config apply fails before
+// any runtime mutation must still abandon its prepared publication and release
+// the admission seal so a later retry or stage is not wedged.
+func TestConfigOnlyPreparedFailureUnsealsBatch(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{ID: "cfg-only-fail", Name: "cfg-only-fail", DataPath: data, ContainerID: "old-id", Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+	_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"motd": "next"}, storage.UpdateWindowNextRestart, nil, 0)
+	require.NoError(t, err)
+
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
+	require.NoError(t, err)
+	require.NotNil(t, commit)
+	pub := &RestartPublication{Commit: commit}
+	require.True(t, pub.HasChanges(), "unapplied config snapshot must participate in Resolve")
+	require.NoError(t, pub.Resolve(ctx, store, errors.New("capacity refused")))
+
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	require.Nil(t, batch.SealedAt, "failed config-only preparation must release the seal")
+	rec, err := store.GetUpdatePublication(ctx, batch.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.PublicationAbandoned, rec.Phase)
+}
+
 func TestIdentityUnresolvedReplacementIsSealedNotAcknowledged(t *testing.T) {
 	ctx := context.Background()
 	store, data := newStageStore(t)
