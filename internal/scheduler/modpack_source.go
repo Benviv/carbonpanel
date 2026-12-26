@@ -196,11 +196,20 @@ func defaultGitFetch(ctx context.Context, dir, branch string) ([]byte, error) {
 func (s *Scheduler) takeModpackCloneTurn(ctx context.Context, cacheDir string) (func(), error) {
 	loaded, _ := s.modpackCloneTurns.LoadOrStore(cacheDir, make(chan struct{}, 1))
 	turn := loaded.(chan struct{})
+	ended := func() error {
+		return fmt.Errorf("wait for a turn on the modpack clone, which the modpack tasks of a server use one at a time: %w", ctx.Err())
+	}
 	select {
 	case turn <- struct{}{}:
+		// When the turn is free and ctx has ended, both cases are ready and
+		// select takes either. A run whose time has ended does not start.
+		if ctx.Err() != nil {
+			<-turn
+			return nil, ended()
+		}
 		return sync.OnceFunc(func() { <-turn }), nil
 	case <-ctx.Done():
-		return nil, fmt.Errorf("wait for a turn on the modpack clone, which the modpack tasks of a server use one at a time: %w", ctx.Err())
+		return nil, ended()
 	}
 }
 

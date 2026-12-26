@@ -1145,3 +1145,27 @@ func TestModpackUpdate_TurnEndsBetweenCopyAndRestart(t *testing.T) {
 		require.Equal(t, []bool{true, false}, taken, "when the copy gives up the server, and when the restart does")
 	})
 }
+
+// A run whose context has already ended gets no turn, also when the turn is
+// free: select may take either ready case, so one attempt cannot show it.
+func TestModpackUpdate_EndedRunGetsNoFreeTurn(t *testing.T) {
+	s := &Scheduler{}
+	dir := t.TempDir()
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := range 200 {
+		endTurn, err := s.takeModpackCloneTurn(ended, dir)
+		if err == nil {
+			endTurn()
+			t.Fatalf("attempt %d: a run whose context had ended got the turn", i)
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("attempt %d: error %v does not carry the context's", i, err)
+		}
+	}
+	endTurn, err := s.takeModpackCloneTurn(context.Background(), dir)
+	if err != nil {
+		t.Fatalf("the turn was not left free: %v", err)
+	}
+	endTurn()
+}
