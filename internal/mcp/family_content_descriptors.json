@@ -117,7 +117,7 @@
     "service": "carbonpanel.v1.ModBrowseService",
     "method": "SearchMods",
     "client": "NewModBrowseServiceClient",
-    "scope": "mods/read",
+    "scope": "mods/read[server_id]",
     "class": "safe",
     "access": "read",
     "confirm": false,
@@ -133,7 +133,7 @@
     "service": "carbonpanel.v1.ModBrowseService",
     "method": "GetModVersions",
     "client": "NewModBrowseServiceClient",
-    "scope": "mods/read",
+    "scope": "mods/read[server_id]",
     "class": "safe",
     "access": "read",
     "confirm": false,
@@ -149,7 +149,7 @@
     "service": "carbonpanel.v1.ModBrowseService",
     "method": "InstallMods",
     "client": "NewModBrowseServiceClient",
-    "scope": "mods/create",
+    "scope": "mods/create[server_id]",
     "class": "review",
     "access": "mutation",
     "confirm": true,
@@ -1231,7 +1231,7 @@
     "service": "",
     "method": "",
     "client": "",
-    "scope": "mods/read|create[server_id]",
+    "scope": "none (410 shim); successors mods/read|create[server_id]",
     "class": "safe",
     "access": "mutation",
     "confirm": false,
@@ -1239,9 +1239,9 @@
     "transport": "rest",
     "registered_by": "integration",
     "bounded_args": "server id + bounded mod query/install arguments",
-    "source_ref": "internal/rpc/server.go:310-313; internal/rpc/handlers/mod_search.go:209",
+    "source_ref": "internal/rpc/server.go:315; internal/rpc/handlers/mod_browse_deprecated.go:29-70; internal/rbac/mapping.go:160-162",
     "equivalent_flow": "search_mods / get_mod_versions / install_mods",
-    "description": "Legacy JSON adapter sharing one operation with ModBrowseService; retained for the ADR 0012 deprecation window."
+    "description": "Deprecated REST routes answer 410 Gone and name ModBrowseService/SearchMods, /GetModVersions and /InstallMods as successors; no JSON adapter work runs."
   },
   {
     "tool": "",
@@ -1257,7 +1257,7 @@
     "transport": "rest",
     "registered_by": "integration",
     "bounded_args": "operator Studio arguments; fail-closed policy at packwiz.go:106",
-    "source_ref": "internal/rpc/server.go:315-320; internal/rpc/handlers/packwiz.go:106",
+    "source_ref": "internal/rpc/server.go:321; internal/rpc/handlers/packwiz.go:106",
     "equivalent_flow": "packwiz_list_packs / packwiz_get_pack for inventory reads only",
     "description": "Packwiz Studio authoring and deployment REST surface. Mutations, raw content and update checks remain outside the MCP read tools."
   }

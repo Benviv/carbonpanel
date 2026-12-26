@@ -188,12 +188,20 @@ one at https://mozilla.org/MPL/2.0/.
 		{
 			method: 'GET',
 			path: '/api/v1/servers/{id}/mods/search',
-			blurb: 'Search Modrinth and CurseForge'
+			blurb:
+				'Deprecated (410 Gone); use ModBrowseService.SearchMods (/carbonpanel.v1.ModBrowseService/SearchMods)'
+		},
+		{
+			method: 'GET',
+			path: '/api/v1/servers/{id}/mods/{slug}/versions',
+			blurb:
+				'Deprecated (410 Gone); use ModBrowseService.GetModVersions (/carbonpanel.v1.ModBrowseService/GetModVersions)'
 		},
 		{
 			method: 'POST',
 			path: '/api/v1/servers/{id}/mods/install',
-			blurb: 'Install a mod on a server'
+			blurb:
+				'Deprecated (410 Gone); use ModBrowseService.InstallMods (/carbonpanel.v1.ModBrowseService/InstallMods)'
 		},
 		{ method: 'GET', path: '/api/v1/upload/{session}', blurb: 'Streaming file upload session' },
 		{ method: 'GET', path: '/api/v1/download/{session}', blurb: 'Streaming file download session' },

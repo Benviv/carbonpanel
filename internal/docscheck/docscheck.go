@@ -302,6 +302,7 @@ var auditQueryHelpers = map[string]bool{
 	"commandAuditRows": true,
 	"countAudit":       true,
 	"countWorldEvents": true,
+	"restoreAuditRows": true,
 }
 
 // auditQueryTerminals end a GORM-style query chain and fill their destination.
