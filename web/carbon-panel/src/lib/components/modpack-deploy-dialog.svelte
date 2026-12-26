@@ -74,6 +74,36 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
+	type DeployAnswer = { success?: unknown; message?: unknown; error?: unknown };
+
+	const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+
+	// Reads a deploy answer and throws the reason when it is not a success. The
+	// server answers most errors as plain text and some refusals as JSON, and a
+	// proxy in front of it can answer with a page.
+	async function deployMessage(res: Response): Promise<string> {
+		const body = await res.text();
+		let data: DeployAnswer | null = null;
+		try {
+			const parsed: unknown = JSON.parse(body);
+			if (parsed !== null && typeof parsed === 'object') {
+				data = parsed;
+			}
+		} catch {
+			// Not JSON. An error in plain text is read below.
+		}
+		if (res.ok && data?.success) {
+			return text(data.message) || 'Modpack deployed';
+		}
+		const plain = !res.ok && !data && /^text\/plain\b/i.test(res.headers.get('content-type') ?? '');
+		throw new Error(
+			text(data?.message) ||
+				text(data?.error) ||
+				(plain ? body.trim() : '') ||
+				(res.ok ? `Unexpected response (HTTP ${res.status})` : `HTTP ${res.status}`)
+		);
+	}
+
 	async function executeDeploy() {
 		if (!selectedServerId) {
 			toast.error('Select a target server');
@@ -92,13 +122,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				})
 			});
 
-			const data = await res.json();
-			if (!res.ok || !data.success) {
-				throw new Error(data.message || data.error || `HTTP ${res.status}`);
-			}
-
-			deployResult = data.message || 'Modpack deployed';
-			toast.success(deployResult || 'Modpack deployed');
+			const message = await deployMessage(res);
+			deployResult = message;
+			toast.success(message);
 			if (onSuccess) {
 				onSuccess();
 			}

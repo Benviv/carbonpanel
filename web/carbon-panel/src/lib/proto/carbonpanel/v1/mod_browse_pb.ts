@@ -422,9 +422,9 @@ export const InstallModsResponseSchema: GenMessage<InstallModsResponse> =
 
 /**
  * ModBrowseService is the generated control contract for online mod browse,
- * version lookup and one-click install. The legacy /api/v1/servers/{id}/mods/*
- * JSON routes remain as compatibility adapters during the deprecation window;
- * both transports share one application operation and permission scope.
+ * version lookup and one-click install. The retired /api/v1/servers/{id}/mods/*
+ * JSON routes now answer 410 Gone with a Link header naming this service; the
+ * two paths share one application operation and permission scope.
  *
  * @generated from service carbonpanel.v1.ModBrowseService
  */

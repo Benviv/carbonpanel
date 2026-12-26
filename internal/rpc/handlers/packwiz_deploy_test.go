@@ -105,6 +105,20 @@ func (f *deployFixture) afterRead(t *testing.T, change func()) {
 	}))
 }
 
+// afterServerRead runs change once, after the deploy has read the server and
+// before it reads the server's config.
+func (f *deployFixture) afterServerRead(t *testing.T, change func()) {
+	t.Helper()
+	done := false
+	require.NoError(t, f.store.DB().Callback().Query().After("gorm:query").Register("test:after_deploy_server_read", func(tx *gorm.DB) {
+		if done || tx.Statement.Table != "servers" {
+			return
+		}
+		done = true
+		change()
+	}))
+}
+
 // failDeploy makes the deploy fail after its first write to the server. A sync
 // cannot save the config. A bake finds its pack gone, and beforeRollback, when
 // it is set, then runs once before the rollback writes.
@@ -511,15 +525,56 @@ func TestPackwizDeployCanRunAgain(t *testing.T) {
 	}
 }
 
-func TestPackwizDeployDoesNotBringBackADeletedServer(t *testing.T) {
-	for _, mode := range []string{"sync", "bake"} {
-		t.Run(mode, func(t *testing.T) {
+// A deploy to a server deleted between the deploy's read of the server and its
+// read of the config answers as for a server that was never there. A server
+// that is still there without a config row is an internal error, as before.
+func TestPackwizDeployToAServerDeletedBeforeTheConfigRead(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		change func(f *deployFixture) error
+		code   int
+		body   string
+	}{
+		{"server deleted", func(f *deployFixture) error { return f.store.DeleteServer(ctx, f.server.ID) },
+			http.StatusNotFound, "server not found\n"},
+		{"config row missing", func(f *deployFixture) error {
+			return f.store.DB().Where("server_id = ?", f.server.ID).Delete(&storage.ServerConfig{}).Error
+		}, http.StatusInternalServerError, "failed to get server config\n"},
+	} {
+		for _, mode := range []string{"sync", "bake"} {
+			t.Run(tc.name+", "+mode, func(t *testing.T) {
+				f := newDeployFixture(t, false)
+				f.afterServerRead(t, func() { require.NoError(t, tc.change(f)) })
+
+				rec := f.deploy(t, mode)
+				require.Equal(t, tc.code, rec.Code, rec.Body.String())
+				require.Equal(t, tc.body, rec.Body.String())
+			})
+		}
+	}
+}
+
+// A deploy that changes the runtime of a server deleted after the deploy read
+// it and its config answers as for a server that was never there, and does not
+// bring it back.
+func TestPackwizDeployToAServerDeletedMeanwhile(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		transport  bool
+	}{
+		{name: "sync", mode: "sync"},
+		{name: "bake", mode: "bake"},
+		{name: "bake on a transport-only node", mode: "bake", transport: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			f := newDeployFixture(t, false)
+			f := newDeployFixture(t, tc.transport)
 			f.afterRead(t, func() { require.NoError(t, f.store.DeleteServer(ctx, f.server.ID)) })
 
-			rec := f.deploy(t, mode)
-			require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+			rec := f.deploy(t, tc.mode)
+			require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+			require.Equal(t, "server not found\n", rec.Body.String())
 			_, err := f.store.GetServer(ctx, f.server.ID)
 			require.ErrorIs(t, err, storage.ErrServerNotFound)
 			_, err = f.store.GetServerConfig(ctx, f.server.ID)

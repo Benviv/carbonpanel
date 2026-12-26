@@ -847,6 +847,14 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 	}
 
 	if _, err := h.store.GetServerConfig(r.Context(), req.ServerID); err != nil {
+		// A server deleted since the read above has no config either. A server
+		// that is still there without a config row stays an internal error.
+		if errors.Is(err, storage.ErrServerConfigNotFound) {
+			if _, gone := h.store.GetServer(r.Context(), req.ServerID); errors.Is(gone, storage.ErrServerNotFound) {
+				http.Error(w, "server not found", http.StatusNotFound)
+				return
+			}
+		}
 		http.Error(w, "failed to get server config", http.StatusInternalServerError)
 		return
 	}
@@ -875,7 +883,7 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 		// The server and its config change together or not at all, so a failed
 		// sync has nothing to roll back.
 		if _, err := h.store.SetServerRuntime(r.Context(), server.ID, deployed, &packURL); err != nil {
-			http.Error(w, fmt.Sprintf("failed to update server: %v", err), http.StatusInternalServerError)
+			writeRuntimeWriteError(w, err)
 			return
 		}
 
@@ -946,7 +954,7 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 
 		if runtimeChanged {
 			if previous, err = h.store.SetServerRuntime(r.Context(), server.ID, deployed, nil); err != nil {
-				http.Error(w, fmt.Sprintf("failed to update server: %v", err), http.StatusInternalServerError)
+				writeRuntimeWriteError(w, err)
 				return
 			}
 		}
@@ -989,7 +997,7 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 
 		if runtimeChanged {
 			if previous, err = h.store.SetServerRuntime(r.Context(), server.ID, deployed, nil); err != nil {
-				http.Error(w, fmt.Sprintf("failed to update server: %v", err), http.StatusInternalServerError)
+				writeRuntimeWriteError(w, err)
 				return
 			}
 		}
@@ -1020,6 +1028,18 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 		"client_only": result.ClientOnly,
 		"message":     message,
 	})
+}
+
+// writeRuntimeWriteError answers a deploy that could not write the server's
+// version and loader. When the write finds that the server was deleted after
+// the deploy read it, the answer is that of a server that was not there at the
+// read.
+func writeRuntimeWriteError(w http.ResponseWriter, err error) {
+	if errors.Is(err, storage.ErrServerNotFound) {
+		http.Error(w, "server not found", http.StatusNotFound)
+		return
+	}
+	http.Error(w, fmt.Sprintf("failed to update server: %v", err), http.StatusInternalServerError)
 }
 
 // restoreRuntime puts back the Minecraft version and mod loader a failed bake
