@@ -1,20 +1,46 @@
 // SPDX-License-Identifier: MPL-2.0
-// Request-level regression coverage for the extracted Studio metadata/content
-// workflow: exact GET/PUT urls, methods and bodies, the legacy mods
-// normalisation, MC-version change rule and the export content breakdown.
-import { describe, test } from 'node:test';
+// Regression coverage for the extracted Studio metadata/content workflow:
+// PackwizService.GetPack request/mapping (including empty datapack_folder,
+// JSON-encoded options and int64 file_size), exact whole-pack PUT shape,
+// MC-version change rule and the export content breakdown.
+import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+// @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
+import { mock } from 'bun:test';
 
-import {
+import type { ApiFetch, StudioPack, StudioPackMod } from './pack-metadata';
+
+mock.module('$app/navigation', () => ({
+	goto: () => Promise.resolve(),
+	invalidateAll: () => Promise.resolve(),
+	onNavigate: () => {},
+	beforeNavigate: () => {},
+	afterNavigate: () => {},
+	pushState: () => {},
+	replaceState: () => {},
+	preloadData: () => Promise.resolve()
+}));
+mock.module('$app/paths', () => ({
+	resolve: (path: string) => path,
+	asset: (path: string) => path
+}));
+mock.module('$app/env', () => ({ browser: false }));
+mock.module('$app/state', () => ({
+	page: { url: new URL('http://localhost/'), params: {}, data: {} }
+}));
+mock.module('svelte-sonner', () => ({
+	toast: { error: () => {}, success: () => {}, info: () => {} }
+}));
+
+const { Code, ConnectError } = await import('@connectrpc/connect');
+const { rpcClient, silentCallOptions } = await import('$lib/api/rpc-client');
+const {
 	allPackContentMods,
 	fetchStudioPack,
 	isMcVersionChanged,
 	saveStudioPack,
-	summarizePackContent,
-	type ApiFetch,
-	type StudioPack,
-	type StudioPackMod
-} from './pack-metadata';
+	summarizePackContent
+} = await import('./pack-metadata');
 
 interface RecordedRequest {
 	url: string;
@@ -67,24 +93,151 @@ function mod(overrides: Partial<StudioPackMod> = {}): StudioPackMod {
 	};
 }
 
+const originalPackwizClient = rpcClient.packwiz;
+
+function stubGetPack(
+	handler: (request: { packId: string }, options?: unknown) => Promise<{ pack?: unknown }>
+) {
+	const requests: Array<{ packId: string }> = [];
+	const optionsSeen: unknown[] = [];
+	(rpcClient as unknown as { packwiz: Record<string, unknown> }).packwiz = {
+		getPack: async (request: { packId: string }, options?: unknown) => {
+			requests.push(request);
+			optionsSeen.push(options);
+			return handler(request, options);
+		}
+	};
+	return { requests, optionsSeen };
+}
+
+afterEach(() => {
+	(rpcClient as unknown as { packwiz: typeof originalPackwizClient }).packwiz =
+		originalPackwizClient;
+});
+
+function protoPack(overrides: Record<string, unknown> = {}) {
+	return {
+		id: 'pack-1',
+		name: 'Odyssey',
+		author: 'Admin',
+		version: '1.0.0',
+		mcVersion: '1.20.1',
+		modLoader: 'fabric',
+		loaderVersion: 'latest',
+		updatedAt: '2026-01-01T00:00:00Z',
+		mods: [],
+		datapacks: [],
+		resourcepacks: [],
+		shaderpacks: [],
+		datapackFolder: '',
+		options: '',
+		...overrides
+	};
+}
+
+function protoMod(overrides: Record<string, unknown> = {}) {
+	return {
+		slug: 'a-mod',
+		name: 'A Mod',
+		fileName: 'a.jar',
+		side: 'both',
+		platform: 'modrinth',
+		projectId: 'AANobbMI',
+		versionId: 'v1',
+		downloadUrl: 'https://example.test/a.jar',
+		fileSize: 42n,
+		pinned: false,
+		kind: '',
+		optional: false,
+		default: false,
+		optionDescription: '',
+		hash: '',
+		hashFormat: '',
+		sha512: '',
+		...overrides
+	};
+}
+
 describe('studio metadata/content workflow', () => {
-	test('GETs the project with no init and normalises a missing mods array', async () => {
-		const { apiFetch, requests } = transport(() =>
-			jsonResponse({ id: 'pack-1', name: 'Odyssey', mc_version: '1.20.1' })
-		);
-		const loaded = await fetchStudioPack('pack-1', apiFetch);
-		assert.deepEqual(requests, [{ url: '/api/v1/packwiz/packs/pack-1', init: undefined }]);
-		assert.deepEqual(loaded, { id: 'pack-1', name: 'Odyssey', mc_version: '1.20.1', mods: [] });
+	test('loads a project via PackwizService.GetPack with silent options and pure field mapping', async () => {
+		const { requests, optionsSeen } = stubGetPack(async () => ({
+			pack: protoPack({
+				mods: [protoMod({ kind: 'mod', hashFormat: 'sha512', hash: 'abc' })],
+				datapackFolder: 'world/datapacks',
+				options: '{"datapack-folder":"world/datapacks","acceptable-game-versions":["1.20.1"]}'
+			})
+		}));
+		const loaded = await fetchStudioPack('pack-1');
+		assert.deepEqual(requests, [{ packId: 'pack-1' }]);
+		assert.deepEqual(optionsSeen, [silentCallOptions]);
+		assert.deepEqual(loaded, {
+			id: 'pack-1',
+			name: 'Odyssey',
+			author: 'Admin',
+			version: '1.0.0',
+			mc_version: '1.20.1',
+			mod_loader: 'fabric',
+			loader_version: 'latest',
+			updated_at: '2026-01-01T00:00:00Z',
+			mods: [
+				{
+					slug: 'a-mod',
+					name: 'A Mod',
+					file_name: 'a.jar',
+					side: 'both',
+					platform: 'modrinth',
+					project_id: 'AANobbMI',
+					version_id: 'v1',
+					download_url: 'https://example.test/a.jar',
+					file_size: 42,
+					pinned: false,
+					optional: false,
+					default: false,
+					kind: 'mod',
+					hash: 'abc',
+					hash_format: 'sha512'
+				}
+			],
+			datapacks: [],
+			resourcepacks: [],
+			shaderpacks: [],
+			datapack_folder: 'world/datapacks',
+			options: {
+				'datapack-folder': 'world/datapacks',
+				'acceptable-game-versions': ['1.20.1']
+			}
+		});
+		assert.doesNotThrow(() => JSON.stringify(loaded));
 	});
 
-	test('keeps a falsy response body unchanged', async () => {
-		const { apiFetch } = transport(() => jsonResponse(null));
-		assert.equal(await fetchStudioPack('pack-1', apiFetch), null);
+	test('omits empty datapack_folder and options so defaults and PUT stay REST-compatible', async () => {
+		stubGetPack(async () => ({ pack: protoPack({ datapackFolder: '', options: '' }) }));
+		const loaded = await fetchStudioPack('pack-1');
+		assert.ok(loaded);
+		assert.equal('datapack_folder' in loaded, false);
+		assert.equal('options' in loaded, false);
 	});
 
-	test('surfaces the status when loading fails', async () => {
-		const { apiFetch } = transport(() => jsonResponse({}, 404));
-		await assert.rejects(fetchStudioPack('missing', apiFetch), /HTTP 404/);
+	test('throws on malformed or non-object options JSON instead of dropping options', async () => {
+		stubGetPack(async () => ({ pack: protoPack({ options: '{bad' }) }));
+		await assert.rejects(fetchStudioPack('pack-1'), /could not be parsed as JSON/);
+
+		for (const raw of ['[]', '"str"', 'null', '42']) {
+			stubGetPack(async () => ({ pack: protoPack({ options: raw }) }));
+			await assert.rejects(fetchStudioPack('pack-1'), /must be a JSON object/);
+		}
+	});
+
+	test('returns null when GetPack omits pack', async () => {
+		stubGetPack(async () => ({ pack: undefined }));
+		assert.equal(await fetchStudioPack('pack-1'), null);
+	});
+
+	test('propagates Connect errors when loading fails', async () => {
+		stubGetPack(async () => {
+			throw new ConnectError('pack not found', Code.NotFound);
+		});
+		await assert.rejects(fetchStudioPack('missing'), /pack not found/);
 	});
 
 	test('PUTs the whole pack with the exact body, preserving metadata and content', async () => {

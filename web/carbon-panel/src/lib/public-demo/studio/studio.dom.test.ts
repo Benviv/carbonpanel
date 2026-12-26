@@ -52,11 +52,27 @@ const original = {
 };
 let cleanup: (() => void) | null = null;
 
+const { createClient, createRouterTransport } = await import('@connectrpc/connect');
+const { PackwizService } = await import('$lib/proto/carbonpanel/v1/packwiz_pb');
+const { rpcClient } = await import('$lib/api/rpc-client');
 const { PublicDemoRuntime } = await import('../runtime');
 const { registerPublicDemoStudio } = await import('./register');
 const { installPublicDemoNetworkGuard } = await import('../guard');
 const runtime = new PublicDemoRuntime();
 registerPublicDemoStudio(runtime);
+const packwizTransport = createRouterTransport((router) => {
+	for (const registration of runtime.getServiceRegistrations()) {
+		router.service(
+			registration.service,
+			registration.implementation as Parameters<typeof router.service>[1]
+		);
+	}
+});
+const originalPackwiz = rpcClient.packwiz;
+(rpcClient as unknown as { packwiz: typeof originalPackwiz }).packwiz = createClient(
+	PackwizService,
+	packwizTransport
+);
 const { mount, unmount } = await import('svelte');
 
 before(() => {
@@ -66,6 +82,7 @@ before(() => {
 
 after(() => {
 	cleanup?.();
+	(rpcClient as unknown as { packwiz: typeof originalPackwiz }).packwiz = originalPackwiz;
 	globalThis.fetch = original.fetch;
 	window.XMLHttpRequest = original.xhr;
 	window.WebSocket = original.websocket;

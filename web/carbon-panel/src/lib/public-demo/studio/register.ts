@@ -3,12 +3,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// OSS-520 Studio adapter. Packwiz Studio talks to `/api/v1/packwiz/...` rather
-// than Connect, so the demo guard needs explicit local REST routes. Every
-// mutation is stored in the per-runtime demo model and read back through the
-// same list/get routes; nothing here contacts Modrinth, CurseForge or a real
-// archive host. The generated ModpackService gets a deterministic disabled
-// indexer/sync so `/modpacks` does not leak a transport refusal on load.
+// OSS-520 Studio adapter. Packwiz Studio's 11 control operations use generated
+// `PackwizService` RPCs, while adapter-only routes (create, update, import,
+// migrate, files, content, datapacks, loader versions, export, deploy, raw
+// `pack.toml`) remain on `/api/v1/packwiz/...`. Register both seams over the
+// per-runtime demo store so every mutation reads back locally and nothing here
+// contacts Modrinth, CurseForge or a real archive host. The generated
+// ModpackService gets a deterministic disabled indexer/sync so `/modpacks`
+// does not leak a transport refusal on load.
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import {
@@ -18,11 +20,28 @@ import {
 	ModpackService,
 	type GetModpackFilesRequest
 } from '$lib/proto/carbonpanel/v1/modpack_pb';
+import {
+	CheckUpdatesResponseSchema,
+	ClonePackResponseSchema,
+	DeletePackResponseSchema,
+	GetPackResponseSchema,
+	ListPacksResponseSchema,
+	PackModSchema,
+	PackSchema,
+	PackSummarySchema,
+	PackwizService,
+	RefreshPackResponseSchema,
+	type CheckUpdatesRequest,
+	type ClonePackRequest,
+	type DeletePackRequest,
+	type GetPackRequest,
+	type RefreshPackRequest
+} from '$lib/proto/carbonpanel/v1/packwiz_pb';
 import { UploadService } from '$lib/proto/carbonpanel/v1/upload_pb';
 import { DEMO_MODPACK_ID } from '../fleet/minecraft';
 import type { PublicDemoRuntime } from '../runtime';
-import type { DemoStudioPack } from './fixtures';
-import { DemoStudioStore } from './store';
+import type { DemoStudioMod, DemoStudioPack } from './fixtures';
+import { DemoStudioStore, type DemoStudioPackSummary } from './store';
 
 const stores = new WeakMap<PublicDemoRuntime, DemoStudioStore>();
 const registered = new WeakSet<PublicDemoRuntime>();
@@ -96,6 +115,58 @@ function readBack(store: DemoStudioStore, id: string, status = 200): Response {
 	const pack = store.get(id);
 	if (!pack) return demoError(500, 'The demo could not read back the saved modpack.');
 	return json(pack, status);
+}
+
+const MISSING_PACK_MESSAGE = 'This modpack is not available in the public demo.';
+const ADD_MOD_REFUSAL_MESSAGE = 'Adding mods to a Studio pack is not available in the public demo.';
+const MOD_REFUSAL_MESSAGE = 'Changing mods in a Studio pack is not available in the public demo.';
+
+function toProtoPackSummary(entry: DemoStudioPackSummary) {
+	return create(PackSummarySchema, {
+		id: entry.id,
+		name: entry.name,
+		author: entry.author,
+		version: entry.version,
+		mcVersion: entry.mc_version,
+		modLoader: entry.mod_loader,
+		loaderVersion: entry.loader_version,
+		modCount: entry.mod_count,
+		updatedAt: entry.updated_at
+	});
+}
+
+function toProtoPackMod(mod: DemoStudioMod) {
+	return create(PackModSchema, {
+		slug: mod.slug,
+		name: mod.name,
+		fileName: mod.file_name,
+		side: mod.side,
+		platform: mod.platform,
+		projectId: mod.project_id,
+		versionId: mod.version_id,
+		downloadUrl: mod.download_url,
+		fileSize: 0n,
+		pinned: mod.pinned ?? false,
+		optional: mod.optional ?? false
+	});
+}
+
+function toProtoPack(pack: DemoStudioPack) {
+	return create(PackSchema, {
+		id: pack.id,
+		name: pack.name,
+		author: pack.author,
+		version: pack.version,
+		mcVersion: pack.mc_version,
+		modLoader: pack.mod_loader,
+		loaderVersion: pack.loader_version,
+		updatedAt: pack.updated_at,
+		mods: pack.mods.map(toProtoPackMod),
+		datapacks: pack.datapacks.map(toProtoPackMod),
+		resourcepacks: pack.resourcepacks.map(toProtoPackMod),
+		shaderpacks: pack.shaderpacks.map(toProtoPackMod),
+		datapackFolder: pack.datapack_folder ?? ''
+	});
 }
 
 export function getDemoStudioStore(runtime: PublicDemoRuntime): DemoStudioStore {
@@ -398,6 +469,62 @@ export function registerPublicDemoStudio(runtime: PublicDemoRuntime): void {
 		getUploadStatus: uploadRefusal,
 		uploadChunk: uploadRefusal,
 		cancelUpload: uploadRefusal
+	});
+
+	// Generated PackwizService contract used by Studio list/detail and mod
+	// management (OSS-337). Local pack lifecycle operations read back from the
+	// per-runtime store; provider-backed mod mutations stay explicit refusals.
+	runtime.registerService(PackwizService, {
+		listPacks() {
+			return create(ListPacksResponseSchema, {
+				packs: store.list().map(toProtoPackSummary)
+			});
+		},
+		getPack(request: GetPackRequest) {
+			const pack = store.get(request.packId);
+			if (!pack) throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			return create(GetPackResponseSchema, { pack: toProtoPack(pack) });
+		},
+		clonePack(request: ClonePackRequest) {
+			if (!store.has(request.packId)) throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			const cloned = store.clonePack(request.packId, request.name || undefined);
+			if (!cloned) throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			return create(ClonePackResponseSchema, { pack: toProtoPack(store.get(cloned.id) ?? cloned) });
+		},
+		refreshPack(request: RefreshPackRequest) {
+			if (!store.update(request.packId, {})) {
+				throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			}
+			return create(RefreshPackResponseSchema, {
+				success: true,
+				message: 'Pack re-indexed and refreshed successfully'
+			});
+		},
+		checkUpdates(request: CheckUpdatesRequest) {
+			if (!store.has(request.packId)) throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			return create(CheckUpdatesResponseSchema, { updates: [] });
+		},
+		deletePack(request: DeletePackRequest) {
+			if (!store.remove(request.packId)) {
+				throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			}
+			return create(DeletePackResponseSchema, { success: true });
+		},
+		addPackMod() {
+			throw new ConnectError(ADD_MOD_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		},
+		addUrlMod() {
+			throw new ConnectError(ADD_MOD_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		},
+		updatePackMod() {
+			throw new ConnectError(MOD_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		},
+		deletePackMod() {
+			throw new ConnectError(MOD_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		},
+		batchPackMods() {
+			throw new ConnectError(MOD_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		}
 	});
 
 	runtime.registerService(ModpackService, {

@@ -49,7 +49,7 @@ export const SERVICE_SURFACES = Object.freeze({
   NodeControlService: ['/settings'],
   NodeService: ['/', '/settings'],
   OperationService: ['/'],
-  PackwizService: ['/modpacks/studio/:id'],
+  PackwizService: ['/modpacks/studio', '/modpacks/studio/:id'],
   PlayerService: ['/players', '/players/:key', '/servers/:id'],
   ProxyService: ['/servers/:id'],
   RoleService: ['/profile', '/settings'],

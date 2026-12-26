@@ -13,40 +13,30 @@ code_refs:
 
 # Choice
 
-`/api/v1/packwiz/...` is a REST seam, not Connect, so Studio registers explicit
-guard routes for pack list/create/import/read, override files, loader versions,
-updates, refresh, migrate, raw `pack.toml`, export and deploy. A per-runtime
-in-memory store seeds `sample` (the stable `/modpacks/studio/sample` deep link)
-and `demo-studio-starter`; create and import return a record read back through
-the same list/get routes. Reset rebuilds the seed and two runtimes never share a
-map. Unknown ids return one demo sentence, and the route reads that body message
-instead of rendering an `HTTP <status>` string.
+Studio's 11 pack-control calls use generated `PackwizService` over Connect
+(OSS-337); adapter-only routes (create, update, import, files, loaders,
+migrate, `POST /updates`, content/datapacks, `pack.toml`, export, deploy) stay
+REST. The demo registers both over one per-runtime store seeded with `sample`
+and `demo-studio-starter`. Reset rebuilds the seed and runtimes stay isolated.
+Unknown ids return one demo sentence (`Code.NotFound` / 404), never `HTTP <status>`.
 
-No provider is contacted. The generated ModpackService reports deterministic
-disabled indexer availability and refuses `SyncModpacks` with typed
-`FailedPrecondition`, so page load stays quiet and sync cannot claim a provider
-change. Export, deploy and interactive mod/datapack actions (add/batch/update/
-delete, content install/edit/remove, datapack upload and folder changes) are
-explicit one-sentence demo refusals that touch no model. Pack mutations never
-succeed without read-back: a missing override delete is 404, and an applied
-migration reports the stored post-update record.
+No provider is contacted. `ModpackService` reports disabled indexers and refuses
+`SyncModpacks` with `FailedPrecondition`. The 5 `PackwizService` mod mutations
+refuse with `FailedPrecondition`; export, deploy and REST mod/datapack actions
+return one-sentence demo refusals without mutating state. Missing override
+deletes return 404; applied migrations report the stored record.
 
 Studio uploads call `UploadService.InitUpload` before any bytes move; the demo's
 `FailedPrecondition` refusal stops the pre-step with one sentence ("Uploading
 archives is not available in the public demo.") and never starts the XHR. The
-shared helper strips a transport code prefix; routes keep the module sentence via
-`actionErrorMessage` and fall back generically only when no message exists. The
-synthetic `/modpacks` preset is labelled `demo`/`Demo library`, not Modrinth/CurseForge.
+shared helper strips transport code prefixes; routes keep the module sentence
+via `actionErrorMessage`. The `/modpacks` preset is labelled `demo`/`Demo library`.
 
-The `/modpacks` Import trigger refuses in the demo before opening the dialog
-("Importing modpacks from a URL is not available in the public demo.") and its
-handler repeats the guard, so no modal or ModpackService/provider call starts;
-ordinary builds keep the unchanged dialog.
-
-Local no-ops remain deliberate: `GET /updates` returns an empty list, so Check
-Updates reports zero newer versions, and `POST /refresh` reads the unchanged
-stored pack back, so Refresh reports a local re-index that changed nothing.
-Neither contacts a provider or claims a remote catalog change.
+The `/modpacks` Import trigger refuses before opening the dialog ("Importing
+modpacks from a URL is not available in the public demo.") and its handler
+repeats the guard. Local no-ops remain deliberate: `CheckUpdates` and
+`GET /updates` return empty lists, and `RefreshPack`/`POST /refresh` advances
+`updated_at` without changing pack content or contacting a remote catalog.
 
 # Alternatives
 

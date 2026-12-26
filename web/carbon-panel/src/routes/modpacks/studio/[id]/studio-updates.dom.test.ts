@@ -77,7 +77,12 @@ let packMcVersion = '1.21.1';
 let packModLoader = 'fabric';
 let updates: UpdateRow[] = [];
 let updateGate: Promise<void> | null = null;
-let modPostBody: Record<string, unknown> | null = null;
+let modPostBody: {
+	slug: string;
+	side: string;
+	versionId: string;
+	fileName: string;
+} | null = null;
 let packPutBody: Record<string, unknown> | null = null;
 let packPutGate: Promise<void> | null = null;
 const requests: string[] = [];
@@ -130,15 +135,6 @@ async function fakeApiFetch(input: RequestInfo | URL, init: RequestInit = {}): P
 	if (url.endsWith('/files')) return json({ files: [] });
 	if (url.endsWith('/pack.toml')) {
 		return { ok: true, status: 200, text: async () => '', json: async () => ({}) } as Response;
-	}
-	if (url.endsWith('/updates')) {
-		if (updateGate) await updateGate;
-		return json({ updates });
-	}
-	if (url.endsWith('/refresh')) return json({});
-	if (url.endsWith('/mods') && method === 'POST') {
-		modPostBody = JSON.parse(String(init.body)) as Record<string, unknown>;
-		return json({});
 	}
 	if (url.endsWith('/migrate')) {
 		return json({
@@ -223,6 +219,91 @@ const realModBrowse = {
 	searchMods: modBrowse.searchMods,
 	getModVersions: modBrowse.getModVersions
 };
+const packwiz = rpcClient.packwiz as unknown as {
+	getPack: (...args: unknown[]) => Promise<unknown>;
+	checkUpdates: (...args: unknown[]) => Promise<unknown>;
+	refreshPack: (...args: unknown[]) => Promise<unknown>;
+	updatePackMod: (...args: unknown[]) => Promise<unknown>;
+	deletePackMod: (...args: unknown[]) => Promise<unknown>;
+	addPackMod: (...args: unknown[]) => Promise<unknown>;
+};
+const realPackwiz = {
+	getPack: packwiz.getPack,
+	checkUpdates: packwiz.checkUpdates,
+	refreshPack: packwiz.refreshPack,
+	updatePackMod: packwiz.updatePackMod,
+	deletePackMod: packwiz.deletePackMod,
+	addPackMod: packwiz.addPackMod
+};
+
+function currentProtoPack() {
+	const pack = currentPack();
+	return {
+		id: pack.id,
+		name: pack.name,
+		author: pack.author,
+		version: pack.version,
+		mcVersion: pack.mc_version,
+		modLoader: pack.mod_loader,
+		loaderVersion: pack.loader_version,
+		updatedAt: pack.updated_at,
+		mods: pack.mods.map((mod) => ({
+			slug: mod.slug,
+			name: mod.name,
+			fileName: mod.file_name,
+			side: mod.side,
+			platform: mod.platform,
+			projectId: mod.project_id,
+			versionId: mod.version_id,
+			downloadUrl: mod.download_url,
+			fileSize: 0n,
+			pinned: mod.pinned,
+			kind: 'mod',
+			optional: false,
+			default: false,
+			optionDescription: '',
+			hash: '',
+			hashFormat: '',
+			sha512: ''
+		})),
+		datapacks: [],
+		resourcepacks: [],
+		shaderpacks: [],
+		datapackFolder: pack.datapack_folder,
+		options: ''
+	};
+}
+
+packwiz.getPack = async () => ({ pack: currentProtoPack() });
+packwiz.checkUpdates = async () => {
+	if (updateGate) await updateGate;
+	return {
+		updates: updates.map((row) => ({
+			slug: row.slug,
+			name: row.name,
+			kind: 'mod',
+			platform: row.platform,
+			currentVersionId: row.current_version_id,
+			latestVersionId: row.latest_version_id,
+			latestFileName: row.latest_file_name,
+			latestDownloadUrl: row.latest_download_url,
+			latestHashFormat: '',
+			latestHash: '',
+			latestSha512: '',
+			changelog: '',
+			updateAvailable: row.update_available,
+			pinned: row.pinned
+		}))
+	};
+};
+packwiz.refreshPack = async () => ({ success: true, message: 'ok' });
+packwiz.updatePackMod = async () => ({ success: true });
+packwiz.deletePackMod = async () => ({ success: true });
+packwiz.addPackMod = async (request) => {
+	const mod = (request as { mod?: typeof modPostBody }).mod;
+	modPostBody = mod ?? null;
+	return { success: true };
+};
 
 const { mount, unmount } = await import('svelte');
 const { default: StudioPackPage } = await import('./+page.svelte');
@@ -292,6 +373,7 @@ afterEach(() => {
 
 after(() => {
 	Object.assign(modBrowse, realModBrowse);
+	Object.assign(packwiz, realPackwiz);
 });
 
 test('reloading a pack clears Update Ready badges and the Updates count', async () => {
@@ -504,14 +586,14 @@ test('the operator can install a non-default compatible version', async () => {
 	buttonWithText('Add to Pack').click();
 	await flush();
 
-	assert.ok(modPostBody, 'expected the chosen mod to be POSTed');
+	assert.ok(modPostBody, 'expected the chosen mod to be added');
 	assert.notEqual(
-		modPostBody.version_id,
+		modPostBody.versionId,
 		versionRows[0].id,
 		'the first catalog entry must not be installed when another version is chosen'
 	);
-	assert.equal(modPostBody.version_id, 'v-alpha');
-	assert.equal(modPostBody.file_name, 'beta-mod-0.9.0-alpha.jar');
+	assert.equal(modPostBody.versionId, 'v-alpha');
+	assert.equal(modPostBody.fileName, 'beta-mod-0.9.0-alpha.jar');
 	assert.equal(modPostBody.slug, 'beta-mod');
 	assert.equal(modPostBody.side, 'client');
 });

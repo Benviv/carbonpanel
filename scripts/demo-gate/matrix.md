@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 22
 - Services: 28
-- Generated methods: 264 (133 modeled, 131 unavailable, 0 pending)
+- Generated methods: 264 (144 modeled, 120 unavailable, 0 pending)
 
 ## Stages
 
@@ -63,7 +63,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | NodeControlService | node_control.proto | /settings |
 | NodeService | node.proto | /, /settings |
 | OperationService | operation.proto | / |
-| PackwizService | packwiz.proto | /modpacks/studio/:id |
+| PackwizService | packwiz.proto | /modpacks/studio, /modpacks/studio/:id |
 | PlayerService | player.proto | /players, /players/:key, /servers/:id |
 | ProxyService | proxy.proto | /servers/:id |
 | RoleService | role.proto | /profile, /settings |
@@ -213,17 +213,17 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `OperationService.GetOperation` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no operation journal is modeled) |
 | `OperationService.ListOperations` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/server-content.ts#operations.listOperations |
 | `OperationService.ResolveOperation` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no operation journal is modeled) |
-| `PackwizService.AddPackMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
-| `PackwizService.AddUrlMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
-| `PackwizService.BatchPackMods` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
-| `PackwizService.CheckUpdates` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
-| `PackwizService.ClonePack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
-| `PackwizService.DeletePack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
-| `PackwizService.DeletePackMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
-| `PackwizService.GetPack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
-| `PackwizService.ListPacks` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
-| `PackwizService.RefreshPack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
-| `PackwizService.UpdatePackMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
+| `PackwizService.AddPackMod` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#addPackMod — explicit FailedPrecondition refusal; no pack mod is added |
+| `PackwizService.AddUrlMod` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#addUrlMod — explicit FailedPrecondition refusal; no URL mod is added |
+| `PackwizService.BatchPackMods` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#batchPackMods — explicit FailedPrecondition refusal; no batch mutation runs |
+| `PackwizService.CheckUpdates` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#checkUpdates |
+| `PackwizService.ClonePack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#clonePack |
+| `PackwizService.DeletePack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#deletePack |
+| `PackwizService.DeletePackMod` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#deletePackMod — explicit FailedPrecondition refusal; no pack mod is removed |
+| `PackwizService.GetPack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#getPack |
+| `PackwizService.ListPacks` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#listPacks |
+| `PackwizService.RefreshPack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#refreshPack |
+| `PackwizService.UpdatePackMod` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#updatePackMod — explicit FailedPrecondition refusal; no pack mod is changed |
 | `PlayerService.BanPlayer` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.banPlayer — typed FailedPrecondition refusal; no demo state is changed |
 | `PlayerService.BulkPlayerAction` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.bulkPlayerAction — typed FailedPrecondition refusal; no demo state is changed |
 | `PlayerService.GetPlayer` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.getPlayer |

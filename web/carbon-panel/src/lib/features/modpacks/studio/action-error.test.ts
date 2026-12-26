@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Display-copy regression for Studio action failures. Each case drives the real
-// feature helper against the public-demo REST adapter, then asserts the exact
-// sentence the route/content panel shows via `actionErrorMessage` — not generic
-// copy and not a raw transport status.
-import { describe, test } from 'node:test';
+// feature helper against the public-demo PackwizService (Connect) or remaining
+// REST adapter endpoints, then asserts the exact sentence the route/content
+// panel shows via `actionErrorMessage` — not generic copy or raw status text.
+import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PublicDemoRuntime as DemoRuntime } from '$lib/public-demo/runtime';
 import type { ApiFetch } from './mod-actions';
@@ -36,6 +36,9 @@ mock.module('svelte-sonner', () => ({
 	toast: { error: () => {}, success: () => {}, warning: () => {}, info: () => {} }
 }));
 
+const { createClient, createRouterTransport } = await import('@connectrpc/connect');
+const { rpcClient } = await import('$lib/api/rpc-client');
+const { PackwizService } = await import('$lib/proto/carbonpanel/v1/packwiz_pb');
 const { PublicDemoRuntime } = await import('$lib/public-demo/runtime');
 const { registerPublicDemoStudio } = await import('$lib/public-demo/studio/register');
 const { actionErrorMessage } = await import('./action-error');
@@ -43,6 +46,13 @@ const { patchMod, removeModFromPack } = await import('./mod-actions');
 const { deletePackFile, savePackFile } = await import('./pack-resources');
 const { fetchPackUpdates, refreshPack } = await import('./pack-maintenance');
 const { saveStudioPack } = await import('./pack-metadata');
+
+const originalPackwizClient = rpcClient.packwiz;
+
+afterEach(() => {
+	(rpcClient as unknown as { packwiz: typeof originalPackwizClient }).packwiz =
+		originalPackwizClient;
+});
 
 function demoApiFetch(runtime: DemoRuntime): ApiFetch {
 	return async (input, init) => {
@@ -70,6 +80,18 @@ async function displayedError(promise: Promise<unknown>, fallback: string): Prom
 function demoRuntime(): DemoRuntime {
 	const runtime = new PublicDemoRuntime();
 	registerPublicDemoStudio(runtime);
+	const transport = createRouterTransport((router) => {
+		for (const registration of runtime.getServiceRegistrations()) {
+			router.service(
+				registration.service,
+				registration.implementation as Parameters<typeof router.service>[1]
+			);
+		}
+	});
+	(rpcClient as unknown as { packwiz: typeof originalPackwizClient }).packwiz = createClient(
+		PackwizService,
+		transport
+	);
 	return runtime;
 }
 
@@ -92,9 +114,9 @@ const MISSING_PACK = 'This modpack is not available in the public demo.';
 
 describe('studio action display copy', () => {
 	test('mod side keeps the demo sentence', async () => {
-		const runtime = demoRuntime();
+		demoRuntime();
 		const message = await displayedError(
-			patchMod('sample', 'demo-terrain-tweaks', 'server', false, demoApiFetch(runtime)),
+			patchMod('sample', 'demo-terrain-tweaks', 'server', false),
 			'Failed to update mod side'
 		);
 		assert.equal(message, MOD_REFUSAL);
@@ -102,18 +124,18 @@ describe('studio action display copy', () => {
 	});
 
 	test('mod pin keeps the demo sentence', async () => {
-		const runtime = demoRuntime();
+		demoRuntime();
 		const message = await displayedError(
-			patchMod('sample', 'demo-hud-notes', 'both', true, demoApiFetch(runtime)),
+			patchMod('sample', 'demo-hud-notes', 'both', true),
 			'Failed to update mod'
 		);
 		assert.equal(message, MOD_REFUSAL);
 	});
 
 	test('remove mod keeps the demo sentence', async () => {
-		const runtime = demoRuntime();
+		demoRuntime();
 		const message = await displayedError(
-			removeModFromPack('sample', 'demo-terrain-tweaks', demoApiFetch(runtime)),
+			removeModFromPack('sample', 'demo-terrain-tweaks'),
 			'Failed to remove mod'
 		);
 		assert.equal(message, MOD_REFUSAL);
@@ -138,18 +160,18 @@ describe('studio action display copy', () => {
 	});
 
 	test('update check keeps the demo sentence', async () => {
-		const runtime = demoRuntime();
+		demoRuntime();
 		const message = await displayedError(
-			fetchPackUpdates('not-in-demo', demoApiFetch(runtime)),
+			fetchPackUpdates('not-in-demo'),
 			'Failed to check mod updates'
 		);
 		assert.equal(message, MISSING_PACK);
 	});
 
 	test('refresh keeps the demo sentence', async () => {
-		const runtime = demoRuntime();
+		demoRuntime();
 		const message = await displayedError(
-			refreshPack('not-in-demo', demoApiFetch(runtime)),
+			refreshPack('not-in-demo'),
 			'Failed to refresh pack index'
 		);
 		assert.equal(message, MISSING_PACK);

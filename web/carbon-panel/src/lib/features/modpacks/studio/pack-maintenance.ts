@@ -4,13 +4,12 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 /**
- * Packwiz Studio maintenance workflows: update checking and re-index refresh.
- * The route owns flags and toasts; this module owns the exact requests and the
- * slug-keyed update map/count derivation. The previous `updates || []` and
- * `update_available` counting semantics are preserved, and failed responses
- * surface their message instead of a raw status.
+ * Packwiz Studio maintenance workflows: update checking and re-index refresh
+ * via the generated PackwizService RPCs. The route owns flags and toasts; this
+ * module owns the RPC requests and the slug-keyed update map/count derivation.
  */
-import { apiErrorMessage } from '$lib/api/response-error';
+import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+import type { PackUpdate } from '$lib/proto/carbonpanel/v1/packwiz_pb';
 
 /** Transport seam: the panel's real `apiFetch` satisfies this signature. */
 export type ApiFetch = (
@@ -37,26 +36,38 @@ export interface PackUpdateResult {
 	availableCount: number;
 }
 
-/** GET available updates for a pack. Throws the response message on failure. */
-export async function fetchPackUpdates(
-	packId: string,
-	apiFetch: ApiFetch
-): Promise<PackUpdateResult> {
-	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/updates`);
-	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
-	const data = await res.json();
-	const updates = data.updates || [];
+/** Map a generated PackUpdate onto the Studio update info shape. */
+export function mapProtoPackUpdate(update: PackUpdate): ModUpdateInfo {
+	return {
+		slug: update.slug,
+		name: update.name,
+		platform: update.platform,
+		current_version_id: update.currentVersionId,
+		latest_version_id: update.latestVersionId,
+		latest_file_name: update.latestFileName,
+		latest_download_url: update.latestDownloadUrl,
+		update_available: update.updateAvailable,
+		pinned: update.pinned
+	};
+}
+
+/** Check available updates for a pack through PackwizService.CheckUpdates. */
+export async function fetchPackUpdates(packId: string): Promise<PackUpdateResult> {
+	// Silent so the route keeps its single toast.error(actionErrorMessage(...)) path.
+	const response = await rpcClient.packwiz.checkUpdates({ packId, kind: '' }, silentCallOptions);
+	const updates = response.updates ?? [];
 	const map: Record<string, ModUpdateInfo> = {};
 	let availableCount = 0;
-	for (const u of updates) {
-		map[u.slug] = u;
-		if (u.update_available) availableCount++;
+	for (const raw of updates) {
+		const mapped = mapProtoPackUpdate(raw);
+		map[mapped.slug] = mapped;
+		if (mapped.update_available) availableCount++;
 	}
 	return { updates: map, availableCount };
 }
 
-/** POST a re-index refresh. Throws the response message on failure. */
-export async function refreshPack(packId: string, apiFetch: ApiFetch): Promise<void> {
-	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/refresh`, { method: 'POST' });
-	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
+/** Trigger a re-index refresh through PackwizService.RefreshPack. */
+export async function refreshPack(packId: string): Promise<void> {
+	// Silent so the route keeps its single toast.error(actionErrorMessage(...)) path.
+	await rpcClient.packwiz.refreshPack({ packId }, silentCallOptions);
 }

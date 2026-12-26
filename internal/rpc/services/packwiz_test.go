@@ -7,10 +7,12 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/packwiz"
@@ -281,5 +283,54 @@ func TestBatchPackModsReportsPerEntryFailures(t *testing.T) {
 	if len(invalid.Msg.Results) != 1 || invalid.Msg.Results[0].Success ||
 		invalid.Msg.Results[0].ErrorCode != "invalid_action" {
 		t.Fatalf("unknown action result: %+v", invalid.Msg.Results)
+	}
+}
+
+// TestPackwizServiceFormatsUpdatedAtAsRFC3339Nano guards parity with the REST
+// adapter's encoding/json formatting of time.Time. Go's Time.String() emits
+// zone abbreviations and monotonic suffixes that JS Date cannot parse.
+func TestPackwizServiceFormatsUpdatedAtAsRFC3339Nano(t *testing.T) {
+	assertMatchesJSON := func(label, got string, ts time.Time) {
+		t.Helper()
+		raw, err := json.Marshal(ts)
+		if err != nil {
+			t.Fatalf("%s: json.Marshal: %v", label, err)
+		}
+		var want string
+		if err := json.Unmarshal(raw, &want); err != nil {
+			t.Fatalf("%s: json.Unmarshal: %v", label, err)
+		}
+		if got != want {
+			t.Fatalf("%s UpdatedAt = %q, want %q (json.Marshal parity)", label, got, want)
+		}
+		if strings.Contains(got, "AEDT") || strings.Contains(got, " m=") {
+			t.Fatalf("%s UpdatedAt leaked Go debug format: %q", label, got)
+		}
+		parsed, err := time.Parse(time.RFC3339Nano, got)
+		if err != nil || !parsed.Equal(ts) {
+			t.Fatalf("%s UpdatedAt did not round-trip as RFC3339Nano: %q (%v)", label, got, err)
+		}
+	}
+
+	aedt := time.FixedZone("AEDT", 11*3600)
+	nonUTC := time.Date(2026, time.December, 1, 20, 0, 0, 123456700, aedt)
+	withMono := time.Now()
+	if !strings.Contains(withMono.String(), " m=") {
+		t.Fatalf("expected time.Now() to carry a monotonic clock reading, got %q", withMono.String())
+	}
+	utc := time.Date(2026, time.December, 1, 9, 0, 0, 0, time.UTC)
+	zero := time.Time{}
+
+	for _, tc := range []struct {
+		name string
+		ts   time.Time
+	}{
+		{"non-UTC", nonUTC},
+		{"monotonic", withMono},
+		{"UTC", utc},
+		{"zero", zero},
+	} {
+		assertMatchesJSON("packToProto "+tc.name, packToProto(&packwiz.Pack{ID: "p1", UpdatedAt: tc.ts}).UpdatedAt, tc.ts)
+		assertMatchesJSON("packSummaryToProto "+tc.name, packSummaryToProto(packwiz.PackSummary{ID: "p1", UpdatedAt: tc.ts}).UpdatedAt, tc.ts)
 	}
 }

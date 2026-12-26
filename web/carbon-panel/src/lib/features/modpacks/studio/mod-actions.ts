@@ -8,18 +8,18 @@
  * online search, version lookup and add-by-URL. The route keeps selection,
  * dialogs, toasts and the dependency sub-workflow; this module owns the exact
  * requests and the domain mapping. Catalog search and version lookup use the
- * generated ModBrowse RPCs; pack mutations remain on the Packwiz REST adapter
- * until their migration slice.
+ * generated ModBrowse RPCs; mod mutations use the generated PackwizService RPCs.
  */
 
+import type { MessageInitShape } from '@bufbuild/protobuf';
 import { ConnectError } from '@connectrpc/connect';
-import { apiErrorMessage } from '$lib/api/response-error';
 import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 import type {
 	BrowseModResult,
 	ModDependency,
 	ModVersion
 } from '$lib/proto/carbonpanel/v1/mod_browse_pb';
+import type { PackModSchema } from '$lib/proto/carbonpanel/v1/packwiz_pb';
 import type { VersionDependency } from './dependencies';
 
 /** Transport seam: the panel's real `apiFetch` satisfies this signature. */
@@ -100,48 +100,59 @@ export function nextModSide(side: string): 'both' | 'client' | 'server' {
 	return nextSide[side] || 'both';
 }
 
-/** PATCH a mod's side and pinned flag. Throws the response message on failure. */
+/** Map a Studio mod entry onto the generated PackMod wire input shape. */
+export function toProtoPackMod(mod: ModItem): MessageInitShape<typeof PackModSchema> {
+	const size = mod.file_size;
+	const truncated = typeof size === 'number' && Number.isFinite(size) ? Math.trunc(size) : NaN;
+	const fileSize = Number.isSafeInteger(truncated) && truncated >= 0 ? BigInt(truncated) : 0n;
+	return {
+		slug: mod.slug,
+		name: mod.name,
+		fileName: mod.file_name,
+		side: mod.side,
+		platform: mod.platform,
+		projectId: mod.project_id,
+		versionId: mod.version_id,
+		downloadUrl: mod.download_url,
+		fileSize,
+		pinned: mod.pinned ?? false,
+		kind: mod.kind ?? '',
+		optional: mod.optional ?? false,
+		default: mod.default ?? false,
+		optionDescription: mod.option_description ?? '',
+		hash: mod.hash ?? '',
+		hashFormat: mod.hash_format ?? '',
+		sha512: mod.sha512 ?? ''
+	};
+}
+
+/** Update a mod's side and pinned flag through PackwizService.UpdatePackMod. */
 export async function patchMod(
 	packId: string,
 	slug: string,
 	side: ModItem['side'],
-	pinned: boolean,
-	apiFetch: ApiFetch
+	pinned: boolean
 ): Promise<void> {
-	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/mods/${slug}`, {
-		method: 'PATCH',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ side, pinned })
-	});
-	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
+	// Silent so the route keeps its single toast.error(actionErrorMessage(...)) path.
+	await rpcClient.packwiz.updatePackMod({ packId, slug, side, pinned }, silentCallOptions);
 }
 
-/** DELETE a mod from a pack. Throws the response message on failure. */
-export async function removeModFromPack(
-	packId: string,
-	slug: string,
-	apiFetch: ApiFetch
-): Promise<void> {
-	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/mods/${slug}`, {
-		method: 'DELETE'
-	});
-	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
+/** Remove a mod from a pack through PackwizService.DeletePackMod. */
+export async function removeModFromPack(packId: string, slug: string): Promise<void> {
+	await rpcClient.packwiz.deletePackMod({ packId, slug }, silentCallOptions);
 }
 
-/** Apply a batch action to a set of slugs. Throws the response message on failure. */
+/** Apply a batch action to a set of slugs through PackwizService.BatchPackMods. */
 export async function batchModAction(
 	packId: string,
 	action: BatchModAction,
 	slugs: string[],
-	side: string | undefined,
-	apiFetch: ApiFetch
+	side: string | undefined
 ): Promise<void> {
-	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/mods/batch`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ action, slugs, side })
-	});
-	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
+	await rpcClient.packwiz.batchPackMods(
+		{ packId, action, slugs, side: side ?? '' },
+		silentCallOptions
+	);
 }
 
 /** Result of an online catalog search: either results or a display error. */
@@ -282,37 +293,33 @@ export function modFromSearch(
 	};
 }
 
-/** POST a new mod into a pack. Throws the response message on failure. */
-export async function addModToPack(
-	packId: string,
-	mod: ModItem,
-	apiFetch: ApiFetch
-): Promise<void> {
-	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/mods`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(mod)
-	});
-	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
+/** Add a new mod to a pack through PackwizService.AddPackMod. */
+export async function addModToPack(packId: string, mod: ModItem): Promise<void> {
+	await rpcClient.packwiz.addPackMod(
+		{
+			packId,
+			mod: toProtoPackMod(mod),
+			resolveDependencies: false,
+			loader: '',
+			mcVersion: ''
+		},
+		silentCallOptions
+	);
 }
 
-/** POST a direct-download URL mod and return the created record. */
-export async function addUrlMod(
-	packId: string,
-	input: UrlModInput,
-	apiFetch: ApiFetch
-): Promise<{ name: string }> {
-	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/mods/url`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({
+/** Add a direct-download URL mod through PackwizService.AddUrlMod. */
+export async function addUrlMod(packId: string, input: UrlModInput): Promise<{ name: string }> {
+	const response = await rpcClient.packwiz.addUrlMod(
+		{
+			packId,
 			name: input.name.trim(),
-			file_name: input.fileName.trim(),
-			download_url: input.downloadUrl.trim(),
+			fileName: input.fileName.trim(),
+			downloadUrl: input.downloadUrl.trim(),
 			side: input.side,
 			pinned: input.pinned
-		})
-	});
-	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
-	return await res.json();
+		},
+		silentCallOptions
+	);
+	if (!response.mod) throw new Error('Failed to add direct URL mod');
+	return { name: response.mod.name };
 }
