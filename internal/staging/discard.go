@@ -117,6 +117,11 @@ func reconcileDiscard(ctx context.Context, store *storage.Store, op storage.Serv
 		if batch.ServerID != server.ID {
 			return fmt.Errorf("update batch %s is not on server %s", id, server.ID)
 		}
+		if reason, err := retainedBatchReason(ctx, store, batch); err != nil {
+			return err
+		} else if reason != "" {
+			return fmt.Errorf("refusing to discard retained update batch: %s", reason)
+		}
 		if err := store.DiscardUpdateBatchState(ctx, id); err != nil {
 			return err
 		}
@@ -238,8 +243,40 @@ func removeStagedRows(ctx context.Context, store *storage.Store, server *storage
 	return nil
 }
 
+func retainedBatchReason(ctx context.Context, store *storage.Store, batch *storage.ServerUpdateBatch) (string, error) {
+	if batch == nil {
+		return "", nil
+	}
+	if batch.PublishedAt != nil {
+		return fmt.Sprintf("batch %s is already published and awaiting cleanup", batch.ID), nil
+	}
+	if batch.SealedAt != nil {
+		return fmt.Sprintf("batch %s is sealed for an active or incomplete publication", batch.ID), nil
+	}
+	applied, err := store.CountBatchContentByStatus(ctx, batch.ID, storage.StagedStatusApplied)
+	if err != nil {
+		return "", err
+	}
+	if applied > 0 {
+		return fmt.Sprintf("batch %s still has %d applied content row(s) awaiting resolution", batch.ID, applied), nil
+	}
+	return "", nil
+}
+
 func closeDiscardedBatchIfEmpty(ctx context.Context, store *storage.Store, batchID string) error {
 	if batchID == "" {
+		return nil
+	}
+	batch, err := store.GetUpdateBatch(ctx, batchID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return err
+	}
+	if reason, err := retainedBatchReason(ctx, store, batch); err != nil {
+		return err
+	} else if reason != "" {
 		return nil
 	}
 	content, err := store.ListBatchContent(ctx, batchID)

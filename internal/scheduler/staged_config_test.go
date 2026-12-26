@@ -18,67 +18,19 @@ import (
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/pkg/logger"
+	"github.com/moby/moby/api/types/container"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // fakeStagedStore is an in-memory stagedConfigStore for hook tests.
 type fakeStagedStore struct {
-	changes    []*storage.StagedConfigChange
-	applied    []string
-	rolledBack []string
-	failOn     map[string]bool
+	changes          []*storage.StagedConfigChange
+	applied          []string
+	rolledBack       []string
+	failOn           map[string]bool
+	publishedBatches map[string]bool
 }
-
-type fakeLifecycleStore struct {
-	*fakeStagedStore
-	serverConfig         *storage.ServerConfig
-	server               *storage.Server
-	runtimeEnginePending bool
-}
-
-func (f *fakeLifecycleStore) HasAppliedRuntimeEngineChange(context.Context, string) (bool, error) {
-	return f.runtimeEnginePending, nil
-}
-
-func (f *fakeLifecycleStore) ConsumeAppliedRuntimeEngineChanges(context.Context, string) (int64, error) {
-	if !f.runtimeEnginePending {
-		return 0, nil
-	}
-	f.runtimeEnginePending = false
-	return 1, nil
-}
-
-func (f *fakeLifecycleStore) GetServerConfig(context.Context, string) (*storage.ServerConfig, error) {
-	return f.serverConfig, nil
-}
-
-func (f *fakeLifecycleStore) GetGlobalSettings(context.Context) (*storage.ServerConfig, bool, error) {
-	return &storage.ServerConfig{}, false, nil
-}
-
-func (f *fakeLifecycleStore) UpdateServer(_ context.Context, server *storage.Server) error {
-	copy := *server
-	f.server = &copy
-	return nil
-}
-
-func (f *fakeLifecycleStore) UpdateServerFields(_ context.Context, id string, fields map[string]interface{}) error {
-	if f.server == nil || f.server.ID != id {
-		f.server = &storage.Server{ID: id}
-	}
-	for key, value := range fields {
-		switch key {
-		case "container_id":
-			f.server.ContainerID, _ = value.(string)
-		case "status":
-			f.server.Status, _ = value.(storage.ServerStatus)
-		}
-	}
-	return nil
-}
-
-func (f *fakeLifecycleStore) ClearEphemeralConfigFields(context.Context, string) error { return nil }
 
 type fakeLifecycleDocker struct {
 	result        *docker.RecreateContainerResult
@@ -87,11 +39,25 @@ type fakeLifecycleDocker struct {
 	onStart       func()
 	starts        []string
 	recreateCalls int
+	resolveCalls  int
+	resolvedID    string
+	resolveErr    error
 }
 
 func (f *fakeLifecycleDocker) RecreateContainer(context.Context, string, *storage.Server, *storage.ServerConfig) (*docker.RecreateContainerResult, error) {
 	f.recreateCalls++
 	return f.result, f.err
+}
+
+func (f *fakeLifecycleDocker) ResolveContainer(context.Context, string) (*container.Summary, error) {
+	f.resolveCalls++
+	if f.resolveErr != nil {
+		return nil, f.resolveErr
+	}
+	if f.resolvedID == "" {
+		return nil, docker.ErrContainerNotResolved
+	}
+	return &container.Summary{ID: f.resolvedID, State: container.StateRunning}, nil
 }
 
 func (f *fakeLifecycleDocker) StartContainer(_ context.Context, id string) error {
@@ -108,6 +74,23 @@ func (f *fakeStagedStore) ListStagedConfigChanges(_ context.Context, serverID st
 		if c.ServerID == serverID && (status == "" || c.Status == status) {
 			out = append(out, c)
 		}
+	}
+	return out, nil
+}
+
+func (f *fakeStagedStore) ListPendingRestartStagedConfigs(_ context.Context, serverID string, lastStarted *time.Time) ([]*storage.StagedConfigChange, error) {
+	var out []*storage.StagedConfigChange
+	for _, c := range f.changes {
+		if c.ServerID != serverID || c.ApplyMode != storage.StagedApplyOnRestart || c.Status != storage.StagedStatusApplied || c.AppliedAt == nil {
+			continue
+		}
+		if lastStarted != nil && !c.AppliedAt.After(*lastStarted) {
+			continue
+		}
+		if c.BatchID != "" && f.publishedBatches[c.BatchID] {
+			continue
+		}
+		out = append(out, c)
 	}
 	return out, nil
 }
@@ -196,47 +179,60 @@ func TestHasPendingRestartStagedConfigRecreate(t *testing.T) {
 
 func TestRecreateForPendingStagedConfigPersistsPartialContainerID(t *testing.T) {
 	ctx := context.Background()
-	store := &fakeLifecycleStore{
-		fakeStagedStore: &fakeStagedStore{changes: []*storage.StagedConfigChange{{
-			ID: "restart-config", ServerID: "srv-1", ApplyMode: storage.StagedApplyOnRestart, Status: storage.StagedStatusStaged,
-		}}},
-		serverConfig: &storage.ServerConfig{},
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &storage.Server{
+		ID: "srv-1", Name: "srv-1", NodeID: "local", DataPath: t.TempDir(),
+		ContainerID: "old-id", Status: storage.StatusRunning,
 	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+	cfg, err := store.StageConfigChange(ctx, server.ID, map[string]any{"motd": "staged"},
+		storage.StagedApplyOnRestart, "")
+	require.NoError(t, err)
 	client := &fakeLifecycleDocker{
 		result: &docker.RecreateContainerResult{NewContainerID: "replacement-id", WasRunning: true},
 		err:    fmt.Errorf("replacement start failed"),
 	}
-	server := &storage.Server{ID: "srv-1", ContainerID: "old-id", Status: storage.StatusRunning}
 
 	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, true, true, nil, nil)
 	require.True(t, handled)
-	require.Error(t, err)
-	require.NotNil(t, store.server)
-	assert.Equal(t, "replacement-id", store.server.ContainerID)
-	assert.Equal(t, storage.StatusError, store.server.Status)
+	require.ErrorContains(t, err, "retained")
+	stored, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "replacement-id", stored.ContainerID)
+	assert.Equal(t, storage.StatusError, stored.Status)
 	assert.Empty(t, client.starts)
-	assert.Nil(t, server.LastStarted, "failed recreate must leave staged recovery pending")
-	assert.Equal(t, []string{"restart-config"}, store.rolledBack, "staged configs must be auto-rolled back on recreate error")
+	assert.Nil(t, stored.LastStarted, "failed recreate must leave staged recovery pending")
+	reloaded, err := store.GetStagedConfigChange(ctx, cfg.ID)
+	require.NoError(t, err)
+	assert.Equal(t, storage.StagedStatusApplied, reloaded.Status, "uncertain recreate must retain applied config")
 }
 
 func TestPrepareDeepSleepWakeRecreatesWithoutStartingOrAdvancingLastStarted(t *testing.T) {
 	ctx := context.Background()
-	store := &fakeLifecycleStore{
-		fakeStagedStore: &fakeStagedStore{changes: []*storage.StagedConfigChange{{
-			ID: "restart-config", ServerID: "srv-1", ApplyMode: storage.StagedApplyOnRestart, Status: storage.StagedStatusStaged,
-		}}},
-		serverConfig: &storage.ServerConfig{},
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &storage.Server{
+		ID: "srv-wake", Name: "srv-wake", NodeID: "local", DataPath: t.TempDir(),
+		ContainerID: "old-id", Status: storage.StatusDeepSleep,
 	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+	_, err := store.StageConfigChange(ctx, server.ID, map[string]any{"motd": "wake"},
+		storage.StagedApplyOnRestart, "")
+	require.NoError(t, err)
 	client := &fakeLifecycleDocker{result: &docker.RecreateContainerResult{NewContainerID: "replacement-id"}}
-	server := &storage.Server{ID: "srv-1", ContainerID: "old-id", Status: storage.StatusDeepSleep}
 
 	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, false, false, nil, nil)
 	require.NoError(t, err)
 	require.True(t, handled)
 	assert.Equal(t, "replacement-id", server.ContainerID)
-	assert.Equal(t, "replacement-id", store.server.ContainerID)
+	stored, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "replacement-id", stored.ContainerID)
 	assert.Empty(t, client.starts, "DeepSleepManager owns the actual start")
-	assert.Nil(t, server.LastStarted, "wake preparation must not mark a start before Docker is ready")
+	assert.Nil(t, stored.LastStarted, "wake preparation must not mark a start before Docker is ready")
 }
 
 func TestSchedulerWakePathsRejectOvercommittedNode(t *testing.T) {
@@ -278,7 +274,7 @@ func TestSchedulerWakePathsRejectOvercommittedNode(t *testing.T) {
 	defer func() { _ = dockerClient.Close() }()
 	s := NewScheduler(store, dockerClient, nil, nil, nil, logger.New())
 
-	if err := s.PrepareDeepSleepWake(ctx, server); err == nil || !strings.Contains(err.Error(), "lacks memory capacity") {
+	if _, err := s.PrepareDeepSleepWake(ctx, server); err == nil || !strings.Contains(err.Error(), "lacks memory capacity") {
 		t.Fatalf("PrepareDeepSleepWake error = %v, want memory capacity rejection", err)
 	}
 	if err := s.StartServerForBoot(ctx, server); err == nil || !strings.Contains(err.Error(), "lacks memory capacity") {
@@ -286,26 +282,32 @@ func TestSchedulerWakePathsRejectOvercommittedNode(t *testing.T) {
 	}
 }
 
-func TestRecreateForPendingStagedConfigRollbackOnStartFailure(t *testing.T) {
+func TestRecreateForPendingStagedConfigRetainsOnStartFailure(t *testing.T) {
 	ctx := context.Background()
-	store := &fakeLifecycleStore{
-		fakeStagedStore: &fakeStagedStore{changes: []*storage.StagedConfigChange{{
-			ID: "restart-config-2", ServerID: "srv-1", ApplyMode: storage.StagedApplyOnRestart, Status: storage.StagedStatusStaged,
-		}}},
-		serverConfig: &storage.ServerConfig{},
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &storage.Server{
+		ID: "srv-2", Name: "srv-2", NodeID: "local", DataPath: t.TempDir(),
+		ContainerID: "old-id", Status: storage.StatusStopped,
 	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+	cfg, err := store.StageConfigChange(ctx, server.ID, map[string]any{"motd": "start-fail"},
+		storage.StagedApplyOnRestart, "")
+	require.NoError(t, err)
 	client := &fakeLifecycleDocker{
 		result: &docker.RecreateContainerResult{NewContainerID: "replacement-id-2", WasRunning: false},
 	}
-	// Make StartContainer fail
 	failClient := &failingStartDocker{fakeLifecycleDocker: client, failOn: "replacement-id-2"}
-	server := &storage.Server{ID: "srv-1", ContainerID: "old-id", Status: storage.StatusStopped}
 
 	handled, err := recreateForPendingStagedConfig(ctx, store, failClient, nil, server, true, true, nil, nil)
 	require.True(t, handled)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to start recreated server")
-	assert.Equal(t, []string{"restart-config-2"}, store.rolledBack, "staged configs must be auto-rolled back on start error")
+	assert.Contains(t, err.Error(), "retained")
+	reloaded, err := store.GetStagedConfigChange(ctx, cfg.ID)
+	require.NoError(t, err)
+	assert.Equal(t, storage.StagedStatusApplied, reloaded.Status, "replacement may contain staged config; start failure must retain it")
 }
 
 type failingStartDocker struct {

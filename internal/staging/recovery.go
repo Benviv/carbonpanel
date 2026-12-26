@@ -444,6 +444,7 @@ func restoreBatchRecovery(ctx context.Context, acc nodestorage.Accessor, batchID
 		snaps = append(snaps, fileSnap{
 			target:       entry.Target,
 			existed:      entry.Existed,
+			mutated:      true,
 			backup:       entry.Backup,
 			recoveryRoot: recovery,
 			size:         entry.Size,
