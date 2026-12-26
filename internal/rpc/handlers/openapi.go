@@ -22,7 +22,34 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const openapiSchemaRefPrefix = "#/components/schemas/"
+const openapiComponentRefPrefix = "#/components/"
+
+type componentRef struct {
+	section string
+	name    string
+}
+
+// jsonPointerUnescaper decodes RFC 6901 JSON Pointer escape sequences (~1
+// before ~0 so "~01" becomes "~1", not "/").
+var jsonPointerUnescaper = strings.NewReplacer("~1", "/", "~0", "~")
+
+func parseComponentRef(raw string) (componentRef, bool) {
+	if !strings.HasPrefix(raw, openapiComponentRefPrefix) {
+		return componentRef{}, false
+	}
+	rest := strings.TrimPrefix(raw, openapiComponentRefPrefix)
+	section, name, ok := strings.Cut(rest, "/")
+	if !ok || section == "" || name == "" {
+		return componentRef{}, false
+	}
+	if slash := strings.IndexByte(name, '/'); slash >= 0 {
+		name = name[:slash]
+	}
+	return componentRef{
+		section: jsonPointerUnescaper.Replace(section),
+		name:    jsonPointerUnescaper.Replace(name),
+	}, true
+}
 
 // unmountedPanelServices lists carbonpanel.v1 services present in the proto
 // package that are never mounted on the main panel Connect RPC mux (for
@@ -97,11 +124,16 @@ func sanitizeOpenAPIDoc(doc map[string]any) {
 		}
 	}
 
-	// Remove tags belonging to unmounted services
+	// Remove tags belonging to unmounted services (supporting both string and object entries)
 	if tags, ok := doc["tags"].([]any); ok {
 		filtered := make([]any, 0, len(tags))
 		for _, tag := range tags {
-			if tm, ok := tag.(map[string]any); ok {
+			switch tm := tag.(type) {
+			case string:
+				if unmountedPanelServices[tm] {
+					continue
+				}
+			case map[string]any:
 				if name, _ := tm["name"].(string); unmountedPanelServices[name] {
 					continue
 				}
@@ -116,13 +148,16 @@ func sanitizeOpenAPIDoc(doc map[string]any) {
 	}
 
 	// Remove Connect-* schema definitions and schemas reachable only from
-	// removed unmounted-service paths.
+	// removed unmounted-service paths. Traverse #/components/<section>/<name>
+	// dynamically so shared schemas reached via responses/parameters/
+	// requestBodies/headers/callbacks on kept paths are preserved without
+	// keeping unreferenced schemas via components as a root.
 	if components, ok := doc["components"].(map[string]any); ok {
 		if schemas, ok := components["schemas"].(map[string]any); ok {
 			delete(schemas, "connect-protocol-version")
 			delete(schemas, "connect-timeout-header")
 			if len(removedPathItems) > 0 {
-				removedRefs := reachableSchemaRefs(removedPathItems, schemas)
+				removedRefs := reachableComponentRefs(removedPathItems, components)
 				keptRoots := make([]any, 0, len(keptPathItems)+len(doc))
 				keptRoots = append(keptRoots, keptPathItems...)
 				for k, v := range doc {
@@ -131,10 +166,10 @@ func sanitizeOpenAPIDoc(doc map[string]any) {
 					}
 					keptRoots = append(keptRoots, v)
 				}
-				keptRefs := reachableSchemaRefs(keptRoots, schemas)
-				for name := range removedRefs {
-					if !keptRefs[name] {
-						delete(schemas, name)
+				keptRefs := reachableComponentRefs(keptRoots, components)
+				for ref := range removedRefs {
+					if ref.section == "schemas" && !keptRefs[ref] {
+						delete(schemas, ref.name)
 					}
 				}
 			}
@@ -142,49 +177,52 @@ func sanitizeOpenAPIDoc(doc map[string]any) {
 	}
 }
 
-func reachableSchemaRefs(roots []any, schemas map[string]any) map[string]bool {
-	visited := make(map[string]bool)
-	var stack []string
-	collectSchemaRefs(roots, func(name string) {
-		if !visited[name] {
-			stack = append(stack, name)
+func reachableComponentRefs(roots []any, components map[string]any) map[componentRef]bool {
+	visited := make(map[componentRef]bool)
+	var stack []componentRef
+	enqueue := func(ref componentRef) {
+		if !visited[ref] {
+			stack = append(stack, ref)
 		}
-	})
+	}
+	collectComponentRefs(roots, enqueue)
 	for len(stack) > 0 {
-		name := stack[len(stack)-1]
+		ref := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if visited[name] {
+		if visited[ref] {
 			continue
 		}
-		visited[name] = true
-		schema, ok := schemas[name]
+		visited[ref] = true
+		sectionMap, ok := components[ref.section].(map[string]any)
 		if !ok {
 			continue
 		}
-		collectSchemaRefs(schema, func(ref string) {
-			if !visited[ref] {
-				stack = append(stack, ref)
-			}
-		})
+		entry, ok := sectionMap[ref.name]
+		if !ok {
+			continue
+		}
+		collectComponentRefs(entry, enqueue)
 	}
 	return visited
 }
 
-func collectSchemaRefs(node any, visit func(string)) {
+func collectComponentRefs(node any, visit func(componentRef)) {
 	switch v := node.(type) {
 	case map[string]any:
 		for k, child := range v {
 			if k == "$ref" {
-				if ref, ok := child.(string); ok && strings.HasPrefix(ref, openapiSchemaRefPrefix) {
-					visit(strings.TrimPrefix(ref, openapiSchemaRefPrefix))
+				if raw, ok := child.(string); ok {
+					if ref, ok := parseComponentRef(raw); ok {
+						visit(ref)
+					}
 				}
-				continue
 			}
-			collectSchemaRefs(child, visit)
+			// Keep traversing siblings: OpenAPI 3.1 allows sibling keywords alongside $ref.
+			collectComponentRefs(child, visit)
 		}
 	case []any:
 		for _, item := range v {
-			collectSchemaRefs(item, visit)
+			collectComponentRefs(item, visit)
 		}
 	}
 }

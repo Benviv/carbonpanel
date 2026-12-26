@@ -67,6 +67,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/google.protobuf.Timestamp"
+        default:
+          $ref: "#/components/responses/SharedError"
   /carbonpanel.v1.ModBrowseService/SearchMods:
     post:
       tags:
@@ -78,6 +80,11 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/connect.error"
+                allOf:
+                  - $ref: "#/components/schemas/carbonpanel.v1.SiblingShared"
+                properties:
+                  escaped:
+                    $ref: "#/components/schemas/carbonpanel.v1.With~1Slash~0Tilde"
   /carbonpanel.v1.NodeService/ListNodes:
     post:
       tags:
@@ -90,10 +97,7 @@ paths:
       tags:
         - carbonpanel.v1.NodeControlService
       requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/carbonpanel.v1.CreateEnrollmentRequest"
+        $ref: "#/components/requestBodies/EnrollmentBody"
       responses:
         "200":
           description: Success
@@ -107,11 +111,42 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/connect.error"
+        "400":
+          description: Shared error body referenced directly
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/carbonpanel.v1.SharedErrorBody"
+        "409":
+          description: Sibling shared and escaped refs also referenced here
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/carbonpanel.v1.SiblingShared"
+        "422":
+          description: Escaped ref also referenced here
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/carbonpanel.v1.With~1Slash~0Tilde"
 components:
   securitySchemes:
     BearerAuth:
       type: http
       scheme: bearer
+  responses:
+    SharedError:
+      description: Shared error response
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/carbonpanel.v1.SharedErrorBody"
+  requestBodies:
+    EnrollmentBody:
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/carbonpanel.v1.CreateEnrollmentRequest"
   schemas:
     connect-protocol-version:
       type: string
@@ -123,13 +158,24 @@ components:
       type: string
     google.protobuf.Duration:
       type: string
+    carbonpanel.v1.SharedErrorBody:
+      type: object
+    carbonpanel.v1.SiblingShared:
+      type: object
+    carbonpanel.v1.With/Slash~Tilde:
+      type: object
     carbonpanel.v1.NodeCapability:
       type: string
-    carbonpanel.v1.RecursiveNodeControl:
+    carbonpanel.v1.CycleA:
       type: object
       properties:
-        self:
-          $ref: "#/components/schemas/carbonpanel.v1.RecursiveNodeControl"
+        b:
+          $ref: "#/components/schemas/carbonpanel.v1.CycleB"
+    carbonpanel.v1.CycleB:
+      type: object
+      properties:
+        a:
+          $ref: "#/components/schemas/carbonpanel.v1.CycleA"
     carbonpanel.v1.CreateEnrollmentRequest:
       type: object
       properties:
@@ -137,8 +183,8 @@ components:
           $ref: "#/components/schemas/google.protobuf.Duration"
         cap:
           $ref: "#/components/schemas/carbonpanel.v1.NodeCapability"
-        recursive:
-          $ref: "#/components/schemas/carbonpanel.v1.RecursiveNodeControl"
+        cycle:
+          $ref: "#/components/schemas/carbonpanel.v1.CycleA"
     carbonpanel.v1.CreateEnrollmentResponse:
       type: object
       properties:
@@ -146,14 +192,14 @@ components:
           $ref: "#/components/schemas/google.protobuf.Timestamp"
 `
 
-func serveOpenAPIFromFixture(t *testing.T, authEnabled bool) []byte {
+func serveOpenAPIFromYAML(t *testing.T, fixture string, authEnabled bool) []byte {
 	t.Helper()
 	dir := t.TempDir()
 	staticDir := filepath.Join(dir, "static")
 	if err := os.MkdirAll(staticDir, 0o755); err != nil {
 		t.Fatalf("mkdir static dir: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(staticDir, "schemav1.yaml"), []byte(testOpenAPIFixture), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(staticDir, "schemav1.yaml"), []byte(fixture), 0o600); err != nil {
 		t.Fatalf("write fixture schemav1.yaml: %v", err)
 	}
 	t.Chdir(dir)
@@ -179,6 +225,11 @@ func serveOpenAPIFromFixture(t *testing.T, authEnabled bool) []byte {
 	return body
 }
 
+func serveOpenAPIFromFixture(t *testing.T, authEnabled bool) []byte {
+	t.Helper()
+	return serveOpenAPIFromYAML(t, testOpenAPIFixture, authEnabled)
+}
+
 func assertNoUnmountedNodeControl(t *testing.T, body []byte) map[string]any {
 	t.Helper()
 	var doc map[string]any
@@ -196,12 +247,15 @@ func assertNoUnmountedNodeControl(t *testing.T, body []byte) map[string]any {
 	}
 	if tags, ok := doc["tags"].([]any); ok {
 		for _, tag := range tags {
-			tm, ok := tag.(map[string]any)
-			if !ok {
-				continue
-			}
-			if name, _ := tm["name"].(string); name == "carbonpanel.v1.NodeControlService" {
-				t.Errorf("served OpenAPI must not advertise unmounted tag %q", name)
+			switch tm := tag.(type) {
+			case string:
+				if tm == "carbonpanel.v1.NodeControlService" {
+					t.Errorf("served OpenAPI must not advertise unmounted string tag %q", tm)
+				}
+			case map[string]any:
+				if name, _ := tm["name"].(string); name == "carbonpanel.v1.NodeControlService" {
+					t.Errorf("served OpenAPI must not advertise unmounted tag %q", name)
+				}
 			}
 		}
 	}
@@ -250,7 +304,8 @@ func TestOpenAPIHandlerFiltersUnmountedNodeControlService(t *testing.T) {
 		"connect-timeout-header",
 		"google.protobuf.Duration",
 		"carbonpanel.v1.NodeCapability",
-		"carbonpanel.v1.RecursiveNodeControl",
+		"carbonpanel.v1.CycleA",
+		"carbonpanel.v1.CycleB",
 		"carbonpanel.v1.CreateEnrollmentRequest",
 		"carbonpanel.v1.CreateEnrollmentResponse",
 	} {
@@ -261,6 +316,9 @@ func TestOpenAPIHandlerFiltersUnmountedNodeControlService(t *testing.T) {
 	for _, kept := range []string{
 		"connect.error",
 		"google.protobuf.Timestamp",
+		"carbonpanel.v1.SharedErrorBody",
+		"carbonpanel.v1.SiblingShared",
+		"carbonpanel.v1.With/Slash~Tilde",
 	} {
 		if _, exists := schemas[kept]; !exists {
 			t.Errorf("expected shared schema %q to remain in served OpenAPI", kept)
@@ -291,4 +349,64 @@ func TestOpenAPIHandlerAuthDisabledAlsoFiltersNodeControlService(t *testing.T) {
 			t.Errorf("auth-disabled OpenAPI must strip securitySchemes, got %#v", components["securitySchemes"])
 		}
 	}
+	loginPost := doc["paths"].(map[string]any)["/carbonpanel.v1.AuthService/Login"].(map[string]any)["post"].(map[string]any)
+	if _, exists := loginPost["security"]; exists {
+		t.Errorf("auth-disabled OpenAPI must strip per-operation security on Login, got %#v", loginPost["security"])
+	}
+}
+
+func TestOpenAPIHandlerStringTagsAndEmptyTagsDeletion(t *testing.T) {
+	t.Run("drops unmounted string tag and keeps mounted string tags", func(t *testing.T) {
+		const fixture = `openapi: 3.1.0
+info:
+  title: Carbon Panel API
+  version: 2.0.0
+tags:
+  - carbonpanel.v1.NodeService
+  - carbonpanel.v1.NodeControlService
+paths:
+  /carbonpanel.v1.NodeService/ListNodes:
+    post:
+      responses:
+        "200":
+          description: Success
+  /carbonpanel.v1.NodeControlService/AckOperation:
+    post:
+      responses:
+        "200":
+          description: Success
+`
+		doc := assertNoUnmountedNodeControl(t, serveOpenAPIFromYAML(t, fixture, true))
+		tags, ok := doc["tags"].([]any)
+		if !ok || len(tags) != 1 || tags[0] != "carbonpanel.v1.NodeService" {
+			t.Fatalf("tags = %#v, want [carbonpanel.v1.NodeService]", doc["tags"])
+		}
+	})
+
+	t.Run("deletes tags key when all tags belong to unmounted services", func(t *testing.T) {
+		const fixture = `openapi: 3.1.0
+info:
+  title: Carbon Panel API
+  version: 2.0.0
+tags:
+  - carbonpanel.v1.NodeControlService
+  - name: carbonpanel.v1.NodeControlService
+    description: Unmounted
+paths:
+  /carbonpanel.v1.ServerService/ListServers:
+    post:
+      responses:
+        "200":
+          description: Success
+  /carbonpanel.v1.NodeControlService/AckOperation:
+    post:
+      responses:
+        "200":
+          description: Success
+`
+		doc := assertNoUnmountedNodeControl(t, serveOpenAPIFromYAML(t, fixture, true))
+		if _, exists := doc["tags"]; exists {
+			t.Fatalf("expected tags key to be deleted when empty, got %#v", doc["tags"])
+		}
+	})
 }
