@@ -64,6 +64,21 @@ func (b *Boundary) ClaimTLSEnrollment(ctx context.Context, cred Credential, req 
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.claimTLSEnrollmentValidatedLocked(ctx, req, binding)
+}
+
+func (a *EnrollmentAuthority) claimTLSEnrollmentLocked(ctx context.Context, cred Credential, req *v1.ClaimEnrollmentRequest, state *tls.ConnectionState) (*v1.ClaimEnrollmentResponse, error) {
+	if err := a.AuthorizeBootstrap(cred); err != nil {
+		return nil, err
+	}
+	binding, err := a.bootstrapTLSBinding(state)
+	if err != nil {
+		return nil, err
+	}
+	return a.claimTLSEnrollmentValidatedLocked(ctx, req, binding)
+}
+
+func (a *EnrollmentAuthority) claimTLSEnrollmentValidatedLocked(ctx context.Context, req *v1.ClaimEnrollmentRequest, binding []byte) (*v1.ClaimEnrollmentResponse, error) {
 	return commitMutationLocked(ctx, a, func() (*v1.ClaimEnrollmentResponse, error) {
 		return a.claimEnrollmentLocked(req, binding, true)
 	})

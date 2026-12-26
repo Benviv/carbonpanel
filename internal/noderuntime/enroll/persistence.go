@@ -148,6 +148,15 @@ func (a *EnrollmentAuthority) refreshStateLocked(ctx context.Context) error {
 	return nil
 }
 
+// Refresh reloads in-memory authority state from the configured StateStore.
+// Callers wrapping a StateStore mutation in an outer transaction must call
+// Refresh after a rollback so in-memory state matches committed storage.
+func (a *EnrollmentAuthority) Refresh(ctx context.Context) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.refreshStateLocked(ctx)
+}
+
 // commitMutationLocked runs validation and mutation on a detached copy of the
 // latest state. The caller holds the authority mutex and can only receive a
 // successful response after the versioned store commit succeeds.

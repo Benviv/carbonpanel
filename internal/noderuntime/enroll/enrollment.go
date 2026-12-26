@@ -216,39 +216,58 @@ func (a *EnrollmentAuthority) CreateEnrollment(cred Credential, req *v1.CreateEn
 }
 
 func (a *EnrollmentAuthority) createEnrollment(ctx context.Context, cred Credential, req *v1.CreateEnrollmentRequest) (*v1.CreateEnrollmentResponse, error) {
-	if err := a.AuthorizeOperator(cred); err != nil {
+	if err := a.validateCreateEnrollment(cred, req); err != nil {
 		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.createEnrollmentValidatedLocked(ctx, req)
+}
+
+func (a *EnrollmentAuthority) createEnrollmentLocked(ctx context.Context, cred Credential, req *v1.CreateEnrollmentRequest) (*v1.CreateEnrollmentResponse, error) {
+	if err := a.validateCreateEnrollment(cred, req); err != nil {
+		return nil, err
+	}
+	return a.createEnrollmentValidatedLocked(ctx, req)
+}
+
+func (a *EnrollmentAuthority) validateCreateEnrollment(cred Credential, req *v1.CreateEnrollmentRequest) error {
+	if err := a.AuthorizeOperator(cred); err != nil {
+		return err
 	}
 	if req == nil || req.GetNodeId() == "" || strings.ContainsRune(req.GetNodeId(), 0) || len(req.GetApprovedPublicKeySpki()) == 0 ||
 		len(req.GetApprovedKeyFingerprint()) == 0 || len(req.GetEnrollmentSecretDigest()) != sha256.Size ||
 		len(req.GetEnrollmentSalt()) == 0 || len(req.GetCsrPre()) == 0 {
-		return nil, ErrMissingProof
+		return ErrMissingProof
 	}
 	// The approved fingerprint must equal SHA-256(SPKI); a caller-declared
 	// fingerprint is metadata only and is never an authentication factor.
 	fp := sha256.Sum256(req.GetApprovedPublicKeySpki())
 	if subtle.ConstantTimeCompare(fp[:], req.GetApprovedKeyFingerprint()) != 1 {
-		return nil, ErrMissingProof
+		return ErrMissingProof
 	}
 	csr, err := x509.ParseCertificateRequest(req.GetCsrPre())
 	if err != nil || csr.CheckSignature() != nil {
-		return nil, ErrMissingProof
+		return ErrMissingProof
 	}
 	// Ed25519-only: a P-256 (or any other) key is refused at registration so
 	// the single canonical signing context cannot be reused across curves.
 	if _, ok := csr.PublicKey.(ed25519.PublicKey); !ok {
-		return nil, ErrMismatchedKey
+		return ErrMismatchedKey
 	}
 	csrSPKI, err := x509.MarshalPKIXPublicKey(csr.PublicKey)
 	if err != nil || !bytes.Equal(csrSPKI, req.GetApprovedPublicKeySpki()) {
-		return nil, ErrMismatchedKey
+		return ErrMismatchedKey
 	}
 	ttl := req.GetTtl().AsDuration()
 	if ttl <= 0 || ttl > 24*time.Hour {
-		return nil, fmt.Errorf("%w: TTL must be in (0, 24h]", ErrRefused)
+		return fmt.Errorf("%w: TTL must be in (0, 24h]", ErrRefused)
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	return nil
+}
+
+func (a *EnrollmentAuthority) createEnrollmentValidatedLocked(ctx context.Context, req *v1.CreateEnrollmentRequest) (*v1.CreateEnrollmentResponse, error) {
+	ttl := req.GetTtl().AsDuration()
 	return commitMutationLocked(ctx, a, func() (*v1.CreateEnrollmentResponse, error) {
 		id := "enroll-" + rand.Text()
 		e := &Enrollment{
@@ -560,6 +579,21 @@ func (a *EnrollmentAuthority) revokeCredential(ctx context.Context, cred Credent
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.revokeCredentialValidatedLocked(ctx, nodeID)
+}
+
+func (a *EnrollmentAuthority) revokeCredentialLocked(ctx context.Context, cred Credential, req *v1.RevokeCredentialRequest) (*v1.RevokeCredentialResponse, error) {
+	if err := a.AuthorizeOperator(cred); err != nil {
+		return nil, err
+	}
+	nodeID := req.GetNodeId()
+	if nodeID == "" || req.GetConfirmationPhrase() != "REVOKE "+nodeID {
+		return nil, ErrRefused
+	}
+	return a.revokeCredentialValidatedLocked(ctx, nodeID)
+}
+
+func (a *EnrollmentAuthority) revokeCredentialValidatedLocked(ctx context.Context, nodeID string) (*v1.RevokeCredentialResponse, error) {
 	return commitMutationLocked(ctx, a, func() (*v1.RevokeCredentialResponse, error) {
 		found := false
 		for _, enrollment := range a.enrollments {

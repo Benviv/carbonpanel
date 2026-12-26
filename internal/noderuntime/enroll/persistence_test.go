@@ -292,3 +292,68 @@ func TestProductionAuthorityCommitAndRestart(t *testing.T) {
 		t.Fatalf("restart silently substituted the enrollment CA: %v", err)
 	}
 }
+
+func TestEnrollmentAuthorityRefreshAfterOuterRollback(t *testing.T) {
+	ctx := t.Context()
+	cfg := &config.Config{}
+	cfg.Database.Path = filepath.Join(t.TempDir(), "refresh.db")
+	cfg.Database.AutoMigrate = true
+	controller, err := db.NewSQLiteStore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = controller.Close() })
+
+	ca, key := enrollmentTestCA(t)
+	authority, err := NewProductionAuthority(ctx, AuthorityConfig{
+		Topology:           TopologyDirectTLS,
+		SigningCertificate: ca,
+		SigningKey:         key,
+		Store:              controller.NodeEnrollmentStateStore(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundary := &Boundary{Authority: authority}
+	bundle, req, err := GenerateNodeBundle(t.TempDir(), "refresh-node", "Refresh Node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := boundary.CreateEnrollment(ctx, Credential{Kind: CredentialOperator}, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrollID := created.GetEnrollment().GetEnrollmentId()
+	conn := enrollmentTestTLS(t)
+	challenge, err := boundary.BeginTLSEnrollment(ctx, Credential{Kind: CredentialBootstrap}, enrollID, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := bundle.BuildClaim(enrollID, challenge, req.GetRequiredCapabilities())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rollbackErr := errors.New("outer tx rolled back")
+	err = controller.InNodeControlTx(ctx, func(txCtx context.Context) error {
+		if _, claimErr := boundary.ClaimTLSEnrollment(txCtx, Credential{Kind: CredentialBootstrap}, claim, conn); claimErr != nil {
+			t.Fatalf("ClaimTLSEnrollment inside tx failed: %v", claimErr)
+		}
+		if authority.enrollments[enrollID].State != "active" || authority.serialCounter != 1 {
+			t.Fatalf("expected uncommitted in-memory mutation before rollback, state=%q serial=%d",
+				authority.enrollments[enrollID].State, authority.serialCounter)
+		}
+		return rollbackErr
+	})
+	if !errors.Is(err, rollbackErr) {
+		t.Fatalf("InNodeControlTx error = %v, want %v", err, rollbackErr)
+	}
+
+	if err := authority.Refresh(ctx); err != nil {
+		t.Fatalf("Refresh failed: %v", err)
+	}
+	if authority.enrollments[enrollID].State != "pending" || authority.serialCounter != 0 {
+		t.Fatalf("Refresh did not revert rolled-back in-memory state: state=%q serial=%d",
+			authority.enrollments[enrollID].State, authority.serialCounter)
+	}
+}
