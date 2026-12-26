@@ -240,8 +240,10 @@ func (s *ModService) ListMods(ctx context.Context, req *connect.Request[v1.ListM
 			if err != nil && !errors.Is(err, storage.ErrServerConfigNotFound) {
 				return nil, connect.NewError(connect.CodeInternal, errors.New("failed to load provider settings"))
 			}
-			// Manual preview always uses the configured global provider adapter.
-			if err := previewServerModUpdates(ctx, root, modsDir, server, mods, s.modUpdateLookupFor(settings)); err != nil {
+			// Manual preview always uses the configured global provider adapter
+			// so test lookup seams cannot leak into ListMods.
+			lookup := modUpdateProvider(settings)
+			if err := previewServerModUpdates(ctx, root, modsDir, server, mods, lookup); err != nil {
 				return nil, err
 			}
 		}
