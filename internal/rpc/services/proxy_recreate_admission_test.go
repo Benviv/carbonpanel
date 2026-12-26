@@ -7,7 +7,9 @@ package services
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -19,33 +21,63 @@ import (
 // TestProxyRecreateIsGated proves a routing change that recreates a running
 // container acquires the shared node gate before touching Docker (OSS-405).
 func TestProxyRecreateIsGated(t *testing.T) {
-	store := setupTestStore(t)
-	defer func() { _ = store.Close() }()
-	svc := NewProxyService(store, nil, nil, nil, nil, nil, logger.New())
+	// The routing change reads the server from the store before it reaches the
+	// gate, so a wall-clock deadline can expire during that read on a slow host
+	// and report "server not found". Run in a synctest bubble and wait for the
+	// call to stop on the gate instead. The bubble's clock moves only when
+	// every goroutine is blocked, so the deadline cannot pass before the gate.
+	synctest.Test(t, func(t *testing.T) {
+		store := setupTestStore(t)
+		defer func() { _ = store.Close() }()
+		svc := NewProxyService(store, nil, nil, nil, nil, nil, logger.New())
+		ctx := context.Background()
 
-	server := &storage.Server{
-		ID: "srv", Name: "srv", NodeID: "node-proxy", ContainerID: "container-proxy",
-		ProxyHostname: "old.example", Status: storage.StatusRunning,
-		Port: 25565, Memory: 1024, DataPath: t.TempDir(),
-	}
-	if err := store.CreateServer(context.Background(), server); err != nil {
-		t.Fatal(err)
-	}
+		server := &storage.Server{
+			ID: "srv", Name: "srv", NodeID: "node-proxy", ContainerID: "container-proxy",
+			ProxyHostname: "old.example", Status: storage.StatusRunning,
+			Port: 25565, Memory: 1024, DataPath: t.TempDir(),
+		}
+		if err := store.CreateServer(ctx, server); err != nil {
+			t.Fatal(err)
+		}
+		assertServerUntouched := func(when string) {
+			t.Helper()
+			got, getErr := store.GetServer(ctx, "srv")
+			if getErr != nil || got.ContainerID != "container-proxy" || got.ProxyHostname != "old.example" {
+				t.Fatalf("%s: routing change changed server = %+v, %v", when, got, getErr)
+			}
+		}
 
-	release, err := svc.admission.Acquire(context.Background(), "node-proxy")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release()
+		release, err := svc.admission.Acquire(ctx, "node-proxy")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	_, err = svc.UpdateServerRouting(ctx, connect.NewRequest(&v1.UpdateServerRoutingRequest{ServerId: "srv"}))
-	if err == nil || connect.CodeOf(err) != connect.CodeDeadlineExceeded {
-		t.Fatalf("UpdateServerRouting error = %v, want deadline-exceeded admission refusal", err)
-	}
-	got, getErr := store.GetServer(context.Background(), "srv")
-	if getErr != nil || got.ContainerID != "container-proxy" {
-		t.Fatalf("refused routing change changed server = %+v, %v", got, getErr)
-	}
+		gatedCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+		result := make(chan error, 1)
+		go func() {
+			_, callErr := svc.UpdateServerRouting(gatedCtx, connect.NewRequest(&v1.UpdateServerRoutingRequest{ServerId: "srv"}))
+			result <- callErr
+		}()
+
+		// Wait returns once the routing change can go no further without the
+		// gate or its deadline. It must still be running, with the server as
+		// it was.
+		synctest.Wait()
+		select {
+		case err := <-result:
+			t.Fatalf("UpdateServerRouting returned %v while the node gate was held, want it to wait", err)
+		default:
+		}
+		assertServerUntouched("while the node gate is held")
+
+		// The node never frees up for this caller: the wait ends as a refusal.
+		err = <-result
+		if err == nil || connect.CodeOf(err) != connect.CodeDeadlineExceeded || !strings.Contains(err.Error(), "node node-proxy start admission") {
+			t.Fatalf("UpdateServerRouting error = %v, want deadline-exceeded admission refusal", err)
+		}
+		assertServerUntouched("after the refusal")
+	})
 }
