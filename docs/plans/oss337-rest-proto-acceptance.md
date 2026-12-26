@@ -19,7 +19,7 @@ generated clients are verified. This page records that verification per surface.
 | --- | --- | --- | --- | --- | --- | --- |
 | Node discovery | `GET /api/v1/nodes/scan` | `NodeService.ScanNodes` | `nodescan.Scanner.Scan` | `nodes/read` on `*` | `nodes/read` on `*` | **Parity** |
 | Provider key validation | `POST /api/v1/settings/validate-key` | `ConfigService.ValidateProviderKey` | `indexers.ValidateProviderKey` | `settings/read` on `*` | `settings/read` on `*` | **Parity** |
-| Mod browse / versions / install | `GET /api/v1/servers/{id}/mods/search`, `GET …/{project}/versions`, `POST …/install` | `ModBrowseService.{SearchMods,GetModVersions,InstallMods}` | `handlers.ModOnlineManager` | `mods/read` or `mods/create` on the **server in the path** (`none`/empty → `*`) | `mods/read` or `mods/create` on the **global `*`** (no `ObjectIDField`) | **Mismatch for scoped grants** (M1) |
+| Mod browse / versions / install | Retired: `GET/POST /api/v1/servers/{id}/mods/*` answer 410 with a successor | `ModBrowseService.{SearchMods,GetModVersions,InstallMods}` | `handlers.ModOnlineManager` | n/a (shim) | `mods/read` or `mods/create` on the **`server_id` in the request** (empty → `*`; `none` is a literal object only a `*` policy matches) | **Resolved** (M1 closed by `internal/rbac/mapping.go:160-162`) |
 | Packwiz pack control | `/api/v1/packwiz/packs` and `/{id}` (`list/get/clone/refresh/updates/delete`, mod add/url/patch/delete/batch) | `PackwizService` (11 methods) | `handlers.PackwizOperations` | `modpacks/read` for GET, `modpacks/create` otherwise, on `*` | same resource/action on `*` | **Parity** |
 | Staged server config | `/api/v1/staged-config/{server}/staged[/{id}/{apply,rollback}]` | `StagedConfigService` (5 methods) | `handlers.StagedConfigOperations` | `server_config/read`/`create` on the request server, then the record's real owner | same, with the service re-authorizing the owner | **Parity** |
 | Metrics | `/api/v2/metrics/{host,servers/{id}}` | none | none | `servers/read` on `*` or the server | n/a | HTTP retained by ADR 0012 |
@@ -46,6 +46,15 @@ claim.
 | Served OpenAPI identity/version | `internal/rpc/handlers/openapi_parity_test.go` | Requires a built frontend and `CARBONPANEL_EXPECTED_OPENAPI_VERSION`; **skips otherwise** |
 
 ## Exact mismatches
+
+> M1 is resolved. The three generated ModBrowse procedures now carry
+> `ObjectIDField: "server_id"` (`internal/rbac/mapping.go:160-162`), the
+> interceptor reads the request's server id, and the retired REST routes answer
+> 410. The analysis below is kept as the record of the original divergence; the
+> sentinel needs no normalization because the matcher already lets a global `*`
+> policy match a requested `none` (`internal/rpc/mod_browse_authz_test.go`
+> covers the global-grant and per-server-denied cases on `none`).
+
 
 ### M1 — ModBrowse authorization scope diverges for server-scoped grants
 
@@ -137,12 +146,10 @@ claimed.
 
 ## Bounded next steps
 
-1. Decide M1: either (a) give the three ModBrowse mappings `server_id` scope
-   while normalizing the `none`/empty sentinel to `*` (interceptor or service),
-   then extend `mod_browse_authz_test.go` with allowed/denied scoped cases; or
-   (b) keep the global contract and record the decision (ADR or subsystem
-   `Decision` concept), correcting the inventory/mapping comment. Do not switch
-   Studio before the sentinel behavior is pinned.
+1. M1 is closed: the three ModBrowse mappings carry `server_id` scope and the
+   legacy routes answer 410. Remaining follow-up is only the proto comment
+   (`proto/carbonpanel/v1/mod_browse.proto:12-15`) plus regeneration, which
+   still describes the adapter as live.
 2. Publish the generated schema in the build or add a descriptor/served-spec
    parity check, and filter or annotate the unmounted `NodeControlService`, so
    the OpenAPI document stops advertising unreachable methods.

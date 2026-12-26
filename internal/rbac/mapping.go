@@ -162,17 +162,14 @@ var ProcedurePermissions = map[string]ProcedurePermission{
 	"/carbonpanel.v1.ModService/InstallFabricOptimizationStack": {Resource: ResourceMods, Action: ActionUpdate, ObjectIDField: "server_id"},
 
 	// ModBrowseService uses the same mods/read (browse, versions) and
-	// mods/create (install) actions as the legacy /api/v1/servers/{id}/mods/*
-	// adapter, but not the same object scope: the adapter authorizes the server
-	// in the path (with "none"/empty meaning "*"), while these entries keep the
-	// global "*" object. A custom per-server grant therefore passes the legacy
-	// route and fails here; Studio's "none" browse mode relies on this global
-	// scope. The divergence is tracked in
-	// docs/plans/oss337-rest-proto-acceptance.md (M1) and needs an explicit
-	// scope decision before either side changes.
-	"/carbonpanel.v1.ModBrowseService/SearchMods":     {Resource: ResourceMods, Action: ActionRead},
-	"/carbonpanel.v1.ModBrowseService/GetModVersions": {Resource: ResourceMods, Action: ActionRead},
-	"/carbonpanel.v1.ModBrowseService/InstallMods":    {Resource: ResourceMods, Action: ActionCreate},
+	// mods/create (install) actions. Both transports authorize the server in
+	// the request (an empty id means the global "*" object; "none" is a
+	// literal object that only a "*" policy matches), so a
+	// per-server subuser grant now works identically on proto and never widens
+	// to another server.
+	"/carbonpanel.v1.ModBrowseService/SearchMods":     {Resource: ResourceMods, Action: ActionRead, ObjectIDField: "server_id"},
+	"/carbonpanel.v1.ModBrowseService/GetModVersions": {Resource: ResourceMods, Action: ActionRead, ObjectIDField: "server_id"},
+	"/carbonpanel.v1.ModBrowseService/InstallMods":    {Resource: ResourceMods, Action: ActionCreate, ObjectIDField: "server_id"},
 
 	// ─── DatapackService (world datapacks, scoped like mods) ─────────────────────
 	"/carbonpanel.v1.DatapackService/SearchDatapacks": {Resource: ResourceMods, Action: ActionRead},

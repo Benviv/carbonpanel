@@ -310,10 +310,10 @@ func (s *Server) setupHandler() {
 	// Docker daemon auto-detect scan across local network interfaces
 	mux.Handle("/api/v1/nodes/scan", handlers.NewNodeScanHandler(s.store, s.authManager, s.enforcer, s.log))
 
-	// Online mod search and 1-click install endpoints (MINE-25). This legacy
-	// JSON adapter delegates to the same shared operation as the generated
-	// ModBrowseService and is retained for the ADR 0012 deprecation window.
-	mux.Handle("/api/v1/servers/", s.modBrowseManager)
+	// Online mod search and 1-click install endpoints (MINE-25) are retired.
+	// The paths stay mounted for one release so old clients receive 410 Gone
+	// with the generated ModBrowseService successor, never a silent 404.
+	mux.Handle("/api/v1/servers/", handlers.NewDeprecatedModBrowseHandler(s.modBrowseManager))
 
 	// Packwiz Modpack Studio and Server Deployment Engine (MINE-30, MINE-31).
 	// The compatibility adapter and generated PackwizService share one operation.
@@ -803,7 +803,12 @@ func extractObjectID(req connect.AnyRequest, fieldName string) string {
 		return "*"
 	}
 	val := msg.ProtoReflect().Get(fd)
-	if str := val.String(); str != "" {
+	str := val.String()
+	// A ModBrowseService sentinel of "none" needs no special case here: the
+	// casbin matcher (internal/rbac/rbac.go:56) already lets a global "*" policy
+	// match a requested "none", and a per-server grant matches neither, so the
+	// retired adapter's "none" -> "*" mapping would change no decision.
+	if str != "" {
 		return str
 	}
 	return "*"

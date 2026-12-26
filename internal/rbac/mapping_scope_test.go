@@ -35,6 +35,33 @@ func TestListModulesIsScopedToServer(t *testing.T) {
 	}
 }
 
+// TestModBrowseProceduresAreScopedToServer pins the OSS-337 fix: the three
+// generated ModBrowseService procedures authorize mods/read or mods/create on
+// the server_id they carry, exactly like the retired REST adapter authorized
+// the server in its path. A regression to the global "*" object would let a
+// per-server subuser grant read or install on every server, so this test names
+// each procedure and its expected action.
+func TestModBrowseProceduresAreScopedToServer(t *testing.T) {
+	want := map[string]string{
+		"/carbonpanel.v1.ModBrowseService/SearchMods":     ActionRead,
+		"/carbonpanel.v1.ModBrowseService/GetModVersions": ActionRead,
+		"/carbonpanel.v1.ModBrowseService/InstallMods":    ActionCreate,
+	}
+	for proc, action := range want {
+		perm, ok := ProcedurePermissions[proc]
+		if !ok {
+			t.Errorf("%s has no permission mapping", proc)
+			continue
+		}
+		if perm.Resource != ResourceMods || perm.Action != action {
+			t.Errorf("%s mapping = %s/%s, want %s/%s", proc, perm.Resource, perm.Action, ResourceMods, action)
+		}
+		if perm.ObjectIDField != "server_id" {
+			t.Errorf("%s ObjectIDField = %q, want server_id", proc, perm.ObjectIDField)
+		}
+	}
+}
+
 // TestObjectScopedProceduresUseServerID guards the procedures that take a
 // server_id directly. These are the ones where a missing ObjectIDField would
 // mean a cross-server read or write.
