@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -409,6 +410,190 @@ func TestPackwizBakeRollsBackAfterTheClientLeaves(t *testing.T) {
 	require.Equal(t, storage.ModLoaderFabric, got.ModLoader)
 	require.Equal(t, "1.20.1", *cfg.Version)
 	require.Equal(t, "FABRIC", *cfg.Type)
+}
+
+// notPutBack is what the answer for a failed bake adds when its rollback failed.
+const notPutBack = `; the server's Minecraft version and mod loader could not be put back: ` +
+	`this deploy set them to "1.21.1" and "neoforge", so they may no longer match the server's files`
+
+// refuseWrites makes every write to the store fail as on a locked database, and
+// every read of a server fail, while the switch it returns for each is on.
+func (f *deployFixture) refuseWrites(t *testing.T) (locked, unreadable *atomic.Bool) {
+	t.Helper()
+	locked, unreadable = &atomic.Bool{}, &atomic.Bool{}
+	// Later in a statement than failDeploy's hook, so a switch that hook turns
+	// on already holds for the first write of the rollback.
+	require.NoError(t, f.store.DB().Callback().Update().Before("gorm:update").Register("test:locked", func(tx *gorm.DB) {
+		if locked.Load() {
+			_ = tx.AddError(errors.New("database is locked"))
+		}
+	}))
+	require.NoError(t, f.store.DB().Callback().Query().Before("gorm:query").Register("test:unreadable", func(tx *gorm.DB) {
+		if unreadable.Load() && tx.Statement.Table == "servers" {
+			_ = tx.AddError(errors.New("disk I/O error"))
+		}
+	}))
+	return locked, unreadable
+}
+
+// A bake fails after it wrote the version and loader, and its rollback then
+// fails or is skipped. The answer is the bake error, and after it notPutBack
+// unless the server is gone or has another version and loader by then.
+func TestPackwizBakeReportsARollbackThatFailed(t *testing.T) {
+	const failed = "ERROR: packwiz bake rollback failed after bake error: "
+	const values = `); server srv-deploy, from "1.21.1" "neoforge" back to "1.20.1" "fabric"`
+	deleteServer := func(t *testing.T, f *deployFixture) {
+		require.NoError(t, f.store.DeleteServer(context.Background(), f.server.ID))
+	}
+	newerRuntime := func(t *testing.T, f *deployFixture) {
+		server, _ := f.read(t)
+		server.MCVersion, server.ModLoader = "1.21.4", storage.ModLoaderQuilt
+		require.NoError(t, f.store.UpdateServer(context.Background(), server))
+	}
+	for _, tc := range []struct {
+		name           string
+		beforeRollback func(t *testing.T, f *deployFixture)
+		locked         bool   // the rollback's write finds the database locked
+		unreadable     bool   // and the server cannot be read either
+		note           string // what the answer adds to the bake error
+		version        string // what the server is left on, or blank when it is gone
+		loader         storage.ModLoader
+		logged         []string // what the log says about the rollback
+	}{
+		{name: "put back", version: "1.20.1", loader: storage.ModLoaderFabric},
+		{
+			name: "database locked", locked: true, note: notPutBack, version: "1.21.1", loader: storage.ModLoaderNeoForge,
+			logged: []string{failed + "database is locked (original: ", values},
+		},
+		{
+			name: "database locked and unreadable", locked: true, unreadable: true, note: notPutBack,
+			version: "1.21.1", loader: storage.ModLoaderNeoForge,
+			logged: []string{failed + "database is locked (original: ", values},
+		},
+		{
+			name: "database locked, newer version and loader", locked: true, beforeRollback: newerRuntime,
+			version: "1.21.4", loader: storage.ModLoaderQuilt,
+			logged: []string{failed + "database is locked (original: ", values},
+		},
+		{
+			name: "database locked, only the loader is newer", locked: true, version: "1.21.1", loader: storage.ModLoaderQuilt,
+			beforeRollback: func(t *testing.T, f *deployFixture) {
+				server, _ := f.read(t)
+				server.ModLoader = storage.ModLoaderQuilt
+				require.NoError(t, f.store.UpdateServer(context.Background(), server))
+			},
+			logged: []string{failed + "database is locked (original: ", values},
+		},
+		{
+			name: "database locked, only the version is newer", locked: true, version: "1.21.4", loader: storage.ModLoaderNeoForge,
+			beforeRollback: func(t *testing.T, f *deployFixture) {
+				server, _ := f.read(t)
+				server.MCVersion = "1.21.4"
+				require.NoError(t, f.store.UpdateServer(context.Background(), server))
+			},
+			logged: []string{failed + "database is locked (original: ", values},
+		},
+		{
+			name: "database locked, server deleted", locked: true, beforeRollback: deleteServer,
+			logged: []string{failed + "database is locked (original: ", values},
+		},
+		{
+			name: "config row deleted", note: notPutBack, version: "1.21.1", loader: storage.ModLoaderNeoForge,
+			beforeRollback: func(t *testing.T, f *deployFixture) {
+				require.NoError(t, f.store.DB().Where("server_id = ?", f.server.ID).Delete(&storage.ServerConfig{}).Error)
+			},
+			logged: []string{failed + "server config not found (original: ", values},
+		},
+		{
+			name: "server deleted", beforeRollback: deleteServer,
+			logged: []string{failed + "server not found (original: ", values},
+		},
+		{
+			name: "server deleted and unreadable", unreadable: true, beforeRollback: deleteServer,
+			logged: []string{failed + "server not found (original: ", values},
+		},
+		{
+			name: "newer version and loader", beforeRollback: newerRuntime, version: "1.21.4", loader: storage.ModLoaderQuilt,
+			logged: []string{"WARN: packwiz bake rollback skipped: server srv-deploy has a newer version or loader"},
+		},
+	} {
+		for _, transport := range []bool{false, true} {
+			name := tc.name
+			if transport {
+				name += ", transport node"
+			}
+			t.Run(name, func(t *testing.T) {
+				f := newDeployFixture(t, transport)
+				locked, unreadable := f.refuseWrites(t)
+				reached := false
+				f.failDeploy(t, "bake", func() {
+					reached = true
+					if tc.beforeRollback != nil {
+						tc.beforeRollback(t, f)
+					}
+					locked.Store(tc.locked)
+					unreadable.Store(tc.unreadable)
+				})
+
+				rec := f.deploy(t, "bake")
+				locked.Store(false)
+				unreadable.Store(false)
+				require.True(t, reached, "the deploy did not reach its rollback")
+				_, bakeErr := f.mgr.GetPack(f.pack.ID)
+				require.Error(t, bakeErr, "the bake did not fail on its missing pack")
+
+				require.Equal(t, http.StatusInternalServerError, rec.Code)
+				require.Equal(t, "text/plain; charset=utf-8", rec.Header().Get("Content-Type"))
+				require.Equal(t, "failed to bake to server: "+bakeErr.Error()+tc.note+"\n", rec.Body.String())
+
+				logs := strings.Join(f.handler.log.GetRecentLogs(), "\n")
+				if len(tc.logged) == 0 {
+					require.NotContains(t, logs, "rollback")
+				}
+				for _, want := range tc.logged {
+					require.Contains(t, logs, want)
+				}
+
+				got, err := f.store.GetServer(context.Background(), f.server.ID)
+				if tc.version == "" {
+					require.ErrorIs(t, err, storage.ErrServerNotFound)
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, tc.version, got.MCVersion)
+				require.Equal(t, tc.loader, got.ModLoader)
+			})
+		}
+	}
+}
+
+// The client leaves during a bake that then fails, and the rollback fails too.
+// The rollback is still tried, and what it could not do is still logged.
+func TestPackwizBakeLogsAFailedRollbackAfterTheClientLeaves(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
+	f := newDeployFixture(t, false)
+	locked, _ := f.refuseWrites(t)
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	// The download comes after the deploy's own write.
+	f.onDownload = func() {
+		leave()
+		locked.Store(true)
+	}
+	f.failBakes(t)
+
+	rec := f.deployWith(t, ctx, "bake")
+	locked.Store(false)
+	require.ErrorIs(t, ctx.Err(), context.Canceled, "the mod was not downloaded")
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	require.True(t, strings.HasPrefix(rec.Body.String(), "failed to bake to server: "), rec.Body.String())
+	require.True(t, strings.HasSuffix(rec.Body.String(), notPutBack+"\n"), rec.Body.String())
+	require.Contains(t, strings.Join(f.handler.log.GetRecentLogs(), "\n"),
+		"ERROR: packwiz bake rollback failed after bake error: database is locked (original: ")
+
+	got, _ := f.read(t)
+	require.Equal(t, "1.21.1", got.MCVersion)
+	require.Equal(t, storage.ModLoaderNeoForge, got.ModLoader)
 }
 
 // Two bakes of different packs overlap and both fail. Whatever the second one is
