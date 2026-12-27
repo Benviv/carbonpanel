@@ -1597,6 +1597,24 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no operation journal is modeled)"
     },
     {
+      "key": "PackwizService.AddContent",
+      "service": "PackwizService",
+      "method": "AddContent",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#addContent — explicit FailedPrecondition refusal; no content item is added"
+    },
+    {
+      "key": "PackwizService.AddContentUrl",
+      "service": "PackwizService",
+      "method": "AddContentUrl",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#addContentUrl — explicit FailedPrecondition refusal; no content URL is added"
+    },
+    {
       "key": "PackwizService.AddPackMod",
       "service": "PackwizService",
       "method": "AddPackMod",
@@ -1613,6 +1631,15 @@
       "stream": "unary",
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#addUrlMod — explicit FailedPrecondition refusal; no URL mod is added"
+    },
+    {
+      "key": "PackwizService.ApplyUpdates",
+      "service": "PackwizService",
+      "method": "ApplyUpdates",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#applyUpdates — explicit FailedPrecondition refusal; no content update is applied"
     },
     {
       "key": "PackwizService.BatchPackMods",
@@ -1651,6 +1678,15 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#createPack"
     },
     {
+      "key": "PackwizService.DeleteContent",
+      "service": "PackwizService",
+      "method": "DeleteContent",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#deleteContent — explicit FailedPrecondition refusal; no content item is removed"
+    },
+    {
       "key": "PackwizService.DeletePack",
       "service": "PackwizService",
       "method": "DeletePack",
@@ -1658,6 +1694,15 @@
       "stream": "unary",
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#deletePack"
+    },
+    {
+      "key": "PackwizService.DeletePackFile",
+      "service": "PackwizService",
+      "method": "DeletePackFile",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#deletePackFile"
     },
     {
       "key": "PackwizService.DeletePackMod",
@@ -1676,6 +1721,24 @@
       "stream": "unary",
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#getPack"
+    },
+    {
+      "key": "PackwizService.ListContentVersions",
+      "service": "PackwizService",
+      "method": "ListContentVersions",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#listContentVersions — explicit FailedPrecondition refusal; no external provider is contacted"
+    },
+    {
+      "key": "PackwizService.ListPackFiles",
+      "service": "PackwizService",
+      "method": "ListPackFiles",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#listPackFiles"
     },
     {
       "key": "PackwizService.ListPacks",
@@ -1705,6 +1768,24 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#refreshPack"
     },
     {
+      "key": "PackwizService.SavePackFile",
+      "service": "PackwizService",
+      "method": "SavePackFile",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#savePackFile"
+    },
+    {
+      "key": "PackwizService.SearchContent",
+      "service": "PackwizService",
+      "method": "SearchContent",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#searchContent — explicit FailedPrecondition refusal; no external provider is contacted"
+    },
+    {
       "key": "PackwizService.SetDatapackFolder",
       "service": "PackwizService",
       "method": "SetDatapackFolder",
@@ -1721,6 +1802,15 @@
       "stream": "unary",
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#setMcVersion"
+    },
+    {
+      "key": "PackwizService.UpdateContent",
+      "service": "PackwizService",
+      "method": "UpdateContent",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#updateContent — explicit FailedPrecondition refusal; no content item is changed"
     },
     {
       "key": "PackwizService.UpdatePack",
@@ -3359,6 +3449,14 @@
       "status": "unavailable",
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no operation journal is modeled)"
     },
+    "PackwizService.AddContent": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#addContent — explicit FailedPrecondition refusal; no content item is added"
+    },
+    "PackwizService.AddContentUrl": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#addContentUrl — explicit FailedPrecondition refusal; no content URL is added"
+    },
     "PackwizService.AddPackMod": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#addPackMod — explicit FailedPrecondition refusal; no pack mod is added"
@@ -3366,6 +3464,10 @@
     "PackwizService.AddUrlMod": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#addUrlMod — explicit FailedPrecondition refusal; no URL mod is added"
+    },
+    "PackwizService.ApplyUpdates": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#applyUpdates — explicit FailedPrecondition refusal; no content update is applied"
     },
     "PackwizService.BatchPackMods": {
       "status": "modeled",
@@ -3383,9 +3485,17 @@
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#createPack"
     },
+    "PackwizService.DeleteContent": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#deleteContent — explicit FailedPrecondition refusal; no content item is removed"
+    },
     "PackwizService.DeletePack": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#deletePack"
+    },
+    "PackwizService.DeletePackFile": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#deletePackFile"
     },
     "PackwizService.DeletePackMod": {
       "status": "modeled",
@@ -3394,6 +3504,14 @@
     "PackwizService.GetPack": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#getPack"
+    },
+    "PackwizService.ListContentVersions": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#listContentVersions — explicit FailedPrecondition refusal; no external provider is contacted"
+    },
+    "PackwizService.ListPackFiles": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#listPackFiles"
     },
     "PackwizService.ListPacks": {
       "status": "modeled",
@@ -3407,6 +3525,14 @@
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#refreshPack"
     },
+    "PackwizService.SavePackFile": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#savePackFile"
+    },
+    "PackwizService.SearchContent": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#searchContent — explicit FailedPrecondition refusal; no external provider is contacted"
+    },
     "PackwizService.SetDatapackFolder": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#setDatapackFolder"
@@ -3414,6 +3540,10 @@
     "PackwizService.SetMcVersion": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#setMcVersion"
+    },
+    "PackwizService.UpdateContent": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#updateContent — explicit FailedPrecondition refusal; no content item is changed"
     },
     "PackwizService.UpdatePack": {
       "status": "modeled",

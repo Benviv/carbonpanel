@@ -17,7 +17,7 @@ import type { Message } from '@bufbuild/protobuf';
 export const file_carbonpanel_v1_packwiz: GenFile =
 	/*@__PURE__*/
 	fileDesc(
-		'ChxjYXJib25wYW5lbC92MS9wYWNrd2l6LnByb3RvEg5jYXJib25wYW5lbC52MSKvAQoLUGFja1N1bW1hcnkSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIOCgZhdXRob3IYAyABKAkSDwoHdmVyc2lvbhgEIAEoCRISCgptY192ZXJzaW9uGAUgASgJEhIKCm1vZF9sb2FkZXIYBiABKAkSFgoObG9hZGVyX3ZlcnNpb24YByABKAkSEQoJbW9kX2NvdW50GAggASgFEhIKCnVwZGF0ZWRfYXQYCSABKAkiuQIKB1BhY2tNb2QSDAoEc2x1ZxgBIAEoCRIMCgRuYW1lGAIgASgJEhEKCWZpbGVfbmFtZRgDIAEoCRIMCgRzaWRlGAQgASgJEhAKCHBsYXRmb3JtGAUgASgJEhIKCnByb2plY3RfaWQYBiABKAkSEgoKdmVyc2lvbl9pZBgHIAEoCRIUCgxkb3dubG9hZF91cmwYCCABKAkSEQoJZmlsZV9zaXplGAkgASgDEg4KBnBpbm5lZBgKIAEoCBIMCgRraW5kGAsgASgJEhAKCG9wdGlvbmFsGAwgASgIEg8KB2RlZmF1bHQYDSABKAgSGgoSb3B0aW9uX2Rlc2NyaXB0aW9uGA4gASgJEgwKBGhhc2gYDyABKAkSEwoLaGFzaF9mb3JtYXQYECABKAkSDgoGc2hhNTEyGBEgASgJIvACCgRQYWNrEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDgoGYXV0aG9yGAMgASgJEg8KB3ZlcnNpb24YBCABKAkSEgoKbWNfdmVyc2lvbhgFIAEoCRISCgptb2RfbG9hZGVyGAYgASgJEhYKDmxvYWRlcl92ZXJzaW9uGAcgASgJEhIKCnVwZGF0ZWRfYXQYCCABKAkSJQoEbW9kcxgJIAMoCzIXLmNhcmJvbnBhbmVsLnYxLlBhY2tNb2QSKgoJZGF0YXBhY2tzGAogAygLMhcuY2FyYm9ucGFuZWwudjEuUGFja01vZBIuCg1yZXNvdXJjZXBhY2tzGAsgAygLMhcuY2FyYm9ucGFuZWwudjEuUGFja01vZBIsCgtzaGFkZXJwYWNrcxgMIAMoCzIXLmNhcmJvbnBhbmVsLnYxLlBhY2tNb2QSFwoPZGF0YXBhY2tfZm9sZGVyGA0gASgJEg8KB29wdGlvbnMYDiABKAkiuwIKClBhY2tVcGRhdGUSDAoEc2x1ZxgBIAEoCRIMCgRuYW1lGAIgASgJEgwKBGtpbmQYAyABKAkSEAoIcGxhdGZvcm0YBCABKAkSGgoSY3VycmVudF92ZXJzaW9uX2lkGAUgASgJEhkKEWxhdGVzdF92ZXJzaW9uX2lkGAYgASgJEhgKEGxhdGVzdF9maWxlX25hbWUYByABKAkSGwoTbGF0ZXN0X2Rvd25sb2FkX3VybBgIIAEoCRIaChJsYXRlc3RfaGFzaF9mb3JtYXQYCSABKAkSEwoLbGF0ZXN0X2hhc2gYCiABKAkSFQoNbGF0ZXN0X3NoYTUxMhgLIAEoCRIRCgljaGFuZ2Vsb2cYDCABKAkSGAoQdXBkYXRlX2F2YWlsYWJsZRgNIAEoCBIOCgZwaW5uZWQYDiABKAgiEgoQTGlzdFBhY2tzUmVxdWVzdCI/ChFMaXN0UGFja3NSZXNwb25zZRIqCgVwYWNrcxgBIAMoCzIbLmNhcmJvbnBhbmVsLnYxLlBhY2tTdW1tYXJ5IiEKDkdldFBhY2tSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkiNQoPR2V0UGFja1Jlc3BvbnNlEiIKBHBhY2sYASABKAsyFC5jYXJib25wYW5lbC52MS5QYWNrIjEKEENsb25lUGFja1JlcXVlc3QSDwoHcGFja19pZBgBIAEoCRIMCgRuYW1lGAIgASgJIjcKEUNsb25lUGFja1Jlc3BvbnNlEiIKBHBhY2sYASABKAsyFC5jYXJib25wYW5lbC52MS5QYWNrIiUKElJlZnJlc2hQYWNrUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJIjcKE1JlZnJlc2hQYWNrUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBIPCgdtZXNzYWdlGAIgASgJIjQKE0NoZWNrVXBkYXRlc1JlcXVlc3QSDwoHcGFja19pZBgBIAEoCRIMCgRraW5kGAIgASgJIkMKFENoZWNrVXBkYXRlc1Jlc3BvbnNlEisKB3VwZGF0ZXMYASADKAsyGi5jYXJib25wYW5lbC52MS5QYWNrVXBkYXRlIiQKEURlbGV0ZVBhY2tSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkiJQoSRGVsZXRlUGFja1Jlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgijAEKEUFkZFBhY2tNb2RSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkSJAoDbW9kGAIgASgLMhcuY2FyYm9ucGFuZWwudjEuUGFja01vZBIcChRyZXNvbHZlX2RlcGVuZGVuY2llcxgDIAEoCBIOCgZsb2FkZXIYBCABKAkSEgoKbWNfdmVyc2lvbhgFIAEoCSJ1ChFQYWNrRGVwZW5kZW5jeVJlZhISCgpwcm9qZWN0X2lkGAEgASgJEhIKCnZlcnNpb25faWQYAiABKAkSDQoFdGl0bGUYAyABKAkSFwoPZGVwZW5kZW5jeV90eXBlGAQgASgJEhAKCHBsYXRmb3JtGAUgASgJIrwBChJBZGRQYWNrTW9kUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBIYChBkZXBlbmRlbmN5X2Vycm9yGAIgASgJEjMKEmFkZGVkX2RlcGVuZGVuY2llcxgDIAMoCzIXLmNhcmJvbnBhbmVsLnYxLlBhY2tNb2QSDwoHc2tpcHBlZBgEIAMoCRI1Cgp1bnJlc29sdmVkGAUgAygLMiEuY2FyYm9ucGFuZWwudjEuUGFja0RlcGVuZGVuY3lSZWYieAoQQWRkVXJsTW9kUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSEQoJZmlsZV9uYW1lGAMgASgJEhQKDGRvd25sb2FkX3VybBgEIAEoCRIMCgRzaWRlGAUgASgJEg4KBnBpbm5lZBgGIAEoCCI5ChFBZGRVcmxNb2RSZXNwb25zZRIkCgNtb2QYASABKAsyFy5jYXJib25wYW5lbC52MS5QYWNrTW9kIlMKFFVwZGF0ZVBhY2tNb2RSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkSDAoEc2x1ZxgCIAEoCRIMCgRzaWRlGAMgASgJEg4KBnBpbm5lZBgEIAEoCCIoChVVcGRhdGVQYWNrTW9kUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCCI1ChREZWxldGVQYWNrTW9kUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEgwKBHNsdWcYAiABKAkiKAoVRGVsZXRlUGFja01vZFJlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgiVAoUQmF0Y2hQYWNrTW9kc1JlcXVlc3QSDwoHcGFja19pZBgBIAEoCRIOCgZhY3Rpb24YAiABKAkSDQoFc2x1Z3MYAyADKAkSDAoEc2lkZRgEIAEoCSJYChJCYXRjaFBhY2tNb2RSZXN1bHQSDAoEc2x1ZxgBIAEoCRIPCgdzdWNjZXNzGAIgASgIEg8KB21lc3NhZ2UYAyABKAkSEgoKZXJyb3JfY29kZRgEIAEoCSJsChVCYXRjaFBhY2tNb2RzUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBINCgVjb3VudBgCIAEoBRIzCgdyZXN1bHRzGAMgAygLMiIuY2FyYm9ucGFuZWwudjEuQmF0Y2hQYWNrTW9kUmVzdWx0IjcKEUNyZWF0ZVBhY2tSZXF1ZXN0EiIKBHBhY2sYASABKAsyFC5jYXJib25wYW5lbC52MS5QYWNrIjgKEkNyZWF0ZVBhY2tSZXNwb25zZRIiCgRwYWNrGAEgASgLMhQuY2FyYm9ucGFuZWwudjEuUGFjayJIChFVcGRhdGVQYWNrUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEiIKBHBhY2sYAiABKAsyFC5jYXJib25wYW5lbC52MS5QYWNrIiUKElVwZGF0ZVBhY2tSZXNwb25zZRIPCgdzdWNjZXNzGAEgASgIIjsKGFNldERhdGFwYWNrRm9sZGVyUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEg4KBmZvbGRlchgCIAEoCSI8ChlTZXREYXRhcGFja0ZvbGRlclJlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgSDgoGZm9sZGVyGAIgASgJImgKDFN0YWxlTW9kSW5mbxIMCgRzbHVnGAEgASgJEgwKBG5hbWUYAiABKAkSEAoIcGxhdGZvcm0YAyABKAkSGgoSY3VycmVudF92ZXJzaW9uX2lkGAQgASgJEg4KBnJlYXNvbhgFIAEoCSKKAQoLU3RhbGVSZXBvcnQSDwoHcGFja19pZBgBIAEoCRITCgtwcmV2aW91c19tYxgCIAEoCRIOCgZuZXdfbWMYAyABKAkSMAoKc3RhbGVfbW9kcxgEIAMoCzIcLmNhcmJvbnBhbmVsLnYxLlN0YWxlTW9kSW5mbxITCgtzdGFsZV9jb3VudBgFIAEoBSLCAQoQTWlncmF0aW9uTW9kSXRlbRIMCgRzbHVnGAEgASgJEgwKBG5hbWUYAiABKAkSEAoIcGxhdGZvcm0YAyABKAkSGgoSY3VycmVudF92ZXJzaW9uX2lkGAQgASgJEhkKEXRhcmdldF92ZXJzaW9uX2lkGAUgASgJEhgKEHRhcmdldF9maWxlX25hbWUYBiABKAkSGwoTdGFyZ2V0X2Rvd25sb2FkX3VybBgHIAEoCRISCgpjb21wYXRpYmxlGAggASgIIvIBCg9NaWdyYXRpb25SZXBvcnQSDwoHcGFja19pZBgBIAEoCRISCgpjdXJyZW50X21jGAIgASgJEhYKDmN1cnJlbnRfbG9hZGVyGAMgASgJEhEKCXRhcmdldF9tYxgEIAEoCRIVCg10YXJnZXRfbG9hZGVyGAUgASgJEhIKCnRvdGFsX21vZHMYBiABKAUSGAoQY29tcGF0aWJsZV9jb3VudBgHIAEoBRIaChJpbmNvbXBhdGlibGVfY291bnQYCCABKAUSLgoEbW9kcxgJIAMoCzIgLmNhcmJvbnBhbmVsLnYxLk1pZ3JhdGlvbk1vZEl0ZW0iSAoTU2V0TWNWZXJzaW9uUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEhEKCXRhcmdldF9tYxgCIAEoCRINCgVhcHBseRgDIAEoCCKPAQoUU2V0TWNWZXJzaW9uUmVzcG9uc2USKgoFc3RhbGUYASABKAsyGy5jYXJib25wYW5lbC52MS5TdGFsZVJlcG9ydBIyCgltaWdyYXRpb24YAiABKAsyHy5jYXJib25wYW5lbC52MS5NaWdyYXRpb25SZXBvcnQSFwoPbWlncmF0aW9uX2Vycm9yGAMgASgJIl4KEk1pZ3JhdGVQYWNrUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEhEKCXRhcmdldF9tYxgCIAEoCRIVCg10YXJnZXRfbG9hZGVyGAMgASgJEg0KBWFwcGx5GAQgASgIIkYKE01pZ3JhdGVQYWNrUmVzcG9uc2USLwoGcmVwb3J0GAEgASgLMh8uY2FyYm9ucGFuZWwudjEuTWlncmF0aW9uUmVwb3J0MpALCg5QYWNrd2l6U2VydmljZRJQCglMaXN0UGFja3MSIC5jYXJib25wYW5lbC52MS5MaXN0UGFja3NSZXF1ZXN0GiEuY2FyYm9ucGFuZWwudjEuTGlzdFBhY2tzUmVzcG9uc2USSgoHR2V0UGFjaxIeLmNhcmJvbnBhbmVsLnYxLkdldFBhY2tSZXF1ZXN0Gh8uY2FyYm9ucGFuZWwudjEuR2V0UGFja1Jlc3BvbnNlElAKCUNsb25lUGFjaxIgLmNhcmJvbnBhbmVsLnYxLkNsb25lUGFja1JlcXVlc3QaIS5jYXJib25wYW5lbC52MS5DbG9uZVBhY2tSZXNwb25zZRJWCgtSZWZyZXNoUGFjaxIiLmNhcmJvbnBhbmVsLnYxLlJlZnJlc2hQYWNrUmVxdWVzdBojLmNhcmJvbnBhbmVsLnYxLlJlZnJlc2hQYWNrUmVzcG9uc2USWQoMQ2hlY2tVcGRhdGVzEiMuY2FyYm9ucGFuZWwudjEuQ2hlY2tVcGRhdGVzUmVxdWVzdBokLmNhcmJvbnBhbmVsLnYxLkNoZWNrVXBkYXRlc1Jlc3BvbnNlElMKCkRlbGV0ZVBhY2sSIS5jYXJib25wYW5lbC52MS5EZWxldGVQYWNrUmVxdWVzdBoiLmNhcmJvbnBhbmVsLnYxLkRlbGV0ZVBhY2tSZXNwb25zZRJTCgpBZGRQYWNrTW9kEiEuY2FyYm9ucGFuZWwudjEuQWRkUGFja01vZFJlcXVlc3QaIi5jYXJib25wYW5lbC52MS5BZGRQYWNrTW9kUmVzcG9uc2USUAoJQWRkVXJsTW9kEiAuY2FyYm9ucGFuZWwudjEuQWRkVXJsTW9kUmVxdWVzdBohLmNhcmJvbnBhbmVsLnYxLkFkZFVybE1vZFJlc3BvbnNlElwKDVVwZGF0ZVBhY2tNb2QSJC5jYXJib25wYW5lbC52MS5VcGRhdGVQYWNrTW9kUmVxdWVzdBolLmNhcmJvbnBhbmVsLnYxLlVwZGF0ZVBhY2tNb2RSZXNwb25zZRJcCg1EZWxldGVQYWNrTW9kEiQuY2FyYm9ucGFuZWwudjEuRGVsZXRlUGFja01vZFJlcXVlc3QaJS5jYXJib25wYW5lbC52MS5EZWxldGVQYWNrTW9kUmVzcG9uc2USXAoNQmF0Y2hQYWNrTW9kcxIkLmNhcmJvbnBhbmVsLnYxLkJhdGNoUGFja01vZHNSZXF1ZXN0GiUuY2FyYm9ucGFuZWwudjEuQmF0Y2hQYWNrTW9kc1Jlc3BvbnNlElMKCkNyZWF0ZVBhY2sSIS5jYXJib25wYW5lbC52MS5DcmVhdGVQYWNrUmVxdWVzdBoiLmNhcmJvbnBhbmVsLnYxLkNyZWF0ZVBhY2tSZXNwb25zZRJTCgpVcGRhdGVQYWNrEiEuY2FyYm9ucGFuZWwudjEuVXBkYXRlUGFja1JlcXVlc3QaIi5jYXJib25wYW5lbC52MS5VcGRhdGVQYWNrUmVzcG9uc2USaAoRU2V0RGF0YXBhY2tGb2xkZXISKC5jYXJib25wYW5lbC52MS5TZXREYXRhcGFja0ZvbGRlclJlcXVlc3QaKS5jYXJib25wYW5lbC52MS5TZXREYXRhcGFja0ZvbGRlclJlc3BvbnNlElkKDFNldE1jVmVyc2lvbhIjLmNhcmJvbnBhbmVsLnYxLlNldE1jVmVyc2lvblJlcXVlc3QaJC5jYXJib25wYW5lbC52MS5TZXRNY1ZlcnNpb25SZXNwb25zZRJWCgtNaWdyYXRlUGFjaxIiLmNhcmJvbnBhbmVsLnYxLk1pZ3JhdGVQYWNrUmVxdWVzdBojLmNhcmJvbnBhbmVsLnYxLk1pZ3JhdGVQYWNrUmVzcG9uc2VCSFpGZ2l0aHViLmNvbS9hdGhOZGV2L2NhcmJvbi1wYW5lbC9wa2cvcHJvdG8vY2FyYm9ucGFuZWwvdjE7Y2FyYm9ucGFuZWx2MWIGcHJvdG8z'
+		'ChxjYXJib25wYW5lbC92MS9wYWNrd2l6LnByb3RvEg5jYXJib25wYW5lbC52MSKvAQoLUGFja1N1bW1hcnkSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIOCgZhdXRob3IYAyABKAkSDwoHdmVyc2lvbhgEIAEoCRISCgptY192ZXJzaW9uGAUgASgJEhIKCm1vZF9sb2FkZXIYBiABKAkSFgoObG9hZGVyX3ZlcnNpb24YByABKAkSEQoJbW9kX2NvdW50GAggASgFEhIKCnVwZGF0ZWRfYXQYCSABKAkiuQIKB1BhY2tNb2QSDAoEc2x1ZxgBIAEoCRIMCgRuYW1lGAIgASgJEhEKCWZpbGVfbmFtZRgDIAEoCRIMCgRzaWRlGAQgASgJEhAKCHBsYXRmb3JtGAUgASgJEhIKCnByb2plY3RfaWQYBiABKAkSEgoKdmVyc2lvbl9pZBgHIAEoCRIUCgxkb3dubG9hZF91cmwYCCABKAkSEQoJZmlsZV9zaXplGAkgASgDEg4KBnBpbm5lZBgKIAEoCBIMCgRraW5kGAsgASgJEhAKCG9wdGlvbmFsGAwgASgIEg8KB2RlZmF1bHQYDSABKAgSGgoSb3B0aW9uX2Rlc2NyaXB0aW9uGA4gASgJEgwKBGhhc2gYDyABKAkSEwoLaGFzaF9mb3JtYXQYECABKAkSDgoGc2hhNTEyGBEgASgJIvACCgRQYWNrEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDgoGYXV0aG9yGAMgASgJEg8KB3ZlcnNpb24YBCABKAkSEgoKbWNfdmVyc2lvbhgFIAEoCRISCgptb2RfbG9hZGVyGAYgASgJEhYKDmxvYWRlcl92ZXJzaW9uGAcgASgJEhIKCnVwZGF0ZWRfYXQYCCABKAkSJQoEbW9kcxgJIAMoCzIXLmNhcmJvbnBhbmVsLnYxLlBhY2tNb2QSKgoJZGF0YXBhY2tzGAogAygLMhcuY2FyYm9ucGFuZWwudjEuUGFja01vZBIuCg1yZXNvdXJjZXBhY2tzGAsgAygLMhcuY2FyYm9ucGFuZWwudjEuUGFja01vZBIsCgtzaGFkZXJwYWNrcxgMIAMoCzIXLmNhcmJvbnBhbmVsLnYxLlBhY2tNb2QSFwoPZGF0YXBhY2tfZm9sZGVyGA0gASgJEg8KB29wdGlvbnMYDiABKAkiuwIKClBhY2tVcGRhdGUSDAoEc2x1ZxgBIAEoCRIMCgRuYW1lGAIgASgJEgwKBGtpbmQYAyABKAkSEAoIcGxhdGZvcm0YBCABKAkSGgoSY3VycmVudF92ZXJzaW9uX2lkGAUgASgJEhkKEWxhdGVzdF92ZXJzaW9uX2lkGAYgASgJEhgKEGxhdGVzdF9maWxlX25hbWUYByABKAkSGwoTbGF0ZXN0X2Rvd25sb2FkX3VybBgIIAEoCRIaChJsYXRlc3RfaGFzaF9mb3JtYXQYCSABKAkSEwoLbGF0ZXN0X2hhc2gYCiABKAkSFQoNbGF0ZXN0X3NoYTUxMhgLIAEoCRIRCgljaGFuZ2Vsb2cYDCABKAkSGAoQdXBkYXRlX2F2YWlsYWJsZRgNIAEoCBIOCgZwaW5uZWQYDiABKAgiEgoQTGlzdFBhY2tzUmVxdWVzdCI/ChFMaXN0UGFja3NSZXNwb25zZRIqCgVwYWNrcxgBIAMoCzIbLmNhcmJvbnBhbmVsLnYxLlBhY2tTdW1tYXJ5IiEKDkdldFBhY2tSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkiNQoPR2V0UGFja1Jlc3BvbnNlEiIKBHBhY2sYASABKAsyFC5jYXJib25wYW5lbC52MS5QYWNrIjEKEENsb25lUGFja1JlcXVlc3QSDwoHcGFja19pZBgBIAEoCRIMCgRuYW1lGAIgASgJIjcKEUNsb25lUGFja1Jlc3BvbnNlEiIKBHBhY2sYASABKAsyFC5jYXJib25wYW5lbC52MS5QYWNrIiUKElJlZnJlc2hQYWNrUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJIjcKE1JlZnJlc2hQYWNrUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBIPCgdtZXNzYWdlGAIgASgJIjQKE0NoZWNrVXBkYXRlc1JlcXVlc3QSDwoHcGFja19pZBgBIAEoCRIMCgRraW5kGAIgASgJIkMKFENoZWNrVXBkYXRlc1Jlc3BvbnNlEisKB3VwZGF0ZXMYASADKAsyGi5jYXJib25wYW5lbC52MS5QYWNrVXBkYXRlIiQKEURlbGV0ZVBhY2tSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkiJQoSRGVsZXRlUGFja1Jlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgijAEKEUFkZFBhY2tNb2RSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkSJAoDbW9kGAIgASgLMhcuY2FyYm9ucGFuZWwudjEuUGFja01vZBIcChRyZXNvbHZlX2RlcGVuZGVuY2llcxgDIAEoCBIOCgZsb2FkZXIYBCABKAkSEgoKbWNfdmVyc2lvbhgFIAEoCSJ1ChFQYWNrRGVwZW5kZW5jeVJlZhISCgpwcm9qZWN0X2lkGAEgASgJEhIKCnZlcnNpb25faWQYAiABKAkSDQoFdGl0bGUYAyABKAkSFwoPZGVwZW5kZW5jeV90eXBlGAQgASgJEhAKCHBsYXRmb3JtGAUgASgJIrwBChJBZGRQYWNrTW9kUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBIYChBkZXBlbmRlbmN5X2Vycm9yGAIgASgJEjMKEmFkZGVkX2RlcGVuZGVuY2llcxgDIAMoCzIXLmNhcmJvbnBhbmVsLnYxLlBhY2tNb2QSDwoHc2tpcHBlZBgEIAMoCRI1Cgp1bnJlc29sdmVkGAUgAygLMiEuY2FyYm9ucGFuZWwudjEuUGFja0RlcGVuZGVuY3lSZWYieAoQQWRkVXJsTW9kUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSEQoJZmlsZV9uYW1lGAMgASgJEhQKDGRvd25sb2FkX3VybBgEIAEoCRIMCgRzaWRlGAUgASgJEg4KBnBpbm5lZBgGIAEoCCI5ChFBZGRVcmxNb2RSZXNwb25zZRIkCgNtb2QYASABKAsyFy5jYXJib25wYW5lbC52MS5QYWNrTW9kIlMKFFVwZGF0ZVBhY2tNb2RSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkSDAoEc2x1ZxgCIAEoCRIMCgRzaWRlGAMgASgJEg4KBnBpbm5lZBgEIAEoCCIoChVVcGRhdGVQYWNrTW9kUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCCI1ChREZWxldGVQYWNrTW9kUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEgwKBHNsdWcYAiABKAkiKAoVRGVsZXRlUGFja01vZFJlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgiVAoUQmF0Y2hQYWNrTW9kc1JlcXVlc3QSDwoHcGFja19pZBgBIAEoCRIOCgZhY3Rpb24YAiABKAkSDQoFc2x1Z3MYAyADKAkSDAoEc2lkZRgEIAEoCSJYChJCYXRjaFBhY2tNb2RSZXN1bHQSDAoEc2x1ZxgBIAEoCRIPCgdzdWNjZXNzGAIgASgIEg8KB21lc3NhZ2UYAyABKAkSEgoKZXJyb3JfY29kZRgEIAEoCSJsChVCYXRjaFBhY2tNb2RzUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBINCgVjb3VudBgCIAEoBRIzCgdyZXN1bHRzGAMgAygLMiIuY2FyYm9ucGFuZWwudjEuQmF0Y2hQYWNrTW9kUmVzdWx0IjcKEUNyZWF0ZVBhY2tSZXF1ZXN0EiIKBHBhY2sYASABKAsyFC5jYXJib25wYW5lbC52MS5QYWNrIjgKEkNyZWF0ZVBhY2tSZXNwb25zZRIiCgRwYWNrGAEgASgLMhQuY2FyYm9ucGFuZWwudjEuUGFjayJIChFVcGRhdGVQYWNrUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEiIKBHBhY2sYAiABKAsyFC5jYXJib25wYW5lbC52MS5QYWNrIiUKElVwZGF0ZVBhY2tSZXNwb25zZRIPCgdzdWNjZXNzGAEgASgIIjsKGFNldERhdGFwYWNrRm9sZGVyUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEg4KBmZvbGRlchgCIAEoCSI8ChlTZXREYXRhcGFja0ZvbGRlclJlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgSDgoGZm9sZGVyGAIgASgJImgKDFN0YWxlTW9kSW5mbxIMCgRzbHVnGAEgASgJEgwKBG5hbWUYAiABKAkSEAoIcGxhdGZvcm0YAyABKAkSGgoSY3VycmVudF92ZXJzaW9uX2lkGAQgASgJEg4KBnJlYXNvbhgFIAEoCSKKAQoLU3RhbGVSZXBvcnQSDwoHcGFja19pZBgBIAEoCRITCgtwcmV2aW91c19tYxgCIAEoCRIOCgZuZXdfbWMYAyABKAkSMAoKc3RhbGVfbW9kcxgEIAMoCzIcLmNhcmJvbnBhbmVsLnYxLlN0YWxlTW9kSW5mbxITCgtzdGFsZV9jb3VudBgFIAEoBSLCAQoQTWlncmF0aW9uTW9kSXRlbRIMCgRzbHVnGAEgASgJEgwKBG5hbWUYAiABKAkSEAoIcGxhdGZvcm0YAyABKAkSGgoSY3VycmVudF92ZXJzaW9uX2lkGAQgASgJEhkKEXRhcmdldF92ZXJzaW9uX2lkGAUgASgJEhgKEHRhcmdldF9maWxlX25hbWUYBiABKAkSGwoTdGFyZ2V0X2Rvd25sb2FkX3VybBgHIAEoCRISCgpjb21wYXRpYmxlGAggASgIIvIBCg9NaWdyYXRpb25SZXBvcnQSDwoHcGFja19pZBgBIAEoCRISCgpjdXJyZW50X21jGAIgASgJEhYKDmN1cnJlbnRfbG9hZGVyGAMgASgJEhEKCXRhcmdldF9tYxgEIAEoCRIVCg10YXJnZXRfbG9hZGVyGAUgASgJEhIKCnRvdGFsX21vZHMYBiABKAUSGAoQY29tcGF0aWJsZV9jb3VudBgHIAEoBRIaChJpbmNvbXBhdGlibGVfY291bnQYCCABKAUSLgoEbW9kcxgJIAMoCzIgLmNhcmJvbnBhbmVsLnYxLk1pZ3JhdGlvbk1vZEl0ZW0iSAoTU2V0TWNWZXJzaW9uUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEhEKCXRhcmdldF9tYxgCIAEoCRINCgVhcHBseRgDIAEoCCKPAQoUU2V0TWNWZXJzaW9uUmVzcG9uc2USKgoFc3RhbGUYASABKAsyGy5jYXJib25wYW5lbC52MS5TdGFsZVJlcG9ydBIyCgltaWdyYXRpb24YAiABKAsyHy5jYXJib25wYW5lbC52MS5NaWdyYXRpb25SZXBvcnQSFwoPbWlncmF0aW9uX2Vycm9yGAMgASgJIl4KEk1pZ3JhdGVQYWNrUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEhEKCXRhcmdldF9tYxgCIAEoCRIVCg10YXJnZXRfbG9hZGVyGAMgASgJEg0KBWFwcGx5GAQgASgIIkYKE01pZ3JhdGVQYWNrUmVzcG9uc2USLwoGcmVwb3J0GAEgASgLMh8uY2FyYm9ucGFuZWwudjEuTWlncmF0aW9uUmVwb3J0ItEBChNBcHBseVVwZGF0ZXNSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkSDAoEc2x1ZxgCIAEoCRIMCgRraW5kGAMgASgJEhkKEXRhcmdldF92ZXJzaW9uX2lkGAQgASgJEhgKEHRhcmdldF9maWxlX25hbWUYBSABKAkSEgoKdGFyZ2V0X3VybBgGIAEoCRITCgtoYXNoX2Zvcm1hdBgHIAEoCRIMCgRoYXNoGAggASgJEg4KBnNoYTUxMhgJIAEoCRIRCglhcHBseV9hbGwYCiABKAgiPgoUQXBwbHlVcGRhdGVzUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBIVCg11cGRhdGVkX2NvdW50GAIgASgFIk4KDFBhY2tGaWxlSW5mbxIMCgRwYXRoGAEgASgJEgwKBHNpemUYAiABKAMSEAoIbW9kX3RpbWUYAyABKAkSEAoIY2F0ZWdvcnkYBCABKAkiJwoUTGlzdFBhY2tGaWxlc1JlcXVlc3QSDwoHcGFja19pZBgBIAEoCSJEChVMaXN0UGFja0ZpbGVzUmVzcG9uc2USKwoFZmlsZXMYASADKAsyHC5jYXJib25wYW5lbC52MS5QYWNrRmlsZUluZm8iRQoTU2F2ZVBhY2tGaWxlUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEgwKBHBhdGgYAiABKAkSDwoHY29udGVudBgDIAEoCSI1ChRTYXZlUGFja0ZpbGVSZXNwb25zZRIPCgdzdWNjZXNzGAEgASgIEgwKBHBhdGgYAiABKAkiNgoVRGVsZXRlUGFja0ZpbGVSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkSDAoEcGF0aBgCIAEoCSIpChZEZWxldGVQYWNrRmlsZVJlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgiiQEKFFNlYXJjaENvbnRlbnRSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkSDAoEa2luZBgCIAEoCRINCgVxdWVyeRgDIAEoCRIUCgxnYW1lX3ZlcnNpb24YBCABKAkSDgoGbG9hZGVyGAUgASgJEg4KBm9mZnNldBgGIAEoBRINCgVsaW1pdBgHIAEoBSK1AQoTQ29udGVudFNlYXJjaFJlc3VsdBIKCgJpZBgBIAEoCRIMCgRzbHVnGAIgASgJEg0KBXRpdGxlGAMgASgJEhMKC2Rlc2NyaXB0aW9uGAQgASgJEhAKCGljb25fdXJsGAUgASgJEg4KBmF1dGhvchgGIAEoCRIRCglkb3dubG9hZHMYByABKAMSFAoMcHJvamVjdF90eXBlGAggASgJEhUKDWdhbWVfdmVyc2lvbnMYCSADKAkihQEKFVNlYXJjaENvbnRlbnRSZXNwb25zZRIMCgRraW5kGAEgASgJEhQKDGdhbWVfdmVyc2lvbhgCIAEoCRISCgp0b3RhbF9oaXRzGAMgASgFEjQKB3Jlc3VsdHMYBCADKAsyIy5jYXJib25wYW5lbC52MS5Db250ZW50U2VhcmNoUmVzdWx0InUKGkxpc3RDb250ZW50VmVyc2lvbnNSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkSEgoKcHJvamVjdF9pZBgCIAEoCRIMCgRraW5kGAMgASgJEhQKDGdhbWVfdmVyc2lvbhgEIAEoCRIOCgZsb2FkZXIYBSABKAkiggIKDkNvbnRlbnRWZXJzaW9uEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSFgoOdmVyc2lvbl9udW1iZXIYAyABKAkSFAoMdmVyc2lvbl90eXBlGAQgASgJEhUKDWdhbWVfdmVyc2lvbnMYBSADKAkSDwoHbG9hZGVycxgGIAMoCRIRCglmaWxlX25hbWUYByABKAkSFAoMZG93bmxvYWRfdXJsGAggASgJEhEKCWZpbGVfc2l6ZRgJIAEoAxITCgtoYXNoX2Zvcm1hdBgKIAEoCRIMCgRoYXNoGAsgASgJEg4KBnNoYTUxMhgMIAEoCRIRCgljaGFuZ2Vsb2cYDSABKAkiTwobTGlzdENvbnRlbnRWZXJzaW9uc1Jlc3BvbnNlEjAKCHZlcnNpb25zGAEgAygLMh4uY2FyYm9ucGFuZWwudjEuQ29udGVudFZlcnNpb24iSwoRQWRkQ29udGVudFJlcXVlc3QSDwoHcGFja19pZBgBIAEoCRIlCgRpdGVtGAIgASgLMhcuY2FyYm9ucGFuZWwudjEuUGFja01vZCIzChJBZGRDb250ZW50UmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBIMCgRzbHVnGAIgASgJIskBChRBZGRDb250ZW50VXJsUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEgwKBGtpbmQYAiABKAkSDAoEbmFtZRgDIAEoCRIRCglmaWxlX25hbWUYBCABKAkSFAoMZG93bmxvYWRfdXJsGAUgASgJEgwKBHNpZGUYBiABKAkSDgoGcGlubmVkGAcgASgIEhAKCG9wdGlvbmFsGAggASgIEg8KB2RlZmF1bHQYCSABKAgSGgoSb3B0aW9uX2Rlc2NyaXB0aW9uGAogASgJIj4KFUFkZENvbnRlbnRVcmxSZXNwb25zZRIlCgRpdGVtGAEgASgLMhcuY2FyYm9ucGFuZWwudjEuUGFja01vZCKcAwoMQ29udGVudFBhdGNoEhEKBG5hbWUYASABKAlIAIgBARIWCglmaWxlX25hbWUYAiABKAlIAYgBARIRCgRzaWRlGAMgASgJSAKIAQESEwoGcGlubmVkGAQgASgISAOIAQESFQoIb3B0aW9uYWwYBSABKAhIBIgBARIUCgdkZWZhdWx0GAYgASgISAWIAQESHwoSb3B0aW9uX2Rlc2NyaXB0aW9uGAcgASgJSAaIAQESGQoMZG93bmxvYWRfdXJsGAggASgJSAeIAQESGAoLaGFzaF9mb3JtYXQYCSABKAlICIgBARIRCgRoYXNoGAogASgJSAmIAQESEwoGc2hhNTEyGAsgASgJSAqIAQFCBwoFX25hbWVCDAoKX2ZpbGVfbmFtZUIHCgVfc2lkZUIJCgdfcGlubmVkQgsKCV9vcHRpb25hbEIKCghfZGVmYXVsdEIVChNfb3B0aW9uX2Rlc2NyaXB0aW9uQg8KDV9kb3dubG9hZF91cmxCDgoMX2hhc2hfZm9ybWF0QgcKBV9oYXNoQgkKB19zaGE1MTIicAoUVXBkYXRlQ29udGVudFJlcXVlc3QSDwoHcGFja19pZBgBIAEoCRIMCgRraW5kGAIgASgJEgwKBHNsdWcYAyABKAkSKwoFcGF0Y2gYBCABKAsyHC5jYXJib25wYW5lbC52MS5Db250ZW50UGF0Y2giKAoVVXBkYXRlQ29udGVudFJlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgiQwoURGVsZXRlQ29udGVudFJlcXVlc3QSDwoHcGFja19pZBgBIAEoCRIMCgRraW5kGAIgASgJEgwKBHNsdWcYAyABKAkiKAoVRGVsZXRlQ29udGVudFJlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgywhIKDlBhY2t3aXpTZXJ2aWNlElAKCUxpc3RQYWNrcxIgLmNhcmJvbnBhbmVsLnYxLkxpc3RQYWNrc1JlcXVlc3QaIS5jYXJib25wYW5lbC52MS5MaXN0UGFja3NSZXNwb25zZRJKCgdHZXRQYWNrEh4uY2FyYm9ucGFuZWwudjEuR2V0UGFja1JlcXVlc3QaHy5jYXJib25wYW5lbC52MS5HZXRQYWNrUmVzcG9uc2USUAoJQ2xvbmVQYWNrEiAuY2FyYm9ucGFuZWwudjEuQ2xvbmVQYWNrUmVxdWVzdBohLmNhcmJvbnBhbmVsLnYxLkNsb25lUGFja1Jlc3BvbnNlElYKC1JlZnJlc2hQYWNrEiIuY2FyYm9ucGFuZWwudjEuUmVmcmVzaFBhY2tSZXF1ZXN0GiMuY2FyYm9ucGFuZWwudjEuUmVmcmVzaFBhY2tSZXNwb25zZRJZCgxDaGVja1VwZGF0ZXMSIy5jYXJib25wYW5lbC52MS5DaGVja1VwZGF0ZXNSZXF1ZXN0GiQuY2FyYm9ucGFuZWwudjEuQ2hlY2tVcGRhdGVzUmVzcG9uc2USUwoKRGVsZXRlUGFjaxIhLmNhcmJvbnBhbmVsLnYxLkRlbGV0ZVBhY2tSZXF1ZXN0GiIuY2FyYm9ucGFuZWwudjEuRGVsZXRlUGFja1Jlc3BvbnNlElMKCkFkZFBhY2tNb2QSIS5jYXJib25wYW5lbC52MS5BZGRQYWNrTW9kUmVxdWVzdBoiLmNhcmJvbnBhbmVsLnYxLkFkZFBhY2tNb2RSZXNwb25zZRJQCglBZGRVcmxNb2QSIC5jYXJib25wYW5lbC52MS5BZGRVcmxNb2RSZXF1ZXN0GiEuY2FyYm9ucGFuZWwudjEuQWRkVXJsTW9kUmVzcG9uc2USXAoNVXBkYXRlUGFja01vZBIkLmNhcmJvbnBhbmVsLnYxLlVwZGF0ZVBhY2tNb2RSZXF1ZXN0GiUuY2FyYm9ucGFuZWwudjEuVXBkYXRlUGFja01vZFJlc3BvbnNlElwKDURlbGV0ZVBhY2tNb2QSJC5jYXJib25wYW5lbC52MS5EZWxldGVQYWNrTW9kUmVxdWVzdBolLmNhcmJvbnBhbmVsLnYxLkRlbGV0ZVBhY2tNb2RSZXNwb25zZRJcCg1CYXRjaFBhY2tNb2RzEiQuY2FyYm9ucGFuZWwudjEuQmF0Y2hQYWNrTW9kc1JlcXVlc3QaJS5jYXJib25wYW5lbC52MS5CYXRjaFBhY2tNb2RzUmVzcG9uc2USUwoKQ3JlYXRlUGFjaxIhLmNhcmJvbnBhbmVsLnYxLkNyZWF0ZVBhY2tSZXF1ZXN0GiIuY2FyYm9ucGFuZWwudjEuQ3JlYXRlUGFja1Jlc3BvbnNlElMKClVwZGF0ZVBhY2sSIS5jYXJib25wYW5lbC52MS5VcGRhdGVQYWNrUmVxdWVzdBoiLmNhcmJvbnBhbmVsLnYxLlVwZGF0ZVBhY2tSZXNwb25zZRJoChFTZXREYXRhcGFja0ZvbGRlchIoLmNhcmJvbnBhbmVsLnYxLlNldERhdGFwYWNrRm9sZGVyUmVxdWVzdBopLmNhcmJvbnBhbmVsLnYxLlNldERhdGFwYWNrRm9sZGVyUmVzcG9uc2USWQoMU2V0TWNWZXJzaW9uEiMuY2FyYm9ucGFuZWwudjEuU2V0TWNWZXJzaW9uUmVxdWVzdBokLmNhcmJvbnBhbmVsLnYxLlNldE1jVmVyc2lvblJlc3BvbnNlElYKC01pZ3JhdGVQYWNrEiIuY2FyYm9ucGFuZWwudjEuTWlncmF0ZVBhY2tSZXF1ZXN0GiMuY2FyYm9ucGFuZWwudjEuTWlncmF0ZVBhY2tSZXNwb25zZRJZCgxBcHBseVVwZGF0ZXMSIy5jYXJib25wYW5lbC52MS5BcHBseVVwZGF0ZXNSZXF1ZXN0GiQuY2FyYm9ucGFuZWwudjEuQXBwbHlVcGRhdGVzUmVzcG9uc2USXAoNTGlzdFBhY2tGaWxlcxIkLmNhcmJvbnBhbmVsLnYxLkxpc3RQYWNrRmlsZXNSZXF1ZXN0GiUuY2FyYm9ucGFuZWwudjEuTGlzdFBhY2tGaWxlc1Jlc3BvbnNlElkKDFNhdmVQYWNrRmlsZRIjLmNhcmJvbnBhbmVsLnYxLlNhdmVQYWNrRmlsZVJlcXVlc3QaJC5jYXJib25wYW5lbC52MS5TYXZlUGFja0ZpbGVSZXNwb25zZRJfCg5EZWxldGVQYWNrRmlsZRIlLmNhcmJvbnBhbmVsLnYxLkRlbGV0ZVBhY2tGaWxlUmVxdWVzdBomLmNhcmJvbnBhbmVsLnYxLkRlbGV0ZVBhY2tGaWxlUmVzcG9uc2USXAoNU2VhcmNoQ29udGVudBIkLmNhcmJvbnBhbmVsLnYxLlNlYXJjaENvbnRlbnRSZXF1ZXN0GiUuY2FyYm9ucGFuZWwudjEuU2VhcmNoQ29udGVudFJlc3BvbnNlEm4KE0xpc3RDb250ZW50VmVyc2lvbnMSKi5jYXJib25wYW5lbC52MS5MaXN0Q29udGVudFZlcnNpb25zUmVxdWVzdBorLmNhcmJvbnBhbmVsLnYxLkxpc3RDb250ZW50VmVyc2lvbnNSZXNwb25zZRJTCgpBZGRDb250ZW50EiEuY2FyYm9ucGFuZWwudjEuQWRkQ29udGVudFJlcXVlc3QaIi5jYXJib25wYW5lbC52MS5BZGRDb250ZW50UmVzcG9uc2USXAoNQWRkQ29udGVudFVybBIkLmNhcmJvbnBhbmVsLnYxLkFkZENvbnRlbnRVcmxSZXF1ZXN0GiUuY2FyYm9ucGFuZWwudjEuQWRkQ29udGVudFVybFJlc3BvbnNlElwKDVVwZGF0ZUNvbnRlbnQSJC5jYXJib25wYW5lbC52MS5VcGRhdGVDb250ZW50UmVxdWVzdBolLmNhcmJvbnBhbmVsLnYxLlVwZGF0ZUNvbnRlbnRSZXNwb25zZRJcCg1EZWxldGVDb250ZW50EiQuY2FyYm9ucGFuZWwudjEuRGVsZXRlQ29udGVudFJlcXVlc3QaJS5jYXJib25wYW5lbC52MS5EZWxldGVDb250ZW50UmVzcG9uc2VCSFpGZ2l0aHViLmNvbS9hdGhOZGV2L2NhcmJvbi1wYW5lbC9wa2cvcHJvdG8vY2FyYm9ucGFuZWwvdjE7Y2FyYm9ucGFuZWx2MWIGcHJvdG8z'
 	);
 
 /**
@@ -1444,6 +1444,867 @@ export const MigratePackResponseSchema: GenMessage<MigratePackResponse> =
 	messageDesc(file_carbonpanel_v1_packwiz, 41);
 
 /**
+ * ApplyUpdatesRequest applies either a single content update (slug + target_version_id)
+ * or all available updates for a content kind (apply_all=true).
+ *
+ * @generated from message carbonpanel.v1.ApplyUpdatesRequest
+ */
+export type ApplyUpdatesRequest = Message<'carbonpanel.v1.ApplyUpdatesRequest'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+
+	/**
+	 * @generated from field: string slug = 2;
+	 */
+	slug: string;
+
+	/**
+	 * @generated from field: string kind = 3;
+	 */
+	kind: string;
+
+	/**
+	 * @generated from field: string target_version_id = 4;
+	 */
+	targetVersionId: string;
+
+	/**
+	 * @generated from field: string target_file_name = 5;
+	 */
+	targetFileName: string;
+
+	/**
+	 * @generated from field: string target_url = 6;
+	 */
+	targetUrl: string;
+
+	/**
+	 * @generated from field: string hash_format = 7;
+	 */
+	hashFormat: string;
+
+	/**
+	 * @generated from field: string hash = 8;
+	 */
+	hash: string;
+
+	/**
+	 * @generated from field: string sha512 = 9;
+	 */
+	sha512: string;
+
+	/**
+	 * @generated from field: bool apply_all = 10;
+	 */
+	applyAll: boolean;
+};
+
+/**
+ * Describes the message carbonpanel.v1.ApplyUpdatesRequest.
+ * Use `create(ApplyUpdatesRequestSchema)` to create a new message.
+ */
+export const ApplyUpdatesRequestSchema: GenMessage<ApplyUpdatesRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 42);
+
+/**
+ * ApplyUpdatesResponse reports success and, when apply_all=true, the count of updated items.
+ *
+ * @generated from message carbonpanel.v1.ApplyUpdatesResponse
+ */
+export type ApplyUpdatesResponse = Message<'carbonpanel.v1.ApplyUpdatesResponse'> & {
+	/**
+	 * @generated from field: bool success = 1;
+	 */
+	success: boolean;
+
+	/**
+	 * @generated from field: int32 updated_count = 2;
+	 */
+	updatedCount: number;
+};
+
+/**
+ * Describes the message carbonpanel.v1.ApplyUpdatesResponse.
+ * Use `create(ApplyUpdatesResponseSchema)` to create a new message.
+ */
+export const ApplyUpdatesResponseSchema: GenMessage<ApplyUpdatesResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 43);
+
+/**
+ * PackFileInfo describes an override file stored inside a pack.
+ *
+ * @generated from message carbonpanel.v1.PackFileInfo
+ */
+export type PackFileInfo = Message<'carbonpanel.v1.PackFileInfo'> & {
+	/**
+	 * @generated from field: string path = 1;
+	 */
+	path: string;
+
+	/**
+	 * @generated from field: int64 size = 2;
+	 */
+	size: bigint;
+
+	/**
+	 * @generated from field: string mod_time = 3;
+	 */
+	modTime: string;
+
+	/**
+	 * @generated from field: string category = 4;
+	 */
+	category: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.PackFileInfo.
+ * Use `create(PackFileInfoSchema)` to create a new message.
+ */
+export const PackFileInfoSchema: GenMessage<PackFileInfo> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 44);
+
+/**
+ * ListPackFilesRequest identifies a pack whose override files should be listed.
+ *
+ * @generated from message carbonpanel.v1.ListPackFilesRequest
+ */
+export type ListPackFilesRequest = Message<'carbonpanel.v1.ListPackFilesRequest'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.ListPackFilesRequest.
+ * Use `create(ListPackFilesRequestSchema)` to create a new message.
+ */
+export const ListPackFilesRequestSchema: GenMessage<ListPackFilesRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 45);
+
+/**
+ * ListPackFilesResponse lists the pack's override files.
+ *
+ * @generated from message carbonpanel.v1.ListPackFilesResponse
+ */
+export type ListPackFilesResponse = Message<'carbonpanel.v1.ListPackFilesResponse'> & {
+	/**
+	 * @generated from field: repeated carbonpanel.v1.PackFileInfo files = 1;
+	 */
+	files: PackFileInfo[];
+};
+
+/**
+ * Describes the message carbonpanel.v1.ListPackFilesResponse.
+ * Use `create(ListPackFilesResponseSchema)` to create a new message.
+ */
+export const ListPackFilesResponseSchema: GenMessage<ListPackFilesResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 46);
+
+/**
+ * SavePackFileRequest writes UTF-8 text content to a pack-relative path.
+ *
+ * @generated from message carbonpanel.v1.SavePackFileRequest
+ */
+export type SavePackFileRequest = Message<'carbonpanel.v1.SavePackFileRequest'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+
+	/**
+	 * @generated from field: string path = 2;
+	 */
+	path: string;
+
+	/**
+	 * @generated from field: string content = 3;
+	 */
+	content: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.SavePackFileRequest.
+ * Use `create(SavePackFileRequestSchema)` to create a new message.
+ */
+export const SavePackFileRequestSchema: GenMessage<SavePackFileRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 47);
+
+/**
+ * SavePackFileResponse acknowledges the written pack-relative path.
+ *
+ * @generated from message carbonpanel.v1.SavePackFileResponse
+ */
+export type SavePackFileResponse = Message<'carbonpanel.v1.SavePackFileResponse'> & {
+	/**
+	 * @generated from field: bool success = 1;
+	 */
+	success: boolean;
+
+	/**
+	 * @generated from field: string path = 2;
+	 */
+	path: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.SavePackFileResponse.
+ * Use `create(SavePackFileResponseSchema)` to create a new message.
+ */
+export const SavePackFileResponseSchema: GenMessage<SavePackFileResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 48);
+
+/**
+ * DeletePackFileRequest deletes an override file at a pack-relative path.
+ *
+ * @generated from message carbonpanel.v1.DeletePackFileRequest
+ */
+export type DeletePackFileRequest = Message<'carbonpanel.v1.DeletePackFileRequest'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+
+	/**
+	 * @generated from field: string path = 2;
+	 */
+	path: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.DeletePackFileRequest.
+ * Use `create(DeletePackFileRequestSchema)` to create a new message.
+ */
+export const DeletePackFileRequestSchema: GenMessage<DeletePackFileRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 49);
+
+/**
+ * DeletePackFileResponse acknowledges deletion.
+ *
+ * @generated from message carbonpanel.v1.DeletePackFileResponse
+ */
+export type DeletePackFileResponse = Message<'carbonpanel.v1.DeletePackFileResponse'> & {
+	/**
+	 * @generated from field: bool success = 1;
+	 */
+	success: boolean;
+};
+
+/**
+ * Describes the message carbonpanel.v1.DeletePackFileResponse.
+ * Use `create(DeletePackFileResponseSchema)` to create a new message.
+ */
+export const DeletePackFileResponseSchema: GenMessage<DeletePackFileResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 50);
+
+/**
+ * SearchContentRequest searches Modrinth for content matching a pack's version.
+ *
+ * @generated from message carbonpanel.v1.SearchContentRequest
+ */
+export type SearchContentRequest = Message<'carbonpanel.v1.SearchContentRequest'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+
+	/**
+	 * @generated from field: string kind = 2;
+	 */
+	kind: string;
+
+	/**
+	 * @generated from field: string query = 3;
+	 */
+	query: string;
+
+	/**
+	 * @generated from field: string game_version = 4;
+	 */
+	gameVersion: string;
+
+	/**
+	 * @generated from field: string loader = 5;
+	 */
+	loader: string;
+
+	/**
+	 * @generated from field: int32 offset = 6;
+	 */
+	offset: number;
+
+	/**
+	 * @generated from field: int32 limit = 7;
+	 */
+	limit: number;
+};
+
+/**
+ * Describes the message carbonpanel.v1.SearchContentRequest.
+ * Use `create(SearchContentRequestSchema)` to create a new message.
+ */
+export const SearchContentRequestSchema: GenMessage<SearchContentRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 51);
+
+/**
+ * ContentSearchResult is one Modrinth search hit.
+ *
+ * @generated from message carbonpanel.v1.ContentSearchResult
+ */
+export type ContentSearchResult = Message<'carbonpanel.v1.ContentSearchResult'> & {
+	/**
+	 * @generated from field: string id = 1;
+	 */
+	id: string;
+
+	/**
+	 * @generated from field: string slug = 2;
+	 */
+	slug: string;
+
+	/**
+	 * @generated from field: string title = 3;
+	 */
+	title: string;
+
+	/**
+	 * @generated from field: string description = 4;
+	 */
+	description: string;
+
+	/**
+	 * @generated from field: string icon_url = 5;
+	 */
+	iconUrl: string;
+
+	/**
+	 * @generated from field: string author = 6;
+	 */
+	author: string;
+
+	/**
+	 * @generated from field: int64 downloads = 7;
+	 */
+	downloads: bigint;
+
+	/**
+	 * @generated from field: string project_type = 8;
+	 */
+	projectType: string;
+
+	/**
+	 * @generated from field: repeated string game_versions = 9;
+	 */
+	gameVersions: string[];
+};
+
+/**
+ * Describes the message carbonpanel.v1.ContentSearchResult.
+ * Use `create(ContentSearchResultSchema)` to create a new message.
+ */
+export const ContentSearchResultSchema: GenMessage<ContentSearchResult> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 52);
+
+/**
+ * SearchContentResponse returns matching projects for the resolved kind and game version.
+ *
+ * @generated from message carbonpanel.v1.SearchContentResponse
+ */
+export type SearchContentResponse = Message<'carbonpanel.v1.SearchContentResponse'> & {
+	/**
+	 * @generated from field: string kind = 1;
+	 */
+	kind: string;
+
+	/**
+	 * @generated from field: string game_version = 2;
+	 */
+	gameVersion: string;
+
+	/**
+	 * @generated from field: int32 total_hits = 3;
+	 */
+	totalHits: number;
+
+	/**
+	 * @generated from field: repeated carbonpanel.v1.ContentSearchResult results = 4;
+	 */
+	results: ContentSearchResult[];
+};
+
+/**
+ * Describes the message carbonpanel.v1.SearchContentResponse.
+ * Use `create(SearchContentResponseSchema)` to create a new message.
+ */
+export const SearchContentResponseSchema: GenMessage<SearchContentResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 53);
+
+/**
+ * ListContentVersionsRequest lists installable versions for one Modrinth project.
+ *
+ * @generated from message carbonpanel.v1.ListContentVersionsRequest
+ */
+export type ListContentVersionsRequest = Message<'carbonpanel.v1.ListContentVersionsRequest'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+
+	/**
+	 * @generated from field: string project_id = 2;
+	 */
+	projectId: string;
+
+	/**
+	 * @generated from field: string kind = 3;
+	 */
+	kind: string;
+
+	/**
+	 * @generated from field: string game_version = 4;
+	 */
+	gameVersion: string;
+
+	/**
+	 * @generated from field: string loader = 5;
+	 */
+	loader: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.ListContentVersionsRequest.
+ * Use `create(ListContentVersionsRequestSchema)` to create a new message.
+ */
+export const ListContentVersionsRequestSchema: GenMessage<ListContentVersionsRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 54);
+
+/**
+ * ContentVersion is one installable file version returned by Modrinth.
+ *
+ * @generated from message carbonpanel.v1.ContentVersion
+ */
+export type ContentVersion = Message<'carbonpanel.v1.ContentVersion'> & {
+	/**
+	 * @generated from field: string id = 1;
+	 */
+	id: string;
+
+	/**
+	 * @generated from field: string name = 2;
+	 */
+	name: string;
+
+	/**
+	 * @generated from field: string version_number = 3;
+	 */
+	versionNumber: string;
+
+	/**
+	 * @generated from field: string version_type = 4;
+	 */
+	versionType: string;
+
+	/**
+	 * @generated from field: repeated string game_versions = 5;
+	 */
+	gameVersions: string[];
+
+	/**
+	 * @generated from field: repeated string loaders = 6;
+	 */
+	loaders: string[];
+
+	/**
+	 * @generated from field: string file_name = 7;
+	 */
+	fileName: string;
+
+	/**
+	 * @generated from field: string download_url = 8;
+	 */
+	downloadUrl: string;
+
+	/**
+	 * @generated from field: int64 file_size = 9;
+	 */
+	fileSize: bigint;
+
+	/**
+	 * @generated from field: string hash_format = 10;
+	 */
+	hashFormat: string;
+
+	/**
+	 * @generated from field: string hash = 11;
+	 */
+	hash: string;
+
+	/**
+	 * @generated from field: string sha512 = 12;
+	 */
+	sha512: string;
+
+	/**
+	 * @generated from field: string changelog = 13;
+	 */
+	changelog: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.ContentVersion.
+ * Use `create(ContentVersionSchema)` to create a new message.
+ */
+export const ContentVersionSchema: GenMessage<ContentVersion> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 55);
+
+/**
+ * ListContentVersionsResponse returns filtered versions for the project.
+ *
+ * @generated from message carbonpanel.v1.ListContentVersionsResponse
+ */
+export type ListContentVersionsResponse = Message<'carbonpanel.v1.ListContentVersionsResponse'> & {
+	/**
+	 * @generated from field: repeated carbonpanel.v1.ContentVersion versions = 1;
+	 */
+	versions: ContentVersion[];
+};
+
+/**
+ * Describes the message carbonpanel.v1.ListContentVersionsResponse.
+ * Use `create(ListContentVersionsResponseSchema)` to create a new message.
+ */
+export const ListContentVersionsResponseSchema: GenMessage<ListContentVersionsResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 56);
+
+/**
+ * AddContentRequest installs a tracked content item into a pack.
+ *
+ * @generated from message carbonpanel.v1.AddContentRequest
+ */
+export type AddContentRequest = Message<'carbonpanel.v1.AddContentRequest'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+
+	/**
+	 * @generated from field: carbonpanel.v1.PackMod item = 2;
+	 */
+	item?: PackMod | undefined;
+};
+
+/**
+ * Describes the message carbonpanel.v1.AddContentRequest.
+ * Use `create(AddContentRequestSchema)` to create a new message.
+ */
+export const AddContentRequestSchema: GenMessage<AddContentRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 57);
+
+/**
+ * AddContentResponse acknowledges installation with the stored slug.
+ *
+ * @generated from message carbonpanel.v1.AddContentResponse
+ */
+export type AddContentResponse = Message<'carbonpanel.v1.AddContentResponse'> & {
+	/**
+	 * @generated from field: bool success = 1;
+	 */
+	success: boolean;
+
+	/**
+	 * @generated from field: string slug = 2;
+	 */
+	slug: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.AddContentResponse.
+ * Use `create(AddContentResponseSchema)` to create a new message.
+ */
+export const AddContentResponseSchema: GenMessage<AddContentResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 58);
+
+/**
+ * AddContentUrlRequest installs a content item from a direct download URL.
+ *
+ * @generated from message carbonpanel.v1.AddContentUrlRequest
+ */
+export type AddContentUrlRequest = Message<'carbonpanel.v1.AddContentUrlRequest'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+
+	/**
+	 * @generated from field: string kind = 2;
+	 */
+	kind: string;
+
+	/**
+	 * @generated from field: string name = 3;
+	 */
+	name: string;
+
+	/**
+	 * @generated from field: string file_name = 4;
+	 */
+	fileName: string;
+
+	/**
+	 * @generated from field: string download_url = 5;
+	 */
+	downloadUrl: string;
+
+	/**
+	 * @generated from field: string side = 6;
+	 */
+	side: string;
+
+	/**
+	 * @generated from field: bool pinned = 7;
+	 */
+	pinned: boolean;
+
+	/**
+	 * @generated from field: bool optional = 8;
+	 */
+	optional: boolean;
+
+	/**
+	 * @generated from field: bool default = 9;
+	 */
+	default: boolean;
+
+	/**
+	 * @generated from field: string option_description = 10;
+	 */
+	optionDescription: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.AddContentUrlRequest.
+ * Use `create(AddContentUrlRequestSchema)` to create a new message.
+ */
+export const AddContentUrlRequestSchema: GenMessage<AddContentUrlRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 59);
+
+/**
+ * AddContentUrlResponse returns the installed content item.
+ *
+ * @generated from message carbonpanel.v1.AddContentUrlResponse
+ */
+export type AddContentUrlResponse = Message<'carbonpanel.v1.AddContentUrlResponse'> & {
+	/**
+	 * @generated from field: carbonpanel.v1.PackMod item = 1;
+	 */
+	item?: PackMod | undefined;
+};
+
+/**
+ * Describes the message carbonpanel.v1.AddContentUrlResponse.
+ * Use `create(AddContentUrlResponseSchema)` to create a new message.
+ */
+export const AddContentUrlResponseSchema: GenMessage<AddContentUrlResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 60);
+
+/**
+ * ContentPatch carries optional field updates for an existing content item.
+ *
+ * @generated from message carbonpanel.v1.ContentPatch
+ */
+export type ContentPatch = Message<'carbonpanel.v1.ContentPatch'> & {
+	/**
+	 * @generated from field: optional string name = 1;
+	 */
+	name?: string | undefined;
+
+	/**
+	 * @generated from field: optional string file_name = 2;
+	 */
+	fileName?: string | undefined;
+
+	/**
+	 * @generated from field: optional string side = 3;
+	 */
+	side?: string | undefined;
+
+	/**
+	 * @generated from field: optional bool pinned = 4;
+	 */
+	pinned?: boolean | undefined;
+
+	/**
+	 * @generated from field: optional bool optional = 5;
+	 */
+	optional?: boolean | undefined;
+
+	/**
+	 * @generated from field: optional bool default = 6;
+	 */
+	default?: boolean | undefined;
+
+	/**
+	 * @generated from field: optional string option_description = 7;
+	 */
+	optionDescription?: string | undefined;
+
+	/**
+	 * @generated from field: optional string download_url = 8;
+	 */
+	downloadUrl?: string | undefined;
+
+	/**
+	 * @generated from field: optional string hash_format = 9;
+	 */
+	hashFormat?: string | undefined;
+
+	/**
+	 * @generated from field: optional string hash = 10;
+	 */
+	hash?: string | undefined;
+
+	/**
+	 * @generated from field: optional string sha512 = 11;
+	 */
+	sha512?: string | undefined;
+};
+
+/**
+ * Describes the message carbonpanel.v1.ContentPatch.
+ * Use `create(ContentPatchSchema)` to create a new message.
+ */
+export const ContentPatchSchema: GenMessage<ContentPatch> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 61);
+
+/**
+ * UpdateContentRequest patches metadata on one content item.
+ *
+ * @generated from message carbonpanel.v1.UpdateContentRequest
+ */
+export type UpdateContentRequest = Message<'carbonpanel.v1.UpdateContentRequest'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+
+	/**
+	 * @generated from field: string kind = 2;
+	 */
+	kind: string;
+
+	/**
+	 * @generated from field: string slug = 3;
+	 */
+	slug: string;
+
+	/**
+	 * @generated from field: carbonpanel.v1.ContentPatch patch = 4;
+	 */
+	patch?: ContentPatch | undefined;
+};
+
+/**
+ * Describes the message carbonpanel.v1.UpdateContentRequest.
+ * Use `create(UpdateContentRequestSchema)` to create a new message.
+ */
+export const UpdateContentRequestSchema: GenMessage<UpdateContentRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 62);
+
+/**
+ * UpdateContentResponse acknowledges a content patch.
+ *
+ * @generated from message carbonpanel.v1.UpdateContentResponse
+ */
+export type UpdateContentResponse = Message<'carbonpanel.v1.UpdateContentResponse'> & {
+	/**
+	 * @generated from field: bool success = 1;
+	 */
+	success: boolean;
+};
+
+/**
+ * Describes the message carbonpanel.v1.UpdateContentResponse.
+ * Use `create(UpdateContentResponseSchema)` to create a new message.
+ */
+export const UpdateContentResponseSchema: GenMessage<UpdateContentResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 63);
+
+/**
+ * DeleteContentRequest removes one content item from a pack.
+ *
+ * @generated from message carbonpanel.v1.DeleteContentRequest
+ */
+export type DeleteContentRequest = Message<'carbonpanel.v1.DeleteContentRequest'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+
+	/**
+	 * @generated from field: string kind = 2;
+	 */
+	kind: string;
+
+	/**
+	 * @generated from field: string slug = 3;
+	 */
+	slug: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.DeleteContentRequest.
+ * Use `create(DeleteContentRequestSchema)` to create a new message.
+ */
+export const DeleteContentRequestSchema: GenMessage<DeleteContentRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 64);
+
+/**
+ * DeleteContentResponse acknowledges content removal.
+ *
+ * @generated from message carbonpanel.v1.DeleteContentResponse
+ */
+export type DeleteContentResponse = Message<'carbonpanel.v1.DeleteContentResponse'> & {
+	/**
+	 * @generated from field: bool success = 1;
+	 */
+	success: boolean;
+};
+
+/**
+ * Describes the message carbonpanel.v1.DeleteContentResponse.
+ * Use `create(DeleteContentResponseSchema)` to create a new message.
+ */
+export const DeleteContentResponseSchema: GenMessage<DeleteContentResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 65);
+
+/**
  * PackwizService is the generated control contract for Packwiz pack management.
  * It covers the JSON pack-control operations; binary upload/import, pack file
  * delivery and export archives remain HTTP per ADR 0012. The legacy
@@ -1612,5 +2473,105 @@ export const PackwizService: GenService<{
 		methodKind: 'unary';
 		input: typeof MigratePackRequestSchema;
 		output: typeof MigratePackResponseSchema;
+	};
+	/**
+	 * ApplyUpdates applies one update or all available updates for a content kind.
+	 *
+	 * @generated from rpc carbonpanel.v1.PackwizService.ApplyUpdates
+	 */
+	applyUpdates: {
+		methodKind: 'unary';
+		input: typeof ApplyUpdatesRequestSchema;
+		output: typeof ApplyUpdatesResponseSchema;
+	};
+	/**
+	 * ListPackFiles lists override files stored inside a pack.
+	 *
+	 * @generated from rpc carbonpanel.v1.PackwizService.ListPackFiles
+	 */
+	listPackFiles: {
+		methodKind: 'unary';
+		input: typeof ListPackFilesRequestSchema;
+		output: typeof ListPackFilesResponseSchema;
+	};
+	/**
+	 * SavePackFile writes a text override file at a pack-relative path.
+	 *
+	 * @generated from rpc carbonpanel.v1.PackwizService.SavePackFile
+	 */
+	savePackFile: {
+		methodKind: 'unary';
+		input: typeof SavePackFileRequestSchema;
+		output: typeof SavePackFileResponseSchema;
+	};
+	/**
+	 * DeletePackFile removes an override file at a pack-relative path.
+	 *
+	 * @generated from rpc carbonpanel.v1.PackwizService.DeletePackFile
+	 */
+	deletePackFile: {
+		methodKind: 'unary';
+		input: typeof DeletePackFileRequestSchema;
+		output: typeof DeletePackFileResponseSchema;
+	};
+	/**
+	 * SearchContent searches Modrinth for installable content of one kind.
+	 *
+	 * @generated from rpc carbonpanel.v1.PackwizService.SearchContent
+	 */
+	searchContent: {
+		methodKind: 'unary';
+		input: typeof SearchContentRequestSchema;
+		output: typeof SearchContentResponseSchema;
+	};
+	/**
+	 * ListContentVersions lists installable versions for a Modrinth project.
+	 *
+	 * @generated from rpc carbonpanel.v1.PackwizService.ListContentVersions
+	 */
+	listContentVersions: {
+		methodKind: 'unary';
+		input: typeof ListContentVersionsRequestSchema;
+		output: typeof ListContentVersionsResponseSchema;
+	};
+	/**
+	 * AddContent adds a tracked content item, resolving the newest compatible file when needed.
+	 *
+	 * @generated from rpc carbonpanel.v1.PackwizService.AddContent
+	 */
+	addContent: {
+		methodKind: 'unary';
+		input: typeof AddContentRequestSchema;
+		output: typeof AddContentResponseSchema;
+	};
+	/**
+	 * AddContentUrl adds a content item from a direct download URL.
+	 *
+	 * @generated from rpc carbonpanel.v1.PackwizService.AddContentUrl
+	 */
+	addContentUrl: {
+		methodKind: 'unary';
+		input: typeof AddContentUrlRequestSchema;
+		output: typeof AddContentUrlResponseSchema;
+	};
+	/**
+	 * UpdateContent patches metadata on an existing content item.
+	 *
+	 * @generated from rpc carbonpanel.v1.PackwizService.UpdateContent
+	 */
+	updateContent: {
+		methodKind: 'unary';
+		input: typeof UpdateContentRequestSchema;
+		output: typeof UpdateContentResponseSchema;
+	};
+	/**
+	 * DeleteContent removes a content item from a pack.
+	 *
+	 * @generated from rpc carbonpanel.v1.PackwizService.DeleteContent
+	 */
+	deleteContent: {
+		methodKind: 'unary';
+		input: typeof DeleteContentRequestSchema;
+		output: typeof DeleteContentResponseSchema;
 	};
 }> = /*@__PURE__*/ serviceDesc(file_carbonpanel_v1_packwiz, 0);

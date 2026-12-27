@@ -2841,6 +2841,1695 @@ func (x *MigratePackResponse) GetReport() *MigrationReport {
 	return nil
 }
 
+// ApplyUpdatesRequest applies either a single content update (slug + target_version_id)
+// or all available updates for a content kind (apply_all=true).
+type ApplyUpdatesRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	PackId          string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	Slug            string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
+	Kind            string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	TargetVersionId string                 `protobuf:"bytes,4,opt,name=target_version_id,json=targetVersionId,proto3" json:"target_version_id,omitempty"`
+	TargetFileName  string                 `protobuf:"bytes,5,opt,name=target_file_name,json=targetFileName,proto3" json:"target_file_name,omitempty"`
+	TargetUrl       string                 `protobuf:"bytes,6,opt,name=target_url,json=targetUrl,proto3" json:"target_url,omitempty"`
+	HashFormat      string                 `protobuf:"bytes,7,opt,name=hash_format,json=hashFormat,proto3" json:"hash_format,omitempty"`
+	Hash            string                 `protobuf:"bytes,8,opt,name=hash,proto3" json:"hash,omitempty"`
+	Sha512          string                 `protobuf:"bytes,9,opt,name=sha512,proto3" json:"sha512,omitempty"`
+	ApplyAll        bool                   `protobuf:"varint,10,opt,name=apply_all,json=applyAll,proto3" json:"apply_all,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ApplyUpdatesRequest) Reset() {
+	*x = ApplyUpdatesRequest{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApplyUpdatesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApplyUpdatesRequest) ProtoMessage() {}
+
+func (x *ApplyUpdatesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApplyUpdatesRequest.ProtoReflect.Descriptor instead.
+func (*ApplyUpdatesRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *ApplyUpdatesRequest) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+func (x *ApplyUpdatesRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *ApplyUpdatesRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *ApplyUpdatesRequest) GetTargetVersionId() string {
+	if x != nil {
+		return x.TargetVersionId
+	}
+	return ""
+}
+
+func (x *ApplyUpdatesRequest) GetTargetFileName() string {
+	if x != nil {
+		return x.TargetFileName
+	}
+	return ""
+}
+
+func (x *ApplyUpdatesRequest) GetTargetUrl() string {
+	if x != nil {
+		return x.TargetUrl
+	}
+	return ""
+}
+
+func (x *ApplyUpdatesRequest) GetHashFormat() string {
+	if x != nil {
+		return x.HashFormat
+	}
+	return ""
+}
+
+func (x *ApplyUpdatesRequest) GetHash() string {
+	if x != nil {
+		return x.Hash
+	}
+	return ""
+}
+
+func (x *ApplyUpdatesRequest) GetSha512() string {
+	if x != nil {
+		return x.Sha512
+	}
+	return ""
+}
+
+func (x *ApplyUpdatesRequest) GetApplyAll() bool {
+	if x != nil {
+		return x.ApplyAll
+	}
+	return false
+}
+
+// ApplyUpdatesResponse reports success and, when apply_all=true, the count of updated items.
+type ApplyUpdatesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Success       bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
+	UpdatedCount  int32                  `protobuf:"varint,2,opt,name=updated_count,json=updatedCount,proto3" json:"updated_count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApplyUpdatesResponse) Reset() {
+	*x = ApplyUpdatesResponse{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApplyUpdatesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApplyUpdatesResponse) ProtoMessage() {}
+
+func (x *ApplyUpdatesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApplyUpdatesResponse.ProtoReflect.Descriptor instead.
+func (*ApplyUpdatesResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *ApplyUpdatesResponse) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
+func (x *ApplyUpdatesResponse) GetUpdatedCount() int32 {
+	if x != nil {
+		return x.UpdatedCount
+	}
+	return 0
+}
+
+// PackFileInfo describes an override file stored inside a pack.
+type PackFileInfo struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Size          int64                  `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	ModTime       string                 `protobuf:"bytes,3,opt,name=mod_time,json=modTime,proto3" json:"mod_time,omitempty"`
+	Category      string                 `protobuf:"bytes,4,opt,name=category,proto3" json:"category,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PackFileInfo) Reset() {
+	*x = PackFileInfo{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PackFileInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PackFileInfo) ProtoMessage() {}
+
+func (x *PackFileInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PackFileInfo.ProtoReflect.Descriptor instead.
+func (*PackFileInfo) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *PackFileInfo) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *PackFileInfo) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *PackFileInfo) GetModTime() string {
+	if x != nil {
+		return x.ModTime
+	}
+	return ""
+}
+
+func (x *PackFileInfo) GetCategory() string {
+	if x != nil {
+		return x.Category
+	}
+	return ""
+}
+
+// ListPackFilesRequest identifies a pack whose override files should be listed.
+type ListPackFilesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PackId        string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPackFilesRequest) Reset() {
+	*x = ListPackFilesRequest{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPackFilesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPackFilesRequest) ProtoMessage() {}
+
+func (x *ListPackFilesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPackFilesRequest.ProtoReflect.Descriptor instead.
+func (*ListPackFilesRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *ListPackFilesRequest) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+// ListPackFilesResponse lists the pack's override files.
+type ListPackFilesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Files         []*PackFileInfo        `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPackFilesResponse) Reset() {
+	*x = ListPackFilesResponse{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPackFilesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPackFilesResponse) ProtoMessage() {}
+
+func (x *ListPackFilesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPackFilesResponse.ProtoReflect.Descriptor instead.
+func (*ListPackFilesResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *ListPackFilesResponse) GetFiles() []*PackFileInfo {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+// SavePackFileRequest writes UTF-8 text content to a pack-relative path.
+type SavePackFileRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PackId        string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Content       string                 `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SavePackFileRequest) Reset() {
+	*x = SavePackFileRequest{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SavePackFileRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SavePackFileRequest) ProtoMessage() {}
+
+func (x *SavePackFileRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SavePackFileRequest.ProtoReflect.Descriptor instead.
+func (*SavePackFileRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *SavePackFileRequest) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+func (x *SavePackFileRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *SavePackFileRequest) GetContent() string {
+	if x != nil {
+		return x.Content
+	}
+	return ""
+}
+
+// SavePackFileResponse acknowledges the written pack-relative path.
+type SavePackFileResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Success       bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
+	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SavePackFileResponse) Reset() {
+	*x = SavePackFileResponse{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SavePackFileResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SavePackFileResponse) ProtoMessage() {}
+
+func (x *SavePackFileResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SavePackFileResponse.ProtoReflect.Descriptor instead.
+func (*SavePackFileResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *SavePackFileResponse) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
+func (x *SavePackFileResponse) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+// DeletePackFileRequest deletes an override file at a pack-relative path.
+type DeletePackFileRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PackId        string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeletePackFileRequest) Reset() {
+	*x = DeletePackFileRequest{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeletePackFileRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeletePackFileRequest) ProtoMessage() {}
+
+func (x *DeletePackFileRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeletePackFileRequest.ProtoReflect.Descriptor instead.
+func (*DeletePackFileRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *DeletePackFileRequest) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+func (x *DeletePackFileRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+// DeletePackFileResponse acknowledges deletion.
+type DeletePackFileResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Success       bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeletePackFileResponse) Reset() {
+	*x = DeletePackFileResponse{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeletePackFileResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeletePackFileResponse) ProtoMessage() {}
+
+func (x *DeletePackFileResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeletePackFileResponse.ProtoReflect.Descriptor instead.
+func (*DeletePackFileResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *DeletePackFileResponse) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
+// SearchContentRequest searches Modrinth for content matching a pack's version.
+type SearchContentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PackId        string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	Query         string                 `protobuf:"bytes,3,opt,name=query,proto3" json:"query,omitempty"`
+	GameVersion   string                 `protobuf:"bytes,4,opt,name=game_version,json=gameVersion,proto3" json:"game_version,omitempty"`
+	Loader        string                 `protobuf:"bytes,5,opt,name=loader,proto3" json:"loader,omitempty"`
+	Offset        int32                  `protobuf:"varint,6,opt,name=offset,proto3" json:"offset,omitempty"`
+	Limit         int32                  `protobuf:"varint,7,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchContentRequest) Reset() {
+	*x = SearchContentRequest{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchContentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchContentRequest) ProtoMessage() {}
+
+func (x *SearchContentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchContentRequest.ProtoReflect.Descriptor instead.
+func (*SearchContentRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{51}
+}
+
+func (x *SearchContentRequest) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+func (x *SearchContentRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *SearchContentRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *SearchContentRequest) GetGameVersion() string {
+	if x != nil {
+		return x.GameVersion
+	}
+	return ""
+}
+
+func (x *SearchContentRequest) GetLoader() string {
+	if x != nil {
+		return x.Loader
+	}
+	return ""
+}
+
+func (x *SearchContentRequest) GetOffset() int32 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *SearchContentRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+// ContentSearchResult is one Modrinth search hit.
+type ContentSearchResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Slug          string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
+	Title         string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	Description   string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	IconUrl       string                 `protobuf:"bytes,5,opt,name=icon_url,json=iconUrl,proto3" json:"icon_url,omitempty"`
+	Author        string                 `protobuf:"bytes,6,opt,name=author,proto3" json:"author,omitempty"`
+	Downloads     int64                  `protobuf:"varint,7,opt,name=downloads,proto3" json:"downloads,omitempty"`
+	ProjectType   string                 `protobuf:"bytes,8,opt,name=project_type,json=projectType,proto3" json:"project_type,omitempty"`
+	GameVersions  []string               `protobuf:"bytes,9,rep,name=game_versions,json=gameVersions,proto3" json:"game_versions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContentSearchResult) Reset() {
+	*x = ContentSearchResult{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContentSearchResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContentSearchResult) ProtoMessage() {}
+
+func (x *ContentSearchResult) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContentSearchResult.ProtoReflect.Descriptor instead.
+func (*ContentSearchResult) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *ContentSearchResult) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ContentSearchResult) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *ContentSearchResult) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *ContentSearchResult) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *ContentSearchResult) GetIconUrl() string {
+	if x != nil {
+		return x.IconUrl
+	}
+	return ""
+}
+
+func (x *ContentSearchResult) GetAuthor() string {
+	if x != nil {
+		return x.Author
+	}
+	return ""
+}
+
+func (x *ContentSearchResult) GetDownloads() int64 {
+	if x != nil {
+		return x.Downloads
+	}
+	return 0
+}
+
+func (x *ContentSearchResult) GetProjectType() string {
+	if x != nil {
+		return x.ProjectType
+	}
+	return ""
+}
+
+func (x *ContentSearchResult) GetGameVersions() []string {
+	if x != nil {
+		return x.GameVersions
+	}
+	return nil
+}
+
+// SearchContentResponse returns matching projects for the resolved kind and game version.
+type SearchContentResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	GameVersion   string                 `protobuf:"bytes,2,opt,name=game_version,json=gameVersion,proto3" json:"game_version,omitempty"`
+	TotalHits     int32                  `protobuf:"varint,3,opt,name=total_hits,json=totalHits,proto3" json:"total_hits,omitempty"`
+	Results       []*ContentSearchResult `protobuf:"bytes,4,rep,name=results,proto3" json:"results,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchContentResponse) Reset() {
+	*x = SearchContentResponse{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchContentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchContentResponse) ProtoMessage() {}
+
+func (x *SearchContentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchContentResponse.ProtoReflect.Descriptor instead.
+func (*SearchContentResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *SearchContentResponse) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *SearchContentResponse) GetGameVersion() string {
+	if x != nil {
+		return x.GameVersion
+	}
+	return ""
+}
+
+func (x *SearchContentResponse) GetTotalHits() int32 {
+	if x != nil {
+		return x.TotalHits
+	}
+	return 0
+}
+
+func (x *SearchContentResponse) GetResults() []*ContentSearchResult {
+	if x != nil {
+		return x.Results
+	}
+	return nil
+}
+
+// ListContentVersionsRequest lists installable versions for one Modrinth project.
+type ListContentVersionsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PackId        string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	ProjectId     string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	GameVersion   string                 `protobuf:"bytes,4,opt,name=game_version,json=gameVersion,proto3" json:"game_version,omitempty"`
+	Loader        string                 `protobuf:"bytes,5,opt,name=loader,proto3" json:"loader,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListContentVersionsRequest) Reset() {
+	*x = ListContentVersionsRequest{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListContentVersionsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListContentVersionsRequest) ProtoMessage() {}
+
+func (x *ListContentVersionsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListContentVersionsRequest.ProtoReflect.Descriptor instead.
+func (*ListContentVersionsRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *ListContentVersionsRequest) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+func (x *ListContentVersionsRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *ListContentVersionsRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *ListContentVersionsRequest) GetGameVersion() string {
+	if x != nil {
+		return x.GameVersion
+	}
+	return ""
+}
+
+func (x *ListContentVersionsRequest) GetLoader() string {
+	if x != nil {
+		return x.Loader
+	}
+	return ""
+}
+
+// ContentVersion is one installable file version returned by Modrinth.
+type ContentVersion struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	VersionNumber string                 `protobuf:"bytes,3,opt,name=version_number,json=versionNumber,proto3" json:"version_number,omitempty"`
+	VersionType   string                 `protobuf:"bytes,4,opt,name=version_type,json=versionType,proto3" json:"version_type,omitempty"`
+	GameVersions  []string               `protobuf:"bytes,5,rep,name=game_versions,json=gameVersions,proto3" json:"game_versions,omitempty"`
+	Loaders       []string               `protobuf:"bytes,6,rep,name=loaders,proto3" json:"loaders,omitempty"`
+	FileName      string                 `protobuf:"bytes,7,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"`
+	DownloadUrl   string                 `protobuf:"bytes,8,opt,name=download_url,json=downloadUrl,proto3" json:"download_url,omitempty"`
+	FileSize      int64                  `protobuf:"varint,9,opt,name=file_size,json=fileSize,proto3" json:"file_size,omitempty"`
+	HashFormat    string                 `protobuf:"bytes,10,opt,name=hash_format,json=hashFormat,proto3" json:"hash_format,omitempty"`
+	Hash          string                 `protobuf:"bytes,11,opt,name=hash,proto3" json:"hash,omitempty"`
+	Sha512        string                 `protobuf:"bytes,12,opt,name=sha512,proto3" json:"sha512,omitempty"`
+	Changelog     string                 `protobuf:"bytes,13,opt,name=changelog,proto3" json:"changelog,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContentVersion) Reset() {
+	*x = ContentVersion{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContentVersion) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContentVersion) ProtoMessage() {}
+
+func (x *ContentVersion) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContentVersion.ProtoReflect.Descriptor instead.
+func (*ContentVersion) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *ContentVersion) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ContentVersion) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ContentVersion) GetVersionNumber() string {
+	if x != nil {
+		return x.VersionNumber
+	}
+	return ""
+}
+
+func (x *ContentVersion) GetVersionType() string {
+	if x != nil {
+		return x.VersionType
+	}
+	return ""
+}
+
+func (x *ContentVersion) GetGameVersions() []string {
+	if x != nil {
+		return x.GameVersions
+	}
+	return nil
+}
+
+func (x *ContentVersion) GetLoaders() []string {
+	if x != nil {
+		return x.Loaders
+	}
+	return nil
+}
+
+func (x *ContentVersion) GetFileName() string {
+	if x != nil {
+		return x.FileName
+	}
+	return ""
+}
+
+func (x *ContentVersion) GetDownloadUrl() string {
+	if x != nil {
+		return x.DownloadUrl
+	}
+	return ""
+}
+
+func (x *ContentVersion) GetFileSize() int64 {
+	if x != nil {
+		return x.FileSize
+	}
+	return 0
+}
+
+func (x *ContentVersion) GetHashFormat() string {
+	if x != nil {
+		return x.HashFormat
+	}
+	return ""
+}
+
+func (x *ContentVersion) GetHash() string {
+	if x != nil {
+		return x.Hash
+	}
+	return ""
+}
+
+func (x *ContentVersion) GetSha512() string {
+	if x != nil {
+		return x.Sha512
+	}
+	return ""
+}
+
+func (x *ContentVersion) GetChangelog() string {
+	if x != nil {
+		return x.Changelog
+	}
+	return ""
+}
+
+// ListContentVersionsResponse returns filtered versions for the project.
+type ListContentVersionsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Versions      []*ContentVersion      `protobuf:"bytes,1,rep,name=versions,proto3" json:"versions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListContentVersionsResponse) Reset() {
+	*x = ListContentVersionsResponse{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListContentVersionsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListContentVersionsResponse) ProtoMessage() {}
+
+func (x *ListContentVersionsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListContentVersionsResponse.ProtoReflect.Descriptor instead.
+func (*ListContentVersionsResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *ListContentVersionsResponse) GetVersions() []*ContentVersion {
+	if x != nil {
+		return x.Versions
+	}
+	return nil
+}
+
+// AddContentRequest installs a tracked content item into a pack.
+type AddContentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PackId        string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	Item          *PackMod               `protobuf:"bytes,2,opt,name=item,proto3" json:"item,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AddContentRequest) Reset() {
+	*x = AddContentRequest{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddContentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddContentRequest) ProtoMessage() {}
+
+func (x *AddContentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddContentRequest.ProtoReflect.Descriptor instead.
+func (*AddContentRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *AddContentRequest) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+func (x *AddContentRequest) GetItem() *PackMod {
+	if x != nil {
+		return x.Item
+	}
+	return nil
+}
+
+// AddContentResponse acknowledges installation with the stored slug.
+type AddContentResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Success       bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
+	Slug          string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AddContentResponse) Reset() {
+	*x = AddContentResponse{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddContentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddContentResponse) ProtoMessage() {}
+
+func (x *AddContentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddContentResponse.ProtoReflect.Descriptor instead.
+func (*AddContentResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *AddContentResponse) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
+func (x *AddContentResponse) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+// AddContentUrlRequest installs a content item from a direct download URL.
+type AddContentUrlRequest struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	PackId            string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	Kind              string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	Name              string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	FileName          string                 `protobuf:"bytes,4,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"`
+	DownloadUrl       string                 `protobuf:"bytes,5,opt,name=download_url,json=downloadUrl,proto3" json:"download_url,omitempty"`
+	Side              string                 `protobuf:"bytes,6,opt,name=side,proto3" json:"side,omitempty"`
+	Pinned            bool                   `protobuf:"varint,7,opt,name=pinned,proto3" json:"pinned,omitempty"`
+	Optional          bool                   `protobuf:"varint,8,opt,name=optional,proto3" json:"optional,omitempty"`
+	Default           bool                   `protobuf:"varint,9,opt,name=default,proto3" json:"default,omitempty"`
+	OptionDescription string                 `protobuf:"bytes,10,opt,name=option_description,json=optionDescription,proto3" json:"option_description,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *AddContentUrlRequest) Reset() {
+	*x = AddContentUrlRequest{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddContentUrlRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddContentUrlRequest) ProtoMessage() {}
+
+func (x *AddContentUrlRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddContentUrlRequest.ProtoReflect.Descriptor instead.
+func (*AddContentUrlRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *AddContentUrlRequest) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+func (x *AddContentUrlRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *AddContentUrlRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *AddContentUrlRequest) GetFileName() string {
+	if x != nil {
+		return x.FileName
+	}
+	return ""
+}
+
+func (x *AddContentUrlRequest) GetDownloadUrl() string {
+	if x != nil {
+		return x.DownloadUrl
+	}
+	return ""
+}
+
+func (x *AddContentUrlRequest) GetSide() string {
+	if x != nil {
+		return x.Side
+	}
+	return ""
+}
+
+func (x *AddContentUrlRequest) GetPinned() bool {
+	if x != nil {
+		return x.Pinned
+	}
+	return false
+}
+
+func (x *AddContentUrlRequest) GetOptional() bool {
+	if x != nil {
+		return x.Optional
+	}
+	return false
+}
+
+func (x *AddContentUrlRequest) GetDefault() bool {
+	if x != nil {
+		return x.Default
+	}
+	return false
+}
+
+func (x *AddContentUrlRequest) GetOptionDescription() string {
+	if x != nil {
+		return x.OptionDescription
+	}
+	return ""
+}
+
+// AddContentUrlResponse returns the installed content item.
+type AddContentUrlResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Item          *PackMod               `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AddContentUrlResponse) Reset() {
+	*x = AddContentUrlResponse{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddContentUrlResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddContentUrlResponse) ProtoMessage() {}
+
+func (x *AddContentUrlResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddContentUrlResponse.ProtoReflect.Descriptor instead.
+func (*AddContentUrlResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *AddContentUrlResponse) GetItem() *PackMod {
+	if x != nil {
+		return x.Item
+	}
+	return nil
+}
+
+// ContentPatch carries optional field updates for an existing content item.
+type ContentPatch struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Name              *string                `protobuf:"bytes,1,opt,name=name,proto3,oneof" json:"name,omitempty"`
+	FileName          *string                `protobuf:"bytes,2,opt,name=file_name,json=fileName,proto3,oneof" json:"file_name,omitempty"`
+	Side              *string                `protobuf:"bytes,3,opt,name=side,proto3,oneof" json:"side,omitempty"`
+	Pinned            *bool                  `protobuf:"varint,4,opt,name=pinned,proto3,oneof" json:"pinned,omitempty"`
+	Optional          *bool                  `protobuf:"varint,5,opt,name=optional,proto3,oneof" json:"optional,omitempty"`
+	Default           *bool                  `protobuf:"varint,6,opt,name=default,proto3,oneof" json:"default,omitempty"`
+	OptionDescription *string                `protobuf:"bytes,7,opt,name=option_description,json=optionDescription,proto3,oneof" json:"option_description,omitempty"`
+	DownloadUrl       *string                `protobuf:"bytes,8,opt,name=download_url,json=downloadUrl,proto3,oneof" json:"download_url,omitempty"`
+	HashFormat        *string                `protobuf:"bytes,9,opt,name=hash_format,json=hashFormat,proto3,oneof" json:"hash_format,omitempty"`
+	Hash              *string                `protobuf:"bytes,10,opt,name=hash,proto3,oneof" json:"hash,omitempty"`
+	Sha512            *string                `protobuf:"bytes,11,opt,name=sha512,proto3,oneof" json:"sha512,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ContentPatch) Reset() {
+	*x = ContentPatch{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContentPatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContentPatch) ProtoMessage() {}
+
+func (x *ContentPatch) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContentPatch.ProtoReflect.Descriptor instead.
+func (*ContentPatch) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *ContentPatch) GetName() string {
+	if x != nil && x.Name != nil {
+		return *x.Name
+	}
+	return ""
+}
+
+func (x *ContentPatch) GetFileName() string {
+	if x != nil && x.FileName != nil {
+		return *x.FileName
+	}
+	return ""
+}
+
+func (x *ContentPatch) GetSide() string {
+	if x != nil && x.Side != nil {
+		return *x.Side
+	}
+	return ""
+}
+
+func (x *ContentPatch) GetPinned() bool {
+	if x != nil && x.Pinned != nil {
+		return *x.Pinned
+	}
+	return false
+}
+
+func (x *ContentPatch) GetOptional() bool {
+	if x != nil && x.Optional != nil {
+		return *x.Optional
+	}
+	return false
+}
+
+func (x *ContentPatch) GetDefault() bool {
+	if x != nil && x.Default != nil {
+		return *x.Default
+	}
+	return false
+}
+
+func (x *ContentPatch) GetOptionDescription() string {
+	if x != nil && x.OptionDescription != nil {
+		return *x.OptionDescription
+	}
+	return ""
+}
+
+func (x *ContentPatch) GetDownloadUrl() string {
+	if x != nil && x.DownloadUrl != nil {
+		return *x.DownloadUrl
+	}
+	return ""
+}
+
+func (x *ContentPatch) GetHashFormat() string {
+	if x != nil && x.HashFormat != nil {
+		return *x.HashFormat
+	}
+	return ""
+}
+
+func (x *ContentPatch) GetHash() string {
+	if x != nil && x.Hash != nil {
+		return *x.Hash
+	}
+	return ""
+}
+
+func (x *ContentPatch) GetSha512() string {
+	if x != nil && x.Sha512 != nil {
+		return *x.Sha512
+	}
+	return ""
+}
+
+// UpdateContentRequest patches metadata on one content item.
+type UpdateContentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PackId        string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	Slug          string                 `protobuf:"bytes,3,opt,name=slug,proto3" json:"slug,omitempty"`
+	Patch         *ContentPatch          `protobuf:"bytes,4,opt,name=patch,proto3" json:"patch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateContentRequest) Reset() {
+	*x = UpdateContentRequest{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateContentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateContentRequest) ProtoMessage() {}
+
+func (x *UpdateContentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateContentRequest.ProtoReflect.Descriptor instead.
+func (*UpdateContentRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *UpdateContentRequest) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+func (x *UpdateContentRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *UpdateContentRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *UpdateContentRequest) GetPatch() *ContentPatch {
+	if x != nil {
+		return x.Patch
+	}
+	return nil
+}
+
+// UpdateContentResponse acknowledges a content patch.
+type UpdateContentResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Success       bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateContentResponse) Reset() {
+	*x = UpdateContentResponse{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateContentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateContentResponse) ProtoMessage() {}
+
+func (x *UpdateContentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateContentResponse.ProtoReflect.Descriptor instead.
+func (*UpdateContentResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *UpdateContentResponse) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
+// DeleteContentRequest removes one content item from a pack.
+type DeleteContentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PackId        string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	Slug          string                 `protobuf:"bytes,3,opt,name=slug,proto3" json:"slug,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteContentRequest) Reset() {
+	*x = DeleteContentRequest{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteContentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteContentRequest) ProtoMessage() {}
+
+func (x *DeleteContentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteContentRequest.ProtoReflect.Descriptor instead.
+func (*DeleteContentRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *DeleteContentRequest) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+func (x *DeleteContentRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *DeleteContentRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+// DeleteContentResponse acknowledges content removal.
+type DeleteContentResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Success       bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteContentResponse) Reset() {
+	*x = DeleteContentResponse{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteContentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteContentResponse) ProtoMessage() {}
+
+func (x *DeleteContentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteContentResponse.ProtoReflect.Descriptor instead.
+func (*DeleteContentResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *DeleteContentResponse) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
 var File_carbonpanel_v1_packwiz_proto protoreflect.FileDescriptor
 
 const file_carbonpanel_v1_packwiz_proto_rawDesc = "" +
@@ -3070,7 +4759,155 @@ const file_carbonpanel_v1_packwiz_proto_rawDesc = "" +
 	"\rtarget_loader\x18\x03 \x01(\tR\ftargetLoader\x12\x14\n" +
 	"\x05apply\x18\x04 \x01(\bR\x05apply\"N\n" +
 	"\x13MigratePackResponse\x127\n" +
-	"\x06report\x18\x01 \x01(\v2\x1f.carbonpanel.v1.MigrationReportR\x06report2\x90\v\n" +
+	"\x06report\x18\x01 \x01(\v2\x1f.carbonpanel.v1.MigrationReportR\x06report\"\xb5\x02\n" +
+	"\x13ApplyUpdatesRequest\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\x12\x12\n" +
+	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\x12*\n" +
+	"\x11target_version_id\x18\x04 \x01(\tR\x0ftargetVersionId\x12(\n" +
+	"\x10target_file_name\x18\x05 \x01(\tR\x0etargetFileName\x12\x1d\n" +
+	"\n" +
+	"target_url\x18\x06 \x01(\tR\ttargetUrl\x12\x1f\n" +
+	"\vhash_format\x18\a \x01(\tR\n" +
+	"hashFormat\x12\x12\n" +
+	"\x04hash\x18\b \x01(\tR\x04hash\x12\x16\n" +
+	"\x06sha512\x18\t \x01(\tR\x06sha512\x12\x1b\n" +
+	"\tapply_all\x18\n" +
+	" \x01(\bR\bapplyAll\"U\n" +
+	"\x14ApplyUpdatesResponse\x12\x18\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\x12#\n" +
+	"\rupdated_count\x18\x02 \x01(\x05R\fupdatedCount\"m\n" +
+	"\fPackFileInfo\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x19\n" +
+	"\bmod_time\x18\x03 \x01(\tR\amodTime\x12\x1a\n" +
+	"\bcategory\x18\x04 \x01(\tR\bcategory\"/\n" +
+	"\x14ListPackFilesRequest\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\"K\n" +
+	"\x15ListPackFilesResponse\x122\n" +
+	"\x05files\x18\x01 \x03(\v2\x1c.carbonpanel.v1.PackFileInfoR\x05files\"\\\n" +
+	"\x13SavePackFileRequest\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x18\n" +
+	"\acontent\x18\x03 \x01(\tR\acontent\"D\n" +
+	"\x14SavePackFileResponse\x12\x18\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\"D\n" +
+	"\x15DeletePackFileRequest\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\"2\n" +
+	"\x16DeletePackFileResponse\x12\x18\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\"\xc2\x01\n" +
+	"\x14SearchContentRequest\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05query\x18\x03 \x01(\tR\x05query\x12!\n" +
+	"\fgame_version\x18\x04 \x01(\tR\vgameVersion\x12\x16\n" +
+	"\x06loader\x18\x05 \x01(\tR\x06loader\x12\x16\n" +
+	"\x06offset\x18\x06 \x01(\x05R\x06offset\x12\x14\n" +
+	"\x05limit\x18\a \x01(\x05R\x05limit\"\x8a\x02\n" +
+	"\x13ContentSearchResult\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12 \n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\x12\x19\n" +
+	"\bicon_url\x18\x05 \x01(\tR\aiconUrl\x12\x16\n" +
+	"\x06author\x18\x06 \x01(\tR\x06author\x12\x1c\n" +
+	"\tdownloads\x18\a \x01(\x03R\tdownloads\x12!\n" +
+	"\fproject_type\x18\b \x01(\tR\vprojectType\x12#\n" +
+	"\rgame_versions\x18\t \x03(\tR\fgameVersions\"\xac\x01\n" +
+	"\x15SearchContentResponse\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12!\n" +
+	"\fgame_version\x18\x02 \x01(\tR\vgameVersion\x12\x1d\n" +
+	"\n" +
+	"total_hits\x18\x03 \x01(\x05R\ttotalHits\x12=\n" +
+	"\aresults\x18\x04 \x03(\v2#.carbonpanel.v1.ContentSearchResultR\aresults\"\xa3\x01\n" +
+	"\x1aListContentVersionsRequest\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\x12!\n" +
+	"\fgame_version\x18\x04 \x01(\tR\vgameVersion\x12\x16\n" +
+	"\x06loader\x18\x05 \x01(\tR\x06loader\"\x85\x03\n" +
+	"\x0eContentVersion\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12%\n" +
+	"\x0eversion_number\x18\x03 \x01(\tR\rversionNumber\x12!\n" +
+	"\fversion_type\x18\x04 \x01(\tR\vversionType\x12#\n" +
+	"\rgame_versions\x18\x05 \x03(\tR\fgameVersions\x12\x18\n" +
+	"\aloaders\x18\x06 \x03(\tR\aloaders\x12\x1b\n" +
+	"\tfile_name\x18\a \x01(\tR\bfileName\x12!\n" +
+	"\fdownload_url\x18\b \x01(\tR\vdownloadUrl\x12\x1b\n" +
+	"\tfile_size\x18\t \x01(\x03R\bfileSize\x12\x1f\n" +
+	"\vhash_format\x18\n" +
+	" \x01(\tR\n" +
+	"hashFormat\x12\x12\n" +
+	"\x04hash\x18\v \x01(\tR\x04hash\x12\x16\n" +
+	"\x06sha512\x18\f \x01(\tR\x06sha512\x12\x1c\n" +
+	"\tchangelog\x18\r \x01(\tR\tchangelog\"Y\n" +
+	"\x1bListContentVersionsResponse\x12:\n" +
+	"\bversions\x18\x01 \x03(\v2\x1e.carbonpanel.v1.ContentVersionR\bversions\"Y\n" +
+	"\x11AddContentRequest\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\x12+\n" +
+	"\x04item\x18\x02 \x01(\v2\x17.carbonpanel.v1.PackModR\x04item\"B\n" +
+	"\x12AddContentResponse\x12\x18\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x12\n" +
+	"\x04slug\x18\x02 \x01(\tR\x04slug\"\xa8\x02\n" +
+	"\x14AddContentUrlRequest\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x1b\n" +
+	"\tfile_name\x18\x04 \x01(\tR\bfileName\x12!\n" +
+	"\fdownload_url\x18\x05 \x01(\tR\vdownloadUrl\x12\x12\n" +
+	"\x04side\x18\x06 \x01(\tR\x04side\x12\x16\n" +
+	"\x06pinned\x18\a \x01(\bR\x06pinned\x12\x1a\n" +
+	"\boptional\x18\b \x01(\bR\boptional\x12\x18\n" +
+	"\adefault\x18\t \x01(\bR\adefault\x12-\n" +
+	"\x12option_description\x18\n" +
+	" \x01(\tR\x11optionDescription\"D\n" +
+	"\x15AddContentUrlResponse\x12+\n" +
+	"\x04item\x18\x01 \x01(\v2\x17.carbonpanel.v1.PackModR\x04item\"\x87\x04\n" +
+	"\fContentPatch\x12\x17\n" +
+	"\x04name\x18\x01 \x01(\tH\x00R\x04name\x88\x01\x01\x12 \n" +
+	"\tfile_name\x18\x02 \x01(\tH\x01R\bfileName\x88\x01\x01\x12\x17\n" +
+	"\x04side\x18\x03 \x01(\tH\x02R\x04side\x88\x01\x01\x12\x1b\n" +
+	"\x06pinned\x18\x04 \x01(\bH\x03R\x06pinned\x88\x01\x01\x12\x1f\n" +
+	"\boptional\x18\x05 \x01(\bH\x04R\boptional\x88\x01\x01\x12\x1d\n" +
+	"\adefault\x18\x06 \x01(\bH\x05R\adefault\x88\x01\x01\x122\n" +
+	"\x12option_description\x18\a \x01(\tH\x06R\x11optionDescription\x88\x01\x01\x12&\n" +
+	"\fdownload_url\x18\b \x01(\tH\aR\vdownloadUrl\x88\x01\x01\x12$\n" +
+	"\vhash_format\x18\t \x01(\tH\bR\n" +
+	"hashFormat\x88\x01\x01\x12\x17\n" +
+	"\x04hash\x18\n" +
+	" \x01(\tH\tR\x04hash\x88\x01\x01\x12\x1b\n" +
+	"\x06sha512\x18\v \x01(\tH\n" +
+	"R\x06sha512\x88\x01\x01B\a\n" +
+	"\x05_nameB\f\n" +
+	"\n" +
+	"_file_nameB\a\n" +
+	"\x05_sideB\t\n" +
+	"\a_pinnedB\v\n" +
+	"\t_optionalB\n" +
+	"\n" +
+	"\b_defaultB\x15\n" +
+	"\x13_option_descriptionB\x0f\n" +
+	"\r_download_urlB\x0e\n" +
+	"\f_hash_formatB\a\n" +
+	"\x05_hashB\t\n" +
+	"\a_sha512\"\x8b\x01\n" +
+	"\x14UpdateContentRequest\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04slug\x18\x03 \x01(\tR\x04slug\x122\n" +
+	"\x05patch\x18\x04 \x01(\v2\x1c.carbonpanel.v1.ContentPatchR\x05patch\"1\n" +
+	"\x15UpdateContentResponse\x12\x18\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\"W\n" +
+	"\x14DeleteContentRequest\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04slug\x18\x03 \x01(\tR\x04slug\"1\n" +
+	"\x15DeleteContentResponse\x12\x18\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess2\xc2\x12\n" +
 	"\x0ePackwizService\x12P\n" +
 	"\tListPacks\x12 .carbonpanel.v1.ListPacksRequest\x1a!.carbonpanel.v1.ListPacksResponse\x12J\n" +
 	"\aGetPack\x12\x1e.carbonpanel.v1.GetPackRequest\x1a\x1f.carbonpanel.v1.GetPackResponse\x12P\n" +
@@ -3091,7 +4928,18 @@ const file_carbonpanel_v1_packwiz_proto_rawDesc = "" +
 	"UpdatePack\x12!.carbonpanel.v1.UpdatePackRequest\x1a\".carbonpanel.v1.UpdatePackResponse\x12h\n" +
 	"\x11SetDatapackFolder\x12(.carbonpanel.v1.SetDatapackFolderRequest\x1a).carbonpanel.v1.SetDatapackFolderResponse\x12Y\n" +
 	"\fSetMcVersion\x12#.carbonpanel.v1.SetMcVersionRequest\x1a$.carbonpanel.v1.SetMcVersionResponse\x12V\n" +
-	"\vMigratePack\x12\".carbonpanel.v1.MigratePackRequest\x1a#.carbonpanel.v1.MigratePackResponseBHZFgithub.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1;carbonpanelv1b\x06proto3"
+	"\vMigratePack\x12\".carbonpanel.v1.MigratePackRequest\x1a#.carbonpanel.v1.MigratePackResponse\x12Y\n" +
+	"\fApplyUpdates\x12#.carbonpanel.v1.ApplyUpdatesRequest\x1a$.carbonpanel.v1.ApplyUpdatesResponse\x12\\\n" +
+	"\rListPackFiles\x12$.carbonpanel.v1.ListPackFilesRequest\x1a%.carbonpanel.v1.ListPackFilesResponse\x12Y\n" +
+	"\fSavePackFile\x12#.carbonpanel.v1.SavePackFileRequest\x1a$.carbonpanel.v1.SavePackFileResponse\x12_\n" +
+	"\x0eDeletePackFile\x12%.carbonpanel.v1.DeletePackFileRequest\x1a&.carbonpanel.v1.DeletePackFileResponse\x12\\\n" +
+	"\rSearchContent\x12$.carbonpanel.v1.SearchContentRequest\x1a%.carbonpanel.v1.SearchContentResponse\x12n\n" +
+	"\x13ListContentVersions\x12*.carbonpanel.v1.ListContentVersionsRequest\x1a+.carbonpanel.v1.ListContentVersionsResponse\x12S\n" +
+	"\n" +
+	"AddContent\x12!.carbonpanel.v1.AddContentRequest\x1a\".carbonpanel.v1.AddContentResponse\x12\\\n" +
+	"\rAddContentUrl\x12$.carbonpanel.v1.AddContentUrlRequest\x1a%.carbonpanel.v1.AddContentUrlResponse\x12\\\n" +
+	"\rUpdateContent\x12$.carbonpanel.v1.UpdateContentRequest\x1a%.carbonpanel.v1.UpdateContentResponse\x12\\\n" +
+	"\rDeleteContent\x12$.carbonpanel.v1.DeleteContentRequest\x1a%.carbonpanel.v1.DeleteContentResponseBHZFgithub.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1;carbonpanelv1b\x06proto3"
 
 var (
 	file_carbonpanel_v1_packwiz_proto_rawDescOnce sync.Once
@@ -3105,50 +4953,74 @@ func file_carbonpanel_v1_packwiz_proto_rawDescGZIP() []byte {
 	return file_carbonpanel_v1_packwiz_proto_rawDescData
 }
 
-var file_carbonpanel_v1_packwiz_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
+var file_carbonpanel_v1_packwiz_proto_msgTypes = make([]protoimpl.MessageInfo, 66)
 var file_carbonpanel_v1_packwiz_proto_goTypes = []any{
-	(*PackSummary)(nil),               // 0: carbonpanel.v1.PackSummary
-	(*PackMod)(nil),                   // 1: carbonpanel.v1.PackMod
-	(*Pack)(nil),                      // 2: carbonpanel.v1.Pack
-	(*PackUpdate)(nil),                // 3: carbonpanel.v1.PackUpdate
-	(*ListPacksRequest)(nil),          // 4: carbonpanel.v1.ListPacksRequest
-	(*ListPacksResponse)(nil),         // 5: carbonpanel.v1.ListPacksResponse
-	(*GetPackRequest)(nil),            // 6: carbonpanel.v1.GetPackRequest
-	(*GetPackResponse)(nil),           // 7: carbonpanel.v1.GetPackResponse
-	(*ClonePackRequest)(nil),          // 8: carbonpanel.v1.ClonePackRequest
-	(*ClonePackResponse)(nil),         // 9: carbonpanel.v1.ClonePackResponse
-	(*RefreshPackRequest)(nil),        // 10: carbonpanel.v1.RefreshPackRequest
-	(*RefreshPackResponse)(nil),       // 11: carbonpanel.v1.RefreshPackResponse
-	(*CheckUpdatesRequest)(nil),       // 12: carbonpanel.v1.CheckUpdatesRequest
-	(*CheckUpdatesResponse)(nil),      // 13: carbonpanel.v1.CheckUpdatesResponse
-	(*DeletePackRequest)(nil),         // 14: carbonpanel.v1.DeletePackRequest
-	(*DeletePackResponse)(nil),        // 15: carbonpanel.v1.DeletePackResponse
-	(*AddPackModRequest)(nil),         // 16: carbonpanel.v1.AddPackModRequest
-	(*PackDependencyRef)(nil),         // 17: carbonpanel.v1.PackDependencyRef
-	(*AddPackModResponse)(nil),        // 18: carbonpanel.v1.AddPackModResponse
-	(*AddUrlModRequest)(nil),          // 19: carbonpanel.v1.AddUrlModRequest
-	(*AddUrlModResponse)(nil),         // 20: carbonpanel.v1.AddUrlModResponse
-	(*UpdatePackModRequest)(nil),      // 21: carbonpanel.v1.UpdatePackModRequest
-	(*UpdatePackModResponse)(nil),     // 22: carbonpanel.v1.UpdatePackModResponse
-	(*DeletePackModRequest)(nil),      // 23: carbonpanel.v1.DeletePackModRequest
-	(*DeletePackModResponse)(nil),     // 24: carbonpanel.v1.DeletePackModResponse
-	(*BatchPackModsRequest)(nil),      // 25: carbonpanel.v1.BatchPackModsRequest
-	(*BatchPackModResult)(nil),        // 26: carbonpanel.v1.BatchPackModResult
-	(*BatchPackModsResponse)(nil),     // 27: carbonpanel.v1.BatchPackModsResponse
-	(*CreatePackRequest)(nil),         // 28: carbonpanel.v1.CreatePackRequest
-	(*CreatePackResponse)(nil),        // 29: carbonpanel.v1.CreatePackResponse
-	(*UpdatePackRequest)(nil),         // 30: carbonpanel.v1.UpdatePackRequest
-	(*UpdatePackResponse)(nil),        // 31: carbonpanel.v1.UpdatePackResponse
-	(*SetDatapackFolderRequest)(nil),  // 32: carbonpanel.v1.SetDatapackFolderRequest
-	(*SetDatapackFolderResponse)(nil), // 33: carbonpanel.v1.SetDatapackFolderResponse
-	(*StaleModInfo)(nil),              // 34: carbonpanel.v1.StaleModInfo
-	(*StaleReport)(nil),               // 35: carbonpanel.v1.StaleReport
-	(*MigrationModItem)(nil),          // 36: carbonpanel.v1.MigrationModItem
-	(*MigrationReport)(nil),           // 37: carbonpanel.v1.MigrationReport
-	(*SetMcVersionRequest)(nil),       // 38: carbonpanel.v1.SetMcVersionRequest
-	(*SetMcVersionResponse)(nil),      // 39: carbonpanel.v1.SetMcVersionResponse
-	(*MigratePackRequest)(nil),        // 40: carbonpanel.v1.MigratePackRequest
-	(*MigratePackResponse)(nil),       // 41: carbonpanel.v1.MigratePackResponse
+	(*PackSummary)(nil),                 // 0: carbonpanel.v1.PackSummary
+	(*PackMod)(nil),                     // 1: carbonpanel.v1.PackMod
+	(*Pack)(nil),                        // 2: carbonpanel.v1.Pack
+	(*PackUpdate)(nil),                  // 3: carbonpanel.v1.PackUpdate
+	(*ListPacksRequest)(nil),            // 4: carbonpanel.v1.ListPacksRequest
+	(*ListPacksResponse)(nil),           // 5: carbonpanel.v1.ListPacksResponse
+	(*GetPackRequest)(nil),              // 6: carbonpanel.v1.GetPackRequest
+	(*GetPackResponse)(nil),             // 7: carbonpanel.v1.GetPackResponse
+	(*ClonePackRequest)(nil),            // 8: carbonpanel.v1.ClonePackRequest
+	(*ClonePackResponse)(nil),           // 9: carbonpanel.v1.ClonePackResponse
+	(*RefreshPackRequest)(nil),          // 10: carbonpanel.v1.RefreshPackRequest
+	(*RefreshPackResponse)(nil),         // 11: carbonpanel.v1.RefreshPackResponse
+	(*CheckUpdatesRequest)(nil),         // 12: carbonpanel.v1.CheckUpdatesRequest
+	(*CheckUpdatesResponse)(nil),        // 13: carbonpanel.v1.CheckUpdatesResponse
+	(*DeletePackRequest)(nil),           // 14: carbonpanel.v1.DeletePackRequest
+	(*DeletePackResponse)(nil),          // 15: carbonpanel.v1.DeletePackResponse
+	(*AddPackModRequest)(nil),           // 16: carbonpanel.v1.AddPackModRequest
+	(*PackDependencyRef)(nil),           // 17: carbonpanel.v1.PackDependencyRef
+	(*AddPackModResponse)(nil),          // 18: carbonpanel.v1.AddPackModResponse
+	(*AddUrlModRequest)(nil),            // 19: carbonpanel.v1.AddUrlModRequest
+	(*AddUrlModResponse)(nil),           // 20: carbonpanel.v1.AddUrlModResponse
+	(*UpdatePackModRequest)(nil),        // 21: carbonpanel.v1.UpdatePackModRequest
+	(*UpdatePackModResponse)(nil),       // 22: carbonpanel.v1.UpdatePackModResponse
+	(*DeletePackModRequest)(nil),        // 23: carbonpanel.v1.DeletePackModRequest
+	(*DeletePackModResponse)(nil),       // 24: carbonpanel.v1.DeletePackModResponse
+	(*BatchPackModsRequest)(nil),        // 25: carbonpanel.v1.BatchPackModsRequest
+	(*BatchPackModResult)(nil),          // 26: carbonpanel.v1.BatchPackModResult
+	(*BatchPackModsResponse)(nil),       // 27: carbonpanel.v1.BatchPackModsResponse
+	(*CreatePackRequest)(nil),           // 28: carbonpanel.v1.CreatePackRequest
+	(*CreatePackResponse)(nil),          // 29: carbonpanel.v1.CreatePackResponse
+	(*UpdatePackRequest)(nil),           // 30: carbonpanel.v1.UpdatePackRequest
+	(*UpdatePackResponse)(nil),          // 31: carbonpanel.v1.UpdatePackResponse
+	(*SetDatapackFolderRequest)(nil),    // 32: carbonpanel.v1.SetDatapackFolderRequest
+	(*SetDatapackFolderResponse)(nil),   // 33: carbonpanel.v1.SetDatapackFolderResponse
+	(*StaleModInfo)(nil),                // 34: carbonpanel.v1.StaleModInfo
+	(*StaleReport)(nil),                 // 35: carbonpanel.v1.StaleReport
+	(*MigrationModItem)(nil),            // 36: carbonpanel.v1.MigrationModItem
+	(*MigrationReport)(nil),             // 37: carbonpanel.v1.MigrationReport
+	(*SetMcVersionRequest)(nil),         // 38: carbonpanel.v1.SetMcVersionRequest
+	(*SetMcVersionResponse)(nil),        // 39: carbonpanel.v1.SetMcVersionResponse
+	(*MigratePackRequest)(nil),          // 40: carbonpanel.v1.MigratePackRequest
+	(*MigratePackResponse)(nil),         // 41: carbonpanel.v1.MigratePackResponse
+	(*ApplyUpdatesRequest)(nil),         // 42: carbonpanel.v1.ApplyUpdatesRequest
+	(*ApplyUpdatesResponse)(nil),        // 43: carbonpanel.v1.ApplyUpdatesResponse
+	(*PackFileInfo)(nil),                // 44: carbonpanel.v1.PackFileInfo
+	(*ListPackFilesRequest)(nil),        // 45: carbonpanel.v1.ListPackFilesRequest
+	(*ListPackFilesResponse)(nil),       // 46: carbonpanel.v1.ListPackFilesResponse
+	(*SavePackFileRequest)(nil),         // 47: carbonpanel.v1.SavePackFileRequest
+	(*SavePackFileResponse)(nil),        // 48: carbonpanel.v1.SavePackFileResponse
+	(*DeletePackFileRequest)(nil),       // 49: carbonpanel.v1.DeletePackFileRequest
+	(*DeletePackFileResponse)(nil),      // 50: carbonpanel.v1.DeletePackFileResponse
+	(*SearchContentRequest)(nil),        // 51: carbonpanel.v1.SearchContentRequest
+	(*ContentSearchResult)(nil),         // 52: carbonpanel.v1.ContentSearchResult
+	(*SearchContentResponse)(nil),       // 53: carbonpanel.v1.SearchContentResponse
+	(*ListContentVersionsRequest)(nil),  // 54: carbonpanel.v1.ListContentVersionsRequest
+	(*ContentVersion)(nil),              // 55: carbonpanel.v1.ContentVersion
+	(*ListContentVersionsResponse)(nil), // 56: carbonpanel.v1.ListContentVersionsResponse
+	(*AddContentRequest)(nil),           // 57: carbonpanel.v1.AddContentRequest
+	(*AddContentResponse)(nil),          // 58: carbonpanel.v1.AddContentResponse
+	(*AddContentUrlRequest)(nil),        // 59: carbonpanel.v1.AddContentUrlRequest
+	(*AddContentUrlResponse)(nil),       // 60: carbonpanel.v1.AddContentUrlResponse
+	(*ContentPatch)(nil),                // 61: carbonpanel.v1.ContentPatch
+	(*UpdateContentRequest)(nil),        // 62: carbonpanel.v1.UpdateContentRequest
+	(*UpdateContentResponse)(nil),       // 63: carbonpanel.v1.UpdateContentResponse
+	(*DeleteContentRequest)(nil),        // 64: carbonpanel.v1.DeleteContentRequest
+	(*DeleteContentResponse)(nil),       // 65: carbonpanel.v1.DeleteContentResponse
 }
 var file_carbonpanel_v1_packwiz_proto_depIdxs = []int32{
 	1,  // 0: carbonpanel.v1.Pack.mods:type_name -> carbonpanel.v1.PackMod
@@ -3172,43 +5044,69 @@ var file_carbonpanel_v1_packwiz_proto_depIdxs = []int32{
 	35, // 18: carbonpanel.v1.SetMcVersionResponse.stale:type_name -> carbonpanel.v1.StaleReport
 	37, // 19: carbonpanel.v1.SetMcVersionResponse.migration:type_name -> carbonpanel.v1.MigrationReport
 	37, // 20: carbonpanel.v1.MigratePackResponse.report:type_name -> carbonpanel.v1.MigrationReport
-	4,  // 21: carbonpanel.v1.PackwizService.ListPacks:input_type -> carbonpanel.v1.ListPacksRequest
-	6,  // 22: carbonpanel.v1.PackwizService.GetPack:input_type -> carbonpanel.v1.GetPackRequest
-	8,  // 23: carbonpanel.v1.PackwizService.ClonePack:input_type -> carbonpanel.v1.ClonePackRequest
-	10, // 24: carbonpanel.v1.PackwizService.RefreshPack:input_type -> carbonpanel.v1.RefreshPackRequest
-	12, // 25: carbonpanel.v1.PackwizService.CheckUpdates:input_type -> carbonpanel.v1.CheckUpdatesRequest
-	14, // 26: carbonpanel.v1.PackwizService.DeletePack:input_type -> carbonpanel.v1.DeletePackRequest
-	16, // 27: carbonpanel.v1.PackwizService.AddPackMod:input_type -> carbonpanel.v1.AddPackModRequest
-	19, // 28: carbonpanel.v1.PackwizService.AddUrlMod:input_type -> carbonpanel.v1.AddUrlModRequest
-	21, // 29: carbonpanel.v1.PackwizService.UpdatePackMod:input_type -> carbonpanel.v1.UpdatePackModRequest
-	23, // 30: carbonpanel.v1.PackwizService.DeletePackMod:input_type -> carbonpanel.v1.DeletePackModRequest
-	25, // 31: carbonpanel.v1.PackwizService.BatchPackMods:input_type -> carbonpanel.v1.BatchPackModsRequest
-	28, // 32: carbonpanel.v1.PackwizService.CreatePack:input_type -> carbonpanel.v1.CreatePackRequest
-	30, // 33: carbonpanel.v1.PackwizService.UpdatePack:input_type -> carbonpanel.v1.UpdatePackRequest
-	32, // 34: carbonpanel.v1.PackwizService.SetDatapackFolder:input_type -> carbonpanel.v1.SetDatapackFolderRequest
-	38, // 35: carbonpanel.v1.PackwizService.SetMcVersion:input_type -> carbonpanel.v1.SetMcVersionRequest
-	40, // 36: carbonpanel.v1.PackwizService.MigratePack:input_type -> carbonpanel.v1.MigratePackRequest
-	5,  // 37: carbonpanel.v1.PackwizService.ListPacks:output_type -> carbonpanel.v1.ListPacksResponse
-	7,  // 38: carbonpanel.v1.PackwizService.GetPack:output_type -> carbonpanel.v1.GetPackResponse
-	9,  // 39: carbonpanel.v1.PackwizService.ClonePack:output_type -> carbonpanel.v1.ClonePackResponse
-	11, // 40: carbonpanel.v1.PackwizService.RefreshPack:output_type -> carbonpanel.v1.RefreshPackResponse
-	13, // 41: carbonpanel.v1.PackwizService.CheckUpdates:output_type -> carbonpanel.v1.CheckUpdatesResponse
-	15, // 42: carbonpanel.v1.PackwizService.DeletePack:output_type -> carbonpanel.v1.DeletePackResponse
-	18, // 43: carbonpanel.v1.PackwizService.AddPackMod:output_type -> carbonpanel.v1.AddPackModResponse
-	20, // 44: carbonpanel.v1.PackwizService.AddUrlMod:output_type -> carbonpanel.v1.AddUrlModResponse
-	22, // 45: carbonpanel.v1.PackwizService.UpdatePackMod:output_type -> carbonpanel.v1.UpdatePackModResponse
-	24, // 46: carbonpanel.v1.PackwizService.DeletePackMod:output_type -> carbonpanel.v1.DeletePackModResponse
-	27, // 47: carbonpanel.v1.PackwizService.BatchPackMods:output_type -> carbonpanel.v1.BatchPackModsResponse
-	29, // 48: carbonpanel.v1.PackwizService.CreatePack:output_type -> carbonpanel.v1.CreatePackResponse
-	31, // 49: carbonpanel.v1.PackwizService.UpdatePack:output_type -> carbonpanel.v1.UpdatePackResponse
-	33, // 50: carbonpanel.v1.PackwizService.SetDatapackFolder:output_type -> carbonpanel.v1.SetDatapackFolderResponse
-	39, // 51: carbonpanel.v1.PackwizService.SetMcVersion:output_type -> carbonpanel.v1.SetMcVersionResponse
-	41, // 52: carbonpanel.v1.PackwizService.MigratePack:output_type -> carbonpanel.v1.MigratePackResponse
-	37, // [37:53] is the sub-list for method output_type
-	21, // [21:37] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	44, // 21: carbonpanel.v1.ListPackFilesResponse.files:type_name -> carbonpanel.v1.PackFileInfo
+	52, // 22: carbonpanel.v1.SearchContentResponse.results:type_name -> carbonpanel.v1.ContentSearchResult
+	55, // 23: carbonpanel.v1.ListContentVersionsResponse.versions:type_name -> carbonpanel.v1.ContentVersion
+	1,  // 24: carbonpanel.v1.AddContentRequest.item:type_name -> carbonpanel.v1.PackMod
+	1,  // 25: carbonpanel.v1.AddContentUrlResponse.item:type_name -> carbonpanel.v1.PackMod
+	61, // 26: carbonpanel.v1.UpdateContentRequest.patch:type_name -> carbonpanel.v1.ContentPatch
+	4,  // 27: carbonpanel.v1.PackwizService.ListPacks:input_type -> carbonpanel.v1.ListPacksRequest
+	6,  // 28: carbonpanel.v1.PackwizService.GetPack:input_type -> carbonpanel.v1.GetPackRequest
+	8,  // 29: carbonpanel.v1.PackwizService.ClonePack:input_type -> carbonpanel.v1.ClonePackRequest
+	10, // 30: carbonpanel.v1.PackwizService.RefreshPack:input_type -> carbonpanel.v1.RefreshPackRequest
+	12, // 31: carbonpanel.v1.PackwizService.CheckUpdates:input_type -> carbonpanel.v1.CheckUpdatesRequest
+	14, // 32: carbonpanel.v1.PackwizService.DeletePack:input_type -> carbonpanel.v1.DeletePackRequest
+	16, // 33: carbonpanel.v1.PackwizService.AddPackMod:input_type -> carbonpanel.v1.AddPackModRequest
+	19, // 34: carbonpanel.v1.PackwizService.AddUrlMod:input_type -> carbonpanel.v1.AddUrlModRequest
+	21, // 35: carbonpanel.v1.PackwizService.UpdatePackMod:input_type -> carbonpanel.v1.UpdatePackModRequest
+	23, // 36: carbonpanel.v1.PackwizService.DeletePackMod:input_type -> carbonpanel.v1.DeletePackModRequest
+	25, // 37: carbonpanel.v1.PackwizService.BatchPackMods:input_type -> carbonpanel.v1.BatchPackModsRequest
+	28, // 38: carbonpanel.v1.PackwizService.CreatePack:input_type -> carbonpanel.v1.CreatePackRequest
+	30, // 39: carbonpanel.v1.PackwizService.UpdatePack:input_type -> carbonpanel.v1.UpdatePackRequest
+	32, // 40: carbonpanel.v1.PackwizService.SetDatapackFolder:input_type -> carbonpanel.v1.SetDatapackFolderRequest
+	38, // 41: carbonpanel.v1.PackwizService.SetMcVersion:input_type -> carbonpanel.v1.SetMcVersionRequest
+	40, // 42: carbonpanel.v1.PackwizService.MigratePack:input_type -> carbonpanel.v1.MigratePackRequest
+	42, // 43: carbonpanel.v1.PackwizService.ApplyUpdates:input_type -> carbonpanel.v1.ApplyUpdatesRequest
+	45, // 44: carbonpanel.v1.PackwizService.ListPackFiles:input_type -> carbonpanel.v1.ListPackFilesRequest
+	47, // 45: carbonpanel.v1.PackwizService.SavePackFile:input_type -> carbonpanel.v1.SavePackFileRequest
+	49, // 46: carbonpanel.v1.PackwizService.DeletePackFile:input_type -> carbonpanel.v1.DeletePackFileRequest
+	51, // 47: carbonpanel.v1.PackwizService.SearchContent:input_type -> carbonpanel.v1.SearchContentRequest
+	54, // 48: carbonpanel.v1.PackwizService.ListContentVersions:input_type -> carbonpanel.v1.ListContentVersionsRequest
+	57, // 49: carbonpanel.v1.PackwizService.AddContent:input_type -> carbonpanel.v1.AddContentRequest
+	59, // 50: carbonpanel.v1.PackwizService.AddContentUrl:input_type -> carbonpanel.v1.AddContentUrlRequest
+	62, // 51: carbonpanel.v1.PackwizService.UpdateContent:input_type -> carbonpanel.v1.UpdateContentRequest
+	64, // 52: carbonpanel.v1.PackwizService.DeleteContent:input_type -> carbonpanel.v1.DeleteContentRequest
+	5,  // 53: carbonpanel.v1.PackwizService.ListPacks:output_type -> carbonpanel.v1.ListPacksResponse
+	7,  // 54: carbonpanel.v1.PackwizService.GetPack:output_type -> carbonpanel.v1.GetPackResponse
+	9,  // 55: carbonpanel.v1.PackwizService.ClonePack:output_type -> carbonpanel.v1.ClonePackResponse
+	11, // 56: carbonpanel.v1.PackwizService.RefreshPack:output_type -> carbonpanel.v1.RefreshPackResponse
+	13, // 57: carbonpanel.v1.PackwizService.CheckUpdates:output_type -> carbonpanel.v1.CheckUpdatesResponse
+	15, // 58: carbonpanel.v1.PackwizService.DeletePack:output_type -> carbonpanel.v1.DeletePackResponse
+	18, // 59: carbonpanel.v1.PackwizService.AddPackMod:output_type -> carbonpanel.v1.AddPackModResponse
+	20, // 60: carbonpanel.v1.PackwizService.AddUrlMod:output_type -> carbonpanel.v1.AddUrlModResponse
+	22, // 61: carbonpanel.v1.PackwizService.UpdatePackMod:output_type -> carbonpanel.v1.UpdatePackModResponse
+	24, // 62: carbonpanel.v1.PackwizService.DeletePackMod:output_type -> carbonpanel.v1.DeletePackModResponse
+	27, // 63: carbonpanel.v1.PackwizService.BatchPackMods:output_type -> carbonpanel.v1.BatchPackModsResponse
+	29, // 64: carbonpanel.v1.PackwizService.CreatePack:output_type -> carbonpanel.v1.CreatePackResponse
+	31, // 65: carbonpanel.v1.PackwizService.UpdatePack:output_type -> carbonpanel.v1.UpdatePackResponse
+	33, // 66: carbonpanel.v1.PackwizService.SetDatapackFolder:output_type -> carbonpanel.v1.SetDatapackFolderResponse
+	39, // 67: carbonpanel.v1.PackwizService.SetMcVersion:output_type -> carbonpanel.v1.SetMcVersionResponse
+	41, // 68: carbonpanel.v1.PackwizService.MigratePack:output_type -> carbonpanel.v1.MigratePackResponse
+	43, // 69: carbonpanel.v1.PackwizService.ApplyUpdates:output_type -> carbonpanel.v1.ApplyUpdatesResponse
+	46, // 70: carbonpanel.v1.PackwizService.ListPackFiles:output_type -> carbonpanel.v1.ListPackFilesResponse
+	48, // 71: carbonpanel.v1.PackwizService.SavePackFile:output_type -> carbonpanel.v1.SavePackFileResponse
+	50, // 72: carbonpanel.v1.PackwizService.DeletePackFile:output_type -> carbonpanel.v1.DeletePackFileResponse
+	53, // 73: carbonpanel.v1.PackwizService.SearchContent:output_type -> carbonpanel.v1.SearchContentResponse
+	56, // 74: carbonpanel.v1.PackwizService.ListContentVersions:output_type -> carbonpanel.v1.ListContentVersionsResponse
+	58, // 75: carbonpanel.v1.PackwizService.AddContent:output_type -> carbonpanel.v1.AddContentResponse
+	60, // 76: carbonpanel.v1.PackwizService.AddContentUrl:output_type -> carbonpanel.v1.AddContentUrlResponse
+	63, // 77: carbonpanel.v1.PackwizService.UpdateContent:output_type -> carbonpanel.v1.UpdateContentResponse
+	65, // 78: carbonpanel.v1.PackwizService.DeleteContent:output_type -> carbonpanel.v1.DeleteContentResponse
+	53, // [53:79] is the sub-list for method output_type
+	27, // [27:53] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_carbonpanel_v1_packwiz_proto_init() }
@@ -3216,13 +5114,14 @@ func file_carbonpanel_v1_packwiz_proto_init() {
 	if File_carbonpanel_v1_packwiz_proto != nil {
 		return
 	}
+	file_carbonpanel_v1_packwiz_proto_msgTypes[61].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_carbonpanel_v1_packwiz_proto_rawDesc), len(file_carbonpanel_v1_packwiz_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   42,
+			NumMessages:   66,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

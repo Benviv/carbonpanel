@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/athNdev/carbon-panel/internal/config"
 	"github.com/athNdev/carbon-panel/internal/indexers/modrinth"
 	"github.com/athNdev/carbon-panel/internal/packwiz"
 	"github.com/athNdev/carbon-panel/pkg/upload"
@@ -25,40 +24,22 @@ import (
 // handleSearchContent searches Modrinth for one content kind. The pack supplies
 // the default game version so the Studio does not have to repeat it.
 func (h *PackwizHandler) handleSearchContent(w http.ResponseWriter, r *http.Request, packID string) {
-	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
-	if kind == "" {
-		kind = packwiz.ContentKindDatapack
-	}
-	if !packwiz.ValidContentKind(kind) {
-		http.Error(w, "invalid content kind", http.StatusBadRequest)
-		return
-	}
-
-	gameVersion := strings.TrimSpace(r.URL.Query().Get("game_version"))
-	if gameVersion == "" {
-		if pack, err := h.manager.GetPack(packID); err == nil {
-			gameVersion = pack.MCVersion
-		}
-	}
-	loader := strings.TrimSpace(r.URL.Query().Get("loader"))
-	offset := parseNonNegativeInt(r.URL.Query().Get("offset"), 0)
-	limit := parseNonNegativeInt(r.URL.Query().Get("limit"), 20)
-	if limit > 50 {
-		limit = 50
-	}
-
-	client := modrinth.NewClient(h.modrinthConfig())
-	resp, err := client.SearchProjects(r.Context(), modrinthProjectType(kind), r.URL.Query().Get("query"), gameVersion, loader, offset, limit)
+	resp, err := h.ops.SearchContent(r.Context(), packID, ContentSearchQuery{
+		Kind:        r.URL.Query().Get("kind"),
+		Query:       r.URL.Query().Get("query"),
+		GameVersion: r.URL.Query().Get("game_version"),
+		Loader:      r.URL.Query().Get("loader"),
+		Offset:      parseNonNegativeInt(r.URL.Query().Get("offset"), 0),
+		Limit:       parseNonNegativeInt(r.URL.Query().Get("limit"), 20),
+	})
 	if err != nil {
-		h.log.Error("Content search failed for %s: %v", kind, err)
-		http.Error(w, "search failed", http.StatusBadGateway)
+		writePackwizError(w, err)
 		return
 	}
-
-	results := make([]map[string]any, 0, len(resp.Hits))
-	for _, hit := range resp.Hits {
+	results := make([]map[string]any, 0, len(resp.Results))
+	for _, hit := range resp.Results {
 		results = append(results, map[string]any{
-			"id":            hit.ProjectID,
+			"id":            hit.ID,
 			"slug":          hit.Slug,
 			"title":         hit.Title,
 			"description":   hit.Description,
@@ -66,12 +47,12 @@ func (h *PackwizHandler) handleSearchContent(w http.ResponseWriter, r *http.Requ
 			"author":        hit.Author,
 			"downloads":     hit.Downloads,
 			"project_type":  hit.ProjectType,
-			"game_versions": hit.Versions,
+			"game_versions": hit.GameVersions,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"kind":         kind,
-		"game_version": gameVersion,
+		"kind":         resp.Kind,
+		"game_version": resp.GameVersion,
 		"total_hits":   resp.TotalHits,
 		"results":      results,
 	})
@@ -80,47 +61,20 @@ func (h *PackwizHandler) handleSearchContent(w http.ResponseWriter, r *http.Requ
 // handleListContentVersions returns installable files for one Modrinth project,
 // newest first, filtered by the pack's game version and the requested loader.
 func (h *PackwizHandler) handleListContentVersions(w http.ResponseWriter, r *http.Request, packID string) {
-	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
-	if projectID == "" {
-		http.Error(w, "project_id is required", http.StatusBadRequest)
-		return
-	}
-	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
-	if kind == "" {
-		kind = packwiz.ContentKindDatapack
-	}
-	gameVersion := strings.TrimSpace(r.URL.Query().Get("game_version"))
-	if gameVersion == "" {
-		if pack, err := h.manager.GetPack(packID); err == nil {
-			gameVersion = pack.MCVersion
-		}
-	}
-	loader := strings.TrimSpace(r.URL.Query().Get("loader"))
-
-	client := modrinth.NewClient(h.modrinthConfig())
-	versions, err := client.GetModpackVersions(r.Context(), projectID)
+	versions, err := h.ops.ListContentVersions(
+		r.Context(),
+		packID,
+		r.URL.Query().Get("project_id"),
+		r.URL.Query().Get("kind"),
+		r.URL.Query().Get("game_version"),
+		r.URL.Query().Get("loader"),
+	)
 	if err != nil {
-		h.log.Error("Content versions failed for %s: %v", projectID, err)
-		http.Error(w, "version lookup failed", http.StatusBadGateway)
+		writePackwizError(w, err)
 		return
 	}
-
 	out := make([]map[string]any, 0, len(versions))
 	for _, version := range versions {
-		if gameVersion != "" && !versionHasString(version.GameVersions, gameVersion) {
-			continue
-		}
-		if loader != "" && !versionHasString(version.Loaders, loader) {
-			continue
-		}
-		file := contentVersionFile(kind, version.Files)
-		if file == nil {
-			continue
-		}
-		hashFormat, hash := "sha512", file.Hashes.SHA512
-		if hash == "" {
-			hashFormat, hash = "sha1", file.Hashes.SHA1
-		}
 		out = append(out, map[string]any{
 			"id":             version.ID,
 			"name":           version.Name,
@@ -128,12 +82,12 @@ func (h *PackwizHandler) handleListContentVersions(w http.ResponseWriter, r *htt
 			"version_type":   version.VersionType,
 			"game_versions":  version.GameVersions,
 			"loaders":        version.Loaders,
-			"file_name":      file.Filename,
-			"download_url":   file.URL,
-			"file_size":      file.Size,
-			"hash_format":    hashFormat,
-			"hash":           hash,
-			"sha512":         file.Hashes.SHA512,
+			"file_name":      version.FileName,
+			"download_url":   version.DownloadURL,
+			"file_size":      version.FileSize,
+			"hash_format":    version.HashFormat,
+			"hash":           version.Hash,
+			"sha512":         version.SHA512,
 			"changelog":      version.Changelog,
 		})
 	}
@@ -148,76 +102,12 @@ func (h *PackwizHandler) handleAddContent(w http.ResponseWriter, r *http.Request
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	if !packwiz.ValidContentKind(item.Kind) {
-		http.Error(w, "invalid content kind", http.StatusBadRequest)
-		return
-	}
-	if strings.TrimSpace(item.Name) == "" {
-		http.Error(w, "name is required", http.StatusBadRequest)
-		return
-	}
-
-	if item.Platform == "" {
-		item.Platform = "modrinth"
-	}
-	if item.Platform == "modrinth" && strings.TrimSpace(item.ProjectID) == "" {
-		http.Error(w, "project_id is required for Modrinth content", http.StatusBadRequest)
-		return
-	}
-
-	// Resolve version details server-side when the client only sent a project.
-	if strings.TrimSpace(item.DownloadURL) == "" || strings.TrimSpace(item.FileName) == "" {
-		if err := h.resolveModrinthContent(r, packID, &item); err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-	}
-
-	if err := h.manager.AddContent(packID, item); err != nil {
-		http.Error(w, fmt.Sprintf("failed to add content: %v", err), http.StatusBadRequest)
-		return
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{"success": true, "slug": item.Slug})
-}
-
-func (h *PackwizHandler) resolveModrinthContent(r *http.Request, packID string, item *packwiz.ModItem) error {
-	pack, err := h.manager.GetPack(packID)
+	slug, err := h.ops.AddContent(r.Context(), packID, item)
 	if err != nil {
-		return err
+		writePackwizError(w, err)
+		return
 	}
-	client := modrinth.NewClient(h.modrinthConfig())
-	versions, err := client.GetModpackVersions(r.Context(), item.ProjectID)
-	if err != nil {
-		return fmt.Errorf("version lookup failed: %w", err)
-	}
-	for _, version := range versions {
-		if item.VersionID != "" && version.ID != item.VersionID {
-			continue
-		}
-		if !versionHasString(version.GameVersions, pack.MCVersion) {
-			continue
-		}
-		if item.Kind == packwiz.ContentKindMod && !versionHasString(version.Loaders, pack.ModLoader) {
-			continue
-		}
-		file := contentVersionFile(item.Kind, version.Files)
-		if file == nil {
-			continue
-		}
-		item.VersionID = version.ID
-		if item.FileName == "" {
-			item.FileName = filepath.Base(file.Filename)
-		}
-		item.DownloadURL = file.URL
-		item.FileSize = file.Size
-		item.HashFormat, item.Hash = "sha512", file.Hashes.SHA512
-		if item.Hash == "" {
-			item.HashFormat, item.Hash = "sha1", file.Hashes.SHA1
-		}
-		item.SHA512 = file.Hashes.SHA512
-		return nil
-	}
-	return fmt.Errorf("no compatible %s version found for Minecraft %s", item.Kind, pack.MCVersion)
+	writeJSON(w, http.StatusCreated, map[string]any{"success": true, "slug": slug})
 }
 
 func (h *PackwizHandler) handleAddContentURL(w http.ResponseWriter, r *http.Request, packID string) {
@@ -226,9 +116,9 @@ func (h *PackwizHandler) handleAddContentURL(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	item, err := h.manager.AddContentFromURL(packID, req)
+	item, err := h.ops.AddContentFromURL(r.Context(), packID, req)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to add content: %v", err), http.StatusBadRequest)
+		writePackwizError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, item)
@@ -313,16 +203,16 @@ func (h *PackwizHandler) handleUpdateContent(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	if err := h.manager.UpdateContent(packID, kind, slug, patch); err != nil {
-		http.Error(w, fmt.Sprintf("failed to update content: %v", err), http.StatusBadRequest)
+	if err := h.ops.UpdateContent(r.Context(), packID, kind, slug, patch); err != nil {
+		writePackwizError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
 func (h *PackwizHandler) handleDeleteContent(w http.ResponseWriter, r *http.Request, packID, kind, slug string) {
-	if err := h.manager.DeleteContent(packID, kind, slug); err != nil {
-		http.Error(w, fmt.Sprintf("failed to delete content: %v", err), http.StatusBadRequest)
+	if err := h.ops.DeleteContent(r.Context(), packID, kind, slug); err != nil {
+		writePackwizError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
@@ -341,13 +231,6 @@ func (h *PackwizHandler) handleSetDatapackFolder(w http.ResponseWriter, r *http.
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true, "folder": req.Folder})
-}
-
-func (h *PackwizHandler) modrinthConfig() *config.Config {
-	if h.config != nil {
-		return h.config
-	}
-	return &config.Config{}
 }
 
 func modrinthProjectType(kind string) string {

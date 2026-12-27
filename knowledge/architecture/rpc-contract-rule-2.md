@@ -10,23 +10,22 @@ sources:
     resource: rpc-contract.md
 ---
 Packwiz pack control and staged config rollout are further compatibility
-migrations. Generated `PackwizService` (ListPacks, GetPack, CreatePack,
-UpdatePack, ClonePack, RefreshPack, CheckUpdates, DeletePack, SetDatapackFolder,
-SetMcVersion, MigratePack, AddPackMod, AddUrlMod, UpdatePackMod, DeletePackMod,
-BatchPackMods) shares one `handlers.PackwizOperations` with
-`/api/v1/packwiz/packs`; global `*` scope uses modpacks/read for reads and
-modpacks/create for mutations. `Pack.options` JSON rejects malformed/non-object
-values (`InvalidArgument`), `SetMcVersion` keeps soft `migration_error`,
-`MigratePack` keeps dry-run/apply reports, and `AddPackMod` keeps soft
-dependency resolution. Generated `StagedConfigService` (ListStagedChanges,
-StageConfigChange, ApplyStagedChange, RollbackStagedChange, DiscardStagedChange)
-shares one `handlers.StagedConfigOperations` with
-`/api/v1/staged-config/{server}/staged`, scoped to `server_id` (read/create),
-re-authorizing the record's real owner before mutation. Both fail closed with a
-nil enforcer. Multipart import, upload bytes, raw pack files and exports stay
-HTTP; deploy, content update apply, pack files, datapacks, content edits and the
-unauthenticated loader-version catalog stay adapter-only pending later review.
-Legacy routes remain for the ADR 0012 window.
+migrations. Generated `PackwizService` (26 RPCs: pack CRUD, clone/refresh,
+updates check/apply, datapack folder, MC version/migration, mod CRUD/batch/URL,
+pack text files, content search/versions/CRUD/URL) shares one
+`handlers.PackwizOperations` with `/api/v1/packwiz/packs`; global `*` scope
+uses `modpacks/read` for reads and `modpacks/create` for mutations.
+`Pack.options` JSON rejects malformed/non-object values (`InvalidArgument`),
+`SetMcVersion` keeps soft `migration_error`, `MigratePack` keeps dry-run/apply
+reports, and `AddPackMod` keeps soft dependency resolution. Generated
+`StagedConfigService` (ListStagedChanges, StageConfigChange, ApplyStagedChange,
+RollbackStagedChange, DiscardStagedChange) shares one
+`handlers.StagedConfigOperations` with `/api/v1/staged-config/{server}/staged`,
+scoped to `server_id` (read/create), re-authorizing the record's real owner
+before mutation. Both fail closed with a nil enforcer. Multipart import/files,
+upload bytes, raw pack files and exports stay HTTP; deploy, content/datapack
+upload, datapack install and the unauthenticated loader-version catalog stay
+adapter-only pending later review. Legacy routes remain for the ADR 0012 window.
 
 Online mod browse is the second compatibility migration, and its REST adapter
 is now retired: generated `ModBrowseService` (`SearchMods`, `GetModVersions`,

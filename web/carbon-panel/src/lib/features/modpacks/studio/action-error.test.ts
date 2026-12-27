@@ -6,7 +6,6 @@
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PublicDemoRuntime as DemoRuntime } from '$lib/public-demo/runtime';
-import type { ApiFetch } from './mod-actions';
 import type { StudioPack } from './pack-metadata';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
@@ -53,20 +52,6 @@ afterEach(() => {
 	(rpcClient as unknown as { packwiz: typeof originalPackwizClient }).packwiz =
 		originalPackwizClient;
 });
-
-function demoApiFetch(runtime: DemoRuntime): ApiFetch {
-	return async (input, init) => {
-		const url = new URL(String(input), 'http://demo.local');
-		const request = new Request(url, init);
-		const response = await runtime.dispatchRest(
-			init?.method ?? 'GET',
-			`${url.pathname}${url.search}`,
-			request
-		);
-		assert.ok(response, `${init?.method ?? 'GET'} ${url.pathname} has a demo handler`);
-		return response;
-	};
-}
 
 async function displayedError(promise: Promise<unknown>, fallback: string): Promise<string> {
 	try {
@@ -142,9 +127,9 @@ describe('studio action display copy', () => {
 	});
 
 	test('override delete of a missing path keeps the demo sentence', async () => {
-		const runtime = demoRuntime();
+		demoRuntime();
 		const message = await displayedError(
-			deletePackFile('sample', 'config/does-not-exist.json', demoApiFetch(runtime)),
+			deletePackFile('sample', 'config/does-not-exist.json'),
 			'Failed to delete override file'
 		);
 		assert.equal(message, 'That override file is not available in the public demo.');
@@ -178,9 +163,9 @@ describe('studio action display copy', () => {
 	});
 
 	test('save override keeps the demo sentence', async () => {
-		const runtime = demoRuntime();
+		demoRuntime();
 		const message = await displayedError(
-			savePackFile('sample', '   ', 'content', demoApiFetch(runtime)),
+			savePackFile('sample', '   ', 'content'),
 			'Failed to save override file'
 		);
 		assert.equal(message, 'Enter a file path to save an override.');

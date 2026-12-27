@@ -47,6 +47,26 @@ service PackwizService {
   rpc SetMcVersion(SetMcVersionRequest) returns (SetMcVersionResponse);
   // MigratePack simulates or applies a Minecraft version and loader migration.
   rpc MigratePack(MigratePackRequest) returns (MigratePackResponse);
+  // ApplyUpdates applies one update or all available updates for a content kind.
+  rpc ApplyUpdates(ApplyUpdatesRequest) returns (ApplyUpdatesResponse);
+  // ListPackFiles lists override files stored inside a pack.
+  rpc ListPackFiles(ListPackFilesRequest) returns (ListPackFilesResponse);
+  // SavePackFile writes a text override file at a pack-relative path.
+  rpc SavePackFile(SavePackFileRequest) returns (SavePackFileResponse);
+  // DeletePackFile removes an override file at a pack-relative path.
+  rpc DeletePackFile(DeletePackFileRequest) returns (DeletePackFileResponse);
+  // SearchContent searches Modrinth for installable content of one kind.
+  rpc SearchContent(SearchContentRequest) returns (SearchContentResponse);
+  // ListContentVersions lists installable versions for a Modrinth project.
+  rpc ListContentVersions(ListContentVersionsRequest) returns (ListContentVersionsResponse);
+  // AddContent adds a tracked content item, resolving the newest compatible file when needed.
+  rpc AddContent(AddContentRequest) returns (AddContentResponse);
+  // AddContentUrl adds a content item from a direct download URL.
+  rpc AddContentUrl(AddContentUrlRequest) returns (AddContentUrlResponse);
+  // UpdateContent patches metadata on an existing content item.
+  rpc UpdateContent(UpdateContentRequest) returns (UpdateContentResponse);
+  // DeleteContent removes a content item from a pack.
+  rpc DeleteContent(DeleteContentRequest) returns (DeleteContentResponse);
 }
 
 // PackSummary is one entry of the pack list.
@@ -383,4 +403,201 @@ message MigratePackRequest {
 // MigratePackResponse returns the migration compatibility report.
 message MigratePackResponse {
   MigrationReport report = 1;
+}
+
+// ApplyUpdatesRequest applies either a single content update (slug + target_version_id)
+// or all available updates for a content kind (apply_all=true).
+message ApplyUpdatesRequest {
+  string pack_id = 1;
+  string slug = 2;
+  string kind = 3;
+  string target_version_id = 4;
+  string target_file_name = 5;
+  string target_url = 6;
+  string hash_format = 7;
+  string hash = 8;
+  string sha512 = 9;
+  bool apply_all = 10;
+}
+
+// ApplyUpdatesResponse reports success and, when apply_all=true, the count of updated items.
+message ApplyUpdatesResponse {
+  bool success = 1;
+  int32 updated_count = 2;
+}
+
+// PackFileInfo describes an override file stored inside a pack.
+message PackFileInfo {
+  string path = 1;
+  int64 size = 2;
+  string mod_time = 3;
+  string category = 4;
+}
+
+// ListPackFilesRequest identifies a pack whose override files should be listed.
+message ListPackFilesRequest {
+  string pack_id = 1;
+}
+
+// ListPackFilesResponse lists the pack's override files.
+message ListPackFilesResponse {
+  repeated PackFileInfo files = 1;
+}
+
+// SavePackFileRequest writes UTF-8 text content to a pack-relative path.
+message SavePackFileRequest {
+  string pack_id = 1;
+  string path = 2;
+  string content = 3;
+}
+
+// SavePackFileResponse acknowledges the written pack-relative path.
+message SavePackFileResponse {
+  bool success = 1;
+  string path = 2;
+}
+
+// DeletePackFileRequest deletes an override file at a pack-relative path.
+message DeletePackFileRequest {
+  string pack_id = 1;
+  string path = 2;
+}
+
+// DeletePackFileResponse acknowledges deletion.
+message DeletePackFileResponse {
+  bool success = 1;
+}
+
+// SearchContentRequest searches Modrinth for content matching a pack's version.
+message SearchContentRequest {
+  string pack_id = 1;
+  string kind = 2;
+  string query = 3;
+  string game_version = 4;
+  string loader = 5;
+  int32 offset = 6;
+  int32 limit = 7;
+}
+
+// ContentSearchResult is one Modrinth search hit.
+message ContentSearchResult {
+  string id = 1;
+  string slug = 2;
+  string title = 3;
+  string description = 4;
+  string icon_url = 5;
+  string author = 6;
+  int64 downloads = 7;
+  string project_type = 8;
+  repeated string game_versions = 9;
+}
+
+// SearchContentResponse returns matching projects for the resolved kind and game version.
+message SearchContentResponse {
+  string kind = 1;
+  string game_version = 2;
+  int32 total_hits = 3;
+  repeated ContentSearchResult results = 4;
+}
+
+// ListContentVersionsRequest lists installable versions for one Modrinth project.
+message ListContentVersionsRequest {
+  string pack_id = 1;
+  string project_id = 2;
+  string kind = 3;
+  string game_version = 4;
+  string loader = 5;
+}
+
+// ContentVersion is one installable file version returned by Modrinth.
+message ContentVersion {
+  string id = 1;
+  string name = 2;
+  string version_number = 3;
+  string version_type = 4;
+  repeated string game_versions = 5;
+  repeated string loaders = 6;
+  string file_name = 7;
+  string download_url = 8;
+  int64 file_size = 9;
+  string hash_format = 10;
+  string hash = 11;
+  string sha512 = 12;
+  string changelog = 13;
+}
+
+// ListContentVersionsResponse returns filtered versions for the project.
+message ListContentVersionsResponse {
+  repeated ContentVersion versions = 1;
+}
+
+// AddContentRequest installs a tracked content item into a pack.
+message AddContentRequest {
+  string pack_id = 1;
+  PackMod item = 2;
+}
+
+// AddContentResponse acknowledges installation with the stored slug.
+message AddContentResponse {
+  bool success = 1;
+  string slug = 2;
+}
+
+// AddContentUrlRequest installs a content item from a direct download URL.
+message AddContentUrlRequest {
+  string pack_id = 1;
+  string kind = 2;
+  string name = 3;
+  string file_name = 4;
+  string download_url = 5;
+  string side = 6;
+  bool pinned = 7;
+  bool optional = 8;
+  bool default = 9;
+  string option_description = 10;
+}
+
+// AddContentUrlResponse returns the installed content item.
+message AddContentUrlResponse {
+  PackMod item = 1;
+}
+
+// ContentPatch carries optional field updates for an existing content item.
+message ContentPatch {
+  optional string name = 1;
+  optional string file_name = 2;
+  optional string side = 3;
+  optional bool pinned = 4;
+  optional bool optional = 5;
+  optional bool default = 6;
+  optional string option_description = 7;
+  optional string download_url = 8;
+  optional string hash_format = 9;
+  optional string hash = 10;
+  optional string sha512 = 11;
+}
+
+// UpdateContentRequest patches metadata on one content item.
+message UpdateContentRequest {
+  string pack_id = 1;
+  string kind = 2;
+  string slug = 3;
+  ContentPatch patch = 4;
+}
+
+// UpdateContentResponse acknowledges a content patch.
+message UpdateContentResponse {
+  bool success = 1;
+}
+
+// DeleteContentRequest removes one content item from a pack.
+message DeleteContentRequest {
+  string pack_id = 1;
+  string kind = 2;
+  string slug = 3;
+}
+
+// DeleteContentResponse acknowledges content removal.
+message DeleteContentResponse {
+  bool success = 1;
 }

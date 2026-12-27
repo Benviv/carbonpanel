@@ -84,6 +84,46 @@ func (s *packwizFixtureService) MigratePack(_ context.Context, _ *connect.Reques
 	s.calls++
 	return connect.NewResponse(&v1.MigratePackResponse{Report: &v1.MigrationReport{PackId: "p1"}}), nil
 }
+func (s *packwizFixtureService) ApplyUpdates(_ context.Context, _ *connect.Request[v1.ApplyUpdatesRequest]) (*connect.Response[v1.ApplyUpdatesResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.ApplyUpdatesResponse{Success: true}), nil
+}
+func (s *packwizFixtureService) ListPackFiles(_ context.Context, _ *connect.Request[v1.ListPackFilesRequest]) (*connect.Response[v1.ListPackFilesResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.ListPackFilesResponse{}), nil
+}
+func (s *packwizFixtureService) SavePackFile(_ context.Context, _ *connect.Request[v1.SavePackFileRequest]) (*connect.Response[v1.SavePackFileResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.SavePackFileResponse{Success: true, Path: "config/a.toml"}), nil
+}
+func (s *packwizFixtureService) DeletePackFile(_ context.Context, _ *connect.Request[v1.DeletePackFileRequest]) (*connect.Response[v1.DeletePackFileResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.DeletePackFileResponse{Success: true}), nil
+}
+func (s *packwizFixtureService) SearchContent(_ context.Context, _ *connect.Request[v1.SearchContentRequest]) (*connect.Response[v1.SearchContentResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.SearchContentResponse{}), nil
+}
+func (s *packwizFixtureService) ListContentVersions(_ context.Context, _ *connect.Request[v1.ListContentVersionsRequest]) (*connect.Response[v1.ListContentVersionsResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.ListContentVersionsResponse{}), nil
+}
+func (s *packwizFixtureService) AddContent(_ context.Context, _ *connect.Request[v1.AddContentRequest]) (*connect.Response[v1.AddContentResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.AddContentResponse{Success: true, Slug: "dp1"}), nil
+}
+func (s *packwizFixtureService) AddContentUrl(_ context.Context, _ *connect.Request[v1.AddContentUrlRequest]) (*connect.Response[v1.AddContentUrlResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.AddContentUrlResponse{Item: &v1.PackMod{Slug: "dp1"}}), nil
+}
+func (s *packwizFixtureService) UpdateContent(_ context.Context, _ *connect.Request[v1.UpdateContentRequest]) (*connect.Response[v1.UpdateContentResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.UpdateContentResponse{Success: true}), nil
+}
+func (s *packwizFixtureService) DeleteContent(_ context.Context, _ *connect.Request[v1.DeleteContentRequest]) (*connect.Response[v1.DeleteContentResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.DeleteContentResponse{Success: true}), nil
+}
 
 // TestGeneratedPackwizAuthorizationMatchesCompatibilityScope exercises the real
 // authInterceptor with a generated client for every migrated method. The legacy
@@ -113,6 +153,16 @@ func TestGeneratedPackwizAuthorizationMatchesCompatibilityScope(t *testing.T) {
 		{"SetDatapackFolder", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.SetDatapackFolder(context.Background(), connect.NewRequest(&v1.SetDatapackFolderRequest{PackId: "p1", Folder: "datapacks"})); return err }},
 		{"SetMcVersion", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.SetMcVersion(context.Background(), connect.NewRequest(&v1.SetMcVersionRequest{PackId: "p1", TargetMc: "1.21.1"})); return err }},
 		{"MigratePack", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.MigratePack(context.Background(), connect.NewRequest(&v1.MigratePackRequest{PackId: "p1", TargetMc: "1.21.1"})); return err }},
+		{"ApplyUpdates", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.ApplyUpdates(context.Background(), connect.NewRequest(&v1.ApplyUpdatesRequest{PackId: "p1", ApplyAll: true})); return err }},
+		{"ListPackFiles", rbac.ActionRead, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.ListPackFiles(context.Background(), connect.NewRequest(&v1.ListPackFilesRequest{PackId: "p1"})); return err }},
+		{"SavePackFile", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.SavePackFile(context.Background(), connect.NewRequest(&v1.SavePackFileRequest{PackId: "p1", Path: "config/a.toml", Content: "x = 1"})); return err }},
+		{"DeletePackFile", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.DeletePackFile(context.Background(), connect.NewRequest(&v1.DeletePackFileRequest{PackId: "p1", Path: "config/a.toml"})); return err }},
+		{"SearchContent", rbac.ActionRead, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.SearchContent(context.Background(), connect.NewRequest(&v1.SearchContentRequest{PackId: "p1", Kind: "datapack"})); return err }},
+		{"ListContentVersions", rbac.ActionRead, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.ListContentVersions(context.Background(), connect.NewRequest(&v1.ListContentVersionsRequest{PackId: "p1", ProjectId: "proj-1"})); return err }},
+		{"AddContent", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.AddContent(context.Background(), connect.NewRequest(&v1.AddContentRequest{PackId: "p1", Item: &v1.PackMod{Kind: "datapack", Name: "DP"}})); return err }},
+		{"AddContentUrl", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.AddContentUrl(context.Background(), connect.NewRequest(&v1.AddContentUrlRequest{PackId: "p1", Kind: "datapack", Name: "DP"})); return err }},
+		{"UpdateContent", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.UpdateContent(context.Background(), connect.NewRequest(&v1.UpdateContentRequest{PackId: "p1", Kind: "datapack", Slug: "dp1"})); return err }},
+		{"DeleteContent", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.DeleteContent(context.Background(), connect.NewRequest(&v1.DeleteContentRequest{PackId: "p1", Kind: "datapack", Slug: "dp1"})); return err }},
 	}
 	type fixtureCase struct {
 		name        string

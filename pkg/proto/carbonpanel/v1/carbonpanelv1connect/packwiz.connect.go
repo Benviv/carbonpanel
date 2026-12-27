@@ -85,6 +85,36 @@ const (
 	// PackwizServiceMigratePackProcedure is the fully-qualified name of the PackwizService's
 	// MigratePack RPC.
 	PackwizServiceMigratePackProcedure = "/carbonpanel.v1.PackwizService/MigratePack"
+	// PackwizServiceApplyUpdatesProcedure is the fully-qualified name of the PackwizService's
+	// ApplyUpdates RPC.
+	PackwizServiceApplyUpdatesProcedure = "/carbonpanel.v1.PackwizService/ApplyUpdates"
+	// PackwizServiceListPackFilesProcedure is the fully-qualified name of the PackwizService's
+	// ListPackFiles RPC.
+	PackwizServiceListPackFilesProcedure = "/carbonpanel.v1.PackwizService/ListPackFiles"
+	// PackwizServiceSavePackFileProcedure is the fully-qualified name of the PackwizService's
+	// SavePackFile RPC.
+	PackwizServiceSavePackFileProcedure = "/carbonpanel.v1.PackwizService/SavePackFile"
+	// PackwizServiceDeletePackFileProcedure is the fully-qualified name of the PackwizService's
+	// DeletePackFile RPC.
+	PackwizServiceDeletePackFileProcedure = "/carbonpanel.v1.PackwizService/DeletePackFile"
+	// PackwizServiceSearchContentProcedure is the fully-qualified name of the PackwizService's
+	// SearchContent RPC.
+	PackwizServiceSearchContentProcedure = "/carbonpanel.v1.PackwizService/SearchContent"
+	// PackwizServiceListContentVersionsProcedure is the fully-qualified name of the PackwizService's
+	// ListContentVersions RPC.
+	PackwizServiceListContentVersionsProcedure = "/carbonpanel.v1.PackwizService/ListContentVersions"
+	// PackwizServiceAddContentProcedure is the fully-qualified name of the PackwizService's AddContent
+	// RPC.
+	PackwizServiceAddContentProcedure = "/carbonpanel.v1.PackwizService/AddContent"
+	// PackwizServiceAddContentUrlProcedure is the fully-qualified name of the PackwizService's
+	// AddContentUrl RPC.
+	PackwizServiceAddContentUrlProcedure = "/carbonpanel.v1.PackwizService/AddContentUrl"
+	// PackwizServiceUpdateContentProcedure is the fully-qualified name of the PackwizService's
+	// UpdateContent RPC.
+	PackwizServiceUpdateContentProcedure = "/carbonpanel.v1.PackwizService/UpdateContent"
+	// PackwizServiceDeleteContentProcedure is the fully-qualified name of the PackwizService's
+	// DeleteContent RPC.
+	PackwizServiceDeleteContentProcedure = "/carbonpanel.v1.PackwizService/DeleteContent"
 )
 
 // PackwizServiceClient is a client for the carbonpanel.v1.PackwizService service.
@@ -121,6 +151,26 @@ type PackwizServiceClient interface {
 	SetMcVersion(context.Context, *connect.Request[v1.SetMcVersionRequest]) (*connect.Response[v1.SetMcVersionResponse], error)
 	// MigratePack simulates or applies a Minecraft version and loader migration.
 	MigratePack(context.Context, *connect.Request[v1.MigratePackRequest]) (*connect.Response[v1.MigratePackResponse], error)
+	// ApplyUpdates applies one update or all available updates for a content kind.
+	ApplyUpdates(context.Context, *connect.Request[v1.ApplyUpdatesRequest]) (*connect.Response[v1.ApplyUpdatesResponse], error)
+	// ListPackFiles lists override files stored inside a pack.
+	ListPackFiles(context.Context, *connect.Request[v1.ListPackFilesRequest]) (*connect.Response[v1.ListPackFilesResponse], error)
+	// SavePackFile writes a text override file at a pack-relative path.
+	SavePackFile(context.Context, *connect.Request[v1.SavePackFileRequest]) (*connect.Response[v1.SavePackFileResponse], error)
+	// DeletePackFile removes an override file at a pack-relative path.
+	DeletePackFile(context.Context, *connect.Request[v1.DeletePackFileRequest]) (*connect.Response[v1.DeletePackFileResponse], error)
+	// SearchContent searches Modrinth for installable content of one kind.
+	SearchContent(context.Context, *connect.Request[v1.SearchContentRequest]) (*connect.Response[v1.SearchContentResponse], error)
+	// ListContentVersions lists installable versions for a Modrinth project.
+	ListContentVersions(context.Context, *connect.Request[v1.ListContentVersionsRequest]) (*connect.Response[v1.ListContentVersionsResponse], error)
+	// AddContent adds a tracked content item, resolving the newest compatible file when needed.
+	AddContent(context.Context, *connect.Request[v1.AddContentRequest]) (*connect.Response[v1.AddContentResponse], error)
+	// AddContentUrl adds a content item from a direct download URL.
+	AddContentUrl(context.Context, *connect.Request[v1.AddContentUrlRequest]) (*connect.Response[v1.AddContentUrlResponse], error)
+	// UpdateContent patches metadata on an existing content item.
+	UpdateContent(context.Context, *connect.Request[v1.UpdateContentRequest]) (*connect.Response[v1.UpdateContentResponse], error)
+	// DeleteContent removes a content item from a pack.
+	DeleteContent(context.Context, *connect.Request[v1.DeleteContentRequest]) (*connect.Response[v1.DeleteContentResponse], error)
 }
 
 // NewPackwizServiceClient constructs a client for the carbonpanel.v1.PackwizService service. By
@@ -230,27 +280,97 @@ func NewPackwizServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(packwizServiceMethods.ByName("MigratePack")),
 			connect.WithClientOptions(opts...),
 		),
+		applyUpdates: connect.NewClient[v1.ApplyUpdatesRequest, v1.ApplyUpdatesResponse](
+			httpClient,
+			baseURL+PackwizServiceApplyUpdatesProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("ApplyUpdates")),
+			connect.WithClientOptions(opts...),
+		),
+		listPackFiles: connect.NewClient[v1.ListPackFilesRequest, v1.ListPackFilesResponse](
+			httpClient,
+			baseURL+PackwizServiceListPackFilesProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("ListPackFiles")),
+			connect.WithClientOptions(opts...),
+		),
+		savePackFile: connect.NewClient[v1.SavePackFileRequest, v1.SavePackFileResponse](
+			httpClient,
+			baseURL+PackwizServiceSavePackFileProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("SavePackFile")),
+			connect.WithClientOptions(opts...),
+		),
+		deletePackFile: connect.NewClient[v1.DeletePackFileRequest, v1.DeletePackFileResponse](
+			httpClient,
+			baseURL+PackwizServiceDeletePackFileProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("DeletePackFile")),
+			connect.WithClientOptions(opts...),
+		),
+		searchContent: connect.NewClient[v1.SearchContentRequest, v1.SearchContentResponse](
+			httpClient,
+			baseURL+PackwizServiceSearchContentProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("SearchContent")),
+			connect.WithClientOptions(opts...),
+		),
+		listContentVersions: connect.NewClient[v1.ListContentVersionsRequest, v1.ListContentVersionsResponse](
+			httpClient,
+			baseURL+PackwizServiceListContentVersionsProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("ListContentVersions")),
+			connect.WithClientOptions(opts...),
+		),
+		addContent: connect.NewClient[v1.AddContentRequest, v1.AddContentResponse](
+			httpClient,
+			baseURL+PackwizServiceAddContentProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("AddContent")),
+			connect.WithClientOptions(opts...),
+		),
+		addContentUrl: connect.NewClient[v1.AddContentUrlRequest, v1.AddContentUrlResponse](
+			httpClient,
+			baseURL+PackwizServiceAddContentUrlProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("AddContentUrl")),
+			connect.WithClientOptions(opts...),
+		),
+		updateContent: connect.NewClient[v1.UpdateContentRequest, v1.UpdateContentResponse](
+			httpClient,
+			baseURL+PackwizServiceUpdateContentProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("UpdateContent")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteContent: connect.NewClient[v1.DeleteContentRequest, v1.DeleteContentResponse](
+			httpClient,
+			baseURL+PackwizServiceDeleteContentProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("DeleteContent")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // packwizServiceClient implements PackwizServiceClient.
 type packwizServiceClient struct {
-	listPacks         *connect.Client[v1.ListPacksRequest, v1.ListPacksResponse]
-	getPack           *connect.Client[v1.GetPackRequest, v1.GetPackResponse]
-	clonePack         *connect.Client[v1.ClonePackRequest, v1.ClonePackResponse]
-	refreshPack       *connect.Client[v1.RefreshPackRequest, v1.RefreshPackResponse]
-	checkUpdates      *connect.Client[v1.CheckUpdatesRequest, v1.CheckUpdatesResponse]
-	deletePack        *connect.Client[v1.DeletePackRequest, v1.DeletePackResponse]
-	addPackMod        *connect.Client[v1.AddPackModRequest, v1.AddPackModResponse]
-	addUrlMod         *connect.Client[v1.AddUrlModRequest, v1.AddUrlModResponse]
-	updatePackMod     *connect.Client[v1.UpdatePackModRequest, v1.UpdatePackModResponse]
-	deletePackMod     *connect.Client[v1.DeletePackModRequest, v1.DeletePackModResponse]
-	batchPackMods     *connect.Client[v1.BatchPackModsRequest, v1.BatchPackModsResponse]
-	createPack        *connect.Client[v1.CreatePackRequest, v1.CreatePackResponse]
-	updatePack        *connect.Client[v1.UpdatePackRequest, v1.UpdatePackResponse]
-	setDatapackFolder *connect.Client[v1.SetDatapackFolderRequest, v1.SetDatapackFolderResponse]
-	setMcVersion      *connect.Client[v1.SetMcVersionRequest, v1.SetMcVersionResponse]
-	migratePack       *connect.Client[v1.MigratePackRequest, v1.MigratePackResponse]
+	listPacks           *connect.Client[v1.ListPacksRequest, v1.ListPacksResponse]
+	getPack             *connect.Client[v1.GetPackRequest, v1.GetPackResponse]
+	clonePack           *connect.Client[v1.ClonePackRequest, v1.ClonePackResponse]
+	refreshPack         *connect.Client[v1.RefreshPackRequest, v1.RefreshPackResponse]
+	checkUpdates        *connect.Client[v1.CheckUpdatesRequest, v1.CheckUpdatesResponse]
+	deletePack          *connect.Client[v1.DeletePackRequest, v1.DeletePackResponse]
+	addPackMod          *connect.Client[v1.AddPackModRequest, v1.AddPackModResponse]
+	addUrlMod           *connect.Client[v1.AddUrlModRequest, v1.AddUrlModResponse]
+	updatePackMod       *connect.Client[v1.UpdatePackModRequest, v1.UpdatePackModResponse]
+	deletePackMod       *connect.Client[v1.DeletePackModRequest, v1.DeletePackModResponse]
+	batchPackMods       *connect.Client[v1.BatchPackModsRequest, v1.BatchPackModsResponse]
+	createPack          *connect.Client[v1.CreatePackRequest, v1.CreatePackResponse]
+	updatePack          *connect.Client[v1.UpdatePackRequest, v1.UpdatePackResponse]
+	setDatapackFolder   *connect.Client[v1.SetDatapackFolderRequest, v1.SetDatapackFolderResponse]
+	setMcVersion        *connect.Client[v1.SetMcVersionRequest, v1.SetMcVersionResponse]
+	migratePack         *connect.Client[v1.MigratePackRequest, v1.MigratePackResponse]
+	applyUpdates        *connect.Client[v1.ApplyUpdatesRequest, v1.ApplyUpdatesResponse]
+	listPackFiles       *connect.Client[v1.ListPackFilesRequest, v1.ListPackFilesResponse]
+	savePackFile        *connect.Client[v1.SavePackFileRequest, v1.SavePackFileResponse]
+	deletePackFile      *connect.Client[v1.DeletePackFileRequest, v1.DeletePackFileResponse]
+	searchContent       *connect.Client[v1.SearchContentRequest, v1.SearchContentResponse]
+	listContentVersions *connect.Client[v1.ListContentVersionsRequest, v1.ListContentVersionsResponse]
+	addContent          *connect.Client[v1.AddContentRequest, v1.AddContentResponse]
+	addContentUrl       *connect.Client[v1.AddContentUrlRequest, v1.AddContentUrlResponse]
+	updateContent       *connect.Client[v1.UpdateContentRequest, v1.UpdateContentResponse]
+	deleteContent       *connect.Client[v1.DeleteContentRequest, v1.DeleteContentResponse]
 }
 
 // ListPacks calls carbonpanel.v1.PackwizService.ListPacks.
@@ -333,6 +453,56 @@ func (c *packwizServiceClient) MigratePack(ctx context.Context, req *connect.Req
 	return c.migratePack.CallUnary(ctx, req)
 }
 
+// ApplyUpdates calls carbonpanel.v1.PackwizService.ApplyUpdates.
+func (c *packwizServiceClient) ApplyUpdates(ctx context.Context, req *connect.Request[v1.ApplyUpdatesRequest]) (*connect.Response[v1.ApplyUpdatesResponse], error) {
+	return c.applyUpdates.CallUnary(ctx, req)
+}
+
+// ListPackFiles calls carbonpanel.v1.PackwizService.ListPackFiles.
+func (c *packwizServiceClient) ListPackFiles(ctx context.Context, req *connect.Request[v1.ListPackFilesRequest]) (*connect.Response[v1.ListPackFilesResponse], error) {
+	return c.listPackFiles.CallUnary(ctx, req)
+}
+
+// SavePackFile calls carbonpanel.v1.PackwizService.SavePackFile.
+func (c *packwizServiceClient) SavePackFile(ctx context.Context, req *connect.Request[v1.SavePackFileRequest]) (*connect.Response[v1.SavePackFileResponse], error) {
+	return c.savePackFile.CallUnary(ctx, req)
+}
+
+// DeletePackFile calls carbonpanel.v1.PackwizService.DeletePackFile.
+func (c *packwizServiceClient) DeletePackFile(ctx context.Context, req *connect.Request[v1.DeletePackFileRequest]) (*connect.Response[v1.DeletePackFileResponse], error) {
+	return c.deletePackFile.CallUnary(ctx, req)
+}
+
+// SearchContent calls carbonpanel.v1.PackwizService.SearchContent.
+func (c *packwizServiceClient) SearchContent(ctx context.Context, req *connect.Request[v1.SearchContentRequest]) (*connect.Response[v1.SearchContentResponse], error) {
+	return c.searchContent.CallUnary(ctx, req)
+}
+
+// ListContentVersions calls carbonpanel.v1.PackwizService.ListContentVersions.
+func (c *packwizServiceClient) ListContentVersions(ctx context.Context, req *connect.Request[v1.ListContentVersionsRequest]) (*connect.Response[v1.ListContentVersionsResponse], error) {
+	return c.listContentVersions.CallUnary(ctx, req)
+}
+
+// AddContent calls carbonpanel.v1.PackwizService.AddContent.
+func (c *packwizServiceClient) AddContent(ctx context.Context, req *connect.Request[v1.AddContentRequest]) (*connect.Response[v1.AddContentResponse], error) {
+	return c.addContent.CallUnary(ctx, req)
+}
+
+// AddContentUrl calls carbonpanel.v1.PackwizService.AddContentUrl.
+func (c *packwizServiceClient) AddContentUrl(ctx context.Context, req *connect.Request[v1.AddContentUrlRequest]) (*connect.Response[v1.AddContentUrlResponse], error) {
+	return c.addContentUrl.CallUnary(ctx, req)
+}
+
+// UpdateContent calls carbonpanel.v1.PackwizService.UpdateContent.
+func (c *packwizServiceClient) UpdateContent(ctx context.Context, req *connect.Request[v1.UpdateContentRequest]) (*connect.Response[v1.UpdateContentResponse], error) {
+	return c.updateContent.CallUnary(ctx, req)
+}
+
+// DeleteContent calls carbonpanel.v1.PackwizService.DeleteContent.
+func (c *packwizServiceClient) DeleteContent(ctx context.Context, req *connect.Request[v1.DeleteContentRequest]) (*connect.Response[v1.DeleteContentResponse], error) {
+	return c.deleteContent.CallUnary(ctx, req)
+}
+
 // PackwizServiceHandler is an implementation of the carbonpanel.v1.PackwizService service.
 type PackwizServiceHandler interface {
 	// ListPacks lists available Packwiz projects.
@@ -367,6 +537,26 @@ type PackwizServiceHandler interface {
 	SetMcVersion(context.Context, *connect.Request[v1.SetMcVersionRequest]) (*connect.Response[v1.SetMcVersionResponse], error)
 	// MigratePack simulates or applies a Minecraft version and loader migration.
 	MigratePack(context.Context, *connect.Request[v1.MigratePackRequest]) (*connect.Response[v1.MigratePackResponse], error)
+	// ApplyUpdates applies one update or all available updates for a content kind.
+	ApplyUpdates(context.Context, *connect.Request[v1.ApplyUpdatesRequest]) (*connect.Response[v1.ApplyUpdatesResponse], error)
+	// ListPackFiles lists override files stored inside a pack.
+	ListPackFiles(context.Context, *connect.Request[v1.ListPackFilesRequest]) (*connect.Response[v1.ListPackFilesResponse], error)
+	// SavePackFile writes a text override file at a pack-relative path.
+	SavePackFile(context.Context, *connect.Request[v1.SavePackFileRequest]) (*connect.Response[v1.SavePackFileResponse], error)
+	// DeletePackFile removes an override file at a pack-relative path.
+	DeletePackFile(context.Context, *connect.Request[v1.DeletePackFileRequest]) (*connect.Response[v1.DeletePackFileResponse], error)
+	// SearchContent searches Modrinth for installable content of one kind.
+	SearchContent(context.Context, *connect.Request[v1.SearchContentRequest]) (*connect.Response[v1.SearchContentResponse], error)
+	// ListContentVersions lists installable versions for a Modrinth project.
+	ListContentVersions(context.Context, *connect.Request[v1.ListContentVersionsRequest]) (*connect.Response[v1.ListContentVersionsResponse], error)
+	// AddContent adds a tracked content item, resolving the newest compatible file when needed.
+	AddContent(context.Context, *connect.Request[v1.AddContentRequest]) (*connect.Response[v1.AddContentResponse], error)
+	// AddContentUrl adds a content item from a direct download URL.
+	AddContentUrl(context.Context, *connect.Request[v1.AddContentUrlRequest]) (*connect.Response[v1.AddContentUrlResponse], error)
+	// UpdateContent patches metadata on an existing content item.
+	UpdateContent(context.Context, *connect.Request[v1.UpdateContentRequest]) (*connect.Response[v1.UpdateContentResponse], error)
+	// DeleteContent removes a content item from a pack.
+	DeleteContent(context.Context, *connect.Request[v1.DeleteContentRequest]) (*connect.Response[v1.DeleteContentResponse], error)
 }
 
 // NewPackwizServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -472,6 +662,66 @@ func NewPackwizServiceHandler(svc PackwizServiceHandler, opts ...connect.Handler
 		connect.WithSchema(packwizServiceMethods.ByName("MigratePack")),
 		connect.WithHandlerOptions(opts...),
 	)
+	packwizServiceApplyUpdatesHandler := connect.NewUnaryHandler(
+		PackwizServiceApplyUpdatesProcedure,
+		svc.ApplyUpdates,
+		connect.WithSchema(packwizServiceMethods.ByName("ApplyUpdates")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceListPackFilesHandler := connect.NewUnaryHandler(
+		PackwizServiceListPackFilesProcedure,
+		svc.ListPackFiles,
+		connect.WithSchema(packwizServiceMethods.ByName("ListPackFiles")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceSavePackFileHandler := connect.NewUnaryHandler(
+		PackwizServiceSavePackFileProcedure,
+		svc.SavePackFile,
+		connect.WithSchema(packwizServiceMethods.ByName("SavePackFile")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceDeletePackFileHandler := connect.NewUnaryHandler(
+		PackwizServiceDeletePackFileProcedure,
+		svc.DeletePackFile,
+		connect.WithSchema(packwizServiceMethods.ByName("DeletePackFile")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceSearchContentHandler := connect.NewUnaryHandler(
+		PackwizServiceSearchContentProcedure,
+		svc.SearchContent,
+		connect.WithSchema(packwizServiceMethods.ByName("SearchContent")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceListContentVersionsHandler := connect.NewUnaryHandler(
+		PackwizServiceListContentVersionsProcedure,
+		svc.ListContentVersions,
+		connect.WithSchema(packwizServiceMethods.ByName("ListContentVersions")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceAddContentHandler := connect.NewUnaryHandler(
+		PackwizServiceAddContentProcedure,
+		svc.AddContent,
+		connect.WithSchema(packwizServiceMethods.ByName("AddContent")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceAddContentUrlHandler := connect.NewUnaryHandler(
+		PackwizServiceAddContentUrlProcedure,
+		svc.AddContentUrl,
+		connect.WithSchema(packwizServiceMethods.ByName("AddContentUrl")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceUpdateContentHandler := connect.NewUnaryHandler(
+		PackwizServiceUpdateContentProcedure,
+		svc.UpdateContent,
+		connect.WithSchema(packwizServiceMethods.ByName("UpdateContent")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceDeleteContentHandler := connect.NewUnaryHandler(
+		PackwizServiceDeleteContentProcedure,
+		svc.DeleteContent,
+		connect.WithSchema(packwizServiceMethods.ByName("DeleteContent")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/carbonpanel.v1.PackwizService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case PackwizServiceListPacksProcedure:
@@ -506,6 +756,26 @@ func NewPackwizServiceHandler(svc PackwizServiceHandler, opts ...connect.Handler
 			packwizServiceSetMcVersionHandler.ServeHTTP(w, r)
 		case PackwizServiceMigratePackProcedure:
 			packwizServiceMigratePackHandler.ServeHTTP(w, r)
+		case PackwizServiceApplyUpdatesProcedure:
+			packwizServiceApplyUpdatesHandler.ServeHTTP(w, r)
+		case PackwizServiceListPackFilesProcedure:
+			packwizServiceListPackFilesHandler.ServeHTTP(w, r)
+		case PackwizServiceSavePackFileProcedure:
+			packwizServiceSavePackFileHandler.ServeHTTP(w, r)
+		case PackwizServiceDeletePackFileProcedure:
+			packwizServiceDeletePackFileHandler.ServeHTTP(w, r)
+		case PackwizServiceSearchContentProcedure:
+			packwizServiceSearchContentHandler.ServeHTTP(w, r)
+		case PackwizServiceListContentVersionsProcedure:
+			packwizServiceListContentVersionsHandler.ServeHTTP(w, r)
+		case PackwizServiceAddContentProcedure:
+			packwizServiceAddContentHandler.ServeHTTP(w, r)
+		case PackwizServiceAddContentUrlProcedure:
+			packwizServiceAddContentUrlHandler.ServeHTTP(w, r)
+		case PackwizServiceUpdateContentProcedure:
+			packwizServiceUpdateContentHandler.ServeHTTP(w, r)
+		case PackwizServiceDeleteContentProcedure:
+			packwizServiceDeleteContentHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -577,4 +847,44 @@ func (UnimplementedPackwizServiceHandler) SetMcVersion(context.Context, *connect
 
 func (UnimplementedPackwizServiceHandler) MigratePack(context.Context, *connect.Request[v1.MigratePackRequest]) (*connect.Response[v1.MigratePackResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.MigratePack is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) ApplyUpdates(context.Context, *connect.Request[v1.ApplyUpdatesRequest]) (*connect.Response[v1.ApplyUpdatesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.ApplyUpdates is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) ListPackFiles(context.Context, *connect.Request[v1.ListPackFilesRequest]) (*connect.Response[v1.ListPackFilesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.ListPackFiles is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) SavePackFile(context.Context, *connect.Request[v1.SavePackFileRequest]) (*connect.Response[v1.SavePackFileResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.SavePackFile is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) DeletePackFile(context.Context, *connect.Request[v1.DeletePackFileRequest]) (*connect.Response[v1.DeletePackFileResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.DeletePackFile is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) SearchContent(context.Context, *connect.Request[v1.SearchContentRequest]) (*connect.Response[v1.SearchContentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.SearchContent is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) ListContentVersions(context.Context, *connect.Request[v1.ListContentVersionsRequest]) (*connect.Response[v1.ListContentVersionsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.ListContentVersions is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) AddContent(context.Context, *connect.Request[v1.AddContentRequest]) (*connect.Response[v1.AddContentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.AddContent is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) AddContentUrl(context.Context, *connect.Request[v1.AddContentUrlRequest]) (*connect.Response[v1.AddContentUrlResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.AddContentUrl is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) UpdateContent(context.Context, *connect.Request[v1.UpdateContentRequest]) (*connect.Response[v1.UpdateContentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.UpdateContent is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) DeleteContent(context.Context, *connect.Request[v1.DeleteContentRequest]) (*connect.Response[v1.DeleteContentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.DeleteContent is not implemented"))
 }

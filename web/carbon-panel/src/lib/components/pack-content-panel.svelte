@@ -24,7 +24,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		X
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
-	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import {
 		CarbonButton,
 		CarbonConfirm,
@@ -37,6 +36,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { apiErrorMessage } from '$lib/api/response-error';
 	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 	import { actionErrorMessage } from '$lib/features/modpacks/studio/action-error';
+	import { protoInt64ToNumber } from '$lib/features/modpacks/studio/mod-actions';
 	import { uploadFile } from '$lib/utils/chunked-upload';
 	import { formatBytes } from '$lib/utils';
 
@@ -258,17 +258,27 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		selectedProject = null;
 		versions = [];
 		try {
-			const params = new SvelteURLSearchParams({
-				kind,
-				game_version: searchVersion || mcVersion,
-				limit: '24'
-			});
-			if (searchQuery.trim()) params.set('query', searchQuery.trim());
-			if (searchLoader) params.set('loader', searchLoader);
-			const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/content/search?${params}`);
-			if (!res.ok) throw new Error(await errorText(res));
-			const data = await res.json();
-			searchResults = data.results ?? [];
+			const data = await rpcClient.packwiz.searchContent(
+				{
+					packId,
+					kind,
+					query: searchQuery.trim(),
+					gameVersion: searchVersion || mcVersion,
+					loader: searchLoader,
+					offset: 0,
+					limit: 24
+				},
+				silentCallOptions
+			);
+			searchResults = (data.results ?? []).map((hit) => ({
+				id: hit.id,
+				slug: hit.slug,
+				title: hit.title,
+				description: hit.description,
+				icon_url: hit.iconUrl,
+				author: hit.author,
+				downloads: protoInt64ToNumber(hit.downloads)
+			}));
 		} catch (err) {
 			searchError = actionErrorMessage(err, 'Search failed');
 		} finally {
@@ -282,16 +292,30 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		versions = [];
 		loadingVersions = true;
 		try {
-			const params = new SvelteURLSearchParams({
-				project_id: project.id,
-				kind,
-				game_version: searchVersion || mcVersion
-			});
-			if (searchLoader) params.set('loader', searchLoader);
-			const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/content/versions?${params}`);
-			if (!res.ok) throw new Error(await errorText(res));
-			const data = await res.json();
-			versions = data.versions ?? [];
+			const data = await rpcClient.packwiz.listContentVersions(
+				{
+					packId,
+					projectId: project.id,
+					kind,
+					gameVersion: searchVersion || mcVersion,
+					loader: searchLoader
+				},
+				silentCallOptions
+			);
+			versions = (data.versions ?? []).map((v) => ({
+				id: v.id,
+				name: v.name,
+				version_number: v.versionNumber,
+				version_type: v.versionType,
+				game_versions: v.gameVersions,
+				loaders: v.loaders,
+				file_name: v.fileName,
+				download_url: v.downloadUrl,
+				file_size: protoInt64ToNumber(v.fileSize),
+				hash_format: v.hashFormat,
+				hash: v.hash,
+				sha512: v.sha512
+			}));
 			selectedVersionId = versions[0]?.id ?? '';
 		} catch (err) {
 			searchError = actionErrorMessage(err, 'Could not load versions');
@@ -306,27 +330,28 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (!project || !version) return;
 		installing = true;
 		try {
-			const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/content`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					kind,
-					name: project.title,
-					file_name: version.file_name,
-					side: installSide,
-					platform: 'modrinth',
-					project_id: project.id,
-					version_id: version.id,
-					download_url: version.download_url,
-					file_size: version.file_size,
-					hash_format: version.hash_format,
-					hash: version.hash,
-					sha512: version.sha512,
-					pinned: installPinned,
-					optional: installOptional
-				})
-			});
-			if (!res.ok) throw new Error(await errorText(res));
+			await rpcClient.packwiz.addContent(
+				{
+					packId,
+					item: {
+						kind,
+						name: project.title,
+						fileName: version.file_name,
+						side: installSide,
+						platform: 'modrinth',
+						projectId: project.id,
+						versionId: version.id,
+						downloadUrl: version.download_url,
+						fileSize: BigInt(Math.max(0, Math.trunc(version.file_size || 0))),
+						hashFormat: version.hash_format,
+						hash: version.hash,
+						sha512: version.sha512,
+						pinned: installPinned,
+						optional: installOptional
+					}
+				},
+				silentCallOptions
+			);
 			toast.success(`Installed ${project.title}`);
 			addOpen = false;
 			await onchanged();
@@ -344,24 +369,21 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 		installing = true;
 		try {
-			const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/content/url`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
+			await rpcClient.packwiz.addContentUrl(
+				{
+					packId,
 					kind,
 					name: addForm.name.trim(),
-					file_name: addForm.file_name.trim(),
-					download_url: addForm.download_url.trim(),
+					fileName: addForm.file_name.trim(),
+					downloadUrl: addForm.download_url.trim(),
 					side: addForm.side,
-					hash_format: addForm.hash_format,
-					hash: addForm.hash.trim(),
 					pinned: addForm.pinned,
 					optional: addForm.optional,
 					default: addForm.default,
-					option_description: addForm.option_description.trim()
-				})
-			});
-			if (!res.ok) throw new Error(await errorText(res));
+					optionDescription: addForm.option_description.trim()
+				},
+				silentCallOptions
+			);
 			toast.success(`Added ${addForm.name.trim()}`);
 			addOpen = false;
 			await onchanged();
@@ -433,30 +455,27 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (!target) return;
 		savingEdit = true;
 		try {
-			const body: Record<string, unknown> = {
+			const patch = {
 				name: editForm.name.trim(),
-				file_name: editForm.file_name.trim(),
+				fileName: editForm.file_name.trim(),
 				side: editForm.side,
 				pinned: editForm.pinned,
 				optional: editForm.optional,
 				default: editForm.default,
-				option_description: editForm.option_description.trim()
+				optionDescription: editForm.option_description.trim(),
+				// Only manual entries expose their download block in the editor.
+				...(target.platform === 'url'
+					? {
+							downloadUrl: editForm.download_url.trim(),
+							hashFormat: editForm.hash_format,
+							hash: editForm.hash.trim()
+						}
+					: {})
 			};
-			// Only manual entries expose their download block in the editor.
-			if (target.platform === 'url') {
-				body.download_url = editForm.download_url.trim();
-				body.hash_format = editForm.hash_format;
-				body.hash = editForm.hash.trim();
-			}
-			const res = await apiFetch(
-				`/api/v1/packwiz/packs/${packId}/content/${kind}/${encodeURIComponent(target.slug)}`,
-				{
-					method: 'PATCH',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify(body)
-				}
+			await rpcClient.packwiz.updateContent(
+				{ packId, kind, slug: target.slug, patch },
+				silentCallOptions
 			);
-			if (!res.ok) throw new Error(await errorText(res));
 			toast.success(`Updated ${editForm.name.trim()}`);
 			editOpen = false;
 			editTarget = null;
@@ -473,11 +492,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (!target) return;
 		deleting = true;
 		try {
-			const res = await apiFetch(
-				`/api/v1/packwiz/packs/${packId}/content/${kind}/${encodeURIComponent(target.slug)}`,
-				{ method: 'DELETE' }
-			);
-			if (!res.ok) throw new Error(await errorText(res));
+			await rpcClient.packwiz.deleteContent({ packId, kind, slug: target.slug }, silentCallOptions);
 			toast.success(`Removed ${target.name}`);
 			deleteOpen = false;
 			deleteTarget = null;
@@ -492,12 +507,25 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	async function checkUpdates() {
 		checkingUpdates = true;
 		try {
-			const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/updates?kind=${kind}`);
-			if (!res.ok) throw new Error(await errorText(res));
-			const data = await res.json();
+			const data = await rpcClient.packwiz.checkUpdates({ packId, kind }, silentCallOptions);
 			const map: Record<string, UpdateInfo> = {};
 			let available = 0;
-			for (const update of data.updates ?? []) {
+			for (const u of data.updates ?? []) {
+				const update: UpdateInfo = {
+					slug: u.slug,
+					name: u.name,
+					kind: u.kind,
+					platform: u.platform,
+					current_version_id: u.currentVersionId,
+					latest_version_id: u.latestVersionId,
+					latest_file_name: u.latestFileName,
+					latest_download_url: u.latestDownloadUrl,
+					latest_hash_format: u.latestHashFormat,
+					latest_hash: u.latestHash,
+					latest_sha512: u.latestSha512,
+					update_available: u.updateAvailable,
+					pinned: u.pinned
+				};
 				map[update.slug] = update;
 				if (update.update_available) available++;
 			}
@@ -519,21 +547,20 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (!update) return;
 		applyingUpdate = item.slug;
 		try {
-			const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/updates`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
+			await rpcClient.packwiz.applyUpdates(
+				{
+					packId,
 					kind,
 					slug: item.slug,
-					target_version_id: update.latest_version_id,
-					target_file_name: update.latest_file_name,
-					target_url: update.latest_download_url,
-					hash_format: update.latest_hash_format,
-					hash: update.latest_hash,
-					sha512: update.latest_sha512
-				})
-			});
-			if (!res.ok) throw new Error(await errorText(res));
+					targetVersionId: update.latest_version_id,
+					targetFileName: update.latest_file_name,
+					targetUrl: update.latest_download_url,
+					hashFormat: update.latest_hash_format ?? '',
+					hash: update.latest_hash ?? '',
+					sha512: update.latest_sha512 ?? ''
+				},
+				silentCallOptions
+			);
 			toast.success(`Updated ${item.name}`);
 			updates = { ...updates, [item.slug]: { ...update, update_available: false } };
 			await onchanged();

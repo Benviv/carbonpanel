@@ -226,9 +226,9 @@ var exposedTools = []ToolSpec{
 }
 
 const (
-	IntegrationDeclaredRPCs = 269
-	IntegrationMountedRPCs = 259
-	IntegrationExcludedOps = 90
+	IntegrationDeclaredRPCs = 279
+	IntegrationMountedRPCs = 269
+	IntegrationExcludedOps = 100
 	IntegrationSupportedOps = 207
 	IntegrationCombinedTools = 218
 )

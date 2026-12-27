@@ -5,15 +5,35 @@
 // surface the response message instead of raw guard JSON.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+// @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
+import { mock } from 'bun:test';
 
-import {
-	deletePackFile,
-	fetchPackFiles,
-	fetchPackToml,
-	installDatapack,
-	savePackFile,
-	type ApiFetch
-} from './pack-resources';
+import type { ApiFetch, PackFilesRpcClient } from './pack-resources';
+
+mock.module('$app/navigation', () => ({
+	goto: () => Promise.resolve(),
+	invalidateAll: () => Promise.resolve(),
+	onNavigate: () => {},
+	beforeNavigate: () => {},
+	afterNavigate: () => {},
+	pushState: () => {},
+	replaceState: () => {},
+	preloadData: () => Promise.resolve()
+}));
+mock.module('$app/paths', () => ({
+	resolve: (path: string) => path,
+	asset: (path: string) => path
+}));
+mock.module('$app/env', () => ({ browser: false }));
+mock.module('$app/state', () => ({
+	page: { url: new URL('http://localhost/'), params: {}, data: {} }
+}));
+mock.module('svelte-sonner', () => ({
+	toast: { error: () => {}, success: () => {}, info: () => {} }
+}));
+
+const { deletePackFile, fetchPackFiles, fetchPackToml, installDatapack, savePackFile } =
+	await import('./pack-resources');
 
 interface RecordedRequest {
 	url: string;
@@ -30,6 +50,27 @@ function transport(handler: (url: string, init?: RequestInit) => Response) {
 	return { apiFetch, requests };
 }
 
+function rpcStub(overrides: Partial<PackFilesRpcClient> = {}) {
+	const calls: Array<{ method: string; req: unknown }> = [];
+	const client: PackFilesRpcClient = {
+		async listPackFiles(req) {
+			calls.push({ method: 'listPackFiles', req });
+			return overrides.listPackFiles ? overrides.listPackFiles(req) : { files: [] };
+		},
+		async savePackFile(req) {
+			calls.push({ method: 'savePackFile', req });
+			return overrides.savePackFile
+				? overrides.savePackFile(req)
+				: { success: true, path: req.path ?? '' };
+		},
+		async deletePackFile(req) {
+			calls.push({ method: 'deletePackFile', req });
+			return overrides.deletePackFile ? overrides.deletePackFile(req) : { success: true };
+		}
+	};
+	return { client, calls };
+}
+
 function jsonResponse(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), {
 		status,
@@ -38,45 +79,60 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe('studio pack resources', () => {
-	test('fetches override files from the /packs/ route', async () => {
-		const files = [{ path: 'config/a.json', size: 12, mod_time: 't', category: 'config' }];
-		const { apiFetch, requests } = transport(() => jsonResponse({ files }));
-		assert.deepEqual(await fetchPackFiles('pack-1', apiFetch), files);
-		assert.deepEqual(requests, [{ url: '/api/v1/packwiz/packs/pack-1/files', init: undefined }]);
+	test('lists override files through PackwizService.ListPackFiles', async () => {
+		const { client, calls } = rpcStub({
+			async listPackFiles() {
+				return {
+					files: [
+						{
+							$typeName: 'carbonpanel.v1.PackFileInfo',
+							path: 'config/a.json',
+							size: 12n,
+							modTime: 't',
+							category: 'config'
+						}
+					]
+				};
+			}
+		});
+		assert.deepEqual(await fetchPackFiles('pack-1', client), [
+			{ path: 'config/a.json', size: 12, mod_time: 't', category: 'config' }
+		]);
+		assert.deepEqual(calls, [{ method: 'listPackFiles', req: { packId: 'pack-1' } }]);
 	});
 
-	test('treats a missing files array as empty', async () => {
-		const { apiFetch } = transport(() => jsonResponse({}));
-		assert.deepEqual(await fetchPackFiles('pack-1', apiFetch), []);
+	test('treats an empty files list as empty', async () => {
+		const { client } = rpcStub();
+		assert.deepEqual(await fetchPackFiles('pack-1', client), []);
 	});
 
-	test('surfaces the status when fetching files fails', async () => {
-		const { apiFetch } = transport(() => jsonResponse({}, 502));
-		await assert.rejects(fetchPackFiles('pack-1', apiFetch), /HTTP 502/);
+	test('propagates errors when listing files fails', async () => {
+		const { client } = rpcStub({
+			async listPackFiles() {
+				throw new Error('backend unavailable');
+			}
+		});
+		await assert.rejects(fetchPackFiles('pack-1', client), /backend unavailable/);
 	});
 
-	test('posts a trimmed override path and content with the exact body', async () => {
-		const { apiFetch, requests } = transport(() => jsonResponse({}));
-		await savePackFile('pack-1', 'config/settings.json', '{"a":1}', apiFetch);
-		assert.deepEqual(requests, [
+	test('saves an override file through PackwizService.SavePackFile', async () => {
+		const { client, calls } = rpcStub();
+		await savePackFile('pack-1', 'config/settings.json', '{"a":1}', client);
+		assert.deepEqual(calls, [
 			{
-				url: '/api/v1/packwiz/packs/pack-1/files',
-				init: {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ path: 'config/settings.json', content: '{"a":1}' })
-				}
+				method: 'savePackFile',
+				req: { packId: 'pack-1', path: 'config/settings.json', content: '{"a":1}' }
 			}
 		]);
 	});
 
-	test('encodes the file path when deleting an override', async () => {
-		const { apiFetch, requests } = transport(() => jsonResponse({}));
-		await deletePackFile('pack 1', 'config/a b.json', apiFetch);
-		assert.deepEqual(requests, [
+	test('deletes an override file through PackwizService.DeletePackFile', async () => {
+		const { client, calls } = rpcStub();
+		await deletePackFile('pack 1', 'config/a b.json', client);
+		assert.deepEqual(calls, [
 			{
-				url: '/api/v1/packwiz/packs/pack 1/files?path=config%2Fa%20b.json',
-				init: { method: 'DELETE' }
+				method: 'deletePackFile',
+				req: { packId: 'pack 1', path: 'config/a b.json' }
 			}
 		]);
 	});
@@ -152,18 +208,12 @@ describe('studio pack resources', () => {
 	});
 
 	test('surfaces a delete refusal message without a raw status', async () => {
-		const { apiFetch } = transport(() =>
-			jsonResponse(
-				{
-					error: {
-						code: 'public_demo_unavailable',
-						message: 'That override file is not available in the public demo.'
-					}
-				},
-				404
-			)
-		);
-		await assert.rejects(deletePackFile('pack-1', 'config/missing.json', apiFetch), {
+		const { client } = rpcStub({
+			async deletePackFile() {
+				throw new Error('That override file is not available in the public demo.');
+			}
+		});
+		await assert.rejects(deletePackFile('pack-1', 'config/missing.json', client), {
 			message: 'That override file is not available in the public demo.'
 		});
 	});

@@ -132,25 +132,6 @@ function setInputValue(input: HTMLInputElement, value: string): void {
 	input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-function demoError(status: number, message: string): Response {
-	return new Response(JSON.stringify({ error: { code: 'public_demo_unavailable', message } }), {
-		status,
-		headers: { 'content-type': 'application/json; charset=utf-8' }
-	});
-}
-
-function demoJson(body: unknown, status = 200): Response {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { 'content-type': 'application/json; charset=utf-8' }
-	});
-}
-
-// Restore the adapter's own routes after a test swaps one to force a refusal.
-function restoreDemoRoutes(): void {
-	registerPublicDemoStudio(runtime);
-}
-
 const { createClient, createRouterTransport, Code, ConnectError } =
 	await import('@connectrpc/connect');
 const { getPublicDemoRuntime } = await import('../runtime');
@@ -598,9 +579,11 @@ test('override save failure keeps the demo sentence', { timeout: 20_000 }, async
 		() => buttonByText('Add Override File', target) !== undefined,
 		'the override action renders'
 	);
-	runtime.registerRestHandler('POST', '/api/v1/packwiz/packs/:id/files', () =>
-		demoError(400, MISSING_OVERRIDE)
-	);
+	const packwizClient = rpcClient.packwiz as unknown as Record<string, unknown>;
+	const originalSavePackFile = packwizClient.savePackFile;
+	packwizClient.savePackFile = async () => {
+		throw new ConnectError(MISSING_OVERRIDE, Code.InvalidArgument);
+	};
 	try {
 		requireButton('Add Override File', target).click();
 		await waitFor(() => buttonByText('Save File') !== undefined, 'the save file dialog renders');
@@ -609,7 +592,7 @@ test('override save failure keeps the demo sentence', { timeout: 20_000 }, async
 		assert.equal(errorToasts.at(-1), MISSING_OVERRIDE);
 		assert.doesNotMatch(errorToasts.join(' '), /HTTP\s*\d{3}|\[[a-z0-9_]+\]|unimplemented/i);
 	} finally {
-		restoreDemoRoutes();
+		packwizClient.savePackFile = originalSavePackFile;
 	}
 });
 
@@ -628,9 +611,11 @@ test('override delete failure keeps the demo sentence', { timeout: 20_000 }, asy
 		() => document.querySelector('button[aria-label="Delete file"]') !== null,
 		'the override row renders'
 	);
-	runtime.registerRestHandler('DELETE', '/api/v1/packwiz/packs/:id/files', () =>
-		demoError(400, MISSING_OVERRIDE)
-	);
+	const packwizClient = rpcClient.packwiz as unknown as Record<string, unknown>;
+	const originalDeletePackFile = packwizClient.deletePackFile;
+	packwizClient.deletePackFile = async () => {
+		throw new ConnectError(MISSING_OVERRIDE, Code.InvalidArgument);
+	};
 	try {
 		document.querySelector<HTMLButtonElement>('button[aria-label="Delete file"]')?.click();
 		await waitFor(() => buttonByText('Delete File') !== undefined, 'the delete confirm renders');
@@ -639,7 +624,7 @@ test('override delete failure keeps the demo sentence', { timeout: 20_000 }, asy
 		assert.equal(errorToasts.at(-1), MISSING_OVERRIDE);
 		assert.doesNotMatch(errorToasts.join(' '), /HTTP\s*\d{3}|\[[a-z0-9_]+\]|unimplemented/i);
 	} finally {
-		restoreDemoRoutes();
+		packwizClient.deletePackFile = originalDeletePackFile;
 	}
 });
 
@@ -713,21 +698,26 @@ test(
 	{ timeout: 20_000 },
 	async () => {
 		const { default: PackContentPanel } = await import('$lib/components/pack-content-panel.svelte');
-		runtime.registerRestHandler('GET', '/api/v1/packwiz/packs/:id/content/search', () =>
-			demoJson({
-				results: [
-					{
-						id: 'demo-versioned',
-						slug: 'demo-versioned',
-						title: 'Demo Versioned Pack',
-						description: 'Synthetic search result',
-						icon_url: '',
-						author: 'Demo Operator',
-						downloads: 1
-					}
-				]
-			})
-		);
+		const packwizClient = rpcClient.packwiz as unknown as Record<string, unknown>;
+		const originalSearchContent = packwizClient.searchContent;
+		packwizClient.searchContent = async () => ({
+			kind: 'datapack',
+			gameVersion: '1.21.1',
+			totalHits: 1,
+			results: [
+				{
+					id: 'demo-versioned',
+					slug: 'demo-versioned',
+					title: 'Demo Versioned Pack',
+					description: 'Synthetic search result',
+					iconUrl: '',
+					author: 'Demo Operator',
+					downloads: 1n,
+					projectType: 'datapack',
+					gameVersions: ['1.21.1']
+				}
+			]
+		});
 		try {
 			const target = await mountComponent(PackContentPanel, contentPanelProps());
 			requireButton('Add Datapacks', target).click();
@@ -743,48 +733,53 @@ test(
 			assert.ok((document.body.textContent ?? '').includes(SEARCH_REFUSAL));
 			assert.doesNotMatch(document.body.textContent ?? '', /Could not load versions|HTTP\s*\d{3}/);
 		} finally {
-			restoreDemoRoutes();
+			packwizClient.searchContent = originalSearchContent;
 		}
 	}
 );
 
 test('pack content install refusal keeps the demo sentence', { timeout: 20_000 }, async () => {
 	const { default: PackContentPanel } = await import('$lib/components/pack-content-panel.svelte');
-	runtime.registerRestHandler('GET', '/api/v1/packwiz/packs/:id/content/search', () =>
-		demoJson({
-			results: [
-				{
-					id: 'demo-installable',
-					slug: 'demo-installable',
-					title: 'Demo Installable Pack',
-					description: 'Synthetic search result',
-					icon_url: '',
-					author: 'Demo Operator',
-					downloads: 1
-				}
-			]
-		})
-	);
-	runtime.registerRestHandler('GET', '/api/v1/packwiz/packs/:id/content/versions', () =>
-		demoJson({
-			versions: [
-				{
-					id: 'version-1',
-					name: '1.0.0',
-					version_number: '1.0.0',
-					version_type: 'release',
-					game_versions: ['1.21.1'],
-					loaders: ['fabric'],
-					file_name: 'demo.zip',
-					download_url: 'https://example.invalid/demo.zip',
-					file_size: 10,
-					hash_format: 'sha512',
-					hash: 'abc',
-					sha512: 'abc'
-				}
-			]
-		})
-	);
+	const packwizClient = rpcClient.packwiz as unknown as Record<string, unknown>;
+	const originalSearchContent = packwizClient.searchContent;
+	const originalListContentVersions = packwizClient.listContentVersions;
+	packwizClient.searchContent = async () => ({
+		kind: 'datapack',
+		gameVersion: '1.21.1',
+		totalHits: 1,
+		results: [
+			{
+				id: 'demo-installable',
+				slug: 'demo-installable',
+				title: 'Demo Installable Pack',
+				description: 'Synthetic search result',
+				iconUrl: '',
+				author: 'Demo Operator',
+				downloads: 1n,
+				projectType: 'datapack',
+				gameVersions: ['1.21.1']
+			}
+		]
+	});
+	packwizClient.listContentVersions = async () => ({
+		versions: [
+			{
+				id: 'version-1',
+				name: '1.0.0',
+				versionNumber: '1.0.0',
+				versionType: 'release',
+				gameVersions: ['1.21.1'],
+				loaders: ['fabric'],
+				fileName: 'demo.zip',
+				downloadUrl: 'https://example.invalid/demo.zip',
+				fileSize: 10n,
+				hashFormat: 'sha512',
+				hash: 'abc',
+				sha512: 'abc',
+				changelog: ''
+			}
+		]
+	});
 	try {
 		const target = await mountComponent(PackContentPanel, contentPanelProps());
 		requireButton('Add Datapacks', target).click();
@@ -799,7 +794,8 @@ test('pack content install refusal keeps the demo sentence', { timeout: 20_000 }
 		assert.equal(errorToasts.at(-1), CONTENT_REFUSAL);
 		assert.doesNotMatch(errorToasts.join(' '), /HTTP\s*\d{3}|\[[a-z0-9_]+\]|unimplemented/i);
 	} finally {
-		restoreDemoRoutes();
+		packwizClient.searchContent = originalSearchContent;
+		packwizClient.listContentVersions = originalListContentVersions;
 	}
 });
 
@@ -816,24 +812,28 @@ test('pack content update refusal keeps the demo sentence', { timeout: 20_000 },
 		download_url: 'https://example.invalid/demo.zip'
 	};
 	const target = await mountComponent(PackContentPanel, { ...contentPanelProps(), items: [item] });
-	runtime.registerRestHandler('GET', '/api/v1/packwiz/packs/:id/updates', () =>
-		demoJson({
-			updates: [
-				{
-					slug: 'demo-update',
-					name: 'Demo Update',
-					kind: 'datapack',
-					platform: 'modrinth',
-					current_version_id: 'version-1',
-					latest_version_id: 'version-2',
-					latest_file_name: 'demo-update-2.zip',
-					latest_download_url: 'https://example.invalid/demo-2.zip',
-					update_available: true,
-					pinned: false
-				}
-			]
-		})
-	);
+	const packwizClient = rpcClient.packwiz as unknown as Record<string, unknown>;
+	const originalCheckUpdates = packwizClient.checkUpdates;
+	packwizClient.checkUpdates = async () => ({
+		updates: [
+			{
+				slug: 'demo-update',
+				name: 'Demo Update',
+				kind: 'datapack',
+				platform: 'modrinth',
+				currentVersionId: 'version-1',
+				latestVersionId: 'version-2',
+				latestFileName: 'demo-update-2.zip',
+				latestDownloadUrl: 'https://example.invalid/demo-2.zip',
+				latestHashFormat: '',
+				latestHash: '',
+				latestSha512: '',
+				changelog: '',
+				updateAvailable: true,
+				pinned: false
+			}
+		]
+	});
 	try {
 		requireButton('Check Updates', target).click();
 		await waitFor(
@@ -849,7 +849,7 @@ test('pack content update refusal keeps the demo sentence', { timeout: 20_000 },
 		assert.equal(errorToasts.at(-1), UPDATE_REFUSAL);
 		assert.doesNotMatch(errorToasts.join(' '), /HTTP\s*\d{3}|\[[a-z0-9_]+\]|unimplemented/i);
 	} finally {
-		restoreDemoRoutes();
+		packwizClient.checkUpdates = originalCheckUpdates;
 	}
 });
 
