@@ -89,6 +89,14 @@ storage:
   # or exceed this many MiB. 0 disables. Not an xfs/project or volume quota,
   # and not the writable-layer cap above.
   world_quota_mb: 0
+  # How many of the snapshots that modpack update tasks take before an update
+  # each server keeps, counting from the newest. 0 is read as 5, so the count
+  # limit cannot be turned off. A negative value stops the panel at startup.
+  max_snapshots: 5
+  # Also remove those snapshots once they are older than this many days,
+  # except each server's newest. 0 sets no age limit. A negative value stops
+  # the panel at startup.
+  snapshot_retention_days: 0
   # S3-compatible offsite backup upload (MINE-138). Credentials can also come
   # from env: CARBONPANEL_STORAGE_S3_ACCESS_KEY / CARBONPANEL_STORAGE_S3_SECRET_KEY.
   s3:
