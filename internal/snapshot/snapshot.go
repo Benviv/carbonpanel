@@ -6,6 +6,7 @@
 package snapshot
 
 import (
+	"archive/zip"
 	"context"
 	"errors"
 	"fmt"
@@ -39,6 +40,10 @@ type Engine struct {
 	log             *logger.Logger
 	storageResolver *nodestorage.Resolver
 	admission       *serverruntime.AdmissionCoordinator
+	// rollbackMaxBytes is the most a rollback unpacks from one archive on a
+	// local or shared-storage node. On a transport-only node the node storage
+	// reader unpacks it, under a constant of its own that has the same value.
+	rollbackMaxBytes int64
 }
 
 // Config holds configuration for the SnapshotEngine
@@ -102,6 +107,8 @@ func NewEngineWithPool(store *storage.Store, dockerClient *docker.Client, pool *
 		log:             log,
 		storageResolver: resolver,
 		admission:       admission,
+		// The same limit as every other generic extraction. Tests lower it.
+		rollbackMaxBytes: files.DefaultMaxExtractedBytes,
 	}
 }
 
@@ -249,7 +256,40 @@ func (e *Engine) CreatePreUpdateSnapshot(ctx context.Context, server *storage.Se
 
 	e.log.Info("Successfully created pre-update snapshot %s (%s, %d bytes) for server %s",
 		snapshot.ID, snapshot.Name, snapshot.SizeBytes, server.Name)
+	e.warnIfRollbackCannotUnpack(snapshot, server.Name)
 	return snapshot, nil
+}
+
+// warnIfRollbackCannotUnpack logs a warning when a rollback would refuse the
+// archive for its size. The snapshot is kept either way: the caller goes on to
+// change the data folder, and an archive that only a person can unpack is more
+// than none. The warning is logged before that change. Nothing else says, until
+// a rollback is refused, that an automatic rollback cannot restore this server.
+func (e *Engine) warnIfRollbackCannotUnpack(snapshot *storage.ServerSnapshot, serverName string) {
+	unpacked, err := unpackedBytes(snapshot.FilePath)
+	if err != nil {
+		e.log.Warn("Could not read how much pre-update snapshot %s for server %s unpacks to, so it is not known whether a rollback can unpack it: %v",
+			snapshot.ID, serverName, err)
+	} else if unpacked > e.rollbackMaxBytes {
+		e.log.Warn("Pre-update snapshot %s for server %s unpacks to %d bytes and a rollback unpacks at most %d bytes: a rollback to this snapshot will be refused, so an automatic rollback cannot restore this server if the update fails. The archive is kept and can be unpacked by hand: %s",
+			snapshot.ID, serverName, unpacked, e.rollbackMaxBytes, snapshot.FilePath)
+	}
+}
+
+// unpackedBytes adds up the sizes of an archive's entries as its listing states
+// them. A rollback counts the bytes it reads from each file against its limit,
+// and for an archive that passed verification those are the listed sizes.
+func unpackedBytes(archivePath string) (int64, error) {
+	zr, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = zr.Close() }()
+	var total int64
+	for _, f := range zr.File {
+		total += int64(f.UncompressedSize64)
+	}
+	return total, nil
 }
 
 // Rollback restores a server to the specified snapshot state
@@ -399,7 +439,7 @@ func (e *Engine) Rollback(ctx context.Context, server *storage.Server, snapshotI
 			// Restore through a clean staged swap: stale files from the current
 			// tree never survive the rollback, and a failed extract leaves it
 			// untouched (OSS-235).
-			extracted, err = files.ExtractArchiveAtomic(ctx, snapshot.FilePath, worldRoot)
+			extracted, err = files.ExtractArchiveAtomicLimit(ctx, snapshot.FilePath, worldRoot, e.rollbackMaxBytes)
 			if err != nil {
 				return fmt.Errorf("failed to extract snapshot archive: %w", err)
 			}

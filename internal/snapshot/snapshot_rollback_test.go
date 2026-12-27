@@ -8,11 +8,14 @@ package snapshot
 import (
 	"archive/zip"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/pkg/files"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -86,4 +89,101 @@ func TestSnapshot_RollsBackALinkToAFileInsideTheDataFolder(t *testing.T) {
 		require.NoError(t, rerr)
 		assert.Equal(t, content, string(got), rel)
 	}
+}
+
+// warnings returns the warning lines the log holds.
+func warnings(log *logger.Logger) []string {
+	var lines []string
+	for _, line := range log.GetRecentLogs() {
+		if strings.Contains(line, "] WARN: ") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// A rollback unpacks at most a set number of bytes. A snapshot of a data folder
+// that holds more is still made and kept, and the log says, when it is made,
+// that a rollback will refuse it. The limit is lowered here to stand for the
+// real one, which a new engine has.
+func TestSnapshot_SaysWhenARollbackCannotUnpackIt(t *testing.T) {
+	var treeBytes int64
+	for _, content := range snapshotTree.archived {
+		treeBytes += int64(len(content))
+	}
+	const unchanged = -1
+	for _, tc := range []struct {
+		name    string
+		limit   int64
+		refused bool
+	}{
+		{"the limit a new engine has", unchanged, false},
+		{"as many bytes as the limit", treeBytes, false},
+		{"one byte more than the limit", treeBytes - 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := setupTestStore(t)
+			defer func() { _ = store.Close() }()
+			ctx := context.Background()
+
+			serverDir := filepath.Join(t.TempDir(), "server")
+			writeSnapshotTree(t, serverDir)
+			server := &storage.Server{ID: uuid.New().String(), Name: "rollback-limit", DataPath: serverDir, Status: storage.StatusStopped}
+			require.NoError(t, store.CreateServer(ctx, server))
+
+			log := logger.New()
+			engine := NewEngine(store, nil, nil, log, Config{BackupDir: t.TempDir()})
+			if tc.limit == unchanged {
+				require.Equal(t, files.DefaultMaxExtractedBytes, engine.rollbackMaxBytes)
+			} else {
+				engine.rollbackMaxBytes = tc.limit
+			}
+			snap, err := engine.CreatePreUpdateSnapshot(ctx, server, "rollback limit")
+			require.NoError(t, err)
+			said := warnings(log)
+
+			properties := filepath.Join(serverDir, "server.properties")
+			require.NoError(t, os.WriteFile(properties, []byte("changed"), 0o644))
+			rollbackErr := engine.Rollback(ctx, server, snap.ID)
+			after, err := os.ReadFile(properties)
+			require.NoError(t, err)
+
+			if !tc.refused {
+				assert.Empty(t, said)
+				require.NoError(t, rollbackErr)
+				assert.Equal(t, snapshotTree.archived["server.properties"], string(after))
+				return
+			}
+			require.ErrorContains(t, rollbackErr, fmt.Sprintf("archive exceeds maximum extracted size of %d bytes", tc.limit))
+			assert.Equal(t, "changed", string(after), "a refused rollback leaves the data folder as it was")
+
+			require.Len(t, said, 1)
+			assert.Contains(t, said[0], "Pre-update snapshot "+snap.ID+" for server rollback-limit")
+			assert.Contains(t, said[0], fmt.Sprintf("unpacks to %d bytes and a rollback unpacks at most %d bytes", treeBytes, tc.limit))
+			assert.Contains(t, said[0], "a rollback to this snapshot will be refused")
+			assert.Contains(t, said[0], snap.FilePath)
+
+			// The snapshot is kept: its archive and its record.
+			assert.FileExists(t, snap.FilePath)
+			snaps, err := engine.ListSnapshots(ctx, server.ID)
+			require.NoError(t, err)
+			require.Len(t, snaps, 1)
+			assert.Equal(t, snap.ID, snaps[0].ID)
+		})
+	}
+}
+
+// When the archive's listing cannot be read, the log says that it is not known
+// whether a rollback can unpack the snapshot.
+func TestSnapshot_SaysWhenAnArchiveSizeCannotBeRead(t *testing.T) {
+	log := logger.New()
+	engine := NewEngine(nil, nil, nil, log, Config{BackupDir: t.TempDir()})
+	snap := &storage.ServerSnapshot{ID: "snap-unreadable", FilePath: filepath.Join(t.TempDir(), "missing.zip")}
+
+	engine.warnIfRollbackCannotUnpack(snap, "unreadable")
+
+	said := warnings(log)
+	require.Len(t, said, 1)
+	assert.Contains(t, said[0], "pre-update snapshot snap-unreadable for server unreadable")
+	assert.Contains(t, said[0], "it is not known whether a rollback can unpack it")
 }
