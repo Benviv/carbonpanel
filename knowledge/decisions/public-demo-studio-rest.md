@@ -14,8 +14,8 @@ code_refs:
 # Choice
 
 Studio's 30 pack-control calls use generated `PackwizService` over Connect
-(OSS-337); HTTP exceptions (multipart import/files, loaders, `pack.toml`,
-export) stay REST. The demo registers both over
+(OSS-337); HTTP exceptions (multipart import/files, streamed upload bytes
+`PUT /api/v1/upload/{session}`, loaders, `pack.toml`, export) stay REST. The demo registers both over
 one per-runtime store seeded with `sample` and `demo-studio-starter`. Reset
 rebuilds the seed and runtimes stay isolated. Unknown ids return one demo
 sentence (`Code.NotFound` / 404), never `HTTP <status>`. Malformed or non-object

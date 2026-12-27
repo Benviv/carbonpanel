@@ -223,6 +223,16 @@ func TestPackwizUploadContentAndDatapackOwnerMismatchAndValidation(t *testing.T)
 		t.Fatalf("AddDatapack empty id code=%v, want InvalidArgument", connect.CodeOf(err))
 	}
 	if _, err := svc.AddDatapack(ctx, connect.NewRequest(&v1.AddDatapackRequest{
+		PackId: "", DatapackId: "dp-1",
+	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("AddDatapack empty pack_id code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+	if _, err := svc.UploadDatapack(ctx, connect.NewRequest(&v1.PackwizServiceUploadDatapackRequest{
+		PackId: "", UploadSessionId: session.ID, FileName: "test.zip",
+	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("UploadDatapack empty pack_id code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+	if _, err := svc.AddDatapack(ctx, connect.NewRequest(&v1.AddDatapackRequest{
 		PackId: pack.ID, DatapackId: "dp-1", FileName: "../escape.zip",
 	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("AddDatapack traversal filename code=%v, want InvalidArgument", connect.CodeOf(err))

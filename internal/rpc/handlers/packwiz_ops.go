@@ -142,10 +142,12 @@ func (o *PackwizOperations) modrinthConfig() *config.Config {
 }
 
 // PackwizError carries the legacy HTTP status and message for each transport
-// to map independently.
+// to map independently. PlainText tells the legacy HTTP adapter to keep an
+// http.Error plain-text body for statuses that otherwise write JSON.
 type PackwizError struct {
-	Status  int
-	Message string
+	Status    int
+	Message   string
+	PlainText bool
 }
 
 func (e *PackwizError) Error() string { return e.Message }
@@ -961,6 +963,9 @@ func (o *PackwizOperations) AddDatapack(ctx context.Context, packID string, req 
 	if !o.Ready() {
 		return "", packwizError(http.StatusInternalServerError, "pack manager not initialized")
 	}
+	if strings.TrimSpace(packID) == "" {
+		return "", packwizError(http.StatusBadRequest, "pack_id is required")
+	}
 	if strings.TrimSpace(req.DatapackID) == "" {
 		return "", packwizError(http.StatusBadRequest, "invalid request body")
 	}
@@ -969,6 +974,9 @@ func (o *PackwizOperations) AddDatapack(ctx context.Context, packID string, req 
 		if err := minecraft.ValidateDatapackFilename(name); err != nil {
 			return "", packwizError(http.StatusBadRequest, "%s", err.Error())
 		}
+	}
+	if _, err := o.manager.GetPack(packID); err != nil {
+		return "", packwizError(http.StatusNotFound, "pack not found")
 	}
 
 	apiKey := ""
@@ -1049,8 +1057,14 @@ func (o *PackwizOperations) UploadDatapack(ctx context.Context, packID, sessionI
 	if o.uploadManager == nil {
 		return "", packwizError(http.StatusInternalServerError, "upload manager not initialized")
 	}
+	if strings.TrimSpace(packID) == "" {
+		return "", packwizError(http.StatusBadRequest, "pack_id is required")
+	}
 	if strings.TrimSpace(sessionID) == "" {
 		return "", packwizError(http.StatusBadRequest, "invalid request body")
+	}
+	if _, err := o.manager.GetPack(packID); err != nil {
+		return "", packwizError(http.StatusNotFound, "pack not found")
 	}
 
 	ownerID := uploadOwnerIDFromContext(ctx)
@@ -1214,7 +1228,7 @@ func (o *PackwizOperations) Deploy(ctx context.Context, packID, serverID, mode s
 	// behaviour.
 	write, err := module.TryBeginServerDataWrite(server.ID)
 	if errors.Is(err, module.ErrModuleArchiveExport) || errors.Is(err, module.ErrStagedPublication) {
-		return DeployPackResult{}, packwizError(http.StatusConflict, "%s", err.Error())
+		return DeployPackResult{}, &PackwizError{Status: http.StatusConflict, Message: err.Error(), PlainText: true}
 	}
 	if err != nil {
 		return DeployPackResult{}, packwizError(http.StatusInternalServerError, "%s", err.Error())

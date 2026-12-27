@@ -24,10 +24,10 @@ Generated `StagedConfigService` (ListStagedChanges, StageConfigChange,
 ApplyStagedChange, RollbackStagedChange, DiscardStagedChange) shares one
 `handlers.StagedConfigOperations` with `/api/v1/staged-config/{server}/staged`,
 scoped to `server_id` (read/create), re-authorizing the record's real owner
-before mutation. Both fail closed with a nil enforcer. Only multipart
-import/files, export archives, raw pack files and the unauthenticated
-loader-version catalog stay HTTP per ADR 0012. Legacy routes remain for the
-ADR 0012 window.
+before mutation. Both fail closed with a nil enforcer. Multipart
+import/files, streamed upload bytes (`PUT /api/v1/upload/{session}`), export
+archives, raw pack files and the unauthenticated loader-version catalog stay
+HTTP per ADR 0012. Legacy routes remain for the ADR 0012 window.
 
 Online mod browse is the second compatibility migration, and its REST adapter
 is now retired: generated `ModBrowseService` (`SearchMods`, `GetModVersions`,

@@ -767,7 +767,7 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 	result, err := h.ops.Deploy(WithPackwizRequestOriginFromHTTP(r).Context(), packID, req.ServerID, req.Mode)
 	if err != nil {
 		var opErr *PackwizError
-		if errors.As(err, &opErr) && (opErr.Status == http.StatusConflict || opErr.Status == http.StatusUnprocessableEntity) {
+		if errors.As(err, &opErr) && !opErr.PlainText && (opErr.Status == http.StatusConflict || opErr.Status == http.StatusUnprocessableEntity) {
 			writeJSON(w, opErr.Status, map[string]string{"error": opErr.Message})
 			return
 		}
