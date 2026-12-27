@@ -610,10 +610,14 @@ func gatherAccessorPaths(acc nodestorage.Accessor) ([]string, error) {
 // temp dirs named below, and the files and directories further down are not:
 // listing one again writes it once more for each directory above it.
 //
-// A link or other special file further down is still listed, as it was, unless
-// the walk skipped a directory above it for its name. Given a link's own path,
-// the archiver stops the snapshot when the link points to a file outside
-// dataDir. Left out of the archive, such a link would be removed by a rollback.
+// A link further down that leaves dataDir is still listed, unless the walk
+// skipped a directory above it for its name. The archiver passes over such a
+// link when it walks the directory. Given the link's own path, it stops the
+// snapshot when the link points to a file: left out of the archive, the link
+// would be removed by a rollback. (One that points to a directory is passed
+// over either way, as it was.) A link that stays inside dataDir is met by the
+// walk, which archives it when it points to a file and stops the snapshot
+// when it does not, so listing it too would only write the file twice.
 func gatherVolumePaths(dataDir string) ([]string, error) {
 	var paths []string
 
@@ -639,7 +643,7 @@ func gatherVolumePaths(dataDir string) ([]string, error) {
 		if err != nil {
 			return nil
 		}
-		if filepath.Dir(rel) != "." && (d.IsDir() || d.Type().IsRegular()) {
+		if filepath.Dir(rel) != "." && (d.IsDir() || d.Type().IsRegular() || files.WithinReal(dataDir, path)) {
 			return nil
 		}
 		paths = append(paths, rel)

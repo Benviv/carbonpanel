@@ -524,6 +524,17 @@ func CreateZipToWriter(paths []string, basePath string, w io.Writer, compress bo
 				if err != nil {
 					return err
 				}
+				if fi.Mode()&fs.ModeSymlink != 0 {
+					// The open below follows the link, so what is written is
+					// what its target holds. The entry is described from the
+					// target too, like a link listed by its own path. Marked as
+					// a link it would carry a file's bytes where a link keeps
+					// its destination, and extraction refuses a link. The link
+					// stayed inside basePath when that was checked above.
+					if target, serr := os.Stat(path); serr == nil {
+						fi = target
+					}
+				}
 				header, err := zip.FileInfoHeader(fi)
 				if err != nil {
 					return err
