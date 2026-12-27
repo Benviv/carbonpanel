@@ -330,7 +330,7 @@ func (s *ProxyService) UpdateProxyListener(ctx context.Context, req *connect.Req
 
 	listener, err := s.store.GetProxyListener(ctx, msg.Id)
 	if err != nil {
-		return nil, s.readError(err, "proxy listener", "listener not found")
+		return nil, s.readError(ctx, err, "proxy listener", "listener not found")
 	}
 
 	// Update fields
@@ -402,7 +402,7 @@ func (s *ProxyService) DeleteProxyListener(ctx context.Context, req *connect.Req
 	// Get the listener first to know which port to remove from proxy manager
 	listener, err := s.store.GetProxyListener(ctx, req.Msg.Id)
 	if err != nil {
-		return nil, s.readError(err, "proxy listener", "listener not found")
+		return nil, s.readError(ctx, err, "proxy listener", "listener not found")
 	}
 
 	if err := s.store.DeleteProxyListener(ctx, req.Msg.Id); err != nil {
@@ -431,7 +431,7 @@ func (s *ProxyService) DeleteProxyListener(ctx context.Context, req *connect.Req
 func (s *ProxyService) GetServerRouting(ctx context.Context, req *connect.Request[v1.GetServerRoutingRequest]) (*connect.Response[v1.GetServerRoutingResponse], error) {
 	server, err := s.store.GetServer(ctx, req.Msg.ServerId)
 	if err != nil {
-		return nil, s.readError(err, "server", "server not found")
+		return nil, s.readError(ctx, err, "server", "server not found")
 	}
 
 	// Get suggested hostname if not set
@@ -491,7 +491,7 @@ func (s *ProxyService) UpdateServerRouting(ctx context.Context, req *connect.Req
 
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, s.readError(err, "server", "server not found")
+		return nil, s.readError(ctx, err, "server", "server not found")
 	}
 
 	// Store old values to detect changes
@@ -730,7 +730,7 @@ func (s *ProxyService) StageServerRouting(ctx context.Context, req *connect.Requ
 	msg := req.Msg
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, s.readError(err, "server", "server not found")
+		return nil, s.readError(ctx, err, "server", "server not found")
 	}
 	hostname, listenerID, err := s.resolveRoutingTarget(ctx, server, msg.ProxyHostname, msg.ProxyListenerId)
 	if err != nil {
@@ -848,15 +848,9 @@ func (s *ProxyService) confirmStoppedForRoutingRecreation(ctx context.Context, s
 	return nil
 }
 
-// readError maps a failed read of one row by ID. A missing row is NotFound and
-// a finished context keeps its own code, as in notFoundOrInternal. Any other
-// failure is logged here and reported as a failed read without its cause.
-func (s *ProxyService) readError(err error, what, notFound string) error {
-	if isRecordNotFound(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return notFoundOrInternal(err, notFound)
-	}
-	s.log.Error("Failed to get %s: %v", what, err)
-	return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get %s", what))
+// readError is rowReadError with the logger of this service.
+func (s *ProxyService) readError(ctx context.Context, err error, what, notFound string) error {
+	return rowReadError(ctx, s.log, err, what, notFound)
 }
 
 // routingClaimError maps the store's claim outcomes to RPC codes. A missing
@@ -975,7 +969,7 @@ func (s *ProxyService) SyncVelocitySecretToServer(ctx context.Context, req *conn
 
 	server, err := s.store.GetServer(ctx, req.Msg.GetServerId())
 	if err != nil {
-		return nil, s.readError(err, "server", fmt.Sprintf("server not found: %s", req.Msg.GetServerId()))
+		return nil, s.readError(ctx, err, "server", fmt.Sprintf("server not found: %s", req.Msg.GetServerId()))
 	}
 
 	root, err := dataRootFor(ctx, s.store, server, true)
