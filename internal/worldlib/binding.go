@@ -121,6 +121,17 @@ var ErrBindRequestConflict = errors.New("world bind request ID conflicts with th
 // ErrBindLevelUnknown identifies an invalid configured world level.
 var ErrBindLevelUnknown = errors.New("server actual level name is unknown")
 
+// ConfigReadError reports that the server configuration could not be read, so
+// the configured level is unknown. It says nothing about whether the row
+// exists: a missing row is storage.ErrServerConfigNotFound.
+type ConfigReadError struct{ Err error }
+
+func (e *ConfigReadError) Error() string {
+	return "failed to get server world configuration: " + e.Err.Error()
+}
+
+func (e *ConfigReadError) Unwrap() error { return e.Err }
+
 // BindRequest is the pure input to a bind or swap.
 type BindRequest struct {
 	ServerID      string
@@ -446,8 +457,11 @@ func worldBindPayloadHash(server *storage.Server, req BindRequest) string {
 // admission and, for a fresh operation, the shared server transition).
 func (b *Binder) configuredLevel(ctx context.Context, serverID string) (string, error) {
 	cfg, err := b.store.GetServerConfig(ctx, serverID)
-	if err != nil {
+	if errors.Is(err, storage.ErrServerConfigNotFound) {
 		return "", fmt.Errorf("server world configuration not found: %w", err)
+	}
+	if err != nil {
+		return "", &ConfigReadError{Err: err}
 	}
 	if cfg == nil {
 		return "", storage.ErrServerConfigNotFound

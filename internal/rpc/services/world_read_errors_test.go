@@ -62,7 +62,8 @@ func failedReadLogs(svc *WorldService) []string {
 }
 
 // TestWorldHandlersReportAFailedReadByItsCause covers every read in world.go
-// that is answered through readError. A read that fails says nothing about
+// that is answered through readError. The reads that BindWorld makes through the
+// binder have their own test. A read that fails says nothing about
 // whether the row exists: only a missing row gets the not-found answer, a
 // finished context keeps its own code, and an error of the store is logged
 // and reported as a failed read without its cause.

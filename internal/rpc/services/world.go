@@ -387,6 +387,10 @@ func (s *WorldService) BindWorld(ctx context.Context, req *connect.Request[v1.Bi
 		if isRecordNotFound(err) {
 			return nil, connect.NewError(connect.CodeNotFound, err)
 		}
+		var configErr *worldlib.ConfigReadError
+		if errors.As(err, &configErr) {
+			return nil, s.readError(ctx, configErr.Err, "server world configuration", "server world configuration not found")
+		}
 		return nil, worldError(err)
 	}
 	if result.Outcome == "success" && result.Binding != nil && result.OperationID != "" && result.RequestID != "" {

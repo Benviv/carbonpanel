@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
@@ -1296,5 +1298,42 @@ func TestBindPreservesOldFamiliesUntilJournalCompletion(t *testing.T) {
 		if err != nil || string(got) != "old-"+family {
 			t.Fatalf("retained %s = %q, %v", family, got, err)
 		}
+	}
+}
+
+// TestBindTellsAFailedConfigurationReadFromAMissingRow holds what the RPC layer
+// decides on. The row is stored in both cases: only what its read returns
+// differs.
+func TestBindTellsAFailedConfigurationReadFromAMissingRow(t *testing.T) {
+	cause := errors.New("database is locked")
+	for _, tt := range []struct {
+		name       string
+		read       error
+		wantFailed bool
+		wantCause  error
+		wantText   string
+	}{
+		{name: "missing row", read: gorm.ErrRecordNotFound, wantCause: storage.ErrServerConfigNotFound,
+			wantText: "server world configuration not found: server config not found"},
+		{name: "database error", read: cause, wantFailed: true, wantCause: cause,
+			wantText: "failed to get server world configuration: database is locked"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newWorldTestStore(t)
+			server, rev, _, libraryRoot := seedMultiFamilyFixture(t, store, []string{"world"})
+			binder := NewBinder(store, logger.New(), nodestorage.NewResolver(nil), nil, &fakeLifecycle{}, libraryRoot)
+			if err := store.DB().Callback().Query().Before("gorm:query").Register("test:fail-config-read", func(tx *gorm.DB) {
+				if tx.Statement.Table == "server_configs" {
+					_ = tx.AddError(tt.read)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			_, err := binder.Bind(context.Background(), BindRequest{ServerID: server.ID, RevisionID: rev.ID, RequestID: "config-read"})
+			var readErr *ConfigReadError
+			if errors.As(err, &readErr) != tt.wantFailed || !errors.Is(err, tt.wantCause) || err.Error() != tt.wantText {
+				t.Fatalf("bind = %v, want %q", err, tt.wantText)
+			}
+		})
 	}
 }
