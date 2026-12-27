@@ -4,16 +4,14 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 /**
- * Packwiz Studio content-file workflows: override files via generated
- * `PackwizService` RPCs, and raw pack.toml / indexed datapack install via HTTP.
+ * Packwiz Studio content-file workflows: override files and indexed datapack
+ * install via generated `PackwizService` RPCs, and raw `pack.toml` via HTTP.
  * The route owns dialogs, flags and toasts; this module owns the exact payloads
- * and text/list results. Failed responses surface their message through the
- * shared response-error helper so a demo refusal never renders as raw JSON or
- * an `HTTP <status>` token.
+ * and text/list results.
  */
-import { apiErrorMessage } from '$lib/api/response-error';
 import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 import type {
+	AddDatapackRequestSchema,
 	DeletePackFileRequestSchema,
 	ListPackFilesRequestSchema,
 	PackFileInfo as ProtoPackFileInfo,
@@ -43,6 +41,10 @@ export interface PackFilesRpcClient {
 		req: MessageInitShape<typeof DeletePackFileRequestSchema>,
 		options?: CallOptions
 	): Promise<{ success: boolean }>;
+	addDatapack(
+		req: MessageInitShape<typeof AddDatapackRequestSchema>,
+		options?: CallOptions
+	): Promise<{ success: boolean; fileName: string }>;
 }
 
 /** A file listed under a pack's overrides. */
@@ -102,18 +104,13 @@ export async function fetchPackToml(packId: string, apiFetch: ApiFetch): Promise
 	return null;
 }
 
-/** Install an indexed datapack into a pack. Throws on a failed response. */
+/** Install an indexed datapack into a pack via `PackwizService.AddDatapack`. */
 export async function installDatapack(
 	packId: string,
 	datapackId: string,
 	gameVersion: string,
 	indexer: string,
-	apiFetch: ApiFetch
+	client: Pick<PackFilesRpcClient, 'addDatapack'> = rpcClient.packwiz
 ): Promise<void> {
-	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/datapacks`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ datapack_id: datapackId, game_version: gameVersion, indexer })
-	});
-	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
+	await client.addDatapack({ packId, datapackId, gameVersion, indexer }, silentCallOptions);
 }

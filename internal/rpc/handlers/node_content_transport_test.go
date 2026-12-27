@@ -131,9 +131,9 @@ func TestPackwizBakeTransportWritesOnlyThroughAccessor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/deploy", bytes.NewReader(body))
+	req := httptest.NewRequestWithContext(testAdminContext(context.Background()), http.MethodPost, "/deploy", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
-	handler := NewPackwizHandler(mgr, store, nil, logger.New(), nil, nil, nil)
+	handler := NewPackwizHandler(mgr, store, nil, logger.New(), nil, newTestDeployEnforcer(t, store), nil)
 	handler.SetStorageResolver(nodestorage.NewResolver(transport))
 	handler.handleDeploy(rec, req, pack.ID)
 	if rec.Code != http.StatusOK {

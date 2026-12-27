@@ -29,8 +29,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		Info
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
-	import { rpcClient } from '$lib/api/rpc-client';
-	import { apiFetch } from '$lib/api/fetch';
+	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+	import { actionErrorMessage } from '$lib/features/modpacks/studio/action-error';
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 
 	interface Props {
@@ -74,36 +74,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
-	type DeployAnswer = { success?: unknown; message?: unknown; error?: unknown };
-
-	const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
-
-	// Reads a deploy answer and throws the reason when it is not a success. The
-	// server answers most errors as plain text and some refusals as JSON, and a
-	// proxy in front of it can answer with a page.
-	async function deployMessage(res: Response): Promise<string> {
-		const body = await res.text();
-		let data: DeployAnswer | null = null;
-		try {
-			const parsed: unknown = JSON.parse(body);
-			if (parsed !== null && typeof parsed === 'object') {
-				data = parsed;
-			}
-		} catch {
-			// Not JSON. An error in plain text is read below.
-		}
-		if (res.ok && data?.success) {
-			return text(data.message) || 'Modpack deployed';
-		}
-		const plain = !res.ok && !data && /^text\/plain\b/i.test(res.headers.get('content-type') ?? '');
-		throw new Error(
-			text(data?.message) ||
-				text(data?.error) ||
-				(plain ? body.trim() : '') ||
-				(res.ok ? `Unexpected response (HTTP ${res.status})` : `HTTP ${res.status}`)
-		);
-	}
-
 	async function executeDeploy() {
 		if (!selectedServerId) {
 			toast.error('Select a target server');
@@ -113,16 +83,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		deploying = true;
 		deployResult = null;
 		try {
-			const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/deploy`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					server_id: selectedServerId,
+			const res = await rpcClient.packwiz.deployPack(
+				{
+					packId,
+					serverId: selectedServerId,
 					mode: deployMode
-				})
-			});
-
-			const message = await deployMessage(res);
+				},
+				silentCallOptions
+			);
+			const message = res.message.trim() || 'Modpack deployed';
 			deployResult = message;
 			toast.success(message);
 			if (onSuccess) {
@@ -130,7 +99,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			}
 		} catch (err) {
 			console.error('Failed to deploy modpack:', err);
-			toast.error((err instanceof Error ? err.message : undefined) || 'Deployment failed');
+			toast.error(actionErrorMessage(err, 'Deployment failed'));
 		} finally {
 			deploying = false;
 		}

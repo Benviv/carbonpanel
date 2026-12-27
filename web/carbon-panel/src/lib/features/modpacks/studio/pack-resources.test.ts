@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
 
+import { Code, ConnectError } from '@connectrpc/connect';
+import { inlineRpcMessage } from '$lib/api/rpc-error';
 import type { ApiFetch, PackFilesRpcClient } from './pack-resources';
 
 mock.module('$app/navigation', () => ({
@@ -66,16 +68,15 @@ function rpcStub(overrides: Partial<PackFilesRpcClient> = {}) {
 		async deletePackFile(req) {
 			calls.push({ method: 'deletePackFile', req });
 			return overrides.deletePackFile ? overrides.deletePackFile(req) : { success: true };
+		},
+		async addDatapack(req) {
+			calls.push({ method: 'addDatapack', req });
+			return overrides.addDatapack
+				? overrides.addDatapack(req)
+				: { success: true, fileName: 'dp.zip' };
 		}
 	};
 	return { client, calls };
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { 'Content-Type': 'application/json' }
-	});
 }
 
 describe('studio pack resources', () => {
@@ -159,49 +160,48 @@ describe('studio pack resources', () => {
 		}
 	});
 
-	test('installs an indexed datapack with the exact payload', async () => {
-		const { apiFetch, requests } = transport(() => jsonResponse({}));
-		await installDatapack('pack-1', 'dp-1', '1.21.1', 'modrinth', apiFetch);
-		assert.deepEqual(requests, [
+	test('installs an indexed datapack through PackwizService.AddDatapack', async () => {
+		const { client, calls } = rpcStub();
+		await installDatapack('pack-1', 'dp-1', '1.21.1', 'modrinth', client);
+		assert.deepEqual(calls, [
 			{
-				url: '/api/v1/packwiz/packs/pack-1/datapacks',
-				init: {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({
-						datapack_id: 'dp-1',
-						game_version: '1.21.1',
-						indexer: 'modrinth'
-					})
+				method: 'addDatapack',
+				req: {
+					packId: 'pack-1',
+					datapackId: 'dp-1',
+					gameVersion: '1.21.1',
+					indexer: 'modrinth'
 				}
 			}
 		]);
 	});
 
-	test('uses response text as the datapack install error when present', async () => {
-		const { apiFetch } = transport(() => new Response('already installed', { status: 409 }));
-		await assert.rejects(installDatapack('pack-1', 'dp-1', '1.21.1', 'modrinth', apiFetch), {
+	test('propagates errors when datapack install fails', async () => {
+		const { client } = rpcStub({
+			async addDatapack() {
+				throw new Error('already installed');
+			}
+		});
+		await assert.rejects(installDatapack('pack-1', 'dp-1', '1.21.1', 'modrinth', client), {
 			message: 'already installed'
 		});
 	});
 
-	test('shows the demo sentence from a JSON refusal instead of the status', async () => {
-		const { apiFetch } = transport(() =>
-			jsonResponse(
-				{
-					error: {
-						code: 'public_demo_unavailable',
-						message: 'Installing datapacks is not available in the public demo.'
-					}
-				},
-				501
-			)
-		);
+	test('shows the demo sentence from a refused datapack install', async () => {
+		const refusal =
+			'Adding or changing datapacks, resource packs and shaders is not available in the public demo.';
+		const { client } = rpcStub({
+			async addDatapack() {
+				throw new ConnectError(refusal, Code.FailedPrecondition);
+			}
+		});
 		await assert.rejects(
-			installDatapack('pack-1', 'dp-1', '1.21.1', 'modrinth', apiFetch),
-			(error: Error) => {
-				assert.equal(error.message, 'Installing datapacks is not available in the public demo.');
-				assert.doesNotMatch(error.message, /HTTP\s*501|\[unimplemented\]/i);
+			installDatapack('pack-1', 'dp-1', '1.21.1', 'modrinth', client),
+			(error: unknown) => {
+				assert.ok(error instanceof ConnectError);
+				const shown = inlineRpcMessage(error, 'Install failed');
+				assert.equal(shown, refusal);
+				assert.doesNotMatch(shown, /HTTP\s*501|\[unimplemented\]|\[failed_precondition\]/i);
 				return true;
 			}
 		);

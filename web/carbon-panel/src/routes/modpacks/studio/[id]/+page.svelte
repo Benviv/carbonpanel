@@ -43,10 +43,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		Upload
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
+	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 	import { CarbonErrorState } from '$lib/components/carbon';
 	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { apiFetch } from '$lib/api/fetch';
-	import { apiErrorMessage } from '$lib/api/response-error';
 	import { actionErrorMessage } from '$lib/features/modpacks/studio/action-error';
 	import { installRequiredDependencies } from '$lib/features/modpacks/studio/dependencies';
 	import {
@@ -199,12 +199,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		uploadingDatapack = true;
 		try {
 			const { sessionId } = await uploadFile(file);
-			const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/datapacks/upload`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ upload_session_id: sessionId, file_name: file.name })
-			});
-			if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
+			await rpcClient.packwiz.uploadDatapack(
+				{
+					packId: packId!,
+					uploadSessionId: sessionId,
+					fileName: file.name
+				},
+				silentCallOptions
+			);
 			toast.success(`Uploaded datapack ${file.name}`);
 			await loadFiles();
 		} catch (err) {
@@ -215,7 +217,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	async function installStudioDatapack(datapackId: string, gameVersion: string, indexer: string) {
-		await installDatapack(packId!, datapackId, gameVersion, indexer, apiFetch);
+		await installDatapack(packId!, datapackId, gameVersion, indexer);
 		await loadFiles();
 	}
 

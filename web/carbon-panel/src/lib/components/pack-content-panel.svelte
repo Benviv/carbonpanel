@@ -32,8 +32,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		CarbonTag,
 		CarbonTile
 	} from '$lib/components/carbon';
-	import { apiFetch } from '$lib/api/fetch';
-	import { apiErrorMessage } from '$lib/api/response-error';
 	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 	import { actionErrorMessage } from '$lib/features/modpacks/studio/action-error';
 	import { protoInt64ToNumber } from '$lib/features/modpacks/studio/mod-actions';
@@ -230,10 +228,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		return 'gray';
 	}
 
-	function errorText(res: Response): Promise<string> {
-		return apiErrorMessage(res, `HTTP ${res.status}`);
-	}
-
 	function openAdd(tab: 'modrinth' | 'url' | 'upload' = 'modrinth') {
 		addTab = tab;
 		addForm = defaultForm();
@@ -406,22 +400,21 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		uploading = true;
 		try {
 			const { sessionId } = await uploadFile(uploadTarget);
-			const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/content/upload`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
+			await rpcClient.packwiz.uploadContent(
+				{
+					packId,
 					kind,
-					upload_session_id: sessionId,
-					file_name: addForm.file_name.trim() || uploadTarget.name,
+					uploadSessionId: sessionId,
+					fileName: addForm.file_name.trim() || uploadTarget.name,
 					name: addForm.name.trim(),
 					side: addForm.side,
 					pinned: addForm.pinned,
 					optional: addForm.optional,
 					default: addForm.default,
-					option_description: addForm.option_description.trim()
-				})
-			});
-			if (!res.ok) throw new Error(await errorText(res));
+					optionDescription: addForm.option_description.trim()
+				},
+				silentCallOptions
+			);
 			toast.success(`Uploaded ${addForm.name.trim()}`);
 			addOpen = false;
 			uploadTarget = null;

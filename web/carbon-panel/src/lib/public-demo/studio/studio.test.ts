@@ -967,7 +967,20 @@ test('PackwizService covers pack files and refuses external content/update RPCs'
 		[
 			'deleteContent',
 			'Adding or changing datapacks, resource packs and shaders is not available in the public demo.'
-		]
+		],
+		[
+			'uploadContent',
+			'Adding or changing datapacks, resource packs and shaders is not available in the public demo.'
+		],
+		[
+			'addDatapack',
+			'Adding or changing datapacks, resource packs and shaders is not available in the public demo.'
+		],
+		[
+			'uploadDatapack',
+			'Adding or changing datapacks, resource packs and shaders is not available in the public demo.'
+		],
+		['deployPack', 'Deploying a modpack to a server is not available in the public demo.']
 	] as const) {
 		assert.throws(
 			() => packwiz[method]({ packId: 'sample' }),

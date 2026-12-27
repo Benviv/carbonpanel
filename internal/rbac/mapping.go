@@ -136,6 +136,12 @@ var ProcedurePermissions = map[string]ProcedurePermission{
 	"/carbonpanel.v1.PackwizService/AddContentUrl":              {Resource: ResourceModpacks, Action: ActionCreate},
 	"/carbonpanel.v1.PackwizService/UpdateContent":              {Resource: ResourceModpacks, Action: ActionCreate},
 	"/carbonpanel.v1.PackwizService/DeleteContent":              {Resource: ResourceModpacks, Action: ActionCreate},
+	"/carbonpanel.v1.PackwizService/UploadContent":              {Resource: ResourceModpacks, Action: ActionCreate},
+	"/carbonpanel.v1.PackwizService/AddDatapack":                {Resource: ResourceModpacks, Action: ActionCreate},
+	"/carbonpanel.v1.PackwizService/UploadDatapack":             {Resource: ResourceModpacks, Action: ActionCreate},
+	// DeployPack additionally enforces servers/update on server_id inside the
+	// shared PackwizOperations.Deploy (defense in depth on HTTP and Connect).
+	"/carbonpanel.v1.PackwizService/DeployPack":                 {Resource: ResourceModpacks, Action: ActionCreate},
 	"/carbonpanel.v1.ConfigService/GetGlobalSettings":           {Resource: ResourceSettings, Action: ActionRead},
 	"/carbonpanel.v1.ConfigService/UpdateGlobalSettings":        {Resource: ResourceSettings, Action: ActionUpdate},
 	"/carbonpanel.v1.ConfigService/SyncGlobalSettingsToServers": {Resource: ResourceSettings, Action: ActionUpdate},

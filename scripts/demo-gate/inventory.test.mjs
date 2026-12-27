@@ -517,7 +517,7 @@ test('the matrix reports current route, service, and method totals', () => {
   const built = buildMatrix({ root: ROOT, existing: matrix });
   assert.equal(
     `${built.routes.length} routes, ${built.services.length} services, ${built.methods.length} methods`,
-    '22 routes, 28 services, 279 methods',
+    '22 routes, 28 services, 283 methods',
   );
   assert.ok(
     readFileSync(MATRIX_DOC_PATH, 'utf8').includes('- Routes: 22'),

@@ -216,9 +216,9 @@ has an exact version with a publicly pullable GHCR digest. The guide includes
 client configuration and build compatibility. [MCP server guide](docs/carbon-panel/src/content/docs/guides/mcp-server.mdx)
 
 The gateway mounts the generated **218-tool combined catalogue**. The
-controller has 279 declared RPCs across 28 proto services and
-269 mounted/reachable RPCs across 27 services. The strict gate verifies the
-207 supported operations. The audit matrix documents 100 excluded operations
+controller has 283 declared RPCs across 28 proto services and
+273 mounted/reachable RPCs across 27 services. The strict gate verifies the
+207 supported operations. The audit matrix documents 104 excluded operations
 and their equivalents where available.
 
 Tool availability depends on the build behind `CARBONPANEL_URL` and the grants

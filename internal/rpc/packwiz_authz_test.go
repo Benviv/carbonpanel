@@ -124,6 +124,22 @@ func (s *packwizFixtureService) DeleteContent(_ context.Context, _ *connect.Requ
 	s.calls++
 	return connect.NewResponse(&v1.DeleteContentResponse{Success: true}), nil
 }
+func (s *packwizFixtureService) UploadContent(_ context.Context, _ *connect.Request[v1.UploadContentRequest]) (*connect.Response[v1.UploadContentResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.UploadContentResponse{Item: &v1.PackMod{Slug: "up1"}}), nil
+}
+func (s *packwizFixtureService) AddDatapack(_ context.Context, _ *connect.Request[v1.AddDatapackRequest]) (*connect.Response[v1.AddDatapackResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.AddDatapackResponse{Success: true, FileName: "dp.zip"}), nil
+}
+func (s *packwizFixtureService) UploadDatapack(_ context.Context, _ *connect.Request[v1.PackwizServiceUploadDatapackRequest]) (*connect.Response[v1.PackwizServiceUploadDatapackResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.PackwizServiceUploadDatapackResponse{Success: true, FileName: "dp.zip"}), nil
+}
+func (s *packwizFixtureService) DeployPack(_ context.Context, _ *connect.Request[v1.DeployPackRequest]) (*connect.Response[v1.DeployPackResponse], error) {
+	s.calls++
+	return connect.NewResponse(&v1.DeployPackResponse{Success: true, Mode: "sync"}), nil
+}
 
 // TestGeneratedPackwizAuthorizationMatchesCompatibilityScope exercises the real
 // authInterceptor with a generated client for every migrated method. The legacy
@@ -163,6 +179,10 @@ func TestGeneratedPackwizAuthorizationMatchesCompatibilityScope(t *testing.T) {
 		{"AddContentUrl", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.AddContentUrl(context.Background(), connect.NewRequest(&v1.AddContentUrlRequest{PackId: "p1", Kind: "datapack", Name: "DP"})); return err }},
 		{"UpdateContent", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.UpdateContent(context.Background(), connect.NewRequest(&v1.UpdateContentRequest{PackId: "p1", Kind: "datapack", Slug: "dp1"})); return err }},
 		{"DeleteContent", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.DeleteContent(context.Background(), connect.NewRequest(&v1.DeleteContentRequest{PackId: "p1", Kind: "datapack", Slug: "dp1"})); return err }},
+		{"UploadContent", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.UploadContent(context.Background(), connect.NewRequest(&v1.UploadContentRequest{PackId: "p1", Kind: "datapack", UploadSessionId: "s1"})); return err }},
+		{"AddDatapack", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.AddDatapack(context.Background(), connect.NewRequest(&v1.AddDatapackRequest{PackId: "p1", DatapackId: "dp1"})); return err }},
+		{"UploadDatapack", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.UploadDatapack(context.Background(), connect.NewRequest(&v1.PackwizServiceUploadDatapackRequest{PackId: "p1", UploadSessionId: "s1"})); return err }},
+		{"DeployPack", rbac.ActionCreate, func(c carbonpanelv1connect.PackwizServiceClient) error { _, err := c.DeployPack(context.Background(), connect.NewRequest(&v1.DeployPackRequest{PackId: "p1", ServerId: "srv-1", Mode: "sync"})); return err }},
 	}
 	type fixtureCase struct {
 		name        string

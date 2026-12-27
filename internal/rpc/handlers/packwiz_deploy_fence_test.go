@@ -42,12 +42,12 @@ func TestPackwizBakeDeployRefusesWhenModuleGateHeld(t *testing.T) {
 	}
 	require.NoError(t, store.CreateServer(ctx, server))
 
-	h := NewPackwizHandler(mgr, store, nil, logger.New(), nil, nil, nil)
+	h := NewPackwizHandler(mgr, store, nil, logger.New(), nil, newTestDeployEnforcer(t, store), nil)
 	pub, err := module.TryBeginServerStagedPublication(server.ID)
 	require.NoError(t, err)
 	defer pub.Release()
 
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/packwiz/"+pack.ID+"/deploy", bytes.NewReader([]byte(`{"server_id":"`+server.ID+`","mode":"bake"}`)))
+	req := httptest.NewRequestWithContext(testAdminContext(ctx), http.MethodPost, "/api/v1/packwiz/"+pack.ID+"/deploy", bytes.NewReader([]byte(`{"server_id":"`+server.ID+`","mode":"bake"}`)))
 	rec := httptest.NewRecorder()
 	h.handleDeploy(rec, req, pack.ID)
 	require.Equal(t, http.StatusConflict, rec.Code)

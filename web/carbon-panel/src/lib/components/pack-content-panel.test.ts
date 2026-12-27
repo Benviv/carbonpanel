@@ -47,7 +47,7 @@ test('all three add sources are present', () => {
 	assert.ok(panel.includes('rpcClient.packwiz.listContentVersions'));
 	assert.ok(panel.includes('rpcClient.packwiz.addContent('));
 	assert.ok(panel.includes('rpcClient.packwiz.addContentUrl'));
-	assert.ok(panel.includes('/content/upload'));
+	assert.ok(panel.includes('rpcClient.packwiz.uploadContent'));
 });
 
 test('datapack folder is written through generated PackwizService.SetDatapackFolder', () => {
