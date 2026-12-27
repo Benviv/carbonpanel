@@ -554,7 +554,6 @@ test('Studio mod and datapack actions are sentence-shaped refusals with no mutat
 		['POST', '/api/v1/packwiz/packs/sample/content/upload', { kind: 'datapack' }],
 		['PATCH', '/api/v1/packwiz/packs/sample/content/datapack/a-pack', { name: 'x' }],
 		['DELETE', '/api/v1/packwiz/packs/sample/content/datapack/a-pack', undefined],
-		['PUT', '/api/v1/packwiz/packs/sample/datapack-folder', { folder: 'datapacks' }],
 		['POST', '/api/v1/packwiz/packs/sample/updates', { kind: 'datapack' }]
 	] as const) {
 		const response = await call(runtime, method, path, {
@@ -771,6 +770,76 @@ test('PackwizService covers create, update, datapack folder, mc version and migr
 		() => packwiz.setDatapackFolder({ packId: 'not-in-demo', folder: 'datapacks' }),
 		(error: unknown) => error instanceof ConnectError && error.code === Code.NotFound
 	);
+
+	// REST PUT /datapack-folder shares the same validation and store mutation.
+	const restFolder = await call(
+		runtime,
+		'PUT',
+		'/api/v1/packwiz/packs/rpc-created-pack/datapack-folder',
+		{
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ folder: 'datapacks' })
+		}
+	);
+	assert.equal(restFolder.status, 200);
+	assert.deepEqual(await restFolder.json(), { success: true, folder: 'datapacks' });
+	const restBadFolder = await call(
+		runtime,
+		'PUT',
+		'/api/v1/packwiz/packs/rpc-created-pack/datapack-folder',
+		{
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ folder: '../escape' })
+		}
+	);
+	assert.equal(restBadFolder.status, 400);
+	const restMissingFolder = await call(
+		runtime,
+		'PUT',
+		'/api/v1/packwiz/packs/not-in-demo/datapack-folder',
+		{
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ folder: 'datapacks' })
+		}
+	);
+	assert.equal(restMissingFolder.status, 404);
+
+	// Clearing options via updatePack removes stored options instead of keeping old keys.
+	await packwiz.updatePack({
+		packId: 'rpc-created-pack',
+		pack: {
+			id: 'rpc-created-pack',
+			name: 'RPC Updated Pack',
+			author: 'Visitor 2',
+			version: '1.3.0',
+			mcVersion: '1.20.1',
+			modLoader: 'fabric',
+			loaderVersion: '0.16.9',
+			mods: [
+				{
+					slug: 'sodium',
+					name: 'Sodium',
+					fileName: 'sodium.jar',
+					side: 'client',
+					platform: 'modrinth',
+					projectId: 'AANobbMI',
+					versionId: 'v1',
+					downloadUrl: '',
+					pinned: false,
+					optional: false
+				}
+			],
+			datapacks: [],
+			resourcepacks: [],
+			shaderpacks: [],
+			datapackFolder: 'datapacks',
+			options: ''
+		}
+	});
+	const cleared = (await packwiz.getPack({ packId: 'rpc-created-pack' })) as {
+		pack?: { options: string };
+	};
+	assert.equal(cleared.pack?.options, '');
 
 	const dryMc = (await packwiz.setMcVersion({
 		packId: 'rpc-created-pack',

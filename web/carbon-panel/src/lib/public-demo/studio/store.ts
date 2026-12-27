@@ -154,12 +154,15 @@ export class DemoStudioStore {
 	update(id: string, patch: Partial<DemoStudioPack>): DemoStudioPack | undefined {
 		const existing = this.packs.get(id);
 		if (!existing) return undefined;
+		const clearOptions =
+			Object.prototype.hasOwnProperty.call(patch, 'options') && patch.options === undefined;
 		const next: DemoStudioPack = {
 			...existing,
 			...clone(patch),
 			id,
 			updated_at: this.nextTimestamp()
 		};
+		if (clearOptions) delete next.options;
 		next.mods = Array.isArray(next.mods) ? next.mods : [];
 		next.datapacks = Array.isArray(next.datapacks) ? next.datapacks : [];
 		next.resourcepacks = Array.isArray(next.resourcepacks) ? next.resourcepacks : [];

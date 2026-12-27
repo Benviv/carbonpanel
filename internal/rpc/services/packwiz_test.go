@@ -474,6 +474,14 @@ func TestPackwizServiceLifecycleAndOptionsParity(t *testing.T) {
 		t.Fatalf("MigratePack empty target_mc code=%v, want InvalidArgument", connect.CodeOf(err))
 	}
 
+	// Empty target_loader defaults to "fabric".
+	defaultLoaderSim, err := svc.MigratePack(ctx, connect.NewRequest(&v1.MigratePackRequest{
+		PackId: packID, TargetMc: "1.21.5", Apply: false,
+	}))
+	if err != nil || defaultLoaderSim.Msg.Report == nil || defaultLoaderSim.Msg.Report.TargetLoader != "fabric" {
+		t.Fatalf("MigratePack empty target_loader: %+v %v", defaultLoaderSim, err)
+	}
+
 	// Dry-run MigratePack leaves pack unchanged.
 	sim, err := svc.MigratePack(ctx, connect.NewRequest(&v1.MigratePackRequest{
 		PackId: packID, TargetMc: "1.21.5", TargetLoader: "neoforge", Apply: false,

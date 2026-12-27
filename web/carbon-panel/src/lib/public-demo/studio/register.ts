@@ -535,6 +535,24 @@ export function registerPublicDemoStudio(runtime: PublicDemoRuntime): void {
 	] as const) {
 		runtime.registerRestHandler(method, path, modRefusal);
 	}
+	runtime.registerRestHandler(
+		'PUT',
+		'/api/v1/packwiz/packs/:id/datapack-folder',
+		async ({ params, request }) => {
+			if (!store.has(params.id)) return demoError(404, MISSING_PACK_MESSAGE);
+			const body = await readJsonObject(request);
+			if (!body) return demoError(400, 'Enter a valid pack-relative datapack folder.');
+			const folder = stringField(body, 'folder').trim();
+			if (!isValidDemoFolder(folder)) {
+				return demoError(400, 'Enter a valid pack-relative datapack folder.');
+			}
+			if (!store.update(params.id, { datapack_folder: folder })) {
+				return demoError(404, MISSING_PACK_MESSAGE);
+			}
+			return json({ success: true, folder });
+		}
+	);
+
 	for (const [method, path] of [
 		['POST', '/api/v1/packwiz/packs/:id/datapacks'],
 		['POST', '/api/v1/packwiz/packs/:id/datapacks/upload'],
@@ -542,8 +560,7 @@ export function registerPublicDemoStudio(runtime: PublicDemoRuntime): void {
 		['POST', '/api/v1/packwiz/packs/:id/content/url'],
 		['POST', '/api/v1/packwiz/packs/:id/content/upload'],
 		['PATCH', '/api/v1/packwiz/packs/:id/content/:kind/:slug'],
-		['DELETE', '/api/v1/packwiz/packs/:id/content/:kind/:slug'],
-		['PUT', '/api/v1/packwiz/packs/:id/datapack-folder']
+		['DELETE', '/api/v1/packwiz/packs/:id/content/:kind/:slug']
 	] as const) {
 		runtime.registerRestHandler(method, path, contentRefusal);
 	}
