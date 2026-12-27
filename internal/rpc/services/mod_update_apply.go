@@ -362,7 +362,7 @@ func (s *ModService) stageReviewedModUpdates(ctx context.Context, serverID strin
 	selections = unique
 	server, err := s.store.GetServer(ctx, serverID)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("server not found: %w", err)
+		return nil, nil, nil, serverReadError(ctx, s.log, err)
 	}
 	runtimeServer, err := s.reviewedModRuntimeServer(ctx, server)
 	if err != nil {
@@ -567,6 +567,7 @@ func (s *ModService) stageReviewedModUpdates(ctx context.Context, serverID strin
 	}
 
 	var batch *storage.ServerUpdateBatch
+	var reloadErr error
 	if err := operation.RunJournaled(ctx, s.store, s.log, server, "stage-mod-updates", "", func() error {
 		// Re-read the server here, while this call owns the journal and before
 		// the batch or any staged byte is written, so a start during provider
@@ -575,6 +576,9 @@ func (s *ModService) stageReviewedModUpdates(ctx context.Context, serverID strin
 		// is still the target the download was verified against.
 		current, err := s.store.GetServer(ctx, server.ID)
 		if err != nil {
+			// The journal keeps the cause. The caller gets the answer of a
+			// failed server read, below.
+			reloadErr = err
 			return fmt.Errorf("reload server before staging: %w", err)
 		}
 		// The scheduler passes an admission check for its running-server
@@ -664,6 +668,9 @@ func (s *ModService) stageReviewedModUpdates(ctx context.Context, serverID strin
 		}
 		return nil
 	}); err != nil {
+		if reloadErr != nil {
+			err = serverReadError(ctx, s.log, reloadErr)
+		}
 		return results, batch, nil, err
 	}
 	return results, batch, transient, nil
