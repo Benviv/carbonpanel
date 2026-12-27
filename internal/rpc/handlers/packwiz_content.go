@@ -7,18 +7,13 @@ package handlers
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
-	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/athNdev/carbon-panel/internal/indexers/modrinth"
 	"github.com/athNdev/carbon-panel/internal/packwiz"
-	"github.com/athNdev/carbon-panel/pkg/upload"
 )
 
 // handleSearchContent searches Modrinth for one content kind. The pack supplies
@@ -140,58 +135,19 @@ func (h *PackwizHandler) handleUploadContent(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	if !packwiz.ValidContentKind(req.Kind) {
-		http.Error(w, "invalid content kind", http.StatusBadRequest)
-		return
-	}
-
-	ownerID := requestUploadOwnerID(r)
-	tempPath, originalFilename, err := h.uploadManager.GetTempPathFor(req.UploadSessionID, ownerID)
-	if err != nil {
-		if errors.Is(err, upload.ErrOwnerMismatch) {
-			http.Error(w, "upload session belongs to another user", http.StatusForbidden)
-			return
-		}
-		http.Error(w, "upload session not found or not completed", http.StatusNotFound)
-		return
-	}
-	cleanup := func() {
-		_ = os.Remove(tempPath)
-		_ = h.uploadManager.CleanupSessionFor(req.UploadSessionID, ownerID)
-	}
-
-	fileName := strings.TrimSpace(req.FileName)
-	if fileName == "" {
-		fileName = filepath.Base(originalFilename)
-	}
-
-	f, err := os.Open(tempPath)
-	if err != nil {
-		cleanup()
-		http.Error(w, "uploaded file unavailable", http.StatusInternalServerError)
-		return
-	}
-	defer func() { _ = f.Close() }()
-
-	folder, err := h.manager.ContentFolder(packID, req.Kind)
-	if err != nil {
-		cleanup()
-		http.Error(w, "pack not found", http.StatusNotFound)
-		return
-	}
-	trustProxy := h.config != nil && h.config.Server.TrustProxy
-	serveURL := contentServeURL(r, packID, folder, fileName, trustProxy)
-	item, installErr := h.manager.AddContentFile(packID, req.Kind, fileName, packwiz.ContentUploadMetadata{
+	item, err := h.ops.UploadContent(WithPackwizRequestOriginFromHTTP(r).Context(), packID, UploadContentInput{
+		Kind:              req.Kind,
+		UploadSessionID:   req.UploadSessionID,
+		FileName:          req.FileName,
 		Name:              req.Name,
 		Side:              req.Side,
 		Pinned:            req.Pinned,
 		Optional:          req.Optional,
 		Default:           req.Default,
 		OptionDescription: req.OptionDescription,
-	}, serveURL, f)
-	cleanup()
-	if installErr != nil {
-		http.Error(w, fmt.Sprintf("failed to install content: %v", installErr), http.StatusBadRequest)
+	})
+	if err != nil {
+		writePackwizError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, item)
@@ -279,23 +235,11 @@ func contentVersionFile(kind string, files []modrinth.File) *modrinth.File {
 }
 
 func contentServeURL(r *http.Request, packID, folder, fileName string, trustProxy bool) string {
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	// A client-supplied forwarded proto is only meaningful behind a declared
-	// trusted proxy; otherwise it would inject an arbitrary URL scheme into
-	// generated pack manifests.
-	if trustProxy {
-		if proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); proto != "" {
-			scheme = proto
-		}
-	}
-	parts := strings.Split(strings.Trim(folder, "/"), "/")
-	for i, part := range parts {
-		parts[i] = url.PathEscape(part)
-	}
-	return fmt.Sprintf("%s://%s/api/v1/packwiz/%s/%s/%s", scheme, r.Host, url.PathEscape(packID), strings.Join(parts, "/"), url.PathEscape(fileName))
+	return contentServeURLFromOrigin(PackwizRequestOrigin{
+		Host:           r.Host,
+		TLS:            r.TLS != nil,
+		ForwardedProto: r.Header.Get("X-Forwarded-Proto"),
+	}, packID, folder, fileName, trustProxy)
 }
 
 func parseNonNegativeInt(raw string, fallback int) int {

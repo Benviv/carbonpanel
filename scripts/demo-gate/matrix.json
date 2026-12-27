@@ -1615,6 +1615,15 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#addContentUrl — explicit FailedPrecondition refusal; no content URL is added"
     },
     {
+      "key": "PackwizService.AddDatapack",
+      "service": "PackwizService",
+      "method": "AddDatapack",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#addDatapack — explicit FailedPrecondition refusal; no datapack is installed"
+    },
+    {
       "key": "PackwizService.AddPackMod",
       "service": "PackwizService",
       "method": "AddPackMod",
@@ -1712,6 +1721,15 @@
       "stream": "unary",
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#deletePackMod — explicit FailedPrecondition refusal; no pack mod is removed"
+    },
+    {
+      "key": "PackwizService.DeployPack",
+      "service": "PackwizService",
+      "method": "DeployPack",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#deployPack — explicit FailedPrecondition refusal; no server is modified"
     },
     {
       "key": "PackwizService.GetPack",
@@ -1829,6 +1847,24 @@
       "stream": "unary",
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#updatePackMod — explicit FailedPrecondition refusal; no pack mod is changed"
+    },
+    {
+      "key": "PackwizService.UploadContent",
+      "service": "PackwizService",
+      "method": "UploadContent",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#uploadContent — explicit FailedPrecondition refusal; no content item is uploaded"
+    },
+    {
+      "key": "PackwizService.UploadDatapack",
+      "service": "PackwizService",
+      "method": "UploadDatapack",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#uploadDatapack — explicit FailedPrecondition refusal; no datapack is uploaded"
     },
     {
       "key": "PlayerService.BanPlayer",
@@ -3457,6 +3493,10 @@
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#addContentUrl — explicit FailedPrecondition refusal; no content URL is added"
     },
+    "PackwizService.AddDatapack": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#addDatapack — explicit FailedPrecondition refusal; no datapack is installed"
+    },
     "PackwizService.AddPackMod": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#addPackMod — explicit FailedPrecondition refusal; no pack mod is added"
@@ -3500,6 +3540,10 @@
     "PackwizService.DeletePackMod": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#deletePackMod — explicit FailedPrecondition refusal; no pack mod is removed"
+    },
+    "PackwizService.DeployPack": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#deployPack — explicit FailedPrecondition refusal; no server is modified"
     },
     "PackwizService.GetPack": {
       "status": "modeled",
@@ -3552,6 +3596,14 @@
     "PackwizService.UpdatePackMod": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#updatePackMod — explicit FailedPrecondition refusal; no pack mod is changed"
+    },
+    "PackwizService.UploadContent": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#uploadContent — explicit FailedPrecondition refusal; no content item is uploaded"
+    },
+    "PackwizService.UploadDatapack": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#uploadDatapack — explicit FailedPrecondition refusal; no datapack is uploaded"
     },
     "PlayerService.BanPlayer": {
       "status": "modeled",

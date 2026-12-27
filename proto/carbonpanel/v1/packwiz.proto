@@ -11,9 +11,10 @@ option go_package = "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1;ca
 
 // PackwizService is the generated control contract for Packwiz pack management.
 // It covers the JSON pack-control operations; binary upload/import, pack file
-// delivery and export archives remain HTTP per ADR 0012. The legacy
-// /api/v1/packwiz/packs routes remain compatibility adapters during the
-// deprecation window and share one PackwizOperations instance with this service.
+// delivery, export archives, and the public loader-version catalog remain HTTP
+// per ADR 0012. The legacy /api/v1/packwiz/packs routes remain compatibility
+// adapters during the deprecation window and share one PackwizOperations
+// instance with this service.
 service PackwizService {
   // ListPacks lists available Packwiz projects.
   rpc ListPacks(ListPacksRequest) returns (ListPacksResponse);
@@ -67,6 +68,14 @@ service PackwizService {
   rpc UpdateContent(UpdateContentRequest) returns (UpdateContentResponse);
   // DeleteContent removes a content item from a pack.
   rpc DeleteContent(DeleteContentRequest) returns (DeleteContentResponse);
+  // UploadContent installs a content item from a completed upload session.
+  rpc UploadContent(UploadContentRequest) returns (UploadContentResponse);
+  // AddDatapack resolves and installs an indexed datapack into a pack's overrides.
+  rpc AddDatapack(AddDatapackRequest) returns (AddDatapackResponse);
+  // UploadDatapack installs a datapack from a completed upload session.
+  rpc UploadDatapack(PackwizServiceUploadDatapackRequest) returns (PackwizServiceUploadDatapackResponse);
+  // DeployPack deploys a pack to a server in live-sync or baked mode.
+  rpc DeployPack(DeployPackRequest) returns (DeployPackResponse);
 }
 
 // PackSummary is one entry of the pack list.
@@ -600,4 +609,69 @@ message DeleteContentRequest {
 // DeleteContentResponse acknowledges content removal.
 message DeleteContentResponse {
   bool success = 1;
+}
+
+// UploadContentRequest installs a content item from a completed chunked upload session.
+message UploadContentRequest {
+  string pack_id = 1;
+  string kind = 2;
+  string upload_session_id = 3;
+  string file_name = 4;
+  string name = 5;
+  string side = 6;
+  bool pinned = 7;
+  bool optional = 8;
+  bool default = 9;
+  string option_description = 10;
+}
+
+// UploadContentResponse returns the installed content item.
+message UploadContentResponse {
+  PackMod item = 1;
+}
+
+// AddDatapackRequest resolves a datapack from a search index into a pack's overrides.
+message AddDatapackRequest {
+  string pack_id = 1;
+  string datapack_id = 2;
+  string game_version = 3;
+  string file_name = 4;
+  string indexer = 5;
+}
+
+// AddDatapackResponse acknowledges an indexed datapack install.
+message AddDatapackResponse {
+  bool success = 1;
+  string file_name = 2;
+}
+
+// PackwizServiceUploadDatapackRequest installs a datapack from a completed chunked upload session.
+message PackwizServiceUploadDatapackRequest {
+  string pack_id = 1;
+  string upload_session_id = 2;
+  string file_name = 3;
+}
+
+// PackwizServiceUploadDatapackResponse acknowledges an uploaded datapack install.
+message PackwizServiceUploadDatapackResponse {
+  bool success = 1;
+  string file_name = 2;
+}
+
+// DeployPackRequest deploys a pack to a server in "sync" (Mode A) or "bake" (Mode B).
+message DeployPackRequest {
+  string pack_id = 1;
+  string server_id = 2;
+  string mode = 3;
+}
+
+// DeployPackResponse reports the deploy outcome.
+message DeployPackResponse {
+  bool success = 1;
+  string mode = 2;
+  string url = 3;
+  int32 installed = 4;
+  int32 datapacks = 5;
+  int32 client_only = 6;
+  string message = 7;
 }

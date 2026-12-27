@@ -3,7 +3,7 @@
 	"source": "proto/carbonpanel/v1/*.proto",
 	"totals": {
 		"services": 28,
-		"methods": 279
+		"methods": 283
 	},
 	"services": [
 		{
@@ -83,7 +83,7 @@
 		},
 		{
 			"name": "PackwizService",
-			"methods": 26,
+			"methods": 30,
 			"blurb": "Packwiz pack authoring and export"
 		},
 		{

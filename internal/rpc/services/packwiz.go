@@ -41,8 +41,14 @@ func packwizConnectError(err error) error {
 	switch opErr.Status {
 	case http.StatusBadRequest:
 		code = connect.CodeInvalidArgument
+	case http.StatusUnauthorized, http.StatusForbidden:
+		code = connect.CodePermissionDenied
 	case http.StatusNotFound:
 		code = connect.CodeNotFound
+	case http.StatusConflict, http.StatusUnprocessableEntity:
+		code = connect.CodeFailedPrecondition
+	case http.StatusBadGateway, http.StatusServiceUnavailable:
+		code = connect.CodeUnavailable
 	default:
 		code = connect.CodeInternal
 	}
@@ -600,4 +606,67 @@ func (s *PackwizService) DeleteContent(ctx context.Context, req *connect.Request
 		return nil, packwizConnectError(err)
 	}
 	return connect.NewResponse(&v1.DeleteContentResponse{Success: true}), nil
+}
+
+// UploadContent installs a content item from a completed upload session.
+func (s *PackwizService) UploadContent(ctx context.Context, req *connect.Request[v1.UploadContentRequest]) (*connect.Response[v1.UploadContentResponse], error) {
+	msg := req.Msg
+	item, err := s.ops.UploadContent(ctx, msg.PackId, handlers.UploadContentInput{
+		Kind:              msg.Kind,
+		UploadSessionID:   msg.UploadSessionId,
+		FileName:          msg.FileName,
+		Name:              msg.Name,
+		Side:              msg.Side,
+		Pinned:            msg.Pinned,
+		Optional:          msg.Optional,
+		Default:           msg.Default,
+		OptionDescription: msg.OptionDescription,
+	})
+	if err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.UploadContentResponse{Item: packModToProto(*item)}), nil
+}
+
+// AddDatapack resolves and installs an indexed datapack into a pack's overrides.
+func (s *PackwizService) AddDatapack(ctx context.Context, req *connect.Request[v1.AddDatapackRequest]) (*connect.Response[v1.AddDatapackResponse], error) {
+	msg := req.Msg
+	fileName, err := s.ops.AddDatapack(ctx, msg.PackId, handlers.AddDatapackInput{
+		DatapackID:  msg.DatapackId,
+		GameVersion: msg.GameVersion,
+		FileName:    msg.FileName,
+		Indexer:     msg.Indexer,
+	})
+	if err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.AddDatapackResponse{Success: true, FileName: fileName}), nil
+}
+
+// UploadDatapack installs a datapack from a completed upload session.
+func (s *PackwizService) UploadDatapack(ctx context.Context, req *connect.Request[v1.PackwizServiceUploadDatapackRequest]) (*connect.Response[v1.PackwizServiceUploadDatapackResponse], error) {
+	msg := req.Msg
+	fileName, err := s.ops.UploadDatapack(ctx, msg.PackId, msg.UploadSessionId, msg.FileName)
+	if err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.PackwizServiceUploadDatapackResponse{Success: true, FileName: fileName}), nil
+}
+
+// DeployPack deploys a pack to a server in live-sync or baked mode.
+func (s *PackwizService) DeployPack(ctx context.Context, req *connect.Request[v1.DeployPackRequest]) (*connect.Response[v1.DeployPackResponse], error) {
+	msg := req.Msg
+	result, err := s.ops.Deploy(ctx, msg.PackId, msg.ServerId, msg.Mode)
+	if err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.DeployPackResponse{
+		Success:    true,
+		Mode:       result.Mode,
+		Url:        result.URL,
+		Installed:  int32(result.Installed),
+		Datapacks:  int32(result.Datapacks),
+		ClientOnly: int32(result.ClientOnly),
+		Message:    result.Message,
+	}), nil
 }

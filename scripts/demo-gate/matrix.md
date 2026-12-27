@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 22
 - Services: 28
-- Generated methods: 279 (159 modeled, 120 unavailable, 0 pending)
+- Generated methods: 283 (163 modeled, 120 unavailable, 0 pending)
 
 ## Stages
 
@@ -215,6 +215,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `OperationService.ResolveOperation` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no operation journal is modeled) |
 | `PackwizService.AddContent` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#addContent — explicit FailedPrecondition refusal; no content item is added |
 | `PackwizService.AddContentUrl` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#addContentUrl — explicit FailedPrecondition refusal; no content URL is added |
+| `PackwizService.AddDatapack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#addDatapack — explicit FailedPrecondition refusal; no datapack is installed |
 | `PackwizService.AddPackMod` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#addPackMod — explicit FailedPrecondition refusal; no pack mod is added |
 | `PackwizService.AddUrlMod` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#addUrlMod — explicit FailedPrecondition refusal; no URL mod is added |
 | `PackwizService.ApplyUpdates` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#applyUpdates — explicit FailedPrecondition refusal; no content update is applied |
@@ -226,6 +227,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `PackwizService.DeletePack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#deletePack |
 | `PackwizService.DeletePackFile` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#deletePackFile |
 | `PackwizService.DeletePackMod` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#deletePackMod — explicit FailedPrecondition refusal; no pack mod is removed |
+| `PackwizService.DeployPack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#deployPack — explicit FailedPrecondition refusal; no server is modified |
 | `PackwizService.GetPack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#getPack |
 | `PackwizService.ListContentVersions` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#listContentVersions — explicit FailedPrecondition refusal; no external provider is contacted |
 | `PackwizService.ListPackFiles` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#listPackFiles |
@@ -239,6 +241,8 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `PackwizService.UpdateContent` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#updateContent — explicit FailedPrecondition refusal; no content item is changed |
 | `PackwizService.UpdatePack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#updatePack |
 | `PackwizService.UpdatePackMod` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#updatePackMod — explicit FailedPrecondition refusal; no pack mod is changed |
+| `PackwizService.UploadContent` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#uploadContent — explicit FailedPrecondition refusal; no content item is uploaded |
+| `PackwizService.UploadDatapack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#uploadDatapack — explicit FailedPrecondition refusal; no datapack is uploaded |
 | `PlayerService.BanPlayer` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.banPlayer — typed FailedPrecondition refusal; no demo state is changed |
 | `PlayerService.BulkPlayerAction` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.bulkPlayerAction — typed FailedPrecondition refusal; no demo state is changed |
 | `PlayerService.GetPlayer` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.getPlayer |

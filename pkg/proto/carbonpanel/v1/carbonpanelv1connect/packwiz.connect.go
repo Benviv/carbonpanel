@@ -115,6 +115,18 @@ const (
 	// PackwizServiceDeleteContentProcedure is the fully-qualified name of the PackwizService's
 	// DeleteContent RPC.
 	PackwizServiceDeleteContentProcedure = "/carbonpanel.v1.PackwizService/DeleteContent"
+	// PackwizServiceUploadContentProcedure is the fully-qualified name of the PackwizService's
+	// UploadContent RPC.
+	PackwizServiceUploadContentProcedure = "/carbonpanel.v1.PackwizService/UploadContent"
+	// PackwizServiceAddDatapackProcedure is the fully-qualified name of the PackwizService's
+	// AddDatapack RPC.
+	PackwizServiceAddDatapackProcedure = "/carbonpanel.v1.PackwizService/AddDatapack"
+	// PackwizServiceUploadDatapackProcedure is the fully-qualified name of the PackwizService's
+	// UploadDatapack RPC.
+	PackwizServiceUploadDatapackProcedure = "/carbonpanel.v1.PackwizService/UploadDatapack"
+	// PackwizServiceDeployPackProcedure is the fully-qualified name of the PackwizService's DeployPack
+	// RPC.
+	PackwizServiceDeployPackProcedure = "/carbonpanel.v1.PackwizService/DeployPack"
 )
 
 // PackwizServiceClient is a client for the carbonpanel.v1.PackwizService service.
@@ -171,6 +183,14 @@ type PackwizServiceClient interface {
 	UpdateContent(context.Context, *connect.Request[v1.UpdateContentRequest]) (*connect.Response[v1.UpdateContentResponse], error)
 	// DeleteContent removes a content item from a pack.
 	DeleteContent(context.Context, *connect.Request[v1.DeleteContentRequest]) (*connect.Response[v1.DeleteContentResponse], error)
+	// UploadContent installs a content item from a completed upload session.
+	UploadContent(context.Context, *connect.Request[v1.UploadContentRequest]) (*connect.Response[v1.UploadContentResponse], error)
+	// AddDatapack resolves and installs an indexed datapack into a pack's overrides.
+	AddDatapack(context.Context, *connect.Request[v1.AddDatapackRequest]) (*connect.Response[v1.AddDatapackResponse], error)
+	// UploadDatapack installs a datapack from a completed upload session.
+	UploadDatapack(context.Context, *connect.Request[v1.PackwizServiceUploadDatapackRequest]) (*connect.Response[v1.PackwizServiceUploadDatapackResponse], error)
+	// DeployPack deploys a pack to a server in live-sync or baked mode.
+	DeployPack(context.Context, *connect.Request[v1.DeployPackRequest]) (*connect.Response[v1.DeployPackResponse], error)
 }
 
 // NewPackwizServiceClient constructs a client for the carbonpanel.v1.PackwizService service. By
@@ -340,6 +360,30 @@ func NewPackwizServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(packwizServiceMethods.ByName("DeleteContent")),
 			connect.WithClientOptions(opts...),
 		),
+		uploadContent: connect.NewClient[v1.UploadContentRequest, v1.UploadContentResponse](
+			httpClient,
+			baseURL+PackwizServiceUploadContentProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("UploadContent")),
+			connect.WithClientOptions(opts...),
+		),
+		addDatapack: connect.NewClient[v1.AddDatapackRequest, v1.AddDatapackResponse](
+			httpClient,
+			baseURL+PackwizServiceAddDatapackProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("AddDatapack")),
+			connect.WithClientOptions(opts...),
+		),
+		uploadDatapack: connect.NewClient[v1.PackwizServiceUploadDatapackRequest, v1.PackwizServiceUploadDatapackResponse](
+			httpClient,
+			baseURL+PackwizServiceUploadDatapackProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("UploadDatapack")),
+			connect.WithClientOptions(opts...),
+		),
+		deployPack: connect.NewClient[v1.DeployPackRequest, v1.DeployPackResponse](
+			httpClient,
+			baseURL+PackwizServiceDeployPackProcedure,
+			connect.WithSchema(packwizServiceMethods.ByName("DeployPack")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -371,6 +415,10 @@ type packwizServiceClient struct {
 	addContentUrl       *connect.Client[v1.AddContentUrlRequest, v1.AddContentUrlResponse]
 	updateContent       *connect.Client[v1.UpdateContentRequest, v1.UpdateContentResponse]
 	deleteContent       *connect.Client[v1.DeleteContentRequest, v1.DeleteContentResponse]
+	uploadContent       *connect.Client[v1.UploadContentRequest, v1.UploadContentResponse]
+	addDatapack         *connect.Client[v1.AddDatapackRequest, v1.AddDatapackResponse]
+	uploadDatapack      *connect.Client[v1.PackwizServiceUploadDatapackRequest, v1.PackwizServiceUploadDatapackResponse]
+	deployPack          *connect.Client[v1.DeployPackRequest, v1.DeployPackResponse]
 }
 
 // ListPacks calls carbonpanel.v1.PackwizService.ListPacks.
@@ -503,6 +551,26 @@ func (c *packwizServiceClient) DeleteContent(ctx context.Context, req *connect.R
 	return c.deleteContent.CallUnary(ctx, req)
 }
 
+// UploadContent calls carbonpanel.v1.PackwizService.UploadContent.
+func (c *packwizServiceClient) UploadContent(ctx context.Context, req *connect.Request[v1.UploadContentRequest]) (*connect.Response[v1.UploadContentResponse], error) {
+	return c.uploadContent.CallUnary(ctx, req)
+}
+
+// AddDatapack calls carbonpanel.v1.PackwizService.AddDatapack.
+func (c *packwizServiceClient) AddDatapack(ctx context.Context, req *connect.Request[v1.AddDatapackRequest]) (*connect.Response[v1.AddDatapackResponse], error) {
+	return c.addDatapack.CallUnary(ctx, req)
+}
+
+// UploadDatapack calls carbonpanel.v1.PackwizService.UploadDatapack.
+func (c *packwizServiceClient) UploadDatapack(ctx context.Context, req *connect.Request[v1.PackwizServiceUploadDatapackRequest]) (*connect.Response[v1.PackwizServiceUploadDatapackResponse], error) {
+	return c.uploadDatapack.CallUnary(ctx, req)
+}
+
+// DeployPack calls carbonpanel.v1.PackwizService.DeployPack.
+func (c *packwizServiceClient) DeployPack(ctx context.Context, req *connect.Request[v1.DeployPackRequest]) (*connect.Response[v1.DeployPackResponse], error) {
+	return c.deployPack.CallUnary(ctx, req)
+}
+
 // PackwizServiceHandler is an implementation of the carbonpanel.v1.PackwizService service.
 type PackwizServiceHandler interface {
 	// ListPacks lists available Packwiz projects.
@@ -557,6 +625,14 @@ type PackwizServiceHandler interface {
 	UpdateContent(context.Context, *connect.Request[v1.UpdateContentRequest]) (*connect.Response[v1.UpdateContentResponse], error)
 	// DeleteContent removes a content item from a pack.
 	DeleteContent(context.Context, *connect.Request[v1.DeleteContentRequest]) (*connect.Response[v1.DeleteContentResponse], error)
+	// UploadContent installs a content item from a completed upload session.
+	UploadContent(context.Context, *connect.Request[v1.UploadContentRequest]) (*connect.Response[v1.UploadContentResponse], error)
+	// AddDatapack resolves and installs an indexed datapack into a pack's overrides.
+	AddDatapack(context.Context, *connect.Request[v1.AddDatapackRequest]) (*connect.Response[v1.AddDatapackResponse], error)
+	// UploadDatapack installs a datapack from a completed upload session.
+	UploadDatapack(context.Context, *connect.Request[v1.PackwizServiceUploadDatapackRequest]) (*connect.Response[v1.PackwizServiceUploadDatapackResponse], error)
+	// DeployPack deploys a pack to a server in live-sync or baked mode.
+	DeployPack(context.Context, *connect.Request[v1.DeployPackRequest]) (*connect.Response[v1.DeployPackResponse], error)
 }
 
 // NewPackwizServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -722,6 +798,30 @@ func NewPackwizServiceHandler(svc PackwizServiceHandler, opts ...connect.Handler
 		connect.WithSchema(packwizServiceMethods.ByName("DeleteContent")),
 		connect.WithHandlerOptions(opts...),
 	)
+	packwizServiceUploadContentHandler := connect.NewUnaryHandler(
+		PackwizServiceUploadContentProcedure,
+		svc.UploadContent,
+		connect.WithSchema(packwizServiceMethods.ByName("UploadContent")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceAddDatapackHandler := connect.NewUnaryHandler(
+		PackwizServiceAddDatapackProcedure,
+		svc.AddDatapack,
+		connect.WithSchema(packwizServiceMethods.ByName("AddDatapack")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceUploadDatapackHandler := connect.NewUnaryHandler(
+		PackwizServiceUploadDatapackProcedure,
+		svc.UploadDatapack,
+		connect.WithSchema(packwizServiceMethods.ByName("UploadDatapack")),
+		connect.WithHandlerOptions(opts...),
+	)
+	packwizServiceDeployPackHandler := connect.NewUnaryHandler(
+		PackwizServiceDeployPackProcedure,
+		svc.DeployPack,
+		connect.WithSchema(packwizServiceMethods.ByName("DeployPack")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/carbonpanel.v1.PackwizService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case PackwizServiceListPacksProcedure:
@@ -776,6 +876,14 @@ func NewPackwizServiceHandler(svc PackwizServiceHandler, opts ...connect.Handler
 			packwizServiceUpdateContentHandler.ServeHTTP(w, r)
 		case PackwizServiceDeleteContentProcedure:
 			packwizServiceDeleteContentHandler.ServeHTTP(w, r)
+		case PackwizServiceUploadContentProcedure:
+			packwizServiceUploadContentHandler.ServeHTTP(w, r)
+		case PackwizServiceAddDatapackProcedure:
+			packwizServiceAddDatapackHandler.ServeHTTP(w, r)
+		case PackwizServiceUploadDatapackProcedure:
+			packwizServiceUploadDatapackHandler.ServeHTTP(w, r)
+		case PackwizServiceDeployPackProcedure:
+			packwizServiceDeployPackHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -887,4 +995,20 @@ func (UnimplementedPackwizServiceHandler) UpdateContent(context.Context, *connec
 
 func (UnimplementedPackwizServiceHandler) DeleteContent(context.Context, *connect.Request[v1.DeleteContentRequest]) (*connect.Response[v1.DeleteContentResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.DeleteContent is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) UploadContent(context.Context, *connect.Request[v1.UploadContentRequest]) (*connect.Response[v1.UploadContentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.UploadContent is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) AddDatapack(context.Context, *connect.Request[v1.AddDatapackRequest]) (*connect.Response[v1.AddDatapackResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.AddDatapack is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) UploadDatapack(context.Context, *connect.Request[v1.PackwizServiceUploadDatapackRequest]) (*connect.Response[v1.PackwizServiceUploadDatapackResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.UploadDatapack is not implemented"))
+}
+
+func (UnimplementedPackwizServiceHandler) DeployPack(context.Context, *connect.Request[v1.DeployPackRequest]) (*connect.Response[v1.DeployPackResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.PackwizService.DeployPack is not implemented"))
 }

@@ -6,27 +6,79 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/athNdev/carbon-panel/internal/auth"
 	"github.com/athNdev/carbon-panel/internal/config"
+	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/indexers"
 	"github.com/athNdev/carbon-panel/internal/indexers/modrinth"
+	"github.com/athNdev/carbon-panel/internal/minecraft"
+	"github.com/athNdev/carbon-panel/internal/module"
+	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/packwiz"
+	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/pkg/logger"
+	"github.com/athNdev/carbon-panel/pkg/upload"
+	"github.com/athNdev/carbon-panel/pkg/utils"
 )
+
+type packwizRequestOriginKey struct{}
+
+// PackwizRequestOrigin carries HTTP request origin metadata needed to construct
+// absolute pack-serving URLs for uploaded content and Mode A live-sync deploys.
+type PackwizRequestOrigin struct {
+	Host           string
+	TLS            bool
+	ForwardedProto string
+}
+
+// WithPackwizRequestOrigin attaches request origin metadata to ctx.
+func WithPackwizRequestOrigin(ctx context.Context, origin PackwizRequestOrigin) context.Context {
+	return context.WithValue(ctx, packwizRequestOriginKey{}, origin)
+}
+
+// WithPackwizRequestOriginFromHTTP attaches origin metadata extracted from r.
+func WithPackwizRequestOriginFromHTTP(r *http.Request) *http.Request {
+	return r.WithContext(WithPackwizRequestOrigin(r.Context(), PackwizRequestOrigin{
+		Host:           r.Host,
+		TLS:            r.TLS != nil,
+		ForwardedProto: r.Header.Get("X-Forwarded-Proto"),
+	}))
+}
+
+func packwizRequestOriginFromContext(ctx context.Context) PackwizRequestOrigin {
+	if origin, ok := ctx.Value(packwizRequestOriginKey{}).(PackwizRequestOrigin); ok {
+		return origin
+	}
+	return PackwizRequestOrigin{}
+}
 
 // PackwizOperations is the single application operation for the JSON pack
 // control family. The legacy /api/v1/packwiz/packs adapter and the generated
 // PackwizService both call these methods so pack handling and error semantics
 // cannot diverge between transports (ADR 0012).
 type PackwizOperations struct {
-	manager *packwiz.Manager
-	config  *config.Config
-	log     *logger.Logger
+	manager         *packwiz.Manager
+	config          *config.Config
+	log             *logger.Logger
+	store           *storage.Store
+	uploadManager   *upload.Manager
+	storageResolver *nodestorage.Resolver
+	enforcer        *rbac.Enforcer
+	// deploying holds the ID of every server a deploy is running on so HTTP
+	// and Connect serialize deploys on the same map.
+	deploying sync.Map
 }
 
 // NewPackwizOperations creates the shared pack-control operation.
@@ -48,6 +100,38 @@ func (o *PackwizOperations) SetLogger(log *logger.Logger) {
 		return
 	}
 	o.log = log
+}
+
+// SetStore supplies the database store for datapack API keys and server deploys.
+func (o *PackwizOperations) SetStore(store *storage.Store) {
+	if o == nil {
+		return
+	}
+	o.store = store
+}
+
+// SetUploadManager supplies the upload session manager for content and datapack uploads.
+func (o *PackwizOperations) SetUploadManager(um *upload.Manager) {
+	if o == nil {
+		return
+	}
+	o.uploadManager = um
+}
+
+// SetStorageResolver supplies the node storage resolver for baked deploys.
+func (o *PackwizOperations) SetStorageResolver(resolver *nodestorage.Resolver) {
+	if o == nil {
+		return
+	}
+	o.storageResolver = resolver
+}
+
+// SetEnforcer supplies the RBAC enforcer used for defense-in-depth deploy authorization.
+func (o *PackwizOperations) SetEnforcer(enforcer *rbac.Enforcer) {
+	if o == nil {
+		return
+	}
+	o.enforcer = enforcer
 }
 
 func (o *PackwizOperations) modrinthConfig() *config.Config {
@@ -783,4 +867,532 @@ func (o *PackwizOperations) DeleteContent(ctx context.Context, packID, kind, slu
 		return packwizError(http.StatusBadRequest, "failed to delete content: %v", err)
 	}
 	return nil
+}
+
+// UploadContentInput carries metadata for installing a content item from a
+// completed chunked upload session.
+type UploadContentInput struct {
+	Kind              string
+	UploadSessionID   string
+	FileName          string
+	Name              string
+	Side              string
+	Pinned            bool
+	Optional          bool
+	Default           bool
+	OptionDescription string
+}
+
+// UploadContent installs a content item from a completed upload session owned
+// by the authenticated caller in ctx.
+func (o *PackwizOperations) UploadContent(ctx context.Context, packID string, req UploadContentInput) (*packwiz.ModItem, error) {
+	if !o.Ready() {
+		return nil, packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	if o.uploadManager == nil {
+		return nil, packwizError(http.StatusInternalServerError, "upload manager not initialized")
+	}
+	if strings.TrimSpace(req.UploadSessionID) == "" {
+		return nil, packwizError(http.StatusBadRequest, "invalid request body")
+	}
+	if !packwiz.ValidContentKind(req.Kind) {
+		return nil, packwizError(http.StatusBadRequest, "invalid content kind")
+	}
+
+	ownerID := uploadOwnerIDFromContext(ctx)
+	tempPath, originalFilename, err := o.uploadManager.GetTempPathFor(req.UploadSessionID, ownerID)
+	if err != nil {
+		if errors.Is(err, upload.ErrOwnerMismatch) {
+			return nil, packwizError(http.StatusForbidden, "upload session belongs to another user")
+		}
+		return nil, packwizError(http.StatusNotFound, "upload session not found or not completed")
+	}
+	cleanup := func() {
+		_ = os.Remove(tempPath)
+		_ = o.uploadManager.CleanupSessionFor(req.UploadSessionID, ownerID)
+	}
+
+	fileName := strings.TrimSpace(req.FileName)
+	if fileName == "" {
+		fileName = filepath.Base(originalFilename)
+	}
+
+	f, err := os.Open(tempPath)
+	if err != nil {
+		cleanup()
+		return nil, packwizError(http.StatusInternalServerError, "uploaded file unavailable")
+	}
+	defer func() { _ = f.Close() }()
+
+	folder, err := o.manager.ContentFolder(packID, req.Kind)
+	if err != nil {
+		cleanup()
+		return nil, packwizError(http.StatusNotFound, "pack not found")
+	}
+	trustProxy := o.config != nil && o.config.Server.TrustProxy
+	serveURL := contentServeURLFromOrigin(packwizRequestOriginFromContext(ctx), packID, folder, fileName, trustProxy)
+	item, installErr := o.manager.AddContentFile(packID, req.Kind, fileName, packwiz.ContentUploadMetadata{
+		Name:              req.Name,
+		Side:              req.Side,
+		Pinned:            req.Pinned,
+		Optional:          req.Optional,
+		Default:           req.Default,
+		OptionDescription: req.OptionDescription,
+	}, serveURL, f)
+	cleanup()
+	if installErr != nil {
+		return nil, packwizError(http.StatusBadRequest, "failed to install content: %v", installErr)
+	}
+	return item, nil
+}
+
+// AddDatapackInput carries parameters for resolving and installing an indexed
+// datapack into a pack's overrides directory.
+type AddDatapackInput struct {
+	DatapackID  string
+	GameVersion string
+	FileName    string
+	Indexer     string
+}
+
+// AddDatapack resolves a datapack from a search index (e.g. Modrinth),
+// downloads it, and installs it into the pack's datapacks override directory.
+func (o *PackwizOperations) AddDatapack(ctx context.Context, packID string, req AddDatapackInput) (string, error) {
+	if !o.Ready() {
+		return "", packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	if strings.TrimSpace(req.DatapackID) == "" {
+		return "", packwizError(http.StatusBadRequest, "invalid request body")
+	}
+	// Fail fast on a bad override name before doing any network work.
+	if name := strings.TrimSpace(req.FileName); name != "" {
+		if err := minecraft.ValidateDatapackFilename(name); err != nil {
+			return "", packwizError(http.StatusBadRequest, "%s", err.Error())
+		}
+	}
+
+	apiKey := ""
+	if o.store != nil {
+		if globalSettings, _, err := o.store.GetGlobalSettings(ctx); err == nil && globalSettings != nil && globalSettings.CFAPIKey != nil {
+			apiKey = *globalSettings.CFAPIKey
+		}
+	}
+	idxs, err := indexers.DatapackIndexersFor(req.Indexer, apiKey, o.config)
+	if err != nil {
+		return "", packwizError(http.StatusBadGateway, "datapack index unavailable: %v", err)
+	}
+	file, resolved, err := indexers.FirstDatapackLatestFile(ctx, req.DatapackID, req.GameVersion, idxs)
+	if err != nil {
+		if o.log != nil {
+			o.log.Error("Failed to resolve studio datapack %s: %v", req.DatapackID, err)
+		}
+		return "", packwizError(http.StatusBadGateway, "could not resolve datapack file: %v", err)
+	}
+
+	name := strings.TrimSpace(req.FileName)
+	if name == "" {
+		name = filepath.Base(file.Filename)
+	}
+
+	indexerOrigin := indexers.DatapackIndexerOrigin(resolved)
+	providerPolicy := utils.ProviderEgressPolicy(
+		minecraft.DownloadAllowsPrivate(indexerOrigin),
+		minecraft.ProviderDownloadHosts(indexerOrigin)...)
+	redactedURL := utils.RedactURL(file.DownloadURL)
+	if _, err := utils.ValidateURLForEgress(file.DownloadURL, providerPolicy); err != nil {
+		if o.log != nil {
+			o.log.Warn("provider egress blocked studio datapack %s: %v", redactedURL, err)
+		}
+		return "", packwizError(http.StatusBadGateway, "download URL rejected by provider egress policy")
+	}
+	client := utils.NewSafeHTTPClientForEgress(5*time.Minute, providerPolicy)
+	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, file.DownloadURL, nil)
+	if err != nil {
+		if o.log != nil {
+			o.log.Warn("invalid studio datapack download URL %s: %v", redactedURL, err)
+		}
+		return "", packwizError(http.StatusBadGateway, "invalid download URL")
+	}
+	dlReq.Header.Set("User-Agent", "CarbonPanel/2.x (Datapack Installer)")
+
+	resp, err := client.Do(dlReq)
+	if err != nil {
+		if o.log != nil {
+			o.log.Error("Failed to download studio datapack %s: %v", redactedURL, err)
+		}
+		return "", packwizError(http.StatusBadGateway, "download failed")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", packwizError(http.StatusBadGateway, "download failed: remote returned status %d", resp.StatusCode)
+	}
+
+	if err := o.manager.AddDatapackFile(packID, name, resp.Body); err != nil {
+		if o.log != nil {
+			o.log.Error("Failed to install studio datapack %s into %s: %v", name, packID, err)
+		}
+		return "", packwizError(http.StatusBadRequest, "failed to install datapack: %v", err)
+	}
+
+	if o.log != nil {
+		o.log.Info("Installed studio datapack %s into pack %s", name, packID)
+	}
+	return name, nil
+}
+
+// UploadDatapack installs a datapack from a completed chunked upload session
+// into the pack's datapacks override directory.
+func (o *PackwizOperations) UploadDatapack(ctx context.Context, packID, sessionID, fileName string) (string, error) {
+	if !o.Ready() {
+		return "", packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	if o.uploadManager == nil {
+		return "", packwizError(http.StatusInternalServerError, "upload manager not initialized")
+	}
+	if strings.TrimSpace(sessionID) == "" {
+		return "", packwizError(http.StatusBadRequest, "invalid request body")
+	}
+
+	ownerID := uploadOwnerIDFromContext(ctx)
+	tempPath, originalFilename, err := o.uploadManager.GetTempPathFor(sessionID, ownerID)
+	if err != nil {
+		if errors.Is(err, upload.ErrOwnerMismatch) {
+			return "", packwizError(http.StatusForbidden, "upload session belongs to another user")
+		}
+		return "", packwizError(http.StatusNotFound, "upload session not found or not completed")
+	}
+
+	name := strings.TrimSpace(fileName)
+	if name == "" {
+		name = filepath.Base(originalFilename)
+	}
+	if err := minecraft.ValidateDatapackFilename(name); err != nil {
+		_ = os.Remove(tempPath)
+		_ = o.uploadManager.CleanupSessionFor(sessionID, ownerID)
+		return "", packwizError(http.StatusBadRequest, "%s", err.Error())
+	}
+
+	f, err := os.Open(tempPath)
+	if err != nil {
+		_ = o.uploadManager.CleanupSessionFor(sessionID, ownerID)
+		return "", packwizError(http.StatusInternalServerError, "uploaded file unavailable")
+	}
+	installErr := o.manager.AddDatapackFile(packID, name, f)
+	_ = f.Close()
+	_ = os.Remove(tempPath)
+	_ = o.uploadManager.CleanupSessionFor(sessionID, ownerID)
+	if installErr != nil {
+		return "", packwizError(http.StatusBadRequest, "failed to install datapack: %v", installErr)
+	}
+
+	if o.log != nil {
+		o.log.Info("Uploaded studio datapack %s into pack %s", name, packID)
+	}
+	return name, nil
+}
+
+// DeployPackResult reports the outcome of a live-sync or baked modpack deploy.
+type DeployPackResult struct {
+	Mode       string
+	URL        string
+	Installed  int
+	Datapacks  int
+	ClientOnly int
+	Message    string
+}
+
+// authorizeServerDeploy enforces defense-in-depth RBAC requiring servers/update
+// on the target server ID. Both HTTP and Connect already check global
+// modpacks/create; this prevents a modpacks-only role from deploying to a
+// server it is not allowed to update. Fails closed on missing enforcer or user.
+func (o *PackwizOperations) authorizeServerDeploy(ctx context.Context, serverID string) error {
+	if o.enforcer == nil {
+		return packwizError(http.StatusForbidden, "rbac enforcer unavailable")
+	}
+	user := auth.GetUserFromContext(ctx)
+	if user == nil {
+		return packwizError(http.StatusUnauthorized, "authentication required")
+	}
+	allowed, err := o.enforcer.Enforce(user.Roles, rbac.ResourceServers, rbac.ActionUpdate, serverID)
+	if err != nil {
+		return packwizError(http.StatusInternalServerError, "rbac enforcement error: %v", err)
+	}
+	if !allowed && o.store != nil {
+		want := rbac.ResourceServers + "." + rbac.ActionUpdate
+		for _, p := range o.store.SubuserPermissions(ctx, serverID, user.ID) {
+			if p == want {
+				allowed = true
+				break
+			}
+		}
+	}
+	if !allowed {
+		return packwizError(http.StatusForbidden, "insufficient permissions for %s/%s on this server", rbac.ResourceServers, rbac.ActionUpdate)
+	}
+	return nil
+}
+
+// Deploy deploys a pack to a server in Mode A ("sync") or Mode B ("bake").
+// Both HTTP and Connect share the same deploying sync.Map and enforce
+// servers/update on serverID.
+func (o *PackwizOperations) Deploy(ctx context.Context, packID, serverID, mode string) (DeployPackResult, error) {
+	if !o.Ready() {
+		return DeployPackResult{}, packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	if o.store == nil {
+		return DeployPackResult{}, packwizError(http.StatusInternalServerError, "store not initialized")
+	}
+	if err := o.authorizeServerDeploy(ctx, serverID); err != nil {
+		return DeployPackResult{}, err
+	}
+
+	pack, err := o.manager.GetPack(packID)
+	if err != nil {
+		return DeployPackResult{}, packwizError(http.StatusNotFound, "pack not found")
+	}
+
+	// One deploy at a time on a server, from the first read to the end of a
+	// rollback. A second would otherwise take this one's version and loader,
+	// which may still be rolled back, for the ones to restore.
+	if _, busy := o.deploying.LoadOrStore(serverID, true); busy {
+		return DeployPackResult{}, packwizError(http.StatusConflict,
+			"a modpack deploy is already running on this server; wait for it to finish, then deploy again")
+	}
+	defer o.deploying.Delete(serverID)
+
+	server, err := o.store.GetServer(ctx, serverID)
+	if err != nil {
+		return DeployPackResult{}, packwizError(http.StatusNotFound, "server not found")
+	}
+
+	if _, err := o.store.GetServerConfig(ctx, serverID); err != nil {
+		// A server deleted since the read above has no config either. A server
+		// that is still there without a config row stays an internal error.
+		if errors.Is(err, storage.ErrServerConfigNotFound) {
+			if _, gone := o.store.GetServer(ctx, serverID); errors.Is(gone, storage.ErrServerNotFound) {
+				return DeployPackResult{}, packwizError(http.StatusNotFound, "server not found")
+			}
+		}
+		return DeployPackResult{}, packwizError(http.StatusInternalServerError, "failed to get server config")
+	}
+
+	if mode != "sync" {
+		if err := pack.ValidateServerBake(); err != nil {
+			return DeployPackResult{}, packwizError(http.StatusUnprocessableEntity, "%s", err.Error())
+		}
+	}
+
+	// Align Minecraft version and mod loader
+	oldMCVersion, oldModLoader := server.MCVersion, server.ModLoader
+	server.MCVersion = pack.MCVersion
+	server.ModLoader = storage.ModLoader(strings.ToLower(pack.ModLoader))
+	runtimeChanged := oldMCVersion != server.MCVersion || oldModLoader != server.ModLoader
+	deployed := storage.ServerRuntime{MCVersion: server.MCVersion, ModLoader: server.ModLoader}
+
+	if mode == "sync" {
+		// Mode A: Live Sync URL
+		host := packwizRequestOriginFromContext(ctx).Host
+		if host == "" {
+			host = "localhost:8080"
+		}
+		packURL := fmt.Sprintf("http://%s/api/v1/packwiz/%s/pack.toml", host, packID)
+		// The server and its config change together or not at all, so a failed
+		// sync has nothing to roll back.
+		if _, err := o.store.SetServerRuntime(ctx, server.ID, deployed, &packURL); err != nil {
+			return DeployPackResult{}, runtimeWritePackwizError(err)
+		}
+		return DeployPackResult{
+			Mode:    "sync",
+			URL:     packURL,
+			Message: fmt.Sprintf("Server configured with PACKWIZ_URL=%s", packURL),
+		}, nil
+	}
+
+	// Mode B: bake into the server's data directory on the node's mapped
+	// storage. A transport-only node is written through its storage accessor;
+	// a controller-local or shared-storage node keeps the mapped-path
+	// behaviour.
+	write, err := module.TryBeginServerDataWrite(server.ID)
+	if errors.Is(err, module.ErrModuleArchiveExport) || errors.Is(err, module.ErrStagedPublication) {
+		return DeployPackResult{}, packwizError(http.StatusConflict, "%s", err.Error())
+	}
+	if err != nil {
+		return DeployPackResult{}, packwizError(http.StatusInternalServerError, "%s", err.Error())
+	}
+	defer write.Release()
+
+	info, transport, nodeErr := serverStorageNode(ctx, o.store, server)
+	if nodeErr != nil {
+		if o.log != nil {
+			o.log.Error("packwiz bake storage: %v", nodeErr)
+		}
+		return DeployPackResult{}, packwizError(http.StatusInternalServerError, "failed to resolve server storage")
+	}
+
+	var dataRoot string
+	var result packwiz.BakeResult
+	var previous storage.ServerRuntime
+	if transport {
+		accessor, err := o.storageResolver.ForNode(ctx, info, server.DataPath)
+		if err != nil {
+			if nodestorage.IsUnavailable(err) {
+				if o.log != nil {
+					o.log.Error("packwiz bake refused: %v", err)
+				}
+				return DeployPackResult{}, packwizError(http.StatusServiceUnavailable, "node storage is not available")
+			}
+			if o.log != nil {
+				o.log.Error("packwiz bake storage: %v", err)
+			}
+			return DeployPackResult{}, packwizError(http.StatusInternalServerError, "failed to resolve server storage")
+		}
+		defer func() {
+			if closeErr := accessor.Close(); closeErr != nil && o.log != nil {
+				o.log.Warn("closing packwiz bake storage: %v", closeErr)
+			}
+		}()
+
+		modsPrefix := minecraft.GetModsPath("", server.ModLoader)
+		if modsPrefix == "" {
+			return DeployPackResult{}, packwizError(http.StatusBadRequest, "server does not support mods")
+		}
+
+		levelName := ""
+		if propsData, readErr := accessor.ReadFile("server.properties"); readErr == nil {
+			if props, parseErr := minecraft.ParseServerProperties(bytes.NewReader(propsData)); parseErr == nil {
+				levelName = props.GetString("level-name", "")
+			}
+		}
+
+		if runtimeChanged {
+			if previous, err = o.store.SetServerRuntime(ctx, server.ID, deployed, nil); err != nil {
+				return DeployPackResult{}, runtimeWritePackwizError(err)
+			}
+		}
+
+		result, err = o.manager.BakeToServerContentThrough(ctx, packID,
+			nodeArchiveSink{accessor: accessor, dir: modsPrefix},
+			nodeArchiveSink{accessor: accessor, dir: minecraft.GetDatapacksPath("", levelName)},
+		)
+		if err != nil {
+			reason := fmt.Sprintf("failed to bake to server: %v", err)
+			if runtimeChanged {
+				reason += o.restoreRuntime(ctx, server.ID, deployed, previous, err)
+			}
+			return DeployPackResult{}, packwizError(http.StatusInternalServerError, "%s", reason)
+		}
+		dataRoot = accessor.Root()
+	} else {
+		var err error
+		dataRoot, err = serverDataDirectory(ctx, o.store, server, true, o.storageResolver)
+		if err != nil {
+			if nodestorage.IsUnavailable(err) {
+				if o.log != nil {
+					o.log.Error("packwiz bake refused: %v", err)
+				}
+				return DeployPackResult{}, packwizError(http.StatusServiceUnavailable, "node storage is not available")
+			}
+			if o.log != nil {
+				o.log.Error("packwiz bake storage: %v", err)
+			}
+			return DeployPackResult{}, packwizError(http.StatusInternalServerError, "failed to resolve server storage")
+		}
+		modsDir := minecraft.GetModsPath(dataRoot, server.ModLoader)
+		if modsDir == "" {
+			return DeployPackResult{}, packwizError(http.StatusBadRequest, "server does not support mods")
+		}
+
+		levelName := ""
+		if props, propErr := minecraft.LoadServerProperties(dataRoot); propErr == nil {
+			levelName = props.GetString("level-name", "")
+		}
+
+		if runtimeChanged {
+			if previous, err = o.store.SetServerRuntime(ctx, server.ID, deployed, nil); err != nil {
+				return DeployPackResult{}, runtimeWritePackwizError(err)
+			}
+		}
+
+		result, err = o.manager.BakeToServerContent(packID, modsDir, minecraft.GetDatapacksPath(dataRoot, levelName))
+		if err != nil {
+			reason := fmt.Sprintf("failed to bake to server: %v", err)
+			if runtimeChanged {
+				reason += o.restoreRuntime(ctx, server.ID, deployed, previous, err)
+			}
+			return DeployPackResult{}, packwizError(http.StatusInternalServerError, "%s", reason)
+		}
+	}
+
+	installed := []string{fmt.Sprintf("%d mod(s)", result.Mods)}
+	if result.Datapacks > 0 {
+		installed = append(installed, fmt.Sprintf("%d datapack(s)", result.Datapacks))
+	}
+	message := fmt.Sprintf("Baked %s into %s", strings.Join(installed, " and "), dataRoot)
+	if result.ClientOnly > 0 {
+		message += fmt.Sprintf("; %d client-side item(s) ship through packwiz sync or an export", result.ClientOnly)
+	}
+
+	return DeployPackResult{
+		Mode:       "bake",
+		Installed:  result.Mods,
+		Datapacks:  result.Datapacks,
+		ClientOnly: result.ClientOnly,
+		Message:    message,
+	}, nil
+}
+
+func uploadOwnerIDFromContext(ctx context.Context) string {
+	if user := auth.GetUserFromContext(ctx); user != nil {
+		return user.ID
+	}
+	return ""
+}
+
+func contentServeURLFromOrigin(origin PackwizRequestOrigin, packID, folder, fileName string, trustProxy bool) string {
+	scheme := "http"
+	if origin.TLS {
+		scheme = "https"
+	}
+	// A client-supplied forwarded proto is only meaningful behind a declared
+	// trusted proxy; otherwise it would inject an arbitrary URL scheme into
+	// generated pack manifests.
+	if trustProxy {
+		if proto := strings.TrimSpace(origin.ForwardedProto); proto != "" {
+			scheme = proto
+		}
+	}
+	parts := strings.Split(strings.Trim(folder, "/"), "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return fmt.Sprintf("%s://%s/api/v1/packwiz/%s/%s/%s", scheme, origin.Host, url.PathEscape(packID), strings.Join(parts, "/"), url.PathEscape(fileName))
+}
+
+func runtimeWritePackwizError(err error) error {
+	if errors.Is(err, storage.ErrServerNotFound) {
+		return packwizError(http.StatusNotFound, "server not found")
+	}
+	return packwizError(http.StatusInternalServerError, "failed to update server: %v", err)
+}
+
+func (o *PackwizOperations) restoreRuntime(ctx context.Context, serverID string, deployed, previous storage.ServerRuntime, bakeErr error) (note string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	restored, err := o.store.RestoreServerRuntime(ctx, serverID, deployed, previous)
+	if err != nil {
+		if o.log != nil {
+			o.log.Error("packwiz bake rollback failed after bake error: %v (original: %v); server %s, from %q %q back to %q %q",
+				err, bakeErr, serverID, deployed.MCVersion, deployed.ModLoader, previous.MCVersion, previous.ModLoader)
+		}
+		now, readErr := o.store.GetServer(ctx, serverID)
+		gone := errors.Is(err, storage.ErrServerNotFound) || errors.Is(readErr, storage.ErrServerNotFound)
+		changed := readErr == nil && (now.MCVersion != deployed.MCVersion || now.ModLoader != deployed.ModLoader)
+		if !gone && !changed {
+			note = fmt.Sprintf("; the server's Minecraft version and mod loader could not be put back: "+
+				"this deploy set them to %q and %q, so they may no longer match the server's files", deployed.MCVersion, deployed.ModLoader)
+		}
+	} else if !restored && o.log != nil {
+		o.log.Warn("packwiz bake rollback skipped: server %s has a newer version or loader (original: %v)", serverID, bakeErr)
+	}
+	return note
 }

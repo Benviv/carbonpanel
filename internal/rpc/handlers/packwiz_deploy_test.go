@@ -23,11 +23,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"github.com/athNdev/carbon-panel/internal/auth"
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/packwiz"
+	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 )
 
@@ -41,6 +43,22 @@ type deployFixture struct {
 
 	dataRoot   string // the server's data directory for a mapped bake
 	onDownload func() // runs when the bake downloads the pack's mod
+}
+
+func newTestDeployEnforcer(t *testing.T, store *storage.Store) *rbac.Enforcer {
+	t.Helper()
+	enforcer, err := rbac.NewEnforcer(store.DB())
+	require.NoError(t, err)
+	require.NoError(t, enforcer.SeedDefaultPolicies(false))
+	return enforcer
+}
+
+func testAdminContext(ctx context.Context) context.Context {
+	return auth.WithUser(ctx, &auth.AuthenticatedUser{
+		ID:       "admin",
+		Username: "admin",
+		Roles:    []string{"admin"},
+	})
 }
 
 func newDeployFixture(t *testing.T, transport bool) *deployFixture {
@@ -83,7 +101,7 @@ func newDeployFixture(t *testing.T, transport bool) *deployFixture {
 	})
 	require.NoError(t, err)
 
-	handler := NewPackwizHandler(mgr, store, nil, logger.New(), nil, nil, nil)
+	handler := NewPackwizHandler(mgr, store, nil, logger.New(), nil, newTestDeployEnforcer(t, store), nil)
 	if transport {
 		handler.SetStorageResolver(nodestorage.NewResolver(&fakeNodeTransport{root: nodeRoot}))
 	}
@@ -168,7 +186,7 @@ func (f *deployFixture) deployWith(t *testing.T, ctx context.Context, mode strin
 func (f *deployFixture) deployPack(ctx context.Context, serverID, mode, packID string) *httptest.ResponseRecorder {
 	body := fmt.Sprintf(`{"server_id":%q,"mode":%q}`, serverID, mode)
 	rec := httptest.NewRecorder()
-	f.handler.handleDeploy(rec, httptest.NewRequestWithContext(ctx, http.MethodPost, "/deploy", strings.NewReader(body)), packID)
+	f.handler.handleDeploy(rec, httptest.NewRequestWithContext(testAdminContext(ctx), http.MethodPost, "/deploy", strings.NewReader(body)), packID)
 	return rec
 }
 

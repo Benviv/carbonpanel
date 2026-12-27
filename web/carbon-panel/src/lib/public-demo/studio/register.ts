@@ -3,10 +3,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// OSS-520 Studio adapter. Packwiz Studio's 26 control operations use generated
-// `PackwizService` RPCs, while adapter-only routes (multipart import/files,
-// content/datapack upload, datapack install, loader versions, export, deploy,
-// raw `pack.toml`) remain on `/api/v1/packwiz/...`. Register both seams over the per-runtime demo store so
+// OSS-520 Studio adapter. Packwiz Studio's 30 control operations use generated
+// `PackwizService` RPCs, while HTTP exceptions (multipart import/files,
+// loader versions, export, raw `pack.toml`) remain on `/api/v1/packwiz/...`. Register both seams over the per-runtime demo store so
 // every mutation reads back locally and nothing here contacts Modrinth,
 // CurseForge or a real archive host. The generated ModpackService gets a
 // deterministic disabled indexer/sync so `/modpacks` does not leak a transport
@@ -829,6 +828,21 @@ export function registerPublicDemoStudio(runtime: PublicDemoRuntime): void {
 		},
 		deleteContent() {
 			throw new ConnectError(CONTENT_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		},
+		uploadContent() {
+			throw new ConnectError(CONTENT_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		},
+		addDatapack() {
+			throw new ConnectError(CONTENT_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		},
+		uploadDatapack() {
+			throw new ConnectError(CONTENT_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		},
+		deployPack() {
+			throw new ConnectError(
+				'Deploying a modpack to a server is not available in the public demo.',
+				Code.FailedPrecondition
+			);
 		}
 	});
 

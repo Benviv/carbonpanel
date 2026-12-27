@@ -241,6 +241,10 @@ func NewServer(
 	s.packwizOps = handlers.NewPackwizOperations(packwiz.NewManager(packwizDir, log))
 	s.packwizOps.SetConfig(cfg)
 	s.packwizOps.SetLogger(log)
+	s.packwizOps.SetStore(s.store)
+	s.packwizOps.SetUploadManager(s.uploadManager)
+	s.packwizOps.SetStorageResolver(s.storageResolver)
+	s.packwizOps.SetEnforcer(s.enforcer)
 
 	s.setupHandler()
 	return s
@@ -538,7 +542,14 @@ func (s *Server) registerServices(mux connectHandlerMux, opts []connect.HandlerO
 	mux.Handle(stagedConfigPath, stagedConfigHandler)
 
 	packwizPath, packwizHandler := carbonpanelv1connect.NewPackwizServiceHandler(packwizService, opts...)
-	mux.Handle(packwizPath, packwizHandler)
+	mux.Handle(packwizPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case carbonpanelv1connect.PackwizServiceUploadContentProcedure,
+			carbonpanelv1connect.PackwizServiceDeployPackProcedure:
+			r = handlers.WithPackwizRequestOriginFromHTTP(r)
+		}
+		packwizHandler.ServeHTTP(w, r)
+	}))
 
 	modpackPath, modpackHandler := carbonpanelv1connect.NewModpackServiceHandler(modpackService, opts...)
 	mux.Handle(modpackPath, modpackHandler)

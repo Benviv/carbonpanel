@@ -7,7 +7,6 @@ package handlers
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -18,14 +17,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/athNdev/carbon-panel/internal/auth"
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
-	"github.com/athNdev/carbon-panel/internal/minecraft"
-	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/packwiz"
 	"github.com/athNdev/carbon-panel/internal/rbac"
@@ -46,20 +41,24 @@ type PackwizHandler struct {
 	enforcer        *rbac.Enforcer
 	config          *config.Config
 	storageResolver *nodestorage.Resolver
-	// deploying holds the ID of every server a deploy is running on.
-	deploying sync.Map
 }
 
 // SetStorageResolver supplies the instance-owned node storage resolver so the
 // bake path keeps its mapped-root behaviour when a transport is configured.
 func (h *PackwizHandler) SetStorageResolver(resolver *nodestorage.Resolver) {
 	h.storageResolver = resolver
+	if h.ops != nil {
+		h.ops.SetStorageResolver(resolver)
+	}
 }
 
 func NewPackwizHandler(manager *packwiz.Manager, store *storage.Store, uploadManager *upload.Manager, log *logger.Logger, authManager *auth.Manager, enforcer *rbac.Enforcer, cfg *config.Config) *PackwizHandler {
 	ops := NewPackwizOperations(manager)
 	ops.SetConfig(cfg)
 	ops.SetLogger(log)
+	ops.SetStore(store)
+	ops.SetUploadManager(uploadManager)
+	ops.SetEnforcer(enforcer)
 	return NewPackwizHandlerWithOperations(ops, store, uploadManager, log, authManager, enforcer, cfg)
 }
 
@@ -765,252 +764,32 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 		return
 	}
 
-	pack, err := h.manager.GetPack(packID)
+	result, err := h.ops.Deploy(WithPackwizRequestOriginFromHTTP(r).Context(), packID, req.ServerID, req.Mode)
 	if err != nil {
-		http.Error(w, "pack not found", http.StatusNotFound)
-		return
-	}
-
-	// One deploy at a time on a server, from the first read to the end of a
-	// rollback. A second would otherwise take this one's version and loader,
-	// which may still be rolled back, for the ones to restore.
-	if _, busy := h.deploying.LoadOrStore(req.ServerID, true); busy {
-		writeJSON(w, http.StatusConflict, map[string]string{
-			"error": "a modpack deploy is already running on this server; wait for it to finish, then deploy again",
-		})
-		return
-	}
-	defer h.deploying.Delete(req.ServerID)
-
-	server, err := h.store.GetServer(r.Context(), req.ServerID)
-	if err != nil {
-		http.Error(w, "server not found", http.StatusNotFound)
-		return
-	}
-
-	if _, err := h.store.GetServerConfig(r.Context(), req.ServerID); err != nil {
-		// A server deleted since the read above has no config either. A server
-		// that is still there without a config row stays an internal error.
-		if errors.Is(err, storage.ErrServerConfigNotFound) {
-			if _, gone := h.store.GetServer(r.Context(), req.ServerID); errors.Is(gone, storage.ErrServerNotFound) {
-				http.Error(w, "server not found", http.StatusNotFound)
-				return
-			}
-		}
-		http.Error(w, "failed to get server config", http.StatusInternalServerError)
-		return
-	}
-
-	if req.Mode != "sync" {
-		if err := pack.ValidateServerBake(); err != nil {
-			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		var opErr *PackwizError
+		if errors.As(err, &opErr) && (opErr.Status == http.StatusConflict || opErr.Status == http.StatusUnprocessableEntity) {
+			writeJSON(w, opErr.Status, map[string]string{"error": opErr.Message})
 			return
 		}
+		writePackwizError(w, err)
+		return
 	}
 
-	// Align Minecraft version and mod loader
-	oldMCVersion, oldModLoader := server.MCVersion, server.ModLoader
-	server.MCVersion = pack.MCVersion
-	server.ModLoader = storage.ModLoader(strings.ToLower(pack.ModLoader))
-	runtimeChanged := oldMCVersion != server.MCVersion || oldModLoader != server.ModLoader
-	deployed := storage.ServerRuntime{MCVersion: server.MCVersion, ModLoader: server.ModLoader}
-
-	if req.Mode == "sync" {
-		// Mode A: Live Sync URL
-		host := r.Host
-		if host == "" {
-			host = "localhost:8080"
-		}
-		packURL := fmt.Sprintf("http://%s/api/v1/packwiz/%s/pack.toml", host, packID)
-		// The server and its config change together or not at all, so a failed
-		// sync has nothing to roll back.
-		if _, err := h.store.SetServerRuntime(r.Context(), server.ID, deployed, &packURL); err != nil {
-			writeRuntimeWriteError(w, err)
-			return
-		}
-
+	if result.Mode == "sync" {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"success": true,
 			"mode":    "sync",
-			"url":     packURL,
-			"message": fmt.Sprintf("Server configured with PACKWIZ_URL=%s", packURL),
+			"url":     result.URL,
+			"message": result.Message,
 		})
 		return
 	}
-
-	// Mode B: bake into the server's data directory on the node's mapped
-	// storage. A transport-only node is written through its storage accessor;
-	// a controller-local or shared-storage node keeps the mapped-path
-	// behaviour.
-	write, err := module.TryBeginServerDataWrite(server.ID)
-	if errors.Is(err, module.ErrModuleArchiveExport) || errors.Is(err, module.ErrStagedPublication) {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	defer write.Release()
-
-	info, transport, nodeErr := serverStorageNode(r.Context(), h.store, server)
-	if nodeErr != nil {
-		h.log.Error("packwiz bake storage: %v", nodeErr)
-		http.Error(w, "failed to resolve server storage", http.StatusInternalServerError)
-		return
-	}
-
-	var dataRoot string
-	var result packwiz.BakeResult
-	var previous storage.ServerRuntime // what the deploy replaced
-	if transport {
-		accessor, err := h.storageResolver.ForNode(r.Context(), info, server.DataPath)
-		if err != nil {
-			if nodestorage.IsUnavailable(err) {
-				h.log.Error("packwiz bake refused: %v", err)
-				http.Error(w, "node storage is not available", http.StatusServiceUnavailable)
-				return
-			}
-			h.log.Error("packwiz bake storage: %v", err)
-			http.Error(w, "failed to resolve server storage", http.StatusInternalServerError)
-			return
-		}
-		defer func() {
-			if closeErr := accessor.Close(); closeErr != nil {
-				h.log.Warn("closing packwiz bake storage: %v", closeErr)
-			}
-		}()
-
-		modsPrefix := minecraft.GetModsPath("", server.ModLoader)
-		if modsPrefix == "" {
-			http.Error(w, "server does not support mods", http.StatusBadRequest)
-			return
-		}
-
-		levelName := ""
-		if propsData, readErr := accessor.ReadFile("server.properties"); readErr == nil {
-			if props, parseErr := minecraft.ParseServerProperties(bytes.NewReader(propsData)); parseErr == nil {
-				levelName = props.GetString("level-name", "")
-			}
-		}
-
-		if runtimeChanged {
-			if previous, err = h.store.SetServerRuntime(r.Context(), server.ID, deployed, nil); err != nil {
-				writeRuntimeWriteError(w, err)
-				return
-			}
-		}
-
-		result, err = h.manager.BakeToServerContentThrough(r.Context(), packID,
-			nodeArchiveSink{accessor: accessor, dir: modsPrefix},
-			nodeArchiveSink{accessor: accessor, dir: minecraft.GetDatapacksPath("", levelName)},
-		)
-		if err != nil {
-			reason := fmt.Sprintf("failed to bake to server: %v", err)
-			if runtimeChanged {
-				reason += h.restoreRuntime(r.Context(), server.ID, deployed, previous, err)
-			}
-			http.Error(w, reason, http.StatusInternalServerError)
-			return
-		}
-		dataRoot = accessor.Root()
-	} else {
-		var err error
-		dataRoot, err = serverDataDirectory(r.Context(), h.store, server, true, h.storageResolver)
-		if err != nil {
-			if nodestorage.IsUnavailable(err) {
-				h.log.Error("packwiz bake refused: %v", err)
-				http.Error(w, "node storage is not available", http.StatusServiceUnavailable)
-				return
-			}
-			h.log.Error("packwiz bake storage: %v", err)
-			http.Error(w, "failed to resolve server storage", http.StatusInternalServerError)
-			return
-		}
-		modsDir := minecraft.GetModsPath(dataRoot, server.ModLoader)
-		if modsDir == "" {
-			http.Error(w, "server does not support mods", http.StatusBadRequest)
-			return
-		}
-
-		levelName := ""
-		if props, propErr := minecraft.LoadServerProperties(dataRoot); propErr == nil {
-			levelName = props.GetString("level-name", "")
-		}
-
-		if runtimeChanged {
-			if previous, err = h.store.SetServerRuntime(r.Context(), server.ID, deployed, nil); err != nil {
-				writeRuntimeWriteError(w, err)
-				return
-			}
-		}
-
-		result, err = h.manager.BakeToServerContent(packID, modsDir, minecraft.GetDatapacksPath(dataRoot, levelName))
-		if err != nil {
-			reason := fmt.Sprintf("failed to bake to server: %v", err)
-			if runtimeChanged {
-				reason += h.restoreRuntime(r.Context(), server.ID, deployed, previous, err)
-			}
-			http.Error(w, reason, http.StatusInternalServerError)
-			return
-		}
-	}
-	installed := []string{fmt.Sprintf("%d mod(s)", result.Mods)}
-	if result.Datapacks > 0 {
-		installed = append(installed, fmt.Sprintf("%d datapack(s)", result.Datapacks))
-	}
-	message := fmt.Sprintf("Baked %s into %s", strings.Join(installed, " and "), dataRoot)
-	if result.ClientOnly > 0 {
-		message += fmt.Sprintf("; %d client-side item(s) ship through packwiz sync or an export", result.ClientOnly)
-	}
-
 	writeJSON(w, http.StatusOK, map[string]any{
 		"success":     true,
 		"mode":        "bake",
-		"installed":   result.Mods,
+		"installed":   result.Installed,
 		"datapacks":   result.Datapacks,
 		"client_only": result.ClientOnly,
-		"message":     message,
+		"message":     result.Message,
 	})
-}
-
-// writeRuntimeWriteError answers a deploy that could not write the server's
-// version and loader. When the write finds that the server was deleted after
-// the deploy read it, the answer is that of a server that was not there at the
-// read.
-func writeRuntimeWriteError(w http.ResponseWriter, err error) {
-	if errors.Is(err, storage.ErrServerNotFound) {
-		http.Error(w, "server not found", http.StatusNotFound)
-		return
-	}
-	http.Error(w, fmt.Sprintf("failed to update server: %v", err), http.StatusInternalServerError)
-}
-
-// restoreRuntime puts back the Minecraft version and mod loader a failed bake
-// replaced, unless the server no longer has the ones that bake wrote. It does
-// not stop when the request does, because a bake can fail after its client left.
-// If the write fails, it returns what the answer adds to the bake error, which
-// is nothing for a server found gone, or read as having another version or
-// loader, by then. The store's error is logged, not sent.
-func (h *PackwizHandler) restoreRuntime(ctx context.Context, serverID string, deployed, previous storage.ServerRuntime, bakeErr error) (note string) {
-	// Longer than the store waits for a locked database.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	restored, err := h.store.RestoreServerRuntime(ctx, serverID, deployed, previous)
-	if err != nil {
-		h.log.Error("packwiz bake rollback failed after bake error: %v (original: %v); server %s, from %q %q back to %q %q",
-			err, bakeErr, serverID, deployed.MCVersion, deployed.ModLoader, previous.MCVersion, previous.ModLoader)
-		// A locked database can still be read. A server that is gone, or has
-		// another version or loader by now, has nothing left to put back.
-		now, readErr := h.store.GetServer(ctx, serverID)
-		gone := errors.Is(err, storage.ErrServerNotFound) || errors.Is(readErr, storage.ErrServerNotFound)
-		changed := readErr == nil && (now.MCVersion != deployed.MCVersion || now.ModLoader != deployed.ModLoader)
-		if !gone && !changed {
-			note = fmt.Sprintf("; the server's Minecraft version and mod loader could not be put back: "+
-				"this deploy set them to %q and %q, so they may no longer match the server's files", deployed.MCVersion, deployed.ModLoader)
-		}
-	} else if !restored {
-		h.log.Warn("packwiz bake rollback skipped: server %s has a newer version or loader (original: %v)", serverID, bakeErr)
-	}
-	return note
 }

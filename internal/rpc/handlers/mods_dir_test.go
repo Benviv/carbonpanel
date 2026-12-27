@@ -275,9 +275,9 @@ func TestPackwizBakeWritesTheMappedRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/deploy", bytes.NewReader(body))
+	req := httptest.NewRequestWithContext(testAdminContext(context.Background()), http.MethodPost, "/deploy", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
-	NewPackwizHandler(mgr, store, nil, logger.New(), nil, nil, nil).handleDeploy(rec, req, pack.ID)
+	NewPackwizHandler(mgr, store, nil, logger.New(), nil, newTestDeployEnforcer(t, store), nil).handleDeploy(rec, req, pack.ID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("bake status = %d body %s", rec.Code, rec.Body.String())
 	}
@@ -327,9 +327,9 @@ func TestPackwizBakeRejectsUnresolvedCurseForgeManifestMods(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/deploy", bytes.NewReader(body))
+	req := httptest.NewRequestWithContext(testAdminContext(context.Background()), http.MethodPost, "/deploy", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
-	NewPackwizHandler(mgr, store, nil, logger.New(), nil, nil, nil).handleDeploy(rec, req, pack.ID)
+	NewPackwizHandler(mgr, store, nil, logger.New(), nil, newTestDeployEnforcer(t, store), nil).handleDeploy(rec, req, pack.ID)
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("bake status = %d body %s", rec.Code, rec.Body.String())
 	}
