@@ -41,7 +41,9 @@ func packwizConnectError(err error) error {
 	switch opErr.Status {
 	case http.StatusBadRequest:
 		code = connect.CodeInvalidArgument
-	case http.StatusUnauthorized, http.StatusForbidden:
+	case http.StatusUnauthorized:
+		code = connect.CodeUnauthenticated
+	case http.StatusForbidden:
 		code = connect.CodePermissionDenied
 	case http.StatusNotFound:
 		code = connect.CodeNotFound

@@ -83,8 +83,8 @@ func TestPackwizDeployPackEnforcesServerUpdateOnHTTPAndConnect(t *testing.T) {
 	// Fail closed: no user in context.
 	if _, err := svc.DeployPack(ctx, connect.NewRequest(&v1.DeployPackRequest{
 		PackId: pack.ID, ServerId: "srv-target", Mode: "sync",
-	})); connect.CodeOf(err) != connect.CodePermissionDenied {
-		t.Fatalf("unauthenticated DeployPack code=%v, want PermissionDenied", connect.CodeOf(err))
+	})); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("unauthenticated DeployPack code=%v, want Unauthenticated", connect.CodeOf(err))
 	}
 
 	// Fail closed: nil enforcer.

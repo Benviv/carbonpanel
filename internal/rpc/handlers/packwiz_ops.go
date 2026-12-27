@@ -1117,7 +1117,7 @@ func (o *PackwizOperations) authorizeServerDeploy(ctx context.Context, serverID 
 	if err != nil {
 		return packwizError(http.StatusInternalServerError, "rbac enforcement error: %v", err)
 	}
-	if !allowed && o.store != nil {
+	if !allowed && o.store != nil && user.ID != "" {
 		want := rbac.ResourceServers + "." + rbac.ActionUpdate
 		for _, p := range o.store.SubuserPermissions(ctx, serverID, user.ID) {
 			if p == want {

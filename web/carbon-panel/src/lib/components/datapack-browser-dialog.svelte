@@ -17,6 +17,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { Download, Loader2, Package } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { wasRpcErrorToasted } from '$lib/api/rpc-client';
+	import { inlineRpcMessage } from '$lib/api/rpc-error';
 	import DatapackSearch from '$lib/components/datapack-search.svelte';
 
 	interface Props {
@@ -54,7 +55,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			onInstalled?.();
 		} catch (e) {
 			if (!wasRpcErrorToasted(e)) {
-				toast.error(e instanceof Error ? e.message : 'Install failed');
+				toast.error(inlineRpcMessage(e, 'Install failed'));
 			}
 		} finally {
 			installing = { ...installing, [id]: false };

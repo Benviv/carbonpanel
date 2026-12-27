@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
 
+import { Code, ConnectError } from '@connectrpc/connect';
+import { inlineRpcMessage } from '$lib/api/rpc-error';
 import type { ApiFetch, PackFilesRpcClient } from './pack-resources';
 
 mock.module('$app/navigation', () => ({
@@ -186,21 +188,20 @@ describe('studio pack resources', () => {
 	});
 
 	test('shows the demo sentence from a refused datapack install', async () => {
+		const refusal =
+			'Adding or changing datapacks, resource packs and shaders is not available in the public demo.';
 		const { client } = rpcStub({
 			async addDatapack() {
-				throw new Error(
-					'Adding or changing datapacks, resource packs and shaders is not available in the public demo.'
-				);
+				throw new ConnectError(refusal, Code.FailedPrecondition);
 			}
 		});
 		await assert.rejects(
 			installDatapack('pack-1', 'dp-1', '1.21.1', 'modrinth', client),
-			(error: Error) => {
-				assert.equal(
-					error.message,
-					'Adding or changing datapacks, resource packs and shaders is not available in the public demo.'
-				);
-				assert.doesNotMatch(error.message, /HTTP\s*501|\[unimplemented\]/i);
+			(error: unknown) => {
+				assert.ok(error instanceof ConnectError);
+				const shown = inlineRpcMessage(error, 'Install failed');
+				assert.equal(shown, refusal);
+				assert.doesNotMatch(shown, /HTTP\s*501|\[unimplemented\]|\[failed_precondition\]/i);
 				return true;
 			}
 		);
