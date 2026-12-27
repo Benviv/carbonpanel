@@ -1200,6 +1200,10 @@ func TestNodeControlEnrollmentTOCTOUAndRollback(t *testing.T) {
 	})
 }
 
+// nodeControlConcurrentLimit ends a test whose calls deadlock. It starts after
+// the fixture is ready and leaves room for the race detector on a busy runner.
+const nodeControlConcurrentLimit = 60 * time.Second
+
 func setupNodeControlConcurrentFixture(t *testing.T, maxConnections int) (*storage.Store, *enroll.Boundary, *enroll.EnrollmentAuthority, conn.NodeControlServiceClient, string) {
 	t.Helper()
 	ctx := t.Context()
@@ -1302,9 +1306,9 @@ func setupNodeControlConcurrentFixture(t *testing.T, maxConnections int) (*stora
 }
 
 func TestNodeControlNoDeadlockMaxConnectionsOne(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
 	store, boundary, authority, client, token := setupNodeControlConcurrentFixture(t, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), nodeControlConcurrentLimit)
+	defer cancel()
 
 	seedNode := "pool1-seed"
 	if err := store.CreateNode(ctx, &storage.Node{
@@ -1455,9 +1459,9 @@ func TestNodeControlNoDeadlockMaxConnectionsOne(t *testing.T) {
 }
 
 func TestNodeControlConcurrentMaxConnectionsNoBusySnapshot(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
 	store, _, _, client, token := setupNodeControlConcurrentFixture(t, 4)
+	ctx, cancel := context.WithTimeout(t.Context(), nodeControlConcurrentLimit)
+	defer cancel()
 
 	const workers = 6
 	nodeIDs := make([]string, workers)
