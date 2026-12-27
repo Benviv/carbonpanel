@@ -123,6 +123,12 @@ func TestBindWorldReportsAFailedConfigurationReadByItsCause(t *testing.T) {
 						wantNote = "server world configuration not found: server config not found"
 					}
 					assert.Equal(t, wantNote, ops[0].LastError)
+					// Only that one read fails, so a repeat of the request gets
+					// the recorded failure.
+					err := bind(context.Background())
+					require.ErrorAs(t, err, &rpcErr)
+					assert.Equal(t, connect.CodeFailedPrecondition, rpcErr.Code(), "error: %v", err)
+					assert.Contains(t, rpcErr.Message(), wantNote)
 				default:
 					assert.Empty(t, ops, "nothing is recorded before the journal")
 				}
