@@ -629,4 +629,63 @@ func TestPackwizServiceFilesAndContentControl(t *testing.T) {
 	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("AddContentUrl missing URL code=%v, want InvalidArgument", connect.CodeOf(err))
 	}
+
+	// CodeRabbit regression checks:
+	// 1. AddContent with empty Slug returns the normalized stored slug.
+	emptySlugResp, err := svc.AddContent(ctx, connect.NewRequest(&v1.AddContentRequest{
+		PackId: packID,
+		Item: &v1.PackMod{
+			Kind: packwiz.ContentKindDatapack, Name: "My Cool Pack!", FileName: "my-cool-pack.zip",
+			Side: "server", Platform: "modrinth", ProjectId: "dp-proj-2", VersionId: "dp-v2",
+			DownloadUrl: "https://cdn.example/my-cool-pack.zip", FileSize: 512,
+			HashFormat: "sha512", Hash: "1234",
+		},
+	}))
+	if err != nil || !emptySlugResp.Msg.Success || emptySlugResp.Msg.Slug == "" {
+		t.Fatalf("AddContent empty slug: %+v %v", emptySlugResp, err)
+	}
+	if got, err = mgr.GetPack(packID); err != nil || len(got.Datapacks) != 1 || got.Datapacks[0].Slug != emptySlugResp.Msg.Slug {
+		t.Fatalf("AddContent returned slug %q does not match stored %+v (%v)", emptySlugResp.Msg.Slug, got, err)
+	}
+
+	// 2. SavePackFile/DeletePackFile preserve custom Options and datapack-folder.
+	if err := mgr.SetDatapackFolder(packID, "config/openloader/data"); err != nil {
+		t.Fatalf("SetDatapackFolder: %v", err)
+	}
+	if _, err := svc.SavePackFile(ctx, connect.NewRequest(&v1.SavePackFileRequest{
+		PackId: packID, Path: "config/keep.toml", Content: "keep = true\n",
+	})); err != nil {
+		t.Fatalf("SavePackFile with options: %v", err)
+	}
+	if got, err = mgr.GetPack(packID); err != nil || got.DatapackFolder != "config/openloader/data" || got.Options["datapack-folder"] != "config/openloader/data" {
+		t.Fatalf("SavePackFile wiped datapack-folder/Options: %+v %v", got, err)
+	}
+
+	// 3. DeletePackFile on a non-empty directory must fail instead of returning success.
+	if _, err := svc.DeletePackFile(ctx, connect.NewRequest(&v1.DeletePackFileRequest{
+		PackId: packID, Path: "config",
+	})); err == nil {
+		t.Fatal("DeletePackFile on non-empty directory unexpectedly succeeded")
+	}
+
+	if _, err := svc.DeletePackFile(ctx, connect.NewRequest(&v1.DeletePackFileRequest{
+		PackId: packID, Path: "config/keep.toml",
+	})); err != nil {
+		t.Fatalf("DeletePackFile with options: %v", err)
+	}
+	if got, err = mgr.GetPack(packID); err != nil || got.DatapackFolder != "config/openloader/data" || got.Options["datapack-folder"] != "config/openloader/data" {
+		t.Fatalf("DeletePackFile wiped datapack-folder/Options: %+v %v", got, err)
+	}
+
+	// 4. Path traversal errors map to InvalidArgument (HTTP 400), not Internal (500).
+	if _, err := svc.SavePackFile(ctx, connect.NewRequest(&v1.SavePackFileRequest{
+		PackId: packID, Path: "../escape.txt", Content: "nope",
+	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("SavePackFile traversal code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+	if _, err := svc.DeletePackFile(ctx, connect.NewRequest(&v1.DeletePackFileRequest{
+		PackId: packID, Path: "../escape.txt",
+	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("DeletePackFile traversal code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
 }

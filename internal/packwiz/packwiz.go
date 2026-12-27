@@ -1649,6 +1649,11 @@ func (m *Manager) installArchives(items []ModItem, dir string) (installed, clien
 	return installed, clientOnly, nil
 }
 
+// SanitizeSlug converts a display name into a Packwiz-safe slug.
+func SanitizeSlug(name string) string {
+	return sanitizeSlug(name)
+}
+
 func sanitizeSlug(name string) string {
 	lower := strings.ToLower(name)
 	var sb strings.Builder
@@ -1857,6 +1862,16 @@ func (m *Manager) RefreshPack(packID string) error {
 		versions[strings.ToLower(pack.ModLoader)] = loaderVer
 	}
 
+	options := pack.Options
+	if options == nil {
+		options = map[string]any{}
+	}
+	if len(pack.Datapacks) > 0 && pack.DatapackFolder != "" {
+		if _, has := options["datapack-folder"]; !has {
+			options["datapack-folder"] = pack.DatapackFolder
+		}
+	}
+
 	tp := tomlPack{
 		Name:       pack.Name,
 		Author:     pack.Author,
@@ -1868,6 +1883,7 @@ func (m *Manager) RefreshPack(packID string) error {
 			Hash:       hex.EncodeToString(idxHash[:]),
 		},
 		Versions: versions,
+		Options:  options,
 	}
 
 	packBytes, err := toml.Marshal(tp)
@@ -2184,7 +2200,7 @@ func (m *Manager) ListPackFiles(packID string) ([]PackFileInfo, error) {
 func (m *Manager) SavePackFile(packID, relPath string, r io.Reader) error {
 	cleanRel, err := cleanRelativePath(relPath)
 	if err != nil {
-		return fmt.Errorf("invalid file path: %w", err)
+		return fmt.Errorf("%w: %v", ErrInvalidPackPath, err)
 	}
 
 	root, _, err := m.openPackRoot(packID)
@@ -2220,15 +2236,18 @@ func (m *Manager) SavePackFile(packID, relPath string, r io.Reader) error {
 func (m *Manager) DeletePackFile(packID, relPath string) error {
 	cleanRel, err := cleanRelativePath(relPath)
 	if err != nil {
-		return fmt.Errorf("invalid file path: %w", err)
+		return fmt.Errorf("%w: %v", ErrInvalidPackPath, err)
 	}
 
 	root, _, err := m.openPackRoot(packID)
 	if err != nil {
 		return err
 	}
-	_ = root.Remove(cleanRel)
+	removeErr := root.Remove(cleanRel)
 	_ = root.Close()
+	if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+		return removeErr
+	}
 
 	return m.RefreshPack(packID)
 }

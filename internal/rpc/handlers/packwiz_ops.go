@@ -7,6 +7,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -470,7 +471,11 @@ func (o *PackwizOperations) SaveTextFile(ctx context.Context, packID, relPath, c
 		return packwizError(http.StatusBadRequest, "path is required")
 	}
 	if err := o.manager.SavePackFile(packID, relPath, strings.NewReader(content)); err != nil {
-		return packwizError(http.StatusInternalServerError, "failed to save file: %v", err)
+		status := http.StatusInternalServerError
+		if errors.Is(err, packwiz.ErrInvalidPackPath) {
+			status = http.StatusBadRequest
+		}
+		return packwizError(status, "failed to save file: %v", err)
 	}
 	return nil
 }
@@ -484,7 +489,11 @@ func (o *PackwizOperations) DeleteFile(ctx context.Context, packID, relPath stri
 		return packwizError(http.StatusBadRequest, "path query parameter is required")
 	}
 	if err := o.manager.DeletePackFile(packID, relPath); err != nil {
-		return packwizError(http.StatusInternalServerError, "failed to delete file: %v", err)
+		status := http.StatusInternalServerError
+		if errors.Is(err, packwiz.ErrInvalidPackPath) {
+			status = http.StatusBadRequest
+		}
+		return packwizError(status, "failed to delete file: %v", err)
 	}
 	return nil
 }
@@ -692,6 +701,9 @@ func (o *PackwizOperations) AddContent(ctx context.Context, packID string, item 
 		if err := o.resolveModrinthContent(ctx, packID, &item); err != nil {
 			return "", packwizError(http.StatusBadGateway, "%s", err.Error())
 		}
+	}
+	if item.Slug == "" {
+		item.Slug = packwiz.SanitizeSlug(item.Name)
 	}
 	if err := o.manager.AddContent(packID, item); err != nil {
 		return "", packwizError(http.StatusBadRequest, "failed to add content: %v", err)

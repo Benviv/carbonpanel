@@ -24,9 +24,10 @@ sentence (`Code.NotFound` / 404), never `HTTP <status>`. Malformed or non-object
 No provider is contacted. `ModpackService` reports disabled indexers and refuses
 `SyncModpacks` with `FailedPrecondition`. The `PackwizService` mod, update-apply,
 and external content RPCs refuse with `FailedPrecondition` using the same
-one-sentence strings as REST; export, deploy and remaining REST actions also
-refuse without mutating state. Missing override deletes return 404 (`NotFound`);
-applied migrations report the stored record.
+one-sentence strings as REST; export, deploy and the REST mod, datapack,
+content, update-apply and external-search actions also refuse without mutating
+state (multipart import creates a demo pack locally). Missing override deletes
+return 404 (`NotFound`); applied migrations report the stored record.
 
 Studio uploads call `UploadService.InitUpload` before any bytes move; the demo's
 `FailedPrecondition` refusal stops the pre-step with one sentence ("Uploading
