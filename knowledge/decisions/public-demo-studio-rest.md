@@ -13,12 +13,13 @@ code_refs:
 
 # Choice
 
-Studio's 11 pack-control calls use generated `PackwizService` over Connect
-(OSS-337); adapter-only routes (create, update, import, files, loaders,
-migrate, `POST /updates`, content/datapacks, `pack.toml`, export, deploy) stay
-REST. The demo registers both over one per-runtime store seeded with `sample`
-and `demo-studio-starter`. Reset rebuilds the seed and runtimes stay isolated.
-Unknown ids return one demo sentence (`Code.NotFound` / 404), never `HTTP <status>`.
+Studio's 16 pack-control calls use generated `PackwizService` over Connect
+(OSS-337); adapter-only routes (import, files, loaders, `POST /updates`,
+content/datapacks, `pack.toml`, export, deploy) stay REST. The demo registers
+both over one per-runtime store seeded with `sample` and `demo-studio-starter`.
+Reset rebuilds the seed and runtimes stay isolated. Unknown ids return one demo
+sentence (`Code.NotFound` / 404), never `HTTP <status>`. Malformed or non-object
+`options` JSON and invalid inputs return `Code.InvalidArgument`.
 
 No provider is contacted. `ModpackService` reports disabled indexers and refuses
 `SyncModpacks` with `FailedPrecondition`. The 5 `PackwizService` mod mutations

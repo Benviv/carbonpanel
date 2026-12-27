@@ -336,8 +336,8 @@ func (h *PackwizHandler) handleSetDatapackFolder(w http.ResponseWriter, r *http.
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	if err := h.manager.SetDatapackFolder(packID, req.Folder); err != nil {
-		http.Error(w, fmt.Sprintf("failed to set datapack folder: %v", err), http.StatusBadRequest)
+	if err := h.ops.SetDatapackFolder(r.Context(), packID, req.Folder); err != nil {
+		writePackwizError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true, "folder": req.Folder})

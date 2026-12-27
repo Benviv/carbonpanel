@@ -271,9 +271,9 @@ func (h *PackwizHandler) handleCreatePack(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	created, err := h.manager.CreatePack(&pack)
+	created, err := h.ops.Create(r.Context(), &pack)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to create pack: %v", err), http.StatusInternalServerError)
+		writePackwizError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, created)
@@ -285,10 +285,9 @@ func (h *PackwizHandler) handleUpdatePack(w http.ResponseWriter, r *http.Request
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	pack.ID = packID
 
-	if err := h.manager.UpdatePack(&pack); err != nil {
-		http.Error(w, fmt.Sprintf("failed to update pack: %v", err), http.StatusInternalServerError)
+	if err := h.ops.Update(r.Context(), packID, &pack); err != nil {
+		writePackwizError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
@@ -567,27 +566,9 @@ func (h *PackwizHandler) handleMigrate(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 
-	if req.TargetMC == "" {
-		http.Error(w, "target_mc is required", http.StatusBadRequest)
-		return
-	}
-	if req.TargetLoader == "" {
-		req.TargetLoader = "fabric"
-	}
-
-	if req.Apply {
-		report, err := h.manager.ApplyMigration(packID, req.TargetMC, req.TargetLoader)
-		if err != nil {
-			http.Error(w, fmt.Sprintf("failed to apply migration: %v", err), http.StatusInternalServerError)
-			return
-		}
-		writeJSON(w, http.StatusOK, report)
-		return
-	}
-
-	report, err := h.manager.SimulateMigrationContext(r.Context(), packID, req.TargetMC, req.TargetLoader)
+	report, err := h.ops.Migrate(r.Context(), packID, req.TargetMC, req.TargetLoader, req.Apply)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to simulate migration: %v", err), http.StatusInternalServerError)
+		writePackwizError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, report)
@@ -606,39 +587,21 @@ func (h *PackwizHandler) handleSetMCVersion(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	if req.TargetMC == "" {
-		http.Error(w, "target_mc is required", http.StatusBadRequest)
+
+	result, err := h.ops.SetMCVersion(r.Context(), packID, req.TargetMC, req.Apply)
+	if err != nil {
+		writePackwizError(w, err)
 		return
 	}
-
 	if !req.Apply {
-		report, err := h.manager.DryRunMCVersion(packID, req.TargetMC)
-		if err != nil {
-			http.Error(w, fmt.Sprintf("failed to check MC version change: %v", err), http.StatusInternalServerError)
-			return
-		}
-		writeJSON(w, http.StatusOK, report)
+		writeJSON(w, http.StatusOK, result.Stale)
 		return
 	}
-
-	stale, err := h.manager.SetMCVersion(packID, req.TargetMC)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to set MC version: %v", err), http.StatusInternalServerError)
+	if result.MigrationError != "" {
+		writeJSON(w, http.StatusOK, map[string]any{"stale": result.Stale, "migration_error": result.MigrationError})
 		return
 	}
-
-	pack, err := h.manager.GetPack(packID)
-	if err != nil {
-		http.Error(w, "pack not found after MC version change", http.StatusInternalServerError)
-		return
-	}
-	migration, err := h.manager.SimulateMigrationContext(r.Context(), packID, req.TargetMC, pack.ModLoader)
-	if err != nil {
-		// Stale marking succeeded; surface the simulation failure alongside.
-		writeJSON(w, http.StatusOK, map[string]any{"stale": stale, "migration_error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"stale": stale, "migration": migration})
+	writeJSON(w, http.StatusOK, map[string]any{"stale": result.Stale, "migration": result.Migration})
 }
 
 // maxImportUploadBytes is the total multipart body ceiling for a modpack

@@ -1642,6 +1642,15 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#clonePack"
     },
     {
+      "key": "PackwizService.CreatePack",
+      "service": "PackwizService",
+      "method": "CreatePack",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#createPack"
+    },
+    {
       "key": "PackwizService.DeletePack",
       "service": "PackwizService",
       "method": "DeletePack",
@@ -1678,6 +1687,15 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#listPacks"
     },
     {
+      "key": "PackwizService.MigratePack",
+      "service": "PackwizService",
+      "method": "MigratePack",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#migratePack"
+    },
+    {
       "key": "PackwizService.RefreshPack",
       "service": "PackwizService",
       "method": "RefreshPack",
@@ -1685,6 +1703,33 @@
       "stream": "unary",
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#refreshPack"
+    },
+    {
+      "key": "PackwizService.SetDatapackFolder",
+      "service": "PackwizService",
+      "method": "SetDatapackFolder",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#setDatapackFolder"
+    },
+    {
+      "key": "PackwizService.SetMcVersion",
+      "service": "PackwizService",
+      "method": "SetMcVersion",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#setMcVersion"
+    },
+    {
+      "key": "PackwizService.UpdatePack",
+      "service": "PackwizService",
+      "method": "UpdatePack",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#updatePack"
     },
     {
       "key": "PackwizService.UpdatePackMod",
@@ -2862,13 +2907,13 @@
       "status": "unavailable",
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
     },
-    "AuthService.Register": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
-    },
     "AuthService.RegenerateRecoveryCodes": {
       "status": "unavailable",
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (local two-factor enrollment and verification require real accounts and are outside the synthetic session)"
+    },
+    "AuthService.Register": {
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
     },
     "AuthService.UpdateAuthSettings": {
       "status": "unavailable",
@@ -3334,6 +3379,10 @@
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#clonePack"
     },
+    "PackwizService.CreatePack": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#createPack"
+    },
     "PackwizService.DeletePack": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#deletePack"
@@ -3350,9 +3399,25 @@
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#listPacks"
     },
+    "PackwizService.MigratePack": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#migratePack"
+    },
     "PackwizService.RefreshPack": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#refreshPack"
+    },
+    "PackwizService.SetDatapackFolder": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#setDatapackFolder"
+    },
+    "PackwizService.SetMcVersion": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#setMcVersion"
+    },
+    "PackwizService.UpdatePack": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#updatePack"
     },
     "PackwizService.UpdatePackMod": {
       "status": "modeled",
@@ -3455,6 +3520,10 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled)"
     },
     "ProxyService.RotateVelocitySecret": {
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled)"
+    },
+    "ProxyService.StageServerRouting": {
       "status": "unavailable",
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled)"
     },
@@ -3577,6 +3646,10 @@
     "ServerService.SendCommand": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.sendCommand"
+    },
+    "ServerService.StageServerRuntimeUpdate": {
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.stageServerRuntimeUpdate - memory-only next-restart staging; the response joins the reviewed batch with stage- and apply-time node-capacity revalidation, while timed/idle windows, a different pending value and other runtime fields are refused"
     },
     "ServerService.StartServer": {
       "status": "modeled",
@@ -3833,14 +3906,6 @@
     "WorldViewService.SetPlayerVisibility": {
       "status": "unavailable",
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player visibility is not modeled by the demo world-view workspace)"
-    },
-    "ServerService.StageServerRuntimeUpdate": {
-      "status": "modeled",
-      "evidence": "web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.stageServerRuntimeUpdate - memory-only next-restart staging; the response joins the reviewed batch with stage- and apply-time node-capacity revalidation, while timed/idle windows, a different pending value and other runtime fields are refused"
-    },
-    "ProxyService.StageServerRouting": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled)"
     }
   },
   "artifact": {

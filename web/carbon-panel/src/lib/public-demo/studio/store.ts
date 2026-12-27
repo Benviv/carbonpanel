@@ -27,6 +27,7 @@ export interface DemoStudioCreateInput {
 	mc_version?: string;
 	mod_loader?: string;
 	loader_version?: string;
+	options?: Record<string, unknown>;
 }
 
 export interface DemoStudioFile {
@@ -119,7 +120,8 @@ export class DemoStudioStore {
 			datapacks: [],
 			resourcepacks: [],
 			shaderpacks: [],
-			datapack_folder: 'world/datapacks'
+			datapack_folder: 'world/datapacks',
+			...(input.options ? { options: clone(input.options) } : {})
 		};
 		this.packs.set(pack.id, pack);
 		return clone(pack);
@@ -152,12 +154,15 @@ export class DemoStudioStore {
 	update(id: string, patch: Partial<DemoStudioPack>): DemoStudioPack | undefined {
 		const existing = this.packs.get(id);
 		if (!existing) return undefined;
+		const clearOptions =
+			Object.prototype.hasOwnProperty.call(patch, 'options') && patch.options === undefined;
 		const next: DemoStudioPack = {
 			...existing,
 			...clone(patch),
 			id,
 			updated_at: this.nextTimestamp()
 		};
+		if (clearOptions) delete next.options;
 		next.mods = Array.isArray(next.mods) ? next.mods : [];
 		next.datapacks = Array.isArray(next.datapacks) ? next.datapacks : [];
 		next.resourcepacks = Array.isArray(next.resourcepacks) ? next.resourcepacks : [];

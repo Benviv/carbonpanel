@@ -4,20 +4,20 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 /**
- * Packwiz Studio metadata/content workflow: read a project via the generated
- * PackwizService.GetPack RPC, persist its metadata/content through the
- * whole-pack HTTP PUT adapter, characterise an MC-version change and compute
+ * Packwiz Studio metadata/content workflow: read and save a project via the
+ * generated PackwizService RPCs, characterise an MC-version change and compute
  * the content breakdown shown on the Studio export tab.
  */
-import { apiErrorMessage } from '$lib/api/response-error';
+import type { MessageInitShape } from '@bufbuild/protobuf';
 import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 import type {
 	Pack as ProtoPack,
-	PackMod as ProtoPackMod
+	PackMod as ProtoPackMod,
+	PackSchema as ProtoPackSchema
 } from '$lib/proto/carbonpanel/v1/packwiz_pb';
-import { protoInt64ToNumber } from './mod-actions';
+import { protoInt64ToNumber, toProtoPackMod } from './mod-actions';
 
-/** Transport seam: the panel's real `apiFetch` satisfies this signature. */
+/** Transport seam retained for sibling Studio modules. */
 export type ApiFetch = (
 	input: RequestInfo | URL,
 	init?: RequestInit
@@ -33,8 +33,15 @@ export interface StudioPackMod {
 	project_id: string;
 	version_id: string;
 	download_url: string;
+	file_size?: number;
 	pinned?: boolean;
 	optional?: boolean;
+	default?: boolean;
+	kind?: string;
+	option_description?: string;
+	hash?: string;
+	hash_format?: string;
+	sha512?: string;
 	[k: string]: unknown;
 }
 
@@ -53,6 +60,7 @@ export interface StudioPack {
 	resourcepacks?: StudioPackMod[];
 	shaderpacks?: StudioPackMod[];
 	datapack_folder?: string;
+	options?: Record<string, unknown>;
 	[k: string]: unknown;
 }
 
@@ -81,7 +89,7 @@ export function mapProtoPackMod(mod: ProtoPackMod): StudioPackMod {
 	};
 }
 
-/** Parse the proto JSON-encoded `[options]` table back into an object for PUT. */
+/** Parse the proto JSON-encoded `[options]` table back into an object. */
 export function parsePackOptions(raw: string): Record<string, unknown> | undefined {
 	if (!raw) return undefined;
 	let parsed: unknown;
@@ -117,10 +125,30 @@ export function mapProtoPack(pack: ProtoPack): StudioPack {
 	};
 }
 
+/** Map a Studio project onto the generated Pack wire input shape. */
+export function toProtoPack(pack: StudioPack): MessageInitShape<typeof ProtoPackSchema> {
+	return {
+		id: pack.id,
+		name: pack.name,
+		author: pack.author,
+		version: pack.version,
+		mcVersion: pack.mc_version,
+		modLoader: pack.mod_loader,
+		loaderVersion: pack.loader_version,
+		updatedAt: pack.updated_at,
+		mods: (pack.mods ?? []).map(toProtoPackMod),
+		datapacks: (pack.datapacks ?? []).map(toProtoPackMod),
+		resourcepacks: (pack.resourcepacks ?? []).map(toProtoPackMod),
+		shaderpacks: (pack.shaderpacks ?? []).map(toProtoPackMod),
+		datapackFolder: pack.datapack_folder ?? '',
+		options: pack.options ? JSON.stringify(pack.options) : ''
+	};
+}
+
 /**
  * Load a Studio project through the generated PackwizService.GetPack RPC.
  * Empty proto strings for `datapack_folder` and `options` are omitted so the
- * route's `'datapacks'` fallback and whole-pack PUT preserve REST semantics.
+ * route's `'datapacks'` fallback and round-trip updates preserve semantics.
  */
 export async function fetchStudioPack(packId: string): Promise<StudioPack | null> {
 	// Silent so the route keeps its single loadError + toast error path.
@@ -152,21 +180,11 @@ export function allPackContentMods(pack: StudioPack): StudioPackMod[] {
 }
 
 /**
- * PUT the whole project record. The body is the untouched pack object, so
- * metadata and content (mods/packs) stay in one request exactly as before.
- * Throws the response message on failure.
+ * Save the whole project record via generated PackwizService.UpdatePack so
+ * metadata, content lists and options stay in one request.
  */
-export async function saveStudioPack(
-	packId: string,
-	pack: StudioPack,
-	apiFetch: ApiFetch
-): Promise<void> {
-	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}`, {
-		method: 'PUT',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(pack)
-	});
-	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
+export async function saveStudioPack(packId: string, pack: StudioPack): Promise<void> {
+	await rpcClient.packwiz.updatePack({ packId, pack: toProtoPack(pack) }, silentCallOptions);
 }
 
 /** Counts derived from the loaded pack for the export-tab manifest breakdown. */

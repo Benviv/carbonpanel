@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 22
 - Services: 28
-- Generated methods: 264 (144 modeled, 120 unavailable, 0 pending)
+- Generated methods: 269 (149 modeled, 120 unavailable, 0 pending)
 
 ## Stages
 
@@ -218,11 +218,16 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `PackwizService.BatchPackMods` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#batchPackMods — explicit FailedPrecondition refusal; no batch mutation runs |
 | `PackwizService.CheckUpdates` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#checkUpdates |
 | `PackwizService.ClonePack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#clonePack |
+| `PackwizService.CreatePack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#createPack |
 | `PackwizService.DeletePack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#deletePack |
 | `PackwizService.DeletePackMod` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#deletePackMod — explicit FailedPrecondition refusal; no pack mod is removed |
 | `PackwizService.GetPack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#getPack |
 | `PackwizService.ListPacks` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#listPacks |
+| `PackwizService.MigratePack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#migratePack |
 | `PackwizService.RefreshPack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#refreshPack |
+| `PackwizService.SetDatapackFolder` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#setDatapackFolder |
+| `PackwizService.SetMcVersion` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#setMcVersion |
+| `PackwizService.UpdatePack` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#updatePack |
 | `PackwizService.UpdatePackMod` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#updatePackMod — explicit FailedPrecondition refusal; no pack mod is changed |
 | `PlayerService.BanPlayer` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.banPlayer — typed FailedPrecondition refusal; no demo state is changed |
 | `PlayerService.BulkPlayerAction` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.bulkPlayerAction — typed FailedPrecondition refusal; no demo state is changed |

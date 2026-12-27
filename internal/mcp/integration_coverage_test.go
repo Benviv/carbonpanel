@@ -37,14 +37,14 @@ func isCapabilityTool(name string) bool {
 // artifact; LISTED/REACHABLE/VERIFIED are recomputed from live source.
 func TestIntegrationCombinedCatalog(t *testing.T) {
 	matrix := FamilyAudit()
-	if matrix.Counts.DeclaredRPCs != IntegrationDeclaredRPCs || IntegrationDeclaredRPCs != 264 {
-		t.Fatalf("declared RPCs: matrix=%d generated=%d want 264", matrix.Counts.DeclaredRPCs, IntegrationDeclaredRPCs)
+	if matrix.Counts.DeclaredRPCs != IntegrationDeclaredRPCs || IntegrationDeclaredRPCs != 269 {
+		t.Fatalf("declared RPCs: matrix=%d generated=%d want 269", matrix.Counts.DeclaredRPCs, IntegrationDeclaredRPCs)
 	}
-	if matrix.Counts.MountedReachable != IntegrationMountedRPCs || IntegrationMountedRPCs != 254 {
-		t.Fatalf("mounted RPCs: matrix=%d generated=%d want 254", matrix.Counts.MountedReachable, IntegrationMountedRPCs)
+	if matrix.Counts.MountedReachable != IntegrationMountedRPCs || IntegrationMountedRPCs != 259 {
+		t.Fatalf("mounted RPCs: matrix=%d generated=%d want 259", matrix.Counts.MountedReachable, IntegrationMountedRPCs)
 	}
-	if matrix.Counts.ExcludedByReason != IntegrationExcludedOps || IntegrationExcludedOps != 85 {
-		t.Fatalf("excluded ops: matrix=%d generated=%d want 85", matrix.Counts.ExcludedByReason, IntegrationExcludedOps)
+	if matrix.Counts.ExcludedByReason != IntegrationExcludedOps || IntegrationExcludedOps != 90 {
+		t.Fatalf("excluded ops: matrix=%d generated=%d want 90", matrix.Counts.ExcludedByReason, IntegrationExcludedOps)
 	}
 	if IntegrationSupportedOps != 207 {
 		t.Fatalf("supported ops: got %d want 207", IntegrationSupportedOps)

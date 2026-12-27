@@ -1944,6 +1944,903 @@ func (x *BatchPackModsResponse) GetResults() []*BatchPackModResult {
 	return nil
 }
 
+// CreatePackRequest carries the initial pack configuration.
+type CreatePackRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Pack          *Pack                  `protobuf:"bytes,1,opt,name=pack,proto3" json:"pack,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreatePackRequest) Reset() {
+	*x = CreatePackRequest{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreatePackRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreatePackRequest) ProtoMessage() {}
+
+func (x *CreatePackRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreatePackRequest.ProtoReflect.Descriptor instead.
+func (*CreatePackRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *CreatePackRequest) GetPack() *Pack {
+	if x != nil {
+		return x.Pack
+	}
+	return nil
+}
+
+// CreatePackResponse returns the newly created pack.
+type CreatePackResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Pack          *Pack                  `protobuf:"bytes,1,opt,name=pack,proto3" json:"pack,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreatePackResponse) Reset() {
+	*x = CreatePackResponse{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreatePackResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreatePackResponse) ProtoMessage() {}
+
+func (x *CreatePackResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreatePackResponse.ProtoReflect.Descriptor instead.
+func (*CreatePackResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *CreatePackResponse) GetPack() *Pack {
+	if x != nil {
+		return x.Pack
+	}
+	return nil
+}
+
+// UpdatePackRequest replaces a pack identified by pack_id.
+type UpdatePackRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PackId        string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	Pack          *Pack                  `protobuf:"bytes,2,opt,name=pack,proto3" json:"pack,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdatePackRequest) Reset() {
+	*x = UpdatePackRequest{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdatePackRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdatePackRequest) ProtoMessage() {}
+
+func (x *UpdatePackRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdatePackRequest.ProtoReflect.Descriptor instead.
+func (*UpdatePackRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *UpdatePackRequest) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+func (x *UpdatePackRequest) GetPack() *Pack {
+	if x != nil {
+		return x.Pack
+	}
+	return nil
+}
+
+// UpdatePackResponse acknowledges a pack update.
+type UpdatePackResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Success       bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdatePackResponse) Reset() {
+	*x = UpdatePackResponse{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdatePackResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdatePackResponse) ProtoMessage() {}
+
+func (x *UpdatePackResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdatePackResponse.ProtoReflect.Descriptor instead.
+func (*UpdatePackResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *UpdatePackResponse) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
+// SetDatapackFolderRequest sets the pack-relative datapack install folder.
+type SetDatapackFolderRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PackId        string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	Folder        string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetDatapackFolderRequest) Reset() {
+	*x = SetDatapackFolderRequest{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetDatapackFolderRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetDatapackFolderRequest) ProtoMessage() {}
+
+func (x *SetDatapackFolderRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetDatapackFolderRequest.ProtoReflect.Descriptor instead.
+func (*SetDatapackFolderRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *SetDatapackFolderRequest) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+func (x *SetDatapackFolderRequest) GetFolder() string {
+	if x != nil {
+		return x.Folder
+	}
+	return ""
+}
+
+// SetDatapackFolderResponse returns the applied datapack folder.
+type SetDatapackFolderResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Success       bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
+	Folder        string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetDatapackFolderResponse) Reset() {
+	*x = SetDatapackFolderResponse{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetDatapackFolderResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetDatapackFolderResponse) ProtoMessage() {}
+
+func (x *SetDatapackFolderResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetDatapackFolderResponse.ProtoReflect.Descriptor instead.
+func (*SetDatapackFolderResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *SetDatapackFolderResponse) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
+func (x *SetDatapackFolderResponse) GetFolder() string {
+	if x != nil {
+		return x.Folder
+	}
+	return ""
+}
+
+// StaleModInfo marks a mod whose installed version predates a Minecraft version change.
+type StaleModInfo struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Slug             string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	Name             string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Platform         string                 `protobuf:"bytes,3,opt,name=platform,proto3" json:"platform,omitempty"`
+	CurrentVersionId string                 `protobuf:"bytes,4,opt,name=current_version_id,json=currentVersionId,proto3" json:"current_version_id,omitempty"`
+	Reason           string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *StaleModInfo) Reset() {
+	*x = StaleModInfo{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StaleModInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StaleModInfo) ProtoMessage() {}
+
+func (x *StaleModInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StaleModInfo.ProtoReflect.Descriptor instead.
+func (*StaleModInfo) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *StaleModInfo) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *StaleModInfo) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *StaleModInfo) GetPlatform() string {
+	if x != nil {
+		return x.Platform
+	}
+	return ""
+}
+
+func (x *StaleModInfo) GetCurrentVersionId() string {
+	if x != nil {
+		return x.CurrentVersionId
+	}
+	return ""
+}
+
+func (x *StaleModInfo) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+// StaleReport summarizes mods made stale by a Minecraft version change.
+type StaleReport struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PackId        string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	PreviousMc    string                 `protobuf:"bytes,2,opt,name=previous_mc,json=previousMc,proto3" json:"previous_mc,omitempty"`
+	NewMc         string                 `protobuf:"bytes,3,opt,name=new_mc,json=newMc,proto3" json:"new_mc,omitempty"`
+	StaleMods     []*StaleModInfo        `protobuf:"bytes,4,rep,name=stale_mods,json=staleMods,proto3" json:"stale_mods,omitempty"`
+	StaleCount    int32                  `protobuf:"varint,5,opt,name=stale_count,json=staleCount,proto3" json:"stale_count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StaleReport) Reset() {
+	*x = StaleReport{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StaleReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StaleReport) ProtoMessage() {}
+
+func (x *StaleReport) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StaleReport.ProtoReflect.Descriptor instead.
+func (*StaleReport) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *StaleReport) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+func (x *StaleReport) GetPreviousMc() string {
+	if x != nil {
+		return x.PreviousMc
+	}
+	return ""
+}
+
+func (x *StaleReport) GetNewMc() string {
+	if x != nil {
+		return x.NewMc
+	}
+	return ""
+}
+
+func (x *StaleReport) GetStaleMods() []*StaleModInfo {
+	if x != nil {
+		return x.StaleMods
+	}
+	return nil
+}
+
+func (x *StaleReport) GetStaleCount() int32 {
+	if x != nil {
+		return x.StaleCount
+	}
+	return 0
+}
+
+// MigrationModItem describes one mod's compatibility for a target migration.
+type MigrationModItem struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Slug              string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	Name              string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Platform          string                 `protobuf:"bytes,3,opt,name=platform,proto3" json:"platform,omitempty"`
+	CurrentVersionId  string                 `protobuf:"bytes,4,opt,name=current_version_id,json=currentVersionId,proto3" json:"current_version_id,omitempty"`
+	TargetVersionId   string                 `protobuf:"bytes,5,opt,name=target_version_id,json=targetVersionId,proto3" json:"target_version_id,omitempty"`
+	TargetFileName    string                 `protobuf:"bytes,6,opt,name=target_file_name,json=targetFileName,proto3" json:"target_file_name,omitempty"`
+	TargetDownloadUrl string                 `protobuf:"bytes,7,opt,name=target_download_url,json=targetDownloadUrl,proto3" json:"target_download_url,omitempty"`
+	Compatible        bool                   `protobuf:"varint,8,opt,name=compatible,proto3" json:"compatible,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *MigrationModItem) Reset() {
+	*x = MigrationModItem{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationModItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationModItem) ProtoMessage() {}
+
+func (x *MigrationModItem) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationModItem.ProtoReflect.Descriptor instead.
+func (*MigrationModItem) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *MigrationModItem) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *MigrationModItem) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MigrationModItem) GetPlatform() string {
+	if x != nil {
+		return x.Platform
+	}
+	return ""
+}
+
+func (x *MigrationModItem) GetCurrentVersionId() string {
+	if x != nil {
+		return x.CurrentVersionId
+	}
+	return ""
+}
+
+func (x *MigrationModItem) GetTargetVersionId() string {
+	if x != nil {
+		return x.TargetVersionId
+	}
+	return ""
+}
+
+func (x *MigrationModItem) GetTargetFileName() string {
+	if x != nil {
+		return x.TargetFileName
+	}
+	return ""
+}
+
+func (x *MigrationModItem) GetTargetDownloadUrl() string {
+	if x != nil {
+		return x.TargetDownloadUrl
+	}
+	return ""
+}
+
+func (x *MigrationModItem) GetCompatible() bool {
+	if x != nil {
+		return x.Compatible
+	}
+	return false
+}
+
+// MigrationReport summarizes a migration dry run or applied migration.
+type MigrationReport struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	PackId            string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	CurrentMc         string                 `protobuf:"bytes,2,opt,name=current_mc,json=currentMc,proto3" json:"current_mc,omitempty"`
+	CurrentLoader     string                 `protobuf:"bytes,3,opt,name=current_loader,json=currentLoader,proto3" json:"current_loader,omitempty"`
+	TargetMc          string                 `protobuf:"bytes,4,opt,name=target_mc,json=targetMc,proto3" json:"target_mc,omitempty"`
+	TargetLoader      string                 `protobuf:"bytes,5,opt,name=target_loader,json=targetLoader,proto3" json:"target_loader,omitempty"`
+	TotalMods         int32                  `protobuf:"varint,6,opt,name=total_mods,json=totalMods,proto3" json:"total_mods,omitempty"`
+	CompatibleCount   int32                  `protobuf:"varint,7,opt,name=compatible_count,json=compatibleCount,proto3" json:"compatible_count,omitempty"`
+	IncompatibleCount int32                  `protobuf:"varint,8,opt,name=incompatible_count,json=incompatibleCount,proto3" json:"incompatible_count,omitempty"`
+	Mods              []*MigrationModItem    `protobuf:"bytes,9,rep,name=mods,proto3" json:"mods,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *MigrationReport) Reset() {
+	*x = MigrationReport{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationReport) ProtoMessage() {}
+
+func (x *MigrationReport) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationReport.ProtoReflect.Descriptor instead.
+func (*MigrationReport) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *MigrationReport) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+func (x *MigrationReport) GetCurrentMc() string {
+	if x != nil {
+		return x.CurrentMc
+	}
+	return ""
+}
+
+func (x *MigrationReport) GetCurrentLoader() string {
+	if x != nil {
+		return x.CurrentLoader
+	}
+	return ""
+}
+
+func (x *MigrationReport) GetTargetMc() string {
+	if x != nil {
+		return x.TargetMc
+	}
+	return ""
+}
+
+func (x *MigrationReport) GetTargetLoader() string {
+	if x != nil {
+		return x.TargetLoader
+	}
+	return ""
+}
+
+func (x *MigrationReport) GetTotalMods() int32 {
+	if x != nil {
+		return x.TotalMods
+	}
+	return 0
+}
+
+func (x *MigrationReport) GetCompatibleCount() int32 {
+	if x != nil {
+		return x.CompatibleCount
+	}
+	return 0
+}
+
+func (x *MigrationReport) GetIncompatibleCount() int32 {
+	if x != nil {
+		return x.IncompatibleCount
+	}
+	return 0
+}
+
+func (x *MigrationReport) GetMods() []*MigrationModItem {
+	if x != nil {
+		return x.Mods
+	}
+	return nil
+}
+
+// SetMcVersionRequest previews (apply=false) or applies (apply=true) a
+// Minecraft version change for a pack.
+type SetMcVersionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PackId        string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	TargetMc      string                 `protobuf:"bytes,2,opt,name=target_mc,json=targetMc,proto3" json:"target_mc,omitempty"`
+	Apply         bool                   `protobuf:"varint,3,opt,name=apply,proto3" json:"apply,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetMcVersionRequest) Reset() {
+	*x = SetMcVersionRequest{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetMcVersionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetMcVersionRequest) ProtoMessage() {}
+
+func (x *SetMcVersionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetMcVersionRequest.ProtoReflect.Descriptor instead.
+func (*SetMcVersionRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *SetMcVersionRequest) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+func (x *SetMcVersionRequest) GetTargetMc() string {
+	if x != nil {
+		return x.TargetMc
+	}
+	return ""
+}
+
+func (x *SetMcVersionRequest) GetApply() bool {
+	if x != nil {
+		return x.Apply
+	}
+	return false
+}
+
+// SetMcVersionResponse reports stale mods and, when applied, the follow-up
+// migration simulation or soft migration_error.
+type SetMcVersionResponse struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Stale          *StaleReport           `protobuf:"bytes,1,opt,name=stale,proto3" json:"stale,omitempty"`
+	Migration      *MigrationReport       `protobuf:"bytes,2,opt,name=migration,proto3" json:"migration,omitempty"`
+	MigrationError string                 `protobuf:"bytes,3,opt,name=migration_error,json=migrationError,proto3" json:"migration_error,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *SetMcVersionResponse) Reset() {
+	*x = SetMcVersionResponse{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetMcVersionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetMcVersionResponse) ProtoMessage() {}
+
+func (x *SetMcVersionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetMcVersionResponse.ProtoReflect.Descriptor instead.
+func (*SetMcVersionResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *SetMcVersionResponse) GetStale() *StaleReport {
+	if x != nil {
+		return x.Stale
+	}
+	return nil
+}
+
+func (x *SetMcVersionResponse) GetMigration() *MigrationReport {
+	if x != nil {
+		return x.Migration
+	}
+	return nil
+}
+
+func (x *SetMcVersionResponse) GetMigrationError() string {
+	if x != nil {
+		return x.MigrationError
+	}
+	return ""
+}
+
+// MigratePackRequest simulates (apply=false) or applies (apply=true) a target
+// Minecraft version and mod loader migration.
+type MigratePackRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PackId        string                 `protobuf:"bytes,1,opt,name=pack_id,json=packId,proto3" json:"pack_id,omitempty"`
+	TargetMc      string                 `protobuf:"bytes,2,opt,name=target_mc,json=targetMc,proto3" json:"target_mc,omitempty"`
+	TargetLoader  string                 `protobuf:"bytes,3,opt,name=target_loader,json=targetLoader,proto3" json:"target_loader,omitempty"`
+	Apply         bool                   `protobuf:"varint,4,opt,name=apply,proto3" json:"apply,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MigratePackRequest) Reset() {
+	*x = MigratePackRequest{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigratePackRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigratePackRequest) ProtoMessage() {}
+
+func (x *MigratePackRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigratePackRequest.ProtoReflect.Descriptor instead.
+func (*MigratePackRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *MigratePackRequest) GetPackId() string {
+	if x != nil {
+		return x.PackId
+	}
+	return ""
+}
+
+func (x *MigratePackRequest) GetTargetMc() string {
+	if x != nil {
+		return x.TargetMc
+	}
+	return ""
+}
+
+func (x *MigratePackRequest) GetTargetLoader() string {
+	if x != nil {
+		return x.TargetLoader
+	}
+	return ""
+}
+
+func (x *MigratePackRequest) GetApply() bool {
+	if x != nil {
+		return x.Apply
+	}
+	return false
+}
+
+// MigratePackResponse returns the migration compatibility report.
+type MigratePackResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Report        *MigrationReport       `protobuf:"bytes,1,opt,name=report,proto3" json:"report,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MigratePackResponse) Reset() {
+	*x = MigratePackResponse{}
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigratePackResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigratePackResponse) ProtoMessage() {}
+
+func (x *MigratePackResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_packwiz_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigratePackResponse.ProtoReflect.Descriptor instead.
+func (*MigratePackResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_packwiz_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *MigratePackResponse) GetReport() *MigrationReport {
+	if x != nil {
+		return x.Report
+	}
+	return nil
+}
+
 var File_carbonpanel_v1_packwiz_proto protoreflect.FileDescriptor
 
 const file_carbonpanel_v1_packwiz_proto_rawDesc = "" +
@@ -2105,7 +3002,75 @@ const file_carbonpanel_v1_packwiz_proto_rawDesc = "" +
 	"\x15BatchPackModsResponse\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\x05R\x05count\x12<\n" +
-	"\aresults\x18\x03 \x03(\v2\".carbonpanel.v1.BatchPackModResultR\aresults2\xc9\a\n" +
+	"\aresults\x18\x03 \x03(\v2\".carbonpanel.v1.BatchPackModResultR\aresults\"=\n" +
+	"\x11CreatePackRequest\x12(\n" +
+	"\x04pack\x18\x01 \x01(\v2\x14.carbonpanel.v1.PackR\x04pack\">\n" +
+	"\x12CreatePackResponse\x12(\n" +
+	"\x04pack\x18\x01 \x01(\v2\x14.carbonpanel.v1.PackR\x04pack\"V\n" +
+	"\x11UpdatePackRequest\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\x12(\n" +
+	"\x04pack\x18\x02 \x01(\v2\x14.carbonpanel.v1.PackR\x04pack\".\n" +
+	"\x12UpdatePackResponse\x12\x18\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\"K\n" +
+	"\x18SetDatapackFolderRequest\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\x12\x16\n" +
+	"\x06folder\x18\x02 \x01(\tR\x06folder\"M\n" +
+	"\x19SetDatapackFolderResponse\x12\x18\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x16\n" +
+	"\x06folder\x18\x02 \x01(\tR\x06folder\"\x98\x01\n" +
+	"\fStaleModInfo\x12\x12\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
+	"\bplatform\x18\x03 \x01(\tR\bplatform\x12,\n" +
+	"\x12current_version_id\x18\x04 \x01(\tR\x10currentVersionId\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\"\xbc\x01\n" +
+	"\vStaleReport\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\x12\x1f\n" +
+	"\vprevious_mc\x18\x02 \x01(\tR\n" +
+	"previousMc\x12\x15\n" +
+	"\x06new_mc\x18\x03 \x01(\tR\x05newMc\x12;\n" +
+	"\n" +
+	"stale_mods\x18\x04 \x03(\v2\x1c.carbonpanel.v1.StaleModInfoR\tstaleMods\x12\x1f\n" +
+	"\vstale_count\x18\x05 \x01(\x05R\n" +
+	"staleCount\"\xaa\x02\n" +
+	"\x10MigrationModItem\x12\x12\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
+	"\bplatform\x18\x03 \x01(\tR\bplatform\x12,\n" +
+	"\x12current_version_id\x18\x04 \x01(\tR\x10currentVersionId\x12*\n" +
+	"\x11target_version_id\x18\x05 \x01(\tR\x0ftargetVersionId\x12(\n" +
+	"\x10target_file_name\x18\x06 \x01(\tR\x0etargetFileName\x12.\n" +
+	"\x13target_download_url\x18\a \x01(\tR\x11targetDownloadUrl\x12\x1e\n" +
+	"\n" +
+	"compatible\x18\b \x01(\bR\n" +
+	"compatible\"\xe1\x02\n" +
+	"\x0fMigrationReport\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\x12\x1d\n" +
+	"\n" +
+	"current_mc\x18\x02 \x01(\tR\tcurrentMc\x12%\n" +
+	"\x0ecurrent_loader\x18\x03 \x01(\tR\rcurrentLoader\x12\x1b\n" +
+	"\ttarget_mc\x18\x04 \x01(\tR\btargetMc\x12#\n" +
+	"\rtarget_loader\x18\x05 \x01(\tR\ftargetLoader\x12\x1d\n" +
+	"\n" +
+	"total_mods\x18\x06 \x01(\x05R\ttotalMods\x12)\n" +
+	"\x10compatible_count\x18\a \x01(\x05R\x0fcompatibleCount\x12-\n" +
+	"\x12incompatible_count\x18\b \x01(\x05R\x11incompatibleCount\x124\n" +
+	"\x04mods\x18\t \x03(\v2 .carbonpanel.v1.MigrationModItemR\x04mods\"a\n" +
+	"\x13SetMcVersionRequest\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\x12\x1b\n" +
+	"\ttarget_mc\x18\x02 \x01(\tR\btargetMc\x12\x14\n" +
+	"\x05apply\x18\x03 \x01(\bR\x05apply\"\xb1\x01\n" +
+	"\x14SetMcVersionResponse\x121\n" +
+	"\x05stale\x18\x01 \x01(\v2\x1b.carbonpanel.v1.StaleReportR\x05stale\x12=\n" +
+	"\tmigration\x18\x02 \x01(\v2\x1f.carbonpanel.v1.MigrationReportR\tmigration\x12'\n" +
+	"\x0fmigration_error\x18\x03 \x01(\tR\x0emigrationError\"\x85\x01\n" +
+	"\x12MigratePackRequest\x12\x17\n" +
+	"\apack_id\x18\x01 \x01(\tR\x06packId\x12\x1b\n" +
+	"\ttarget_mc\x18\x02 \x01(\tR\btargetMc\x12#\n" +
+	"\rtarget_loader\x18\x03 \x01(\tR\ftargetLoader\x12\x14\n" +
+	"\x05apply\x18\x04 \x01(\bR\x05apply\"N\n" +
+	"\x13MigratePackResponse\x127\n" +
+	"\x06report\x18\x01 \x01(\v2\x1f.carbonpanel.v1.MigrationReportR\x06report2\x90\v\n" +
 	"\x0ePackwizService\x12P\n" +
 	"\tListPacks\x12 .carbonpanel.v1.ListPacksRequest\x1a!.carbonpanel.v1.ListPacksResponse\x12J\n" +
 	"\aGetPack\x12\x1e.carbonpanel.v1.GetPackRequest\x1a\x1f.carbonpanel.v1.GetPackResponse\x12P\n" +
@@ -2119,7 +3084,14 @@ const file_carbonpanel_v1_packwiz_proto_rawDesc = "" +
 	"\tAddUrlMod\x12 .carbonpanel.v1.AddUrlModRequest\x1a!.carbonpanel.v1.AddUrlModResponse\x12\\\n" +
 	"\rUpdatePackMod\x12$.carbonpanel.v1.UpdatePackModRequest\x1a%.carbonpanel.v1.UpdatePackModResponse\x12\\\n" +
 	"\rDeletePackMod\x12$.carbonpanel.v1.DeletePackModRequest\x1a%.carbonpanel.v1.DeletePackModResponse\x12\\\n" +
-	"\rBatchPackMods\x12$.carbonpanel.v1.BatchPackModsRequest\x1a%.carbonpanel.v1.BatchPackModsResponseBHZFgithub.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1;carbonpanelv1b\x06proto3"
+	"\rBatchPackMods\x12$.carbonpanel.v1.BatchPackModsRequest\x1a%.carbonpanel.v1.BatchPackModsResponse\x12S\n" +
+	"\n" +
+	"CreatePack\x12!.carbonpanel.v1.CreatePackRequest\x1a\".carbonpanel.v1.CreatePackResponse\x12S\n" +
+	"\n" +
+	"UpdatePack\x12!.carbonpanel.v1.UpdatePackRequest\x1a\".carbonpanel.v1.UpdatePackResponse\x12h\n" +
+	"\x11SetDatapackFolder\x12(.carbonpanel.v1.SetDatapackFolderRequest\x1a).carbonpanel.v1.SetDatapackFolderResponse\x12Y\n" +
+	"\fSetMcVersion\x12#.carbonpanel.v1.SetMcVersionRequest\x1a$.carbonpanel.v1.SetMcVersionResponse\x12V\n" +
+	"\vMigratePack\x12\".carbonpanel.v1.MigratePackRequest\x1a#.carbonpanel.v1.MigratePackResponseBHZFgithub.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1;carbonpanelv1b\x06proto3"
 
 var (
 	file_carbonpanel_v1_packwiz_proto_rawDescOnce sync.Once
@@ -2133,36 +3105,50 @@ func file_carbonpanel_v1_packwiz_proto_rawDescGZIP() []byte {
 	return file_carbonpanel_v1_packwiz_proto_rawDescData
 }
 
-var file_carbonpanel_v1_packwiz_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_carbonpanel_v1_packwiz_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_carbonpanel_v1_packwiz_proto_goTypes = []any{
-	(*PackSummary)(nil),           // 0: carbonpanel.v1.PackSummary
-	(*PackMod)(nil),               // 1: carbonpanel.v1.PackMod
-	(*Pack)(nil),                  // 2: carbonpanel.v1.Pack
-	(*PackUpdate)(nil),            // 3: carbonpanel.v1.PackUpdate
-	(*ListPacksRequest)(nil),      // 4: carbonpanel.v1.ListPacksRequest
-	(*ListPacksResponse)(nil),     // 5: carbonpanel.v1.ListPacksResponse
-	(*GetPackRequest)(nil),        // 6: carbonpanel.v1.GetPackRequest
-	(*GetPackResponse)(nil),       // 7: carbonpanel.v1.GetPackResponse
-	(*ClonePackRequest)(nil),      // 8: carbonpanel.v1.ClonePackRequest
-	(*ClonePackResponse)(nil),     // 9: carbonpanel.v1.ClonePackResponse
-	(*RefreshPackRequest)(nil),    // 10: carbonpanel.v1.RefreshPackRequest
-	(*RefreshPackResponse)(nil),   // 11: carbonpanel.v1.RefreshPackResponse
-	(*CheckUpdatesRequest)(nil),   // 12: carbonpanel.v1.CheckUpdatesRequest
-	(*CheckUpdatesResponse)(nil),  // 13: carbonpanel.v1.CheckUpdatesResponse
-	(*DeletePackRequest)(nil),     // 14: carbonpanel.v1.DeletePackRequest
-	(*DeletePackResponse)(nil),    // 15: carbonpanel.v1.DeletePackResponse
-	(*AddPackModRequest)(nil),     // 16: carbonpanel.v1.AddPackModRequest
-	(*PackDependencyRef)(nil),     // 17: carbonpanel.v1.PackDependencyRef
-	(*AddPackModResponse)(nil),    // 18: carbonpanel.v1.AddPackModResponse
-	(*AddUrlModRequest)(nil),      // 19: carbonpanel.v1.AddUrlModRequest
-	(*AddUrlModResponse)(nil),     // 20: carbonpanel.v1.AddUrlModResponse
-	(*UpdatePackModRequest)(nil),  // 21: carbonpanel.v1.UpdatePackModRequest
-	(*UpdatePackModResponse)(nil), // 22: carbonpanel.v1.UpdatePackModResponse
-	(*DeletePackModRequest)(nil),  // 23: carbonpanel.v1.DeletePackModRequest
-	(*DeletePackModResponse)(nil), // 24: carbonpanel.v1.DeletePackModResponse
-	(*BatchPackModsRequest)(nil),  // 25: carbonpanel.v1.BatchPackModsRequest
-	(*BatchPackModResult)(nil),    // 26: carbonpanel.v1.BatchPackModResult
-	(*BatchPackModsResponse)(nil), // 27: carbonpanel.v1.BatchPackModsResponse
+	(*PackSummary)(nil),               // 0: carbonpanel.v1.PackSummary
+	(*PackMod)(nil),                   // 1: carbonpanel.v1.PackMod
+	(*Pack)(nil),                      // 2: carbonpanel.v1.Pack
+	(*PackUpdate)(nil),                // 3: carbonpanel.v1.PackUpdate
+	(*ListPacksRequest)(nil),          // 4: carbonpanel.v1.ListPacksRequest
+	(*ListPacksResponse)(nil),         // 5: carbonpanel.v1.ListPacksResponse
+	(*GetPackRequest)(nil),            // 6: carbonpanel.v1.GetPackRequest
+	(*GetPackResponse)(nil),           // 7: carbonpanel.v1.GetPackResponse
+	(*ClonePackRequest)(nil),          // 8: carbonpanel.v1.ClonePackRequest
+	(*ClonePackResponse)(nil),         // 9: carbonpanel.v1.ClonePackResponse
+	(*RefreshPackRequest)(nil),        // 10: carbonpanel.v1.RefreshPackRequest
+	(*RefreshPackResponse)(nil),       // 11: carbonpanel.v1.RefreshPackResponse
+	(*CheckUpdatesRequest)(nil),       // 12: carbonpanel.v1.CheckUpdatesRequest
+	(*CheckUpdatesResponse)(nil),      // 13: carbonpanel.v1.CheckUpdatesResponse
+	(*DeletePackRequest)(nil),         // 14: carbonpanel.v1.DeletePackRequest
+	(*DeletePackResponse)(nil),        // 15: carbonpanel.v1.DeletePackResponse
+	(*AddPackModRequest)(nil),         // 16: carbonpanel.v1.AddPackModRequest
+	(*PackDependencyRef)(nil),         // 17: carbonpanel.v1.PackDependencyRef
+	(*AddPackModResponse)(nil),        // 18: carbonpanel.v1.AddPackModResponse
+	(*AddUrlModRequest)(nil),          // 19: carbonpanel.v1.AddUrlModRequest
+	(*AddUrlModResponse)(nil),         // 20: carbonpanel.v1.AddUrlModResponse
+	(*UpdatePackModRequest)(nil),      // 21: carbonpanel.v1.UpdatePackModRequest
+	(*UpdatePackModResponse)(nil),     // 22: carbonpanel.v1.UpdatePackModResponse
+	(*DeletePackModRequest)(nil),      // 23: carbonpanel.v1.DeletePackModRequest
+	(*DeletePackModResponse)(nil),     // 24: carbonpanel.v1.DeletePackModResponse
+	(*BatchPackModsRequest)(nil),      // 25: carbonpanel.v1.BatchPackModsRequest
+	(*BatchPackModResult)(nil),        // 26: carbonpanel.v1.BatchPackModResult
+	(*BatchPackModsResponse)(nil),     // 27: carbonpanel.v1.BatchPackModsResponse
+	(*CreatePackRequest)(nil),         // 28: carbonpanel.v1.CreatePackRequest
+	(*CreatePackResponse)(nil),        // 29: carbonpanel.v1.CreatePackResponse
+	(*UpdatePackRequest)(nil),         // 30: carbonpanel.v1.UpdatePackRequest
+	(*UpdatePackResponse)(nil),        // 31: carbonpanel.v1.UpdatePackResponse
+	(*SetDatapackFolderRequest)(nil),  // 32: carbonpanel.v1.SetDatapackFolderRequest
+	(*SetDatapackFolderResponse)(nil), // 33: carbonpanel.v1.SetDatapackFolderResponse
+	(*StaleModInfo)(nil),              // 34: carbonpanel.v1.StaleModInfo
+	(*StaleReport)(nil),               // 35: carbonpanel.v1.StaleReport
+	(*MigrationModItem)(nil),          // 36: carbonpanel.v1.MigrationModItem
+	(*MigrationReport)(nil),           // 37: carbonpanel.v1.MigrationReport
+	(*SetMcVersionRequest)(nil),       // 38: carbonpanel.v1.SetMcVersionRequest
+	(*SetMcVersionResponse)(nil),      // 39: carbonpanel.v1.SetMcVersionResponse
+	(*MigratePackRequest)(nil),        // 40: carbonpanel.v1.MigratePackRequest
+	(*MigratePackResponse)(nil),       // 41: carbonpanel.v1.MigratePackResponse
 }
 var file_carbonpanel_v1_packwiz_proto_depIdxs = []int32{
 	1,  // 0: carbonpanel.v1.Pack.mods:type_name -> carbonpanel.v1.PackMod
@@ -2178,33 +3164,51 @@ var file_carbonpanel_v1_packwiz_proto_depIdxs = []int32{
 	17, // 10: carbonpanel.v1.AddPackModResponse.unresolved:type_name -> carbonpanel.v1.PackDependencyRef
 	1,  // 11: carbonpanel.v1.AddUrlModResponse.mod:type_name -> carbonpanel.v1.PackMod
 	26, // 12: carbonpanel.v1.BatchPackModsResponse.results:type_name -> carbonpanel.v1.BatchPackModResult
-	4,  // 13: carbonpanel.v1.PackwizService.ListPacks:input_type -> carbonpanel.v1.ListPacksRequest
-	6,  // 14: carbonpanel.v1.PackwizService.GetPack:input_type -> carbonpanel.v1.GetPackRequest
-	8,  // 15: carbonpanel.v1.PackwizService.ClonePack:input_type -> carbonpanel.v1.ClonePackRequest
-	10, // 16: carbonpanel.v1.PackwizService.RefreshPack:input_type -> carbonpanel.v1.RefreshPackRequest
-	12, // 17: carbonpanel.v1.PackwizService.CheckUpdates:input_type -> carbonpanel.v1.CheckUpdatesRequest
-	14, // 18: carbonpanel.v1.PackwizService.DeletePack:input_type -> carbonpanel.v1.DeletePackRequest
-	16, // 19: carbonpanel.v1.PackwizService.AddPackMod:input_type -> carbonpanel.v1.AddPackModRequest
-	19, // 20: carbonpanel.v1.PackwizService.AddUrlMod:input_type -> carbonpanel.v1.AddUrlModRequest
-	21, // 21: carbonpanel.v1.PackwizService.UpdatePackMod:input_type -> carbonpanel.v1.UpdatePackModRequest
-	23, // 22: carbonpanel.v1.PackwizService.DeletePackMod:input_type -> carbonpanel.v1.DeletePackModRequest
-	25, // 23: carbonpanel.v1.PackwizService.BatchPackMods:input_type -> carbonpanel.v1.BatchPackModsRequest
-	5,  // 24: carbonpanel.v1.PackwizService.ListPacks:output_type -> carbonpanel.v1.ListPacksResponse
-	7,  // 25: carbonpanel.v1.PackwizService.GetPack:output_type -> carbonpanel.v1.GetPackResponse
-	9,  // 26: carbonpanel.v1.PackwizService.ClonePack:output_type -> carbonpanel.v1.ClonePackResponse
-	11, // 27: carbonpanel.v1.PackwizService.RefreshPack:output_type -> carbonpanel.v1.RefreshPackResponse
-	13, // 28: carbonpanel.v1.PackwizService.CheckUpdates:output_type -> carbonpanel.v1.CheckUpdatesResponse
-	15, // 29: carbonpanel.v1.PackwizService.DeletePack:output_type -> carbonpanel.v1.DeletePackResponse
-	18, // 30: carbonpanel.v1.PackwizService.AddPackMod:output_type -> carbonpanel.v1.AddPackModResponse
-	20, // 31: carbonpanel.v1.PackwizService.AddUrlMod:output_type -> carbonpanel.v1.AddUrlModResponse
-	22, // 32: carbonpanel.v1.PackwizService.UpdatePackMod:output_type -> carbonpanel.v1.UpdatePackModResponse
-	24, // 33: carbonpanel.v1.PackwizService.DeletePackMod:output_type -> carbonpanel.v1.DeletePackModResponse
-	27, // 34: carbonpanel.v1.PackwizService.BatchPackMods:output_type -> carbonpanel.v1.BatchPackModsResponse
-	24, // [24:35] is the sub-list for method output_type
-	13, // [13:24] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	2,  // 13: carbonpanel.v1.CreatePackRequest.pack:type_name -> carbonpanel.v1.Pack
+	2,  // 14: carbonpanel.v1.CreatePackResponse.pack:type_name -> carbonpanel.v1.Pack
+	2,  // 15: carbonpanel.v1.UpdatePackRequest.pack:type_name -> carbonpanel.v1.Pack
+	34, // 16: carbonpanel.v1.StaleReport.stale_mods:type_name -> carbonpanel.v1.StaleModInfo
+	36, // 17: carbonpanel.v1.MigrationReport.mods:type_name -> carbonpanel.v1.MigrationModItem
+	35, // 18: carbonpanel.v1.SetMcVersionResponse.stale:type_name -> carbonpanel.v1.StaleReport
+	37, // 19: carbonpanel.v1.SetMcVersionResponse.migration:type_name -> carbonpanel.v1.MigrationReport
+	37, // 20: carbonpanel.v1.MigratePackResponse.report:type_name -> carbonpanel.v1.MigrationReport
+	4,  // 21: carbonpanel.v1.PackwizService.ListPacks:input_type -> carbonpanel.v1.ListPacksRequest
+	6,  // 22: carbonpanel.v1.PackwizService.GetPack:input_type -> carbonpanel.v1.GetPackRequest
+	8,  // 23: carbonpanel.v1.PackwizService.ClonePack:input_type -> carbonpanel.v1.ClonePackRequest
+	10, // 24: carbonpanel.v1.PackwizService.RefreshPack:input_type -> carbonpanel.v1.RefreshPackRequest
+	12, // 25: carbonpanel.v1.PackwizService.CheckUpdates:input_type -> carbonpanel.v1.CheckUpdatesRequest
+	14, // 26: carbonpanel.v1.PackwizService.DeletePack:input_type -> carbonpanel.v1.DeletePackRequest
+	16, // 27: carbonpanel.v1.PackwizService.AddPackMod:input_type -> carbonpanel.v1.AddPackModRequest
+	19, // 28: carbonpanel.v1.PackwizService.AddUrlMod:input_type -> carbonpanel.v1.AddUrlModRequest
+	21, // 29: carbonpanel.v1.PackwizService.UpdatePackMod:input_type -> carbonpanel.v1.UpdatePackModRequest
+	23, // 30: carbonpanel.v1.PackwizService.DeletePackMod:input_type -> carbonpanel.v1.DeletePackModRequest
+	25, // 31: carbonpanel.v1.PackwizService.BatchPackMods:input_type -> carbonpanel.v1.BatchPackModsRequest
+	28, // 32: carbonpanel.v1.PackwizService.CreatePack:input_type -> carbonpanel.v1.CreatePackRequest
+	30, // 33: carbonpanel.v1.PackwizService.UpdatePack:input_type -> carbonpanel.v1.UpdatePackRequest
+	32, // 34: carbonpanel.v1.PackwizService.SetDatapackFolder:input_type -> carbonpanel.v1.SetDatapackFolderRequest
+	38, // 35: carbonpanel.v1.PackwizService.SetMcVersion:input_type -> carbonpanel.v1.SetMcVersionRequest
+	40, // 36: carbonpanel.v1.PackwizService.MigratePack:input_type -> carbonpanel.v1.MigratePackRequest
+	5,  // 37: carbonpanel.v1.PackwizService.ListPacks:output_type -> carbonpanel.v1.ListPacksResponse
+	7,  // 38: carbonpanel.v1.PackwizService.GetPack:output_type -> carbonpanel.v1.GetPackResponse
+	9,  // 39: carbonpanel.v1.PackwizService.ClonePack:output_type -> carbonpanel.v1.ClonePackResponse
+	11, // 40: carbonpanel.v1.PackwizService.RefreshPack:output_type -> carbonpanel.v1.RefreshPackResponse
+	13, // 41: carbonpanel.v1.PackwizService.CheckUpdates:output_type -> carbonpanel.v1.CheckUpdatesResponse
+	15, // 42: carbonpanel.v1.PackwizService.DeletePack:output_type -> carbonpanel.v1.DeletePackResponse
+	18, // 43: carbonpanel.v1.PackwizService.AddPackMod:output_type -> carbonpanel.v1.AddPackModResponse
+	20, // 44: carbonpanel.v1.PackwizService.AddUrlMod:output_type -> carbonpanel.v1.AddUrlModResponse
+	22, // 45: carbonpanel.v1.PackwizService.UpdatePackMod:output_type -> carbonpanel.v1.UpdatePackModResponse
+	24, // 46: carbonpanel.v1.PackwizService.DeletePackMod:output_type -> carbonpanel.v1.DeletePackModResponse
+	27, // 47: carbonpanel.v1.PackwizService.BatchPackMods:output_type -> carbonpanel.v1.BatchPackModsResponse
+	29, // 48: carbonpanel.v1.PackwizService.CreatePack:output_type -> carbonpanel.v1.CreatePackResponse
+	31, // 49: carbonpanel.v1.PackwizService.UpdatePack:output_type -> carbonpanel.v1.UpdatePackResponse
+	33, // 50: carbonpanel.v1.PackwizService.SetDatapackFolder:output_type -> carbonpanel.v1.SetDatapackFolderResponse
+	39, // 51: carbonpanel.v1.PackwizService.SetMcVersion:output_type -> carbonpanel.v1.SetMcVersionResponse
+	41, // 52: carbonpanel.v1.PackwizService.MigratePack:output_type -> carbonpanel.v1.MigratePackResponse
+	37, // [37:53] is the sub-list for method output_type
+	21, // [21:37] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_carbonpanel_v1_packwiz_proto_init() }
@@ -2218,7 +3222,7 @@ func file_carbonpanel_v1_packwiz_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_carbonpanel_v1_packwiz_proto_rawDesc), len(file_carbonpanel_v1_packwiz_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   28,
+			NumMessages:   42,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

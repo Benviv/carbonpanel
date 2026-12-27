@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // Regression coverage for the extracted Studio metadata/content workflow:
-// PackwizService.GetPack request/mapping (including empty datapack_folder,
-// JSON-encoded options and int64 file_size), exact whole-pack PUT shape,
-// MC-version change rule and the export content breakdown.
+// PackwizService.GetPack / UpdatePack request and mapping (including empty
+// datapack_folder, JSON-encoded options and int64 file_size), MC-version
+// change rule and the export content breakdown.
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
 
-import type { ApiFetch, StudioPack, StudioPackMod } from './pack-metadata';
+import type { StudioPack, StudioPackMod } from './pack-metadata';
 
 mock.module('$app/navigation', () => ({
 	goto: () => Promise.resolve(),
@@ -42,28 +42,6 @@ const {
 	summarizePackContent
 } = await import('./pack-metadata');
 
-interface RecordedRequest {
-	url: string;
-	init?: RequestInit;
-}
-
-function transport(handler: (url: string, init?: RequestInit) => Response) {
-	const requests: RecordedRequest[] = [];
-	const apiFetch: ApiFetch = (input, init) => {
-		const url = typeof input === 'string' ? input : String(input);
-		requests.push({ url, init });
-		return handler(url, init);
-	};
-	return { apiFetch, requests };
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: { 'Content-Type': 'application/json' }
-	});
-}
-
 function pack(overrides: Partial<StudioPack> = {}): StudioPack {
 	return {
 		id: 'pack-1',
@@ -95,6 +73,11 @@ function mod(overrides: Partial<StudioPackMod> = {}): StudioPackMod {
 
 const originalPackwizClient = rpcClient.packwiz;
 
+interface RecordedUpdatePack {
+	request: { packId: string; pack?: Record<string, unknown> };
+	options?: unknown;
+}
+
 function stubGetPack(
 	handler: (request: { packId: string }, options?: unknown) => Promise<{ pack?: unknown }>
 ) {
@@ -108,6 +91,25 @@ function stubGetPack(
 		}
 	};
 	return { requests, optionsSeen };
+}
+
+function stubUpdatePack(
+	handler: (
+		request: { packId: string; pack?: Record<string, unknown> },
+		options?: unknown
+	) => Promise<{ success: boolean }>
+) {
+	const calls: RecordedUpdatePack[] = [];
+	(rpcClient as unknown as { packwiz: Record<string, unknown> }).packwiz = {
+		updatePack: async (
+			request: { packId: string; pack?: Record<string, unknown> },
+			options?: unknown
+		) => {
+			calls.push({ request, options });
+			return handler(request, options);
+		}
+	};
+	return calls;
 }
 
 afterEach(() => {
@@ -240,25 +242,32 @@ describe('studio metadata/content workflow', () => {
 		await assert.rejects(fetchStudioPack('missing'), /pack not found/);
 	});
 
-	test('PUTs the whole pack with the exact body, preserving metadata and content', async () => {
-		const { apiFetch, requests } = transport(() => jsonResponse({}));
-		const record = pack({ mods: [mod()], datapacks: [mod({ slug: 'a-datapack' })] });
-		await saveStudioPack('pack-1', record, apiFetch);
-		assert.deepEqual(requests, [
-			{
-				url: '/api/v1/packwiz/packs/pack-1',
-				init: {
-					method: 'PUT',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify(record)
-				}
-			}
-		]);
+	test('saves the whole pack via PackwizService.UpdatePack with JSON options', async () => {
+		const calls = stubUpdatePack(async () => ({ success: true }));
+		const record = pack({
+			mods: [mod({ file_size: 42 })],
+			datapacks: [mod({ slug: 'a-datapack' })],
+			datapack_folder: 'world/datapacks',
+			options: { 'datapack-folder': 'world/datapacks' }
+		});
+		await saveStudioPack('pack-1', record);
+		assert.equal(calls.length, 1);
+		assert.equal(calls[0].options, silentCallOptions);
+		assert.equal(calls[0].request.packId, 'pack-1');
+		const sent = calls[0].request.pack as Record<string, unknown>;
+		assert.equal(sent.name, 'Odyssey');
+		assert.equal(sent.mcVersion, '1.20.1');
+		assert.equal(sent.datapackFolder, 'world/datapacks');
+		assert.equal(sent.options, '{"datapack-folder":"world/datapacks"}');
+		assert.equal((sent.mods as Array<Record<string, unknown>>)[0].fileSize, 42n);
+		assert.equal((sent.datapacks as Array<Record<string, unknown>>)[0].slug, 'a-datapack');
 	});
 
-	test('surfaces the status when saving fails', async () => {
-		const { apiFetch } = transport(() => jsonResponse({}, 500));
-		await assert.rejects(saveStudioPack('pack-1', pack(), apiFetch), /HTTP 500/);
+	test('propagates Connect errors when saving fails', async () => {
+		stubUpdatePack(async () => {
+			throw new ConnectError('failed to update pack', Code.Internal);
+		});
+		await assert.rejects(saveStudioPack('pack-1', pack()), /failed to update pack/);
 	});
 
 	test('only reports an MC-version change when a baseline exists and differs', () => {

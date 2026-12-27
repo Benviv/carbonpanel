@@ -221,6 +221,8 @@ const realModBrowse = {
 };
 const packwiz = rpcClient.packwiz as unknown as {
 	getPack: (...args: unknown[]) => Promise<unknown>;
+	updatePack: (...args: unknown[]) => Promise<unknown>;
+	migratePack: (...args: unknown[]) => Promise<unknown>;
 	checkUpdates: (...args: unknown[]) => Promise<unknown>;
 	refreshPack: (...args: unknown[]) => Promise<unknown>;
 	updatePackMod: (...args: unknown[]) => Promise<unknown>;
@@ -229,6 +231,8 @@ const packwiz = rpcClient.packwiz as unknown as {
 };
 const realPackwiz = {
 	getPack: packwiz.getPack,
+	updatePack: packwiz.updatePack,
+	migratePack: packwiz.migratePack,
 	checkUpdates: packwiz.checkUpdates,
 	refreshPack: packwiz.refreshPack,
 	updatePackMod: packwiz.updatePackMod,
@@ -275,6 +279,30 @@ function currentProtoPack() {
 }
 
 packwiz.getPack = async () => ({ pack: currentProtoPack() });
+packwiz.updatePack = async (request) => {
+	const pack = (request as { pack?: { mcVersion?: string; modLoader?: string } }).pack;
+	packPutBody = {
+		mc_version: pack?.mcVersion,
+		mod_loader: pack?.modLoader
+	};
+	if (packPutGate) await packPutGate;
+	packMcVersion = String(pack?.mcVersion ?? packMcVersion);
+	packModLoader = String(pack?.modLoader ?? packModLoader);
+	return { success: true };
+};
+packwiz.migratePack = async () => ({
+	report: {
+		packId: 'pack-1',
+		currentMc: packMcVersion,
+		currentLoader: packModLoader,
+		targetMc: packMcVersion,
+		targetLoader: 'fabric',
+		totalMods: 0,
+		compatibleCount: 1,
+		incompatibleCount: 0,
+		mods: []
+	}
+});
 packwiz.checkUpdates = async () => {
 	if (updateGate) await updateGate;
 	return {

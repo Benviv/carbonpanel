@@ -198,27 +198,26 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 		creating = true;
 		try {
-			const res = await apiFetch('/api/v1/packwiz/packs', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					name: newName.trim(),
-					author: newAuthor.trim(),
-					version: newVersion.trim(),
-					mc_version: newMcVersion,
-					mod_loader: newLoader,
-					loader_version: newLoaderVersion.trim() || 'latest'
-				})
-			});
-
-			if (!res.ok) throw new Error(await apiErrorMessage(res));
-			const created = await res.json();
-			toast.success(`Created modpack project "${created.name}"`);
+			const response = await rpcClient.packwiz.createPack(
+				{
+					pack: {
+						name: newName.trim(),
+						author: newAuthor.trim(),
+						version: newVersion.trim(),
+						mcVersion: newMcVersion,
+						modLoader: newLoader,
+						loaderVersion: newLoaderVersion.trim() || 'latest'
+					}
+				},
+				silentCallOptions
+			);
+			if (!response.pack) throw new Error('Failed to create pack');
+			toast.success(`Created modpack project "${response.pack.name}"`);
 			createDialogOpen = false;
-			goto(resolve('/modpacks/studio/[id]', { id: created.id }));
+			goto(resolve('/modpacks/studio/[id]', { id: response.pack.id }));
 		} catch (err) {
 			console.error('Failed to create pack:', err);
-			toast.error((err instanceof Error ? err.message : undefined) || 'Failed to create pack');
+			toast.error(actionErrorMessage(err, 'Failed to create pack'));
 		} finally {
 			creating = false;
 		}

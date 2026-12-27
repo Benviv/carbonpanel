@@ -4,7 +4,7 @@
 
 package mcp
 
-const descriptorFingerprint = "3a238571daecf909f9e60f54c85e7a67f2be029e8228e44c3db83242f687639c"
+const descriptorFingerprint = "e18744da2b42f6f0af90c22639bd8b45083a8feba9f271b1ca288afeb4d228e3"
 
 var rawCatalogEntries = []CatalogEntry{
 	{Procedure: "/carbonpanel.v1.ActivityService/ListActivityLogs", Service: "carbonpanel.v1.ActivityService", Method: "ListActivityLogs", Client: "NewActivityServiceClient", Scope: "activity/read[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
@@ -134,11 +134,16 @@ var rawCatalogEntries = []CatalogEntry{
 	{Procedure: "/carbonpanel.v1.PackwizService/BatchPackMods", Service: "carbonpanel.v1.PackwizService", Method: "BatchPackMods", Client: "NewPackwizServiceClient", Scope: "modpacks/create", Class: ClassExclude, Build: PanelBuildProductRPCs},
 	{Procedure: "/carbonpanel.v1.PackwizService/CheckUpdates", Service: "carbonpanel.v1.PackwizService", Method: "CheckUpdates", Client: "NewPackwizServiceClient", Scope: "modpacks/read", Class: ClassExclude, Build: PanelBuildProductRPCs},
 	{Procedure: "/carbonpanel.v1.PackwizService/ClonePack", Service: "carbonpanel.v1.PackwizService", Method: "ClonePack", Client: "NewPackwizServiceClient", Scope: "modpacks/create", Class: ClassExclude, Build: PanelBuildProductRPCs},
+	{Procedure: "/carbonpanel.v1.PackwizService/CreatePack", Service: "carbonpanel.v1.PackwizService", Method: "CreatePack", Client: "NewPackwizServiceClient", Scope: "modpacks/create", Class: ClassExclude, Build: PanelBuildProductRPCs},
 	{Procedure: "/carbonpanel.v1.PackwizService/DeletePack", Service: "carbonpanel.v1.PackwizService", Method: "DeletePack", Client: "NewPackwizServiceClient", Scope: "modpacks/create", Class: ClassExclude, Build: PanelBuildProductRPCs},
 	{Procedure: "/carbonpanel.v1.PackwizService/DeletePackMod", Service: "carbonpanel.v1.PackwizService", Method: "DeletePackMod", Client: "NewPackwizServiceClient", Scope: "modpacks/create", Class: ClassExclude, Build: PanelBuildProductRPCs},
 	{Procedure: "/carbonpanel.v1.PackwizService/GetPack", Service: "carbonpanel.v1.PackwizService", Method: "GetPack", Client: "NewPackwizServiceClient", Scope: "modpacks/read", Class: ClassExclude, Build: PanelBuildProductRPCs},
 	{Procedure: "/carbonpanel.v1.PackwizService/ListPacks", Service: "carbonpanel.v1.PackwizService", Method: "ListPacks", Client: "NewPackwizServiceClient", Scope: "modpacks/read", Class: ClassExclude, Build: PanelBuildProductRPCs},
+	{Procedure: "/carbonpanel.v1.PackwizService/MigratePack", Service: "carbonpanel.v1.PackwizService", Method: "MigratePack", Client: "NewPackwizServiceClient", Scope: "modpacks/create", Class: ClassExclude, Build: PanelBuildProductRPCs},
 	{Procedure: "/carbonpanel.v1.PackwizService/RefreshPack", Service: "carbonpanel.v1.PackwizService", Method: "RefreshPack", Client: "NewPackwizServiceClient", Scope: "modpacks/create", Class: ClassExclude, Build: PanelBuildProductRPCs},
+	{Procedure: "/carbonpanel.v1.PackwizService/SetDatapackFolder", Service: "carbonpanel.v1.PackwizService", Method: "SetDatapackFolder", Client: "NewPackwizServiceClient", Scope: "modpacks/create", Class: ClassExclude, Build: PanelBuildProductRPCs},
+	{Procedure: "/carbonpanel.v1.PackwizService/SetMcVersion", Service: "carbonpanel.v1.PackwizService", Method: "SetMcVersion", Client: "NewPackwizServiceClient", Scope: "modpacks/create", Class: ClassExclude, Build: PanelBuildProductRPCs},
+	{Procedure: "/carbonpanel.v1.PackwizService/UpdatePack", Service: "carbonpanel.v1.PackwizService", Method: "UpdatePack", Client: "NewPackwizServiceClient", Scope: "modpacks/create", Class: ClassExclude, Build: PanelBuildProductRPCs},
 	{Procedure: "/carbonpanel.v1.PackwizService/UpdatePackMod", Service: "carbonpanel.v1.PackwizService", Method: "UpdatePackMod", Client: "NewPackwizServiceClient", Scope: "modpacks/create", Class: ClassExclude, Build: PanelBuildProductRPCs},
 	{Procedure: "/carbonpanel.v1.PlayerService/BanPlayer", Service: "carbonpanel.v1.PlayerService", Method: "BanPlayer", Client: "NewPlayerServiceClient", Scope: "players/moderate[server_id]", Class: ClassExclude, Build: PanelBuildPostStable},
 	{Procedure: "/carbonpanel.v1.PlayerService/BulkPlayerAction", Service: "carbonpanel.v1.PlayerService", Method: "BulkPlayerAction", Client: "NewPlayerServiceClient", Scope: "players/bulk[server_id]", Class: ClassExclude, Build: PanelBuildPostStable},

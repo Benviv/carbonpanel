@@ -1,36 +1,108 @@
 // SPDX-License-Identifier: MPL-2.0
 // Regression coverage for the extracted Studio version-migration workflow:
-// outgoing requests (URL, method, headers and body) must stay byte-identical
-// for simulate and apply, the report is returned unchanged, failures surface
-// the HTTP status, and the route's error-message fallback is preserved.
-import { describe, test } from 'node:test';
+// outgoing PackwizService.MigratePack requests must preserve packId, targetMc,
+// targetLoader, apply, and silentCallOptions; proto reports map cleanly onto
+// the Studio shape; Connect errors strip prefixes and empty failures fall back.
+import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+// @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
+import { mock } from 'bun:test';
 
-import {
-	MIGRATION_FAILURE_MESSAGE,
-	migrationErrorMessage,
-	runMigration,
-	type ApiFetch,
-	type MigrationReport,
-	type MigrationRequest
-} from './migration';
+import type { MigrationReport, MigrationRequest } from './migration';
 
-interface RecordedRequest {
-	url: string;
-	init?: RequestInit;
-}
+mock.module('$app/navigation', () => ({
+	goto: () => Promise.resolve(),
+	invalidateAll: () => Promise.resolve(),
+	onNavigate: () => {},
+	beforeNavigate: () => {},
+	afterNavigate: () => {},
+	pushState: () => {},
+	replaceState: () => {},
+	preloadData: () => Promise.resolve()
+}));
+mock.module('$app/paths', () => ({
+	resolve: (path: string) => path,
+	asset: (path: string) => path
+}));
+mock.module('$app/env', () => ({ browser: false }));
+mock.module('$app/state', () => ({
+	page: { url: new URL('http://localhost/'), params: {}, data: {} }
+}));
+mock.module('svelte-sonner', () => ({
+	toast: { error: () => {}, success: () => {}, info: () => {} }
+}));
 
-function transport(handler: (url: string, init?: RequestInit) => Response) {
-	const requests: RecordedRequest[] = [];
-	const apiFetch: ApiFetch = (input, init) => {
-		const url = typeof input === 'string' ? input : String(input);
-		requests.push({ url, init });
-		return handler(url, init);
+const { Code, ConnectError } = await import('@connectrpc/connect');
+const { rpcClient, silentCallOptions } = await import('$lib/api/rpc-client');
+const { MIGRATION_FAILURE_MESSAGE, migrationErrorMessage, runMigration } =
+	await import('./migration');
+
+const originalPackwizClient = rpcClient.packwiz;
+
+function stubMigratePack(
+	handler: (
+		request: { packId: string; targetMc: string; targetLoader: string; apply: boolean },
+		options?: unknown
+	) => Promise<{ report?: unknown }>
+) {
+	const calls: Array<{
+		request: { packId: string; targetMc: string; targetLoader: string; apply: boolean };
+		options?: unknown;
+	}> = [];
+	(rpcClient as unknown as { packwiz: Record<string, unknown> }).packwiz = {
+		migratePack: async (
+			request: { packId: string; targetMc: string; targetLoader: string; apply: boolean },
+			options?: unknown
+		) => {
+			calls.push({ request, options });
+			return handler(request, options);
+		}
 	};
-	return { apiFetch, requests };
+	return calls;
 }
 
-function report(overrides: Partial<MigrationReport> = {}): MigrationReport {
+afterEach(() => {
+	(rpcClient as unknown as { packwiz: typeof originalPackwizClient }).packwiz =
+		originalPackwizClient;
+});
+
+function protoReport(overrides: Record<string, unknown> = {}) {
+	return {
+		packId: 'pack-1',
+		currentMc: '1.20.1',
+		currentLoader: 'fabric',
+		targetMc: '1.21.1',
+		targetLoader: 'fabric',
+		totalMods: 2,
+		compatibleCount: 1,
+		incompatibleCount: 1,
+		mods: [
+			{
+				slug: 'ok-mod',
+				name: 'Compatible Mod',
+				platform: 'modrinth',
+				currentVersionId: 'v1',
+				targetVersionId: 'v2',
+				targetFileName: 'ok-2.jar',
+				targetDownloadUrl: 'https://cdn.example/ok-2.jar',
+				compatible: true
+			},
+			{
+				slug: 'stale-mod',
+				name: 'Stale Mod',
+				platform: 'curseforge',
+				currentVersionId: 'v3',
+				targetVersionId: '',
+				targetFileName: '',
+				targetDownloadUrl: '',
+				compatible: false
+			}
+		],
+		...overrides
+	};
+}
+
+function expectedReport(): MigrationReport {
 	return {
 		pack_id: 'pack-1',
 		current_mc: '1.20.1',
@@ -47,6 +119,8 @@ function report(overrides: Partial<MigrationReport> = {}): MigrationReport {
 				platform: 'modrinth',
 				current_version_id: 'v1',
 				target_version_id: 'v2',
+				target_file_name: 'ok-2.jar',
+				target_download_url: 'https://cdn.example/ok-2.jar',
 				compatible: true
 			},
 			{
@@ -56,8 +130,7 @@ function report(overrides: Partial<MigrationReport> = {}): MigrationReport {
 				current_version_id: 'v3',
 				compatible: false
 			}
-		],
-		...overrides
+		]
 	};
 }
 
@@ -70,100 +143,81 @@ function request(overrides: Partial<MigrationRequest> = {}): MigrationRequest {
 	};
 }
 
-const MIGRATE_URL = '/api/v1/packwiz/packs/pack-1/migrate';
-
 describe('studio version migration', () => {
-	test('simulation sends the exact outgoing request and returns the report', async () => {
-		const expected = report();
-		const { apiFetch, requests } = transport(
-			() => new Response(JSON.stringify(expected), { status: 200 })
-		);
+	test('simulation sends the exact RPC request and maps the report', async () => {
+		const calls = stubMigratePack(async () => ({ report: protoReport() }));
 
-		const actual = await runMigration(request(), false, apiFetch);
+		const actual = await runMigration(request(), false);
 
-		assert.deepEqual(actual, expected);
-		assert.equal(requests.length, 1);
-		assert.equal(requests[0].url, MIGRATE_URL);
-		assert.equal(requests[0].init?.method, 'POST');
-		assert.deepEqual(requests[0].init?.headers, { 'Content-Type': 'application/json' });
-		assert.equal(
-			requests[0].init?.body,
-			'{"target_mc":"1.21.1","target_loader":"fabric","apply":false}'
-		);
+		assert.deepEqual(actual, expectedReport());
+		assert.deepEqual(calls, [
+			{
+				request: {
+					packId: 'pack-1',
+					targetMc: '1.21.1',
+					targetLoader: 'fabric',
+					apply: false
+				},
+				options: silentCallOptions
+			}
+		]);
 	});
 
-	test('apply flips only the apply flag in the body', async () => {
-		const { apiFetch, requests } = transport(
-			() => new Response(JSON.stringify(report()), { status: 200 })
-		);
+	test('apply flips only the apply flag in the request', async () => {
+		const calls = stubMigratePack(async () => ({ report: protoReport() }));
 
-		await runMigration(request(), true, apiFetch);
+		await runMigration(request(), true);
 
-		assert.equal(requests.length, 1);
-		assert.equal(requests[0].url, MIGRATE_URL);
-		assert.equal(
-			requests[0].init?.body,
-			'{"target_mc":"1.21.1","target_loader":"fabric","apply":true}'
-		);
+		assert.deepEqual(calls, [
+			{
+				request: {
+					packId: 'pack-1',
+					targetMc: '1.21.1',
+					targetLoader: 'fabric',
+					apply: true
+				},
+				options: silentCallOptions
+			}
+		]);
 	});
 
-	test('preserves loader and target values verbatim in the payload', async () => {
-		const { apiFetch, requests } = transport(
-			() => new Response(JSON.stringify(report()), { status: 200 })
-		);
+	test('preserves loader and target values verbatim in the request', async () => {
+		const calls = stubMigratePack(async () => ({ report: protoReport() }));
 
-		await runMigration(request({ targetMc: '1.21.4', targetLoader: 'NeoForge' }), false, apiFetch);
+		await runMigration(request({ targetMc: '1.21.4', targetLoader: 'NeoForge' }), false);
 
-		assert.equal(
-			requests[0].init?.body,
-			'{"target_mc":"1.21.4","target_loader":"NeoForge","apply":false}'
-		);
+		assert.deepEqual(calls[0].request, {
+			packId: 'pack-1',
+			targetMc: '1.21.4',
+			targetLoader: 'NeoForge',
+			apply: false
+		});
 	});
 
-	test('uses the pack id in the path without touching other characters', async () => {
-		const { apiFetch, requests } = transport(
-			() => new Response(JSON.stringify(report()), { status: 200 })
-		);
-
-		await runMigration(request({ packId: 'pack/with spaces' }), false, apiFetch);
-
-		assert.equal(requests[0].url, '/api/v1/packwiz/packs/pack/with spaces/migrate');
+	test('throws when the response omits report', async () => {
+		stubMigratePack(async () => ({ report: undefined }));
+		await assert.rejects(runMigration(request(), false), /Version migration simulation failed/);
 	});
 
-	test('throws the response message on a failed response', async () => {
-		const { apiFetch } = transport(() => new Response('no', { status: 409 }));
+	test('propagates Connect errors and strips code prefixes in migrationErrorMessage', async () => {
+		stubMigratePack(async () => {
+			throw new ConnectError(
+				'Version migration is not available in the public demo.',
+				Code.FailedPrecondition
+			);
+		});
 
-		await assert.rejects(runMigration(request(), false, apiFetch), (err: unknown) => {
-			assert.ok(err instanceof Error);
-			assert.equal(err.message, 'no');
+		await assert.rejects(runMigration(request(), false), (err: unknown) => {
+			assert.equal(
+				migrationErrorMessage(err),
+				'Version migration is not available in the public demo.'
+			);
 			return true;
 		});
 	});
 
-	test('throws the demo sentence from a JSON refusal envelope', async () => {
-		const { apiFetch } = transport(
-			() =>
-				new Response(
-					JSON.stringify({
-						error: { message: 'Version migration is not available in the public demo.' }
-					}),
-					{ status: 501 }
-				)
-		);
-
-		await assert.rejects(runMigration(request(), false, apiFetch), (err: unknown) => {
-			assert.ok(err instanceof Error);
-			assert.equal(err.message, 'Version migration is not available in the public demo.');
-			assert.doesNotMatch(err.message, /HTTP\s*501|\[unimplemented\]/i);
-			return true;
-		});
-	});
-
-	test('error message keeps the thrown HTTP status', () => {
+	test('error message keeps plain error text and falls back for empty values', () => {
 		assert.equal(migrationErrorMessage(new Error('HTTP 409')), 'HTTP 409');
-	});
-
-	test('error message falls back for non-errors and empty messages', () => {
 		assert.equal(migrationErrorMessage('boom'), MIGRATION_FAILURE_MESSAGE);
 		assert.equal(migrationErrorMessage(undefined), MIGRATION_FAILURE_MESSAGE);
 		assert.equal(migrationErrorMessage(new Error('')), MIGRATION_FAILURE_MESSAGE);

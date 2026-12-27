@@ -37,6 +37,16 @@ service PackwizService {
   rpc DeletePackMod(DeletePackModRequest) returns (DeletePackModResponse);
   // BatchPackMods applies one action to several mods in a pack.
   rpc BatchPackMods(BatchPackModsRequest) returns (BatchPackModsResponse);
+  // CreatePack creates a new Packwiz project.
+  rpc CreatePack(CreatePackRequest) returns (CreatePackResponse);
+  // UpdatePack replaces a pack's metadata and content lists.
+  rpc UpdatePack(UpdatePackRequest) returns (UpdatePackResponse);
+  // SetDatapackFolder moves datapack metadata to a new pack-relative folder.
+  rpc SetDatapackFolder(SetDatapackFolderRequest) returns (SetDatapackFolderResponse);
+  // SetMcVersion previews or applies a Minecraft version change.
+  rpc SetMcVersion(SetMcVersionRequest) returns (SetMcVersionResponse);
+  // MigratePack simulates or applies a Minecraft version and loader migration.
+  rpc MigratePack(MigratePackRequest) returns (MigratePackResponse);
 }
 
 // PackSummary is one entry of the pack list.
@@ -267,4 +277,110 @@ message BatchPackModsResponse {
   bool success = 1;
   int32 count = 2;
   repeated BatchPackModResult results = 3;
+}
+
+// CreatePackRequest carries the initial pack configuration.
+message CreatePackRequest {
+  Pack pack = 1;
+}
+
+// CreatePackResponse returns the newly created pack.
+message CreatePackResponse {
+  Pack pack = 1;
+}
+
+// UpdatePackRequest replaces a pack identified by pack_id.
+message UpdatePackRequest {
+  string pack_id = 1;
+  Pack pack = 2;
+}
+
+// UpdatePackResponse acknowledges a pack update.
+message UpdatePackResponse {
+  bool success = 1;
+}
+
+// SetDatapackFolderRequest sets the pack-relative datapack install folder.
+message SetDatapackFolderRequest {
+  string pack_id = 1;
+  string folder = 2;
+}
+
+// SetDatapackFolderResponse returns the applied datapack folder.
+message SetDatapackFolderResponse {
+  bool success = 1;
+  string folder = 2;
+}
+
+// StaleModInfo marks a mod whose installed version predates a Minecraft version change.
+message StaleModInfo {
+  string slug = 1;
+  string name = 2;
+  string platform = 3;
+  string current_version_id = 4;
+  string reason = 5;
+}
+
+// StaleReport summarizes mods made stale by a Minecraft version change.
+message StaleReport {
+  string pack_id = 1;
+  string previous_mc = 2;
+  string new_mc = 3;
+  repeated StaleModInfo stale_mods = 4;
+  int32 stale_count = 5;
+}
+
+// MigrationModItem describes one mod's compatibility for a target migration.
+message MigrationModItem {
+  string slug = 1;
+  string name = 2;
+  string platform = 3;
+  string current_version_id = 4;
+  string target_version_id = 5;
+  string target_file_name = 6;
+  string target_download_url = 7;
+  bool compatible = 8;
+}
+
+// MigrationReport summarizes a migration dry run or applied migration.
+message MigrationReport {
+  string pack_id = 1;
+  string current_mc = 2;
+  string current_loader = 3;
+  string target_mc = 4;
+  string target_loader = 5;
+  int32 total_mods = 6;
+  int32 compatible_count = 7;
+  int32 incompatible_count = 8;
+  repeated MigrationModItem mods = 9;
+}
+
+// SetMcVersionRequest previews (apply=false) or applies (apply=true) a
+// Minecraft version change for a pack.
+message SetMcVersionRequest {
+  string pack_id = 1;
+  string target_mc = 2;
+  bool apply = 3;
+}
+
+// SetMcVersionResponse reports stale mods and, when applied, the follow-up
+// migration simulation or soft migration_error.
+message SetMcVersionResponse {
+  StaleReport stale = 1;
+  MigrationReport migration = 2;
+  string migration_error = 3;
+}
+
+// MigratePackRequest simulates (apply=false) or applies (apply=true) a target
+// Minecraft version and mod loader migration.
+message MigratePackRequest {
+  string pack_id = 1;
+  string target_mc = 2;
+  string target_loader = 3;
+  bool apply = 4;
+}
+
+// MigratePackResponse returns the migration compatibility report.
+message MigratePackResponse {
+  MigrationReport report = 1;
 }

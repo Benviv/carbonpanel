@@ -17,7 +17,7 @@ import type { Message } from '@bufbuild/protobuf';
 export const file_carbonpanel_v1_packwiz: GenFile =
 	/*@__PURE__*/
 	fileDesc(
-		'ChxjYXJib25wYW5lbC92MS9wYWNrd2l6LnByb3RvEg5jYXJib25wYW5lbC52MSKvAQoLUGFja1N1bW1hcnkSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIOCgZhdXRob3IYAyABKAkSDwoHdmVyc2lvbhgEIAEoCRISCgptY192ZXJzaW9uGAUgASgJEhIKCm1vZF9sb2FkZXIYBiABKAkSFgoObG9hZGVyX3ZlcnNpb24YByABKAkSEQoJbW9kX2NvdW50GAggASgFEhIKCnVwZGF0ZWRfYXQYCSABKAkiuQIKB1BhY2tNb2QSDAoEc2x1ZxgBIAEoCRIMCgRuYW1lGAIgASgJEhEKCWZpbGVfbmFtZRgDIAEoCRIMCgRzaWRlGAQgASgJEhAKCHBsYXRmb3JtGAUgASgJEhIKCnByb2plY3RfaWQYBiABKAkSEgoKdmVyc2lvbl9pZBgHIAEoCRIUCgxkb3dubG9hZF91cmwYCCABKAkSEQoJZmlsZV9zaXplGAkgASgDEg4KBnBpbm5lZBgKIAEoCBIMCgRraW5kGAsgASgJEhAKCG9wdGlvbmFsGAwgASgIEg8KB2RlZmF1bHQYDSABKAgSGgoSb3B0aW9uX2Rlc2NyaXB0aW9uGA4gASgJEgwKBGhhc2gYDyABKAkSEwoLaGFzaF9mb3JtYXQYECABKAkSDgoGc2hhNTEyGBEgASgJIvACCgRQYWNrEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDgoGYXV0aG9yGAMgASgJEg8KB3ZlcnNpb24YBCABKAkSEgoKbWNfdmVyc2lvbhgFIAEoCRISCgptb2RfbG9hZGVyGAYgASgJEhYKDmxvYWRlcl92ZXJzaW9uGAcgASgJEhIKCnVwZGF0ZWRfYXQYCCABKAkSJQoEbW9kcxgJIAMoCzIXLmNhcmJvbnBhbmVsLnYxLlBhY2tNb2QSKgoJZGF0YXBhY2tzGAogAygLMhcuY2FyYm9ucGFuZWwudjEuUGFja01vZBIuCg1yZXNvdXJjZXBhY2tzGAsgAygLMhcuY2FyYm9ucGFuZWwudjEuUGFja01vZBIsCgtzaGFkZXJwYWNrcxgMIAMoCzIXLmNhcmJvbnBhbmVsLnYxLlBhY2tNb2QSFwoPZGF0YXBhY2tfZm9sZGVyGA0gASgJEg8KB29wdGlvbnMYDiABKAkiuwIKClBhY2tVcGRhdGUSDAoEc2x1ZxgBIAEoCRIMCgRuYW1lGAIgASgJEgwKBGtpbmQYAyABKAkSEAoIcGxhdGZvcm0YBCABKAkSGgoSY3VycmVudF92ZXJzaW9uX2lkGAUgASgJEhkKEWxhdGVzdF92ZXJzaW9uX2lkGAYgASgJEhgKEGxhdGVzdF9maWxlX25hbWUYByABKAkSGwoTbGF0ZXN0X2Rvd25sb2FkX3VybBgIIAEoCRIaChJsYXRlc3RfaGFzaF9mb3JtYXQYCSABKAkSEwoLbGF0ZXN0X2hhc2gYCiABKAkSFQoNbGF0ZXN0X3NoYTUxMhgLIAEoCRIRCgljaGFuZ2Vsb2cYDCABKAkSGAoQdXBkYXRlX2F2YWlsYWJsZRgNIAEoCBIOCgZwaW5uZWQYDiABKAgiEgoQTGlzdFBhY2tzUmVxdWVzdCI/ChFMaXN0UGFja3NSZXNwb25zZRIqCgVwYWNrcxgBIAMoCzIbLmNhcmJvbnBhbmVsLnYxLlBhY2tTdW1tYXJ5IiEKDkdldFBhY2tSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkiNQoPR2V0UGFja1Jlc3BvbnNlEiIKBHBhY2sYASABKAsyFC5jYXJib25wYW5lbC52MS5QYWNrIjEKEENsb25lUGFja1JlcXVlc3QSDwoHcGFja19pZBgBIAEoCRIMCgRuYW1lGAIgASgJIjcKEUNsb25lUGFja1Jlc3BvbnNlEiIKBHBhY2sYASABKAsyFC5jYXJib25wYW5lbC52MS5QYWNrIiUKElJlZnJlc2hQYWNrUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJIjcKE1JlZnJlc2hQYWNrUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBIPCgdtZXNzYWdlGAIgASgJIjQKE0NoZWNrVXBkYXRlc1JlcXVlc3QSDwoHcGFja19pZBgBIAEoCRIMCgRraW5kGAIgASgJIkMKFENoZWNrVXBkYXRlc1Jlc3BvbnNlEisKB3VwZGF0ZXMYASADKAsyGi5jYXJib25wYW5lbC52MS5QYWNrVXBkYXRlIiQKEURlbGV0ZVBhY2tSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkiJQoSRGVsZXRlUGFja1Jlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgijAEKEUFkZFBhY2tNb2RSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkSJAoDbW9kGAIgASgLMhcuY2FyYm9ucGFuZWwudjEuUGFja01vZBIcChRyZXNvbHZlX2RlcGVuZGVuY2llcxgDIAEoCBIOCgZsb2FkZXIYBCABKAkSEgoKbWNfdmVyc2lvbhgFIAEoCSJ1ChFQYWNrRGVwZW5kZW5jeVJlZhISCgpwcm9qZWN0X2lkGAEgASgJEhIKCnZlcnNpb25faWQYAiABKAkSDQoFdGl0bGUYAyABKAkSFwoPZGVwZW5kZW5jeV90eXBlGAQgASgJEhAKCHBsYXRmb3JtGAUgASgJIrwBChJBZGRQYWNrTW9kUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBIYChBkZXBlbmRlbmN5X2Vycm9yGAIgASgJEjMKEmFkZGVkX2RlcGVuZGVuY2llcxgDIAMoCzIXLmNhcmJvbnBhbmVsLnYxLlBhY2tNb2QSDwoHc2tpcHBlZBgEIAMoCRI1Cgp1bnJlc29sdmVkGAUgAygLMiEuY2FyYm9ucGFuZWwudjEuUGFja0RlcGVuZGVuY3lSZWYieAoQQWRkVXJsTW9kUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSEQoJZmlsZV9uYW1lGAMgASgJEhQKDGRvd25sb2FkX3VybBgEIAEoCRIMCgRzaWRlGAUgASgJEg4KBnBpbm5lZBgGIAEoCCI5ChFBZGRVcmxNb2RSZXNwb25zZRIkCgNtb2QYASABKAsyFy5jYXJib25wYW5lbC52MS5QYWNrTW9kIlMKFFVwZGF0ZVBhY2tNb2RSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkSDAoEc2x1ZxgCIAEoCRIMCgRzaWRlGAMgASgJEg4KBnBpbm5lZBgEIAEoCCIoChVVcGRhdGVQYWNrTW9kUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCCI1ChREZWxldGVQYWNrTW9kUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEgwKBHNsdWcYAiABKAkiKAoVRGVsZXRlUGFja01vZFJlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgiVAoUQmF0Y2hQYWNrTW9kc1JlcXVlc3QSDwoHcGFja19pZBgBIAEoCRIOCgZhY3Rpb24YAiABKAkSDQoFc2x1Z3MYAyADKAkSDAoEc2lkZRgEIAEoCSJYChJCYXRjaFBhY2tNb2RSZXN1bHQSDAoEc2x1ZxgBIAEoCRIPCgdzdWNjZXNzGAIgASgIEg8KB21lc3NhZ2UYAyABKAkSEgoKZXJyb3JfY29kZRgEIAEoCSJsChVCYXRjaFBhY2tNb2RzUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBINCgVjb3VudBgCIAEoBRIzCgdyZXN1bHRzGAMgAygLMiIuY2FyYm9ucGFuZWwudjEuQmF0Y2hQYWNrTW9kUmVzdWx0MskHCg5QYWNrd2l6U2VydmljZRJQCglMaXN0UGFja3MSIC5jYXJib25wYW5lbC52MS5MaXN0UGFja3NSZXF1ZXN0GiEuY2FyYm9ucGFuZWwudjEuTGlzdFBhY2tzUmVzcG9uc2USSgoHR2V0UGFjaxIeLmNhcmJvbnBhbmVsLnYxLkdldFBhY2tSZXF1ZXN0Gh8uY2FyYm9ucGFuZWwudjEuR2V0UGFja1Jlc3BvbnNlElAKCUNsb25lUGFjaxIgLmNhcmJvbnBhbmVsLnYxLkNsb25lUGFja1JlcXVlc3QaIS5jYXJib25wYW5lbC52MS5DbG9uZVBhY2tSZXNwb25zZRJWCgtSZWZyZXNoUGFjaxIiLmNhcmJvbnBhbmVsLnYxLlJlZnJlc2hQYWNrUmVxdWVzdBojLmNhcmJvbnBhbmVsLnYxLlJlZnJlc2hQYWNrUmVzcG9uc2USWQoMQ2hlY2tVcGRhdGVzEiMuY2FyYm9ucGFuZWwudjEuQ2hlY2tVcGRhdGVzUmVxdWVzdBokLmNhcmJvbnBhbmVsLnYxLkNoZWNrVXBkYXRlc1Jlc3BvbnNlElMKCkRlbGV0ZVBhY2sSIS5jYXJib25wYW5lbC52MS5EZWxldGVQYWNrUmVxdWVzdBoiLmNhcmJvbnBhbmVsLnYxLkRlbGV0ZVBhY2tSZXNwb25zZRJTCgpBZGRQYWNrTW9kEiEuY2FyYm9ucGFuZWwudjEuQWRkUGFja01vZFJlcXVlc3QaIi5jYXJib25wYW5lbC52MS5BZGRQYWNrTW9kUmVzcG9uc2USUAoJQWRkVXJsTW9kEiAuY2FyYm9ucGFuZWwudjEuQWRkVXJsTW9kUmVxdWVzdBohLmNhcmJvbnBhbmVsLnYxLkFkZFVybE1vZFJlc3BvbnNlElwKDVVwZGF0ZVBhY2tNb2QSJC5jYXJib25wYW5lbC52MS5VcGRhdGVQYWNrTW9kUmVxdWVzdBolLmNhcmJvbnBhbmVsLnYxLlVwZGF0ZVBhY2tNb2RSZXNwb25zZRJcCg1EZWxldGVQYWNrTW9kEiQuY2FyYm9ucGFuZWwudjEuRGVsZXRlUGFja01vZFJlcXVlc3QaJS5jYXJib25wYW5lbC52MS5EZWxldGVQYWNrTW9kUmVzcG9uc2USXAoNQmF0Y2hQYWNrTW9kcxIkLmNhcmJvbnBhbmVsLnYxLkJhdGNoUGFja01vZHNSZXF1ZXN0GiUuY2FyYm9ucGFuZWwudjEuQmF0Y2hQYWNrTW9kc1Jlc3BvbnNlQkhaRmdpdGh1Yi5jb20vYXRoTmRldi9jYXJib24tcGFuZWwvcGtnL3Byb3RvL2NhcmJvbnBhbmVsL3YxO2NhcmJvbnBhbmVsdjFiBnByb3RvMw'
+		'ChxjYXJib25wYW5lbC92MS9wYWNrd2l6LnByb3RvEg5jYXJib25wYW5lbC52MSKvAQoLUGFja1N1bW1hcnkSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIOCgZhdXRob3IYAyABKAkSDwoHdmVyc2lvbhgEIAEoCRISCgptY192ZXJzaW9uGAUgASgJEhIKCm1vZF9sb2FkZXIYBiABKAkSFgoObG9hZGVyX3ZlcnNpb24YByABKAkSEQoJbW9kX2NvdW50GAggASgFEhIKCnVwZGF0ZWRfYXQYCSABKAkiuQIKB1BhY2tNb2QSDAoEc2x1ZxgBIAEoCRIMCgRuYW1lGAIgASgJEhEKCWZpbGVfbmFtZRgDIAEoCRIMCgRzaWRlGAQgASgJEhAKCHBsYXRmb3JtGAUgASgJEhIKCnByb2plY3RfaWQYBiABKAkSEgoKdmVyc2lvbl9pZBgHIAEoCRIUCgxkb3dubG9hZF91cmwYCCABKAkSEQoJZmlsZV9zaXplGAkgASgDEg4KBnBpbm5lZBgKIAEoCBIMCgRraW5kGAsgASgJEhAKCG9wdGlvbmFsGAwgASgIEg8KB2RlZmF1bHQYDSABKAgSGgoSb3B0aW9uX2Rlc2NyaXB0aW9uGA4gASgJEgwKBGhhc2gYDyABKAkSEwoLaGFzaF9mb3JtYXQYECABKAkSDgoGc2hhNTEyGBEgASgJIvACCgRQYWNrEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDgoGYXV0aG9yGAMgASgJEg8KB3ZlcnNpb24YBCABKAkSEgoKbWNfdmVyc2lvbhgFIAEoCRISCgptb2RfbG9hZGVyGAYgASgJEhYKDmxvYWRlcl92ZXJzaW9uGAcgASgJEhIKCnVwZGF0ZWRfYXQYCCABKAkSJQoEbW9kcxgJIAMoCzIXLmNhcmJvbnBhbmVsLnYxLlBhY2tNb2QSKgoJZGF0YXBhY2tzGAogAygLMhcuY2FyYm9ucGFuZWwudjEuUGFja01vZBIuCg1yZXNvdXJjZXBhY2tzGAsgAygLMhcuY2FyYm9ucGFuZWwudjEuUGFja01vZBIsCgtzaGFkZXJwYWNrcxgMIAMoCzIXLmNhcmJvbnBhbmVsLnYxLlBhY2tNb2QSFwoPZGF0YXBhY2tfZm9sZGVyGA0gASgJEg8KB29wdGlvbnMYDiABKAkiuwIKClBhY2tVcGRhdGUSDAoEc2x1ZxgBIAEoCRIMCgRuYW1lGAIgASgJEgwKBGtpbmQYAyABKAkSEAoIcGxhdGZvcm0YBCABKAkSGgoSY3VycmVudF92ZXJzaW9uX2lkGAUgASgJEhkKEWxhdGVzdF92ZXJzaW9uX2lkGAYgASgJEhgKEGxhdGVzdF9maWxlX25hbWUYByABKAkSGwoTbGF0ZXN0X2Rvd25sb2FkX3VybBgIIAEoCRIaChJsYXRlc3RfaGFzaF9mb3JtYXQYCSABKAkSEwoLbGF0ZXN0X2hhc2gYCiABKAkSFQoNbGF0ZXN0X3NoYTUxMhgLIAEoCRIRCgljaGFuZ2Vsb2cYDCABKAkSGAoQdXBkYXRlX2F2YWlsYWJsZRgNIAEoCBIOCgZwaW5uZWQYDiABKAgiEgoQTGlzdFBhY2tzUmVxdWVzdCI/ChFMaXN0UGFja3NSZXNwb25zZRIqCgVwYWNrcxgBIAMoCzIbLmNhcmJvbnBhbmVsLnYxLlBhY2tTdW1tYXJ5IiEKDkdldFBhY2tSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkiNQoPR2V0UGFja1Jlc3BvbnNlEiIKBHBhY2sYASABKAsyFC5jYXJib25wYW5lbC52MS5QYWNrIjEKEENsb25lUGFja1JlcXVlc3QSDwoHcGFja19pZBgBIAEoCRIMCgRuYW1lGAIgASgJIjcKEUNsb25lUGFja1Jlc3BvbnNlEiIKBHBhY2sYASABKAsyFC5jYXJib25wYW5lbC52MS5QYWNrIiUKElJlZnJlc2hQYWNrUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJIjcKE1JlZnJlc2hQYWNrUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBIPCgdtZXNzYWdlGAIgASgJIjQKE0NoZWNrVXBkYXRlc1JlcXVlc3QSDwoHcGFja19pZBgBIAEoCRIMCgRraW5kGAIgASgJIkMKFENoZWNrVXBkYXRlc1Jlc3BvbnNlEisKB3VwZGF0ZXMYASADKAsyGi5jYXJib25wYW5lbC52MS5QYWNrVXBkYXRlIiQKEURlbGV0ZVBhY2tSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkiJQoSRGVsZXRlUGFja1Jlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgijAEKEUFkZFBhY2tNb2RSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkSJAoDbW9kGAIgASgLMhcuY2FyYm9ucGFuZWwudjEuUGFja01vZBIcChRyZXNvbHZlX2RlcGVuZGVuY2llcxgDIAEoCBIOCgZsb2FkZXIYBCABKAkSEgoKbWNfdmVyc2lvbhgFIAEoCSJ1ChFQYWNrRGVwZW5kZW5jeVJlZhISCgpwcm9qZWN0X2lkGAEgASgJEhIKCnZlcnNpb25faWQYAiABKAkSDQoFdGl0bGUYAyABKAkSFwoPZGVwZW5kZW5jeV90eXBlGAQgASgJEhAKCHBsYXRmb3JtGAUgASgJIrwBChJBZGRQYWNrTW9kUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBIYChBkZXBlbmRlbmN5X2Vycm9yGAIgASgJEjMKEmFkZGVkX2RlcGVuZGVuY2llcxgDIAMoCzIXLmNhcmJvbnBhbmVsLnYxLlBhY2tNb2QSDwoHc2tpcHBlZBgEIAMoCRI1Cgp1bnJlc29sdmVkGAUgAygLMiEuY2FyYm9ucGFuZWwudjEuUGFja0RlcGVuZGVuY3lSZWYieAoQQWRkVXJsTW9kUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSEQoJZmlsZV9uYW1lGAMgASgJEhQKDGRvd25sb2FkX3VybBgEIAEoCRIMCgRzaWRlGAUgASgJEg4KBnBpbm5lZBgGIAEoCCI5ChFBZGRVcmxNb2RSZXNwb25zZRIkCgNtb2QYASABKAsyFy5jYXJib25wYW5lbC52MS5QYWNrTW9kIlMKFFVwZGF0ZVBhY2tNb2RSZXF1ZXN0Eg8KB3BhY2tfaWQYASABKAkSDAoEc2x1ZxgCIAEoCRIMCgRzaWRlGAMgASgJEg4KBnBpbm5lZBgEIAEoCCIoChVVcGRhdGVQYWNrTW9kUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCCI1ChREZWxldGVQYWNrTW9kUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEgwKBHNsdWcYAiABKAkiKAoVRGVsZXRlUGFja01vZFJlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgiVAoUQmF0Y2hQYWNrTW9kc1JlcXVlc3QSDwoHcGFja19pZBgBIAEoCRIOCgZhY3Rpb24YAiABKAkSDQoFc2x1Z3MYAyADKAkSDAoEc2lkZRgEIAEoCSJYChJCYXRjaFBhY2tNb2RSZXN1bHQSDAoEc2x1ZxgBIAEoCRIPCgdzdWNjZXNzGAIgASgIEg8KB21lc3NhZ2UYAyABKAkSEgoKZXJyb3JfY29kZRgEIAEoCSJsChVCYXRjaFBhY2tNb2RzUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBINCgVjb3VudBgCIAEoBRIzCgdyZXN1bHRzGAMgAygLMiIuY2FyYm9ucGFuZWwudjEuQmF0Y2hQYWNrTW9kUmVzdWx0IjcKEUNyZWF0ZVBhY2tSZXF1ZXN0EiIKBHBhY2sYASABKAsyFC5jYXJib25wYW5lbC52MS5QYWNrIjgKEkNyZWF0ZVBhY2tSZXNwb25zZRIiCgRwYWNrGAEgASgLMhQuY2FyYm9ucGFuZWwudjEuUGFjayJIChFVcGRhdGVQYWNrUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEiIKBHBhY2sYAiABKAsyFC5jYXJib25wYW5lbC52MS5QYWNrIiUKElVwZGF0ZVBhY2tSZXNwb25zZRIPCgdzdWNjZXNzGAEgASgIIjsKGFNldERhdGFwYWNrRm9sZGVyUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEg4KBmZvbGRlchgCIAEoCSI8ChlTZXREYXRhcGFja0ZvbGRlclJlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgSDgoGZm9sZGVyGAIgASgJImgKDFN0YWxlTW9kSW5mbxIMCgRzbHVnGAEgASgJEgwKBG5hbWUYAiABKAkSEAoIcGxhdGZvcm0YAyABKAkSGgoSY3VycmVudF92ZXJzaW9uX2lkGAQgASgJEg4KBnJlYXNvbhgFIAEoCSKKAQoLU3RhbGVSZXBvcnQSDwoHcGFja19pZBgBIAEoCRITCgtwcmV2aW91c19tYxgCIAEoCRIOCgZuZXdfbWMYAyABKAkSMAoKc3RhbGVfbW9kcxgEIAMoCzIcLmNhcmJvbnBhbmVsLnYxLlN0YWxlTW9kSW5mbxITCgtzdGFsZV9jb3VudBgFIAEoBSLCAQoQTWlncmF0aW9uTW9kSXRlbRIMCgRzbHVnGAEgASgJEgwKBG5hbWUYAiABKAkSEAoIcGxhdGZvcm0YAyABKAkSGgoSY3VycmVudF92ZXJzaW9uX2lkGAQgASgJEhkKEXRhcmdldF92ZXJzaW9uX2lkGAUgASgJEhgKEHRhcmdldF9maWxlX25hbWUYBiABKAkSGwoTdGFyZ2V0X2Rvd25sb2FkX3VybBgHIAEoCRISCgpjb21wYXRpYmxlGAggASgIIvIBCg9NaWdyYXRpb25SZXBvcnQSDwoHcGFja19pZBgBIAEoCRISCgpjdXJyZW50X21jGAIgASgJEhYKDmN1cnJlbnRfbG9hZGVyGAMgASgJEhEKCXRhcmdldF9tYxgEIAEoCRIVCg10YXJnZXRfbG9hZGVyGAUgASgJEhIKCnRvdGFsX21vZHMYBiABKAUSGAoQY29tcGF0aWJsZV9jb3VudBgHIAEoBRIaChJpbmNvbXBhdGlibGVfY291bnQYCCABKAUSLgoEbW9kcxgJIAMoCzIgLmNhcmJvbnBhbmVsLnYxLk1pZ3JhdGlvbk1vZEl0ZW0iSAoTU2V0TWNWZXJzaW9uUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEhEKCXRhcmdldF9tYxgCIAEoCRINCgVhcHBseRgDIAEoCCKPAQoUU2V0TWNWZXJzaW9uUmVzcG9uc2USKgoFc3RhbGUYASABKAsyGy5jYXJib25wYW5lbC52MS5TdGFsZVJlcG9ydBIyCgltaWdyYXRpb24YAiABKAsyHy5jYXJib25wYW5lbC52MS5NaWdyYXRpb25SZXBvcnQSFwoPbWlncmF0aW9uX2Vycm9yGAMgASgJIl4KEk1pZ3JhdGVQYWNrUmVxdWVzdBIPCgdwYWNrX2lkGAEgASgJEhEKCXRhcmdldF9tYxgCIAEoCRIVCg10YXJnZXRfbG9hZGVyGAMgASgJEg0KBWFwcGx5GAQgASgIIkYKE01pZ3JhdGVQYWNrUmVzcG9uc2USLwoGcmVwb3J0GAEgASgLMh8uY2FyYm9ucGFuZWwudjEuTWlncmF0aW9uUmVwb3J0MpALCg5QYWNrd2l6U2VydmljZRJQCglMaXN0UGFja3MSIC5jYXJib25wYW5lbC52MS5MaXN0UGFja3NSZXF1ZXN0GiEuY2FyYm9ucGFuZWwudjEuTGlzdFBhY2tzUmVzcG9uc2USSgoHR2V0UGFjaxIeLmNhcmJvbnBhbmVsLnYxLkdldFBhY2tSZXF1ZXN0Gh8uY2FyYm9ucGFuZWwudjEuR2V0UGFja1Jlc3BvbnNlElAKCUNsb25lUGFjaxIgLmNhcmJvbnBhbmVsLnYxLkNsb25lUGFja1JlcXVlc3QaIS5jYXJib25wYW5lbC52MS5DbG9uZVBhY2tSZXNwb25zZRJWCgtSZWZyZXNoUGFjaxIiLmNhcmJvbnBhbmVsLnYxLlJlZnJlc2hQYWNrUmVxdWVzdBojLmNhcmJvbnBhbmVsLnYxLlJlZnJlc2hQYWNrUmVzcG9uc2USWQoMQ2hlY2tVcGRhdGVzEiMuY2FyYm9ucGFuZWwudjEuQ2hlY2tVcGRhdGVzUmVxdWVzdBokLmNhcmJvbnBhbmVsLnYxLkNoZWNrVXBkYXRlc1Jlc3BvbnNlElMKCkRlbGV0ZVBhY2sSIS5jYXJib25wYW5lbC52MS5EZWxldGVQYWNrUmVxdWVzdBoiLmNhcmJvbnBhbmVsLnYxLkRlbGV0ZVBhY2tSZXNwb25zZRJTCgpBZGRQYWNrTW9kEiEuY2FyYm9ucGFuZWwudjEuQWRkUGFja01vZFJlcXVlc3QaIi5jYXJib25wYW5lbC52MS5BZGRQYWNrTW9kUmVzcG9uc2USUAoJQWRkVXJsTW9kEiAuY2FyYm9ucGFuZWwudjEuQWRkVXJsTW9kUmVxdWVzdBohLmNhcmJvbnBhbmVsLnYxLkFkZFVybE1vZFJlc3BvbnNlElwKDVVwZGF0ZVBhY2tNb2QSJC5jYXJib25wYW5lbC52MS5VcGRhdGVQYWNrTW9kUmVxdWVzdBolLmNhcmJvbnBhbmVsLnYxLlVwZGF0ZVBhY2tNb2RSZXNwb25zZRJcCg1EZWxldGVQYWNrTW9kEiQuY2FyYm9ucGFuZWwudjEuRGVsZXRlUGFja01vZFJlcXVlc3QaJS5jYXJib25wYW5lbC52MS5EZWxldGVQYWNrTW9kUmVzcG9uc2USXAoNQmF0Y2hQYWNrTW9kcxIkLmNhcmJvbnBhbmVsLnYxLkJhdGNoUGFja01vZHNSZXF1ZXN0GiUuY2FyYm9ucGFuZWwudjEuQmF0Y2hQYWNrTW9kc1Jlc3BvbnNlElMKCkNyZWF0ZVBhY2sSIS5jYXJib25wYW5lbC52MS5DcmVhdGVQYWNrUmVxdWVzdBoiLmNhcmJvbnBhbmVsLnYxLkNyZWF0ZVBhY2tSZXNwb25zZRJTCgpVcGRhdGVQYWNrEiEuY2FyYm9ucGFuZWwudjEuVXBkYXRlUGFja1JlcXVlc3QaIi5jYXJib25wYW5lbC52MS5VcGRhdGVQYWNrUmVzcG9uc2USaAoRU2V0RGF0YXBhY2tGb2xkZXISKC5jYXJib25wYW5lbC52MS5TZXREYXRhcGFja0ZvbGRlclJlcXVlc3QaKS5jYXJib25wYW5lbC52MS5TZXREYXRhcGFja0ZvbGRlclJlc3BvbnNlElkKDFNldE1jVmVyc2lvbhIjLmNhcmJvbnBhbmVsLnYxLlNldE1jVmVyc2lvblJlcXVlc3QaJC5jYXJib25wYW5lbC52MS5TZXRNY1ZlcnNpb25SZXNwb25zZRJWCgtNaWdyYXRlUGFjaxIiLmNhcmJvbnBhbmVsLnYxLk1pZ3JhdGVQYWNrUmVxdWVzdBojLmNhcmJvbnBhbmVsLnYxLk1pZ3JhdGVQYWNrUmVzcG9uc2VCSFpGZ2l0aHViLmNvbS9hdGhOZGV2L2NhcmJvbi1wYW5lbC9wa2cvcHJvdG8vY2FyYm9ucGFuZWwvdjE7Y2FyYm9ucGFuZWx2MWIGcHJvdG8z'
 	);
 
 /**
@@ -996,6 +996,454 @@ export const BatchPackModsResponseSchema: GenMessage<BatchPackModsResponse> =
 	messageDesc(file_carbonpanel_v1_packwiz, 27);
 
 /**
+ * CreatePackRequest carries the initial pack configuration.
+ *
+ * @generated from message carbonpanel.v1.CreatePackRequest
+ */
+export type CreatePackRequest = Message<'carbonpanel.v1.CreatePackRequest'> & {
+	/**
+	 * @generated from field: carbonpanel.v1.Pack pack = 1;
+	 */
+	pack?: Pack | undefined;
+};
+
+/**
+ * Describes the message carbonpanel.v1.CreatePackRequest.
+ * Use `create(CreatePackRequestSchema)` to create a new message.
+ */
+export const CreatePackRequestSchema: GenMessage<CreatePackRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 28);
+
+/**
+ * CreatePackResponse returns the newly created pack.
+ *
+ * @generated from message carbonpanel.v1.CreatePackResponse
+ */
+export type CreatePackResponse = Message<'carbonpanel.v1.CreatePackResponse'> & {
+	/**
+	 * @generated from field: carbonpanel.v1.Pack pack = 1;
+	 */
+	pack?: Pack | undefined;
+};
+
+/**
+ * Describes the message carbonpanel.v1.CreatePackResponse.
+ * Use `create(CreatePackResponseSchema)` to create a new message.
+ */
+export const CreatePackResponseSchema: GenMessage<CreatePackResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 29);
+
+/**
+ * UpdatePackRequest replaces a pack identified by pack_id.
+ *
+ * @generated from message carbonpanel.v1.UpdatePackRequest
+ */
+export type UpdatePackRequest = Message<'carbonpanel.v1.UpdatePackRequest'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+
+	/**
+	 * @generated from field: carbonpanel.v1.Pack pack = 2;
+	 */
+	pack?: Pack | undefined;
+};
+
+/**
+ * Describes the message carbonpanel.v1.UpdatePackRequest.
+ * Use `create(UpdatePackRequestSchema)` to create a new message.
+ */
+export const UpdatePackRequestSchema: GenMessage<UpdatePackRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 30);
+
+/**
+ * UpdatePackResponse acknowledges a pack update.
+ *
+ * @generated from message carbonpanel.v1.UpdatePackResponse
+ */
+export type UpdatePackResponse = Message<'carbonpanel.v1.UpdatePackResponse'> & {
+	/**
+	 * @generated from field: bool success = 1;
+	 */
+	success: boolean;
+};
+
+/**
+ * Describes the message carbonpanel.v1.UpdatePackResponse.
+ * Use `create(UpdatePackResponseSchema)` to create a new message.
+ */
+export const UpdatePackResponseSchema: GenMessage<UpdatePackResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 31);
+
+/**
+ * SetDatapackFolderRequest sets the pack-relative datapack install folder.
+ *
+ * @generated from message carbonpanel.v1.SetDatapackFolderRequest
+ */
+export type SetDatapackFolderRequest = Message<'carbonpanel.v1.SetDatapackFolderRequest'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+
+	/**
+	 * @generated from field: string folder = 2;
+	 */
+	folder: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.SetDatapackFolderRequest.
+ * Use `create(SetDatapackFolderRequestSchema)` to create a new message.
+ */
+export const SetDatapackFolderRequestSchema: GenMessage<SetDatapackFolderRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 32);
+
+/**
+ * SetDatapackFolderResponse returns the applied datapack folder.
+ *
+ * @generated from message carbonpanel.v1.SetDatapackFolderResponse
+ */
+export type SetDatapackFolderResponse = Message<'carbonpanel.v1.SetDatapackFolderResponse'> & {
+	/**
+	 * @generated from field: bool success = 1;
+	 */
+	success: boolean;
+
+	/**
+	 * @generated from field: string folder = 2;
+	 */
+	folder: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.SetDatapackFolderResponse.
+ * Use `create(SetDatapackFolderResponseSchema)` to create a new message.
+ */
+export const SetDatapackFolderResponseSchema: GenMessage<SetDatapackFolderResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 33);
+
+/**
+ * StaleModInfo marks a mod whose installed version predates a Minecraft version change.
+ *
+ * @generated from message carbonpanel.v1.StaleModInfo
+ */
+export type StaleModInfo = Message<'carbonpanel.v1.StaleModInfo'> & {
+	/**
+	 * @generated from field: string slug = 1;
+	 */
+	slug: string;
+
+	/**
+	 * @generated from field: string name = 2;
+	 */
+	name: string;
+
+	/**
+	 * @generated from field: string platform = 3;
+	 */
+	platform: string;
+
+	/**
+	 * @generated from field: string current_version_id = 4;
+	 */
+	currentVersionId: string;
+
+	/**
+	 * @generated from field: string reason = 5;
+	 */
+	reason: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.StaleModInfo.
+ * Use `create(StaleModInfoSchema)` to create a new message.
+ */
+export const StaleModInfoSchema: GenMessage<StaleModInfo> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 34);
+
+/**
+ * StaleReport summarizes mods made stale by a Minecraft version change.
+ *
+ * @generated from message carbonpanel.v1.StaleReport
+ */
+export type StaleReport = Message<'carbonpanel.v1.StaleReport'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+
+	/**
+	 * @generated from field: string previous_mc = 2;
+	 */
+	previousMc: string;
+
+	/**
+	 * @generated from field: string new_mc = 3;
+	 */
+	newMc: string;
+
+	/**
+	 * @generated from field: repeated carbonpanel.v1.StaleModInfo stale_mods = 4;
+	 */
+	staleMods: StaleModInfo[];
+
+	/**
+	 * @generated from field: int32 stale_count = 5;
+	 */
+	staleCount: number;
+};
+
+/**
+ * Describes the message carbonpanel.v1.StaleReport.
+ * Use `create(StaleReportSchema)` to create a new message.
+ */
+export const StaleReportSchema: GenMessage<StaleReport> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 35);
+
+/**
+ * MigrationModItem describes one mod's compatibility for a target migration.
+ *
+ * @generated from message carbonpanel.v1.MigrationModItem
+ */
+export type MigrationModItem = Message<'carbonpanel.v1.MigrationModItem'> & {
+	/**
+	 * @generated from field: string slug = 1;
+	 */
+	slug: string;
+
+	/**
+	 * @generated from field: string name = 2;
+	 */
+	name: string;
+
+	/**
+	 * @generated from field: string platform = 3;
+	 */
+	platform: string;
+
+	/**
+	 * @generated from field: string current_version_id = 4;
+	 */
+	currentVersionId: string;
+
+	/**
+	 * @generated from field: string target_version_id = 5;
+	 */
+	targetVersionId: string;
+
+	/**
+	 * @generated from field: string target_file_name = 6;
+	 */
+	targetFileName: string;
+
+	/**
+	 * @generated from field: string target_download_url = 7;
+	 */
+	targetDownloadUrl: string;
+
+	/**
+	 * @generated from field: bool compatible = 8;
+	 */
+	compatible: boolean;
+};
+
+/**
+ * Describes the message carbonpanel.v1.MigrationModItem.
+ * Use `create(MigrationModItemSchema)` to create a new message.
+ */
+export const MigrationModItemSchema: GenMessage<MigrationModItem> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 36);
+
+/**
+ * MigrationReport summarizes a migration dry run or applied migration.
+ *
+ * @generated from message carbonpanel.v1.MigrationReport
+ */
+export type MigrationReport = Message<'carbonpanel.v1.MigrationReport'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+
+	/**
+	 * @generated from field: string current_mc = 2;
+	 */
+	currentMc: string;
+
+	/**
+	 * @generated from field: string current_loader = 3;
+	 */
+	currentLoader: string;
+
+	/**
+	 * @generated from field: string target_mc = 4;
+	 */
+	targetMc: string;
+
+	/**
+	 * @generated from field: string target_loader = 5;
+	 */
+	targetLoader: string;
+
+	/**
+	 * @generated from field: int32 total_mods = 6;
+	 */
+	totalMods: number;
+
+	/**
+	 * @generated from field: int32 compatible_count = 7;
+	 */
+	compatibleCount: number;
+
+	/**
+	 * @generated from field: int32 incompatible_count = 8;
+	 */
+	incompatibleCount: number;
+
+	/**
+	 * @generated from field: repeated carbonpanel.v1.MigrationModItem mods = 9;
+	 */
+	mods: MigrationModItem[];
+};
+
+/**
+ * Describes the message carbonpanel.v1.MigrationReport.
+ * Use `create(MigrationReportSchema)` to create a new message.
+ */
+export const MigrationReportSchema: GenMessage<MigrationReport> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 37);
+
+/**
+ * SetMcVersionRequest previews (apply=false) or applies (apply=true) a
+ * Minecraft version change for a pack.
+ *
+ * @generated from message carbonpanel.v1.SetMcVersionRequest
+ */
+export type SetMcVersionRequest = Message<'carbonpanel.v1.SetMcVersionRequest'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+
+	/**
+	 * @generated from field: string target_mc = 2;
+	 */
+	targetMc: string;
+
+	/**
+	 * @generated from field: bool apply = 3;
+	 */
+	apply: boolean;
+};
+
+/**
+ * Describes the message carbonpanel.v1.SetMcVersionRequest.
+ * Use `create(SetMcVersionRequestSchema)` to create a new message.
+ */
+export const SetMcVersionRequestSchema: GenMessage<SetMcVersionRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 38);
+
+/**
+ * SetMcVersionResponse reports stale mods and, when applied, the follow-up
+ * migration simulation or soft migration_error.
+ *
+ * @generated from message carbonpanel.v1.SetMcVersionResponse
+ */
+export type SetMcVersionResponse = Message<'carbonpanel.v1.SetMcVersionResponse'> & {
+	/**
+	 * @generated from field: carbonpanel.v1.StaleReport stale = 1;
+	 */
+	stale?: StaleReport | undefined;
+
+	/**
+	 * @generated from field: carbonpanel.v1.MigrationReport migration = 2;
+	 */
+	migration?: MigrationReport | undefined;
+
+	/**
+	 * @generated from field: string migration_error = 3;
+	 */
+	migrationError: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.SetMcVersionResponse.
+ * Use `create(SetMcVersionResponseSchema)` to create a new message.
+ */
+export const SetMcVersionResponseSchema: GenMessage<SetMcVersionResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 39);
+
+/**
+ * MigratePackRequest simulates (apply=false) or applies (apply=true) a target
+ * Minecraft version and mod loader migration.
+ *
+ * @generated from message carbonpanel.v1.MigratePackRequest
+ */
+export type MigratePackRequest = Message<'carbonpanel.v1.MigratePackRequest'> & {
+	/**
+	 * @generated from field: string pack_id = 1;
+	 */
+	packId: string;
+
+	/**
+	 * @generated from field: string target_mc = 2;
+	 */
+	targetMc: string;
+
+	/**
+	 * @generated from field: string target_loader = 3;
+	 */
+	targetLoader: string;
+
+	/**
+	 * @generated from field: bool apply = 4;
+	 */
+	apply: boolean;
+};
+
+/**
+ * Describes the message carbonpanel.v1.MigratePackRequest.
+ * Use `create(MigratePackRequestSchema)` to create a new message.
+ */
+export const MigratePackRequestSchema: GenMessage<MigratePackRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 40);
+
+/**
+ * MigratePackResponse returns the migration compatibility report.
+ *
+ * @generated from message carbonpanel.v1.MigratePackResponse
+ */
+export type MigratePackResponse = Message<'carbonpanel.v1.MigratePackResponse'> & {
+	/**
+	 * @generated from field: carbonpanel.v1.MigrationReport report = 1;
+	 */
+	report?: MigrationReport | undefined;
+};
+
+/**
+ * Describes the message carbonpanel.v1.MigratePackResponse.
+ * Use `create(MigratePackResponseSchema)` to create a new message.
+ */
+export const MigratePackResponseSchema: GenMessage<MigratePackResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_packwiz, 41);
+
+/**
  * PackwizService is the generated control contract for Packwiz pack management.
  * It covers the JSON pack-control operations; binary upload/import, pack file
  * delivery and export archives remain HTTP per ADR 0012. The legacy
@@ -1114,5 +1562,55 @@ export const PackwizService: GenService<{
 		methodKind: 'unary';
 		input: typeof BatchPackModsRequestSchema;
 		output: typeof BatchPackModsResponseSchema;
+	};
+	/**
+	 * CreatePack creates a new Packwiz project.
+	 *
+	 * @generated from rpc carbonpanel.v1.PackwizService.CreatePack
+	 */
+	createPack: {
+		methodKind: 'unary';
+		input: typeof CreatePackRequestSchema;
+		output: typeof CreatePackResponseSchema;
+	};
+	/**
+	 * UpdatePack replaces a pack's metadata and content lists.
+	 *
+	 * @generated from rpc carbonpanel.v1.PackwizService.UpdatePack
+	 */
+	updatePack: {
+		methodKind: 'unary';
+		input: typeof UpdatePackRequestSchema;
+		output: typeof UpdatePackResponseSchema;
+	};
+	/**
+	 * SetDatapackFolder moves datapack metadata to a new pack-relative folder.
+	 *
+	 * @generated from rpc carbonpanel.v1.PackwizService.SetDatapackFolder
+	 */
+	setDatapackFolder: {
+		methodKind: 'unary';
+		input: typeof SetDatapackFolderRequestSchema;
+		output: typeof SetDatapackFolderResponseSchema;
+	};
+	/**
+	 * SetMcVersion previews or applies a Minecraft version change.
+	 *
+	 * @generated from rpc carbonpanel.v1.PackwizService.SetMcVersion
+	 */
+	setMcVersion: {
+		methodKind: 'unary';
+		input: typeof SetMcVersionRequestSchema;
+		output: typeof SetMcVersionResponseSchema;
+	};
+	/**
+	 * MigratePack simulates or applies a Minecraft version and loader migration.
+	 *
+	 * @generated from rpc carbonpanel.v1.PackwizService.MigratePack
+	 */
+	migratePack: {
+		methodKind: 'unary';
+		input: typeof MigratePackRequestSchema;
+		output: typeof MigratePackResponseSchema;
 	};
 }> = /*@__PURE__*/ serviceDesc(file_carbonpanel_v1_packwiz, 0);
