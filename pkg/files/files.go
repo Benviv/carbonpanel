@@ -358,7 +358,13 @@ func extractArchiveEntry(destPath string, f archives.FileInfo, total *int64, max
 	// decompression bomb to disk.
 	remaining := maxBytes - *total
 	if remaining <= 0 {
-		return fmt.Errorf("archive exceeds maximum extracted size of %d bytes", maxBytes)
+		// The budget is used up, so only an empty entry still fits. This read
+		// refuses an entry that holds a byte, and one that cannot be read, which
+		// the copy below would take for an empty one.
+		var first [1]byte
+		if _, rerr := io.ReadFull(rc, first[:]); rerr != io.EOF {
+			return fmt.Errorf("archive exceeds maximum extracted size of %d bytes", maxBytes)
+		}
 	}
 	// Write at most the smaller of the remaining aggregate budget and the
 	// per-file budget, then peek one byte to detect an overshoot and report

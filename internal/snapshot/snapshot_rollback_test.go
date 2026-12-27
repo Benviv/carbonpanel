@@ -128,6 +128,10 @@ func TestSnapshot_SaysWhenARollbackCannotUnpackIt(t *testing.T) {
 
 			serverDir := filepath.Join(t.TempDir(), "server")
 			writeSnapshotTree(t, serverDir)
+			// An empty file that is archived after every byte. At exactly the
+			// limit it is unpacked with no budget left.
+			const lastAndEmpty = "zz-last.empty"
+			require.NoError(t, os.WriteFile(filepath.Join(serverDir, lastAndEmpty), nil, 0o644))
 			server := &storage.Server{ID: uuid.New().String(), Name: "rollback-limit", DataPath: serverDir, Status: storage.StatusStopped}
 			require.NoError(t, store.CreateServer(ctx, server))
 
@@ -141,6 +145,10 @@ func TestSnapshot_SaysWhenARollbackCannotUnpackIt(t *testing.T) {
 			snap, err := engine.CreatePreUpdateSnapshot(ctx, server, "rollback limit")
 			require.NoError(t, err)
 			said := warnings(log)
+			zr, err := zip.OpenReader(snap.FilePath)
+			require.NoError(t, err)
+			require.Equal(t, lastAndEmpty, zr.File[len(zr.File)-1].Name)
+			require.NoError(t, zr.Close())
 
 			properties := filepath.Join(serverDir, "server.properties")
 			require.NoError(t, os.WriteFile(properties, []byte("changed"), 0o644))
@@ -152,6 +160,7 @@ func TestSnapshot_SaysWhenARollbackCannotUnpackIt(t *testing.T) {
 				assert.Empty(t, said)
 				require.NoError(t, rollbackErr)
 				assert.Equal(t, snapshotTree.archived["server.properties"], string(after))
+				assert.FileExists(t, filepath.Join(serverDir, lastAndEmpty))
 				return
 			}
 			require.ErrorContains(t, rollbackErr, fmt.Sprintf("archive exceeds maximum extracted size of %d bytes", tc.limit))
