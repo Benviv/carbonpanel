@@ -47,7 +47,8 @@ sources:
   the recorded outcome without deleting files again.
 - Panel startup resumes an unsettled disposition. A pending delete continues
   the original choice. A disposition that already recorded the world outcome
-  only removes the remaining panel row.
+  removes the remaining panel row and then, for a delete, the server's
+  pre-update snapshots. It does not remove the world again.
 - `DeleteServer` with `keep_data` drops the panel record and container and
   leaves the world directory where it is. Sidecar module records are
   dropped without removing their containers, so module volumes are not

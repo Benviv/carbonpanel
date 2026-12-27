@@ -2964,10 +2964,11 @@ func (s *ServerService) DeleteServer(ctx context.Context, req *connect.Request[v
 	peerIP := req.Peer().Addr
 
 	// One journal row covers every destructive step of a delete: modules, the
-	// container, the proxy route, the world, and the panel row. An active
-	// backup, restore, or migration lock refuses the delete before any of those
-	// are touched. A server whose container is already gone still takes the
-	// lock, so its world cannot be removed while another job owns it.
+	// container, the proxy route, the world, the panel row, and the server's
+	// pre-update snapshots. An active backup, restore, or migration lock
+	// refuses the delete before any of those are touched. A server whose
+	// container is already gone still takes the lock, so its world cannot be
+	// removed while another job owns it.
 	if err := s.runJournaledMutation(ctx, server, "delete", requestID, func() error {
 		// Startup resumes these records, so only the admitted operation can
 		// create or update one. Persist its choice before touching any resource.
@@ -3070,6 +3071,11 @@ func (s *ServerService) DeleteServer(ctx context.Context, req *connect.Request[v
 			s.log.Error("Failed to delete server: %v", delErr)
 			return fmt.Errorf("failed to delete server")
 		}
+		// The snapshots go only after the row, so a server that survives a
+		// failed delete keeps them. keep_data and detach leave them in place.
+		if !keepData {
+			s.removeServerSnapshots(ctx, server.ID)
+		}
 		return s.store.SetServerDispositionPhase(ctx, disposition.ID, storage.DispositionSettled)
 	}); err != nil {
 		if errors.Is(err, storage.ErrActiveOperation) || errors.Is(err, operation.ErrInProgress) {
@@ -3102,8 +3108,10 @@ func createContainerError(err error) *connect.Error {
 
 // ResumeUnsettledDispositions finishes deletions that were recorded and then
 // interrupted. A pending row continues the original delete, keep_data, or
-// detach choice. A row that already recorded the world disposition only
-// removes the panel record. It does not delete files a second time.
+// detach choice. A row that already recorded the world disposition does not
+// delete the world a second time. It removes the panel record and then, for
+// a delete, the server's pre-update snapshots. If the panel record is already
+// gone it only settles, and removes no files.
 func (s *ServerService) ResumeUnsettledDispositions(ctx context.Context) (int, error) {
 	rows, err := s.store.ListUnsettledDispositions(ctx)
 	if err != nil {
@@ -3177,6 +3185,36 @@ func (s *ServerService) removeServerData(ctx context.Context, server *storage.Se
 		return s.removeData(mapped)
 	}
 	return os.RemoveAll(mapped)
+}
+
+// removeServerSnapshots deletes the pre-update snapshot archives of a server
+// whose panel row is gone, with their checksum files and records. The daily
+// retention pass visits only servers that still have a row. The row is gone
+// by now, so a failure is logged and does not fail the delete. A snapshot
+// whose files could not both be removed keeps its record.
+func (s *ServerService) removeServerSnapshots(ctx context.Context, serverID string) {
+	snaps, err := s.store.ListSnapshots(ctx, serverID)
+	if err != nil {
+		s.log.Error("Failed to list the snapshots of deleted server %s; their archives stay on disk: %v", serverID, err)
+		return
+	}
+	for _, snap := range snaps {
+		// An empty path names no archive, and its checksum path would be a
+		// file in the working directory.
+		if snap.FilePath != "" {
+			rmErr := os.Remove(snap.FilePath)
+			if rmErr == nil || errors.Is(rmErr, os.ErrNotExist) {
+				rmErr = os.Remove(snap.FilePath + ".sha256")
+			}
+			if rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				s.log.Error("Failed to remove the files of snapshot %s of deleted server %s; its record is kept: %v", snap.ID, serverID, rmErr)
+				continue
+			}
+		}
+		if err := s.store.DeleteSnapshot(ctx, snap.ID); err != nil {
+			s.log.Error("Failed to remove the record of snapshot %s of deleted server %s: %v", snap.ID, serverID, err)
+		}
+	}
 }
 
 func unsafeDataRemoval(path string) bool {

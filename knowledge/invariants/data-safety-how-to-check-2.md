@@ -14,6 +14,12 @@ sources:
   a download and leaves the container, the world, and the panel row in
   place. Transport-only nodes zip through the injected storage resolver; a node
   with no worker is refused before a controller-local tree is created.
+- A delete that removes the world removes the panel row and then the
+  server's pre-update snapshot archives, checksum files and records. A server
+  that survives a failed delete keeps them. A file or record that cannot be
+  removed is logged and left, and the delete still finishes. A delete
+  interrupted after the row went leaves them: settling it removes no files.
+  `keep_data` and `detach` leave them where they are.
 - World Library revisions are immutable and bound servers receive private
   clones. A bind or swap keeps the previous level family until verification
   succeeds, journals intent before mutating, and never auto-retries an
