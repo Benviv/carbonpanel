@@ -7,11 +7,16 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strings"
 
+	"github.com/athNdev/carbon-panel/internal/config"
+	"github.com/athNdev/carbon-panel/internal/indexers/modrinth"
 	"github.com/athNdev/carbon-panel/internal/packwiz"
+	"github.com/athNdev/carbon-panel/pkg/logger"
 )
 
 // PackwizOperations is the single application operation for the JSON pack
@@ -20,11 +25,36 @@ import (
 // cannot diverge between transports (ADR 0012).
 type PackwizOperations struct {
 	manager *packwiz.Manager
+	config  *config.Config
+	log     *logger.Logger
 }
 
 // NewPackwizOperations creates the shared pack-control operation.
 func NewPackwizOperations(manager *packwiz.Manager) *PackwizOperations {
 	return &PackwizOperations{manager: manager}
+}
+
+// SetConfig supplies runtime configuration for external provider clients.
+func (o *PackwizOperations) SetConfig(cfg *config.Config) {
+	if o == nil {
+		return
+	}
+	o.config = cfg
+}
+
+// SetLogger supplies an optional logger for provider lookup errors.
+func (o *PackwizOperations) SetLogger(log *logger.Logger) {
+	if o == nil {
+		return
+	}
+	o.log = log
+}
+
+func (o *PackwizOperations) modrinthConfig() *config.Config {
+	if o != nil && o.config != nil {
+		return o.config
+	}
+	return &config.Config{}
 }
 
 // PackwizError carries the legacy HTTP status and message for each transport
@@ -370,4 +400,387 @@ func packwizBatchErrorCode(err error) string {
 	default:
 		return "mutation_failed"
 	}
+}
+
+// ApplyUpdatesInput carries the fields needed to apply a single update or all
+// available updates for a content kind.
+type ApplyUpdatesInput struct {
+	Slug            string
+	Kind            string
+	TargetVersionID string
+	TargetFileName  string
+	TargetURL       string
+	HashFormat      string
+	Hash            string
+	SHA512          string
+	ApplyAll        bool
+}
+
+// ApplyUpdates applies one content update or all available updates for a kind.
+func (o *PackwizOperations) ApplyUpdates(ctx context.Context, packID string, req ApplyUpdatesInput) (int, error) {
+	if !o.Ready() {
+		return 0, packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	kind := req.Kind
+	if kind == "" {
+		kind = packwiz.ContentKindMod
+	}
+	if req.ApplyAll {
+		updates, err := o.manager.CheckContentUpdatesContext(ctx, packID)
+		if err != nil {
+			return 0, packwizError(http.StatusInternalServerError, "failed to check updates: %v", err)
+		}
+		updatedCount := 0
+		for _, u := range updates {
+			if u.Kind != kind || !u.UpdateAvailable || u.LatestVersionID == "" {
+				continue
+			}
+			if err := o.manager.ApplyContentUpdate(packID, u.Kind, u.Slug, u.LatestVersionID, u.LatestFileName, u.LatestDownloadURL, u.LatestHashFormat, u.LatestHash, u.LatestSHA512); err == nil {
+				updatedCount++
+			}
+		}
+		return updatedCount, nil
+	}
+	if req.Slug == "" || req.TargetVersionID == "" {
+		return 0, packwizError(http.StatusBadRequest, "slug and target_version_id are required")
+	}
+	if err := o.manager.ApplyContentUpdate(packID, kind, req.Slug, req.TargetVersionID, req.TargetFileName, req.TargetURL, req.HashFormat, req.Hash, req.SHA512); err != nil {
+		return 0, packwizError(http.StatusInternalServerError, "failed to apply update: %v", err)
+	}
+	return 0, nil
+}
+
+// ListFiles lists override files stored inside a pack.
+func (o *PackwizOperations) ListFiles(ctx context.Context, packID string) ([]packwiz.PackFileInfo, error) {
+	if !o.Ready() {
+		return nil, packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	files, err := o.manager.ListPackFiles(packID)
+	if err != nil {
+		return nil, packwizError(http.StatusInternalServerError, "failed to list files: %v", err)
+	}
+	return files, nil
+}
+
+// SaveTextFile writes a UTF-8 text override file at a pack-relative path.
+func (o *PackwizOperations) SaveTextFile(ctx context.Context, packID, relPath, content string) error {
+	if !o.Ready() {
+		return packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	if relPath == "" {
+		return packwizError(http.StatusBadRequest, "path is required")
+	}
+	if err := o.manager.SavePackFile(packID, relPath, strings.NewReader(content)); err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, packwiz.ErrInvalidPackPath) {
+			status = http.StatusBadRequest
+		}
+		return packwizError(status, "failed to save file: %v", err)
+	}
+	return nil
+}
+
+// DeleteFile deletes an override file at a pack-relative path.
+func (o *PackwizOperations) DeleteFile(ctx context.Context, packID, relPath string) error {
+	if !o.Ready() {
+		return packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	if relPath == "" {
+		return packwizError(http.StatusBadRequest, "path query parameter is required")
+	}
+	if err := o.manager.DeletePackFile(packID, relPath); err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, packwiz.ErrInvalidPackPath) {
+			status = http.StatusBadRequest
+		}
+		return packwizError(status, "failed to delete file: %v", err)
+	}
+	return nil
+}
+
+// ContentSearchQuery carries Modrinth search parameters for a pack.
+type ContentSearchQuery struct {
+	Kind        string
+	Query       string
+	GameVersion string
+	Loader      string
+	Offset      int
+	Limit       int
+}
+
+// ContentSearchHit is one Modrinth search hit projected for both transports.
+type ContentSearchHit struct {
+	ID           string
+	Slug         string
+	Title        string
+	Description  string
+	IconURL      string
+	Author       string
+	Downloads    int64
+	ProjectType  string
+	GameVersions []string
+}
+
+// ContentSearchResult is the response of SearchContent.
+type ContentSearchResult struct {
+	Kind        string
+	GameVersion string
+	TotalHits   int
+	Results     []ContentSearchHit
+}
+
+// SearchContent searches Modrinth for one content kind, defaulting game_version
+// from the pack when omitted.
+func (o *PackwizOperations) SearchContent(ctx context.Context, packID string, req ContentSearchQuery) (ContentSearchResult, error) {
+	if !o.Ready() {
+		return ContentSearchResult{}, packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	kind := strings.TrimSpace(req.Kind)
+	if kind == "" {
+		kind = packwiz.ContentKindDatapack
+	}
+	if !packwiz.ValidContentKind(kind) {
+		return ContentSearchResult{}, packwizError(http.StatusBadRequest, "invalid content kind")
+	}
+	gameVersion := strings.TrimSpace(req.GameVersion)
+	if gameVersion == "" {
+		if pack, err := o.manager.GetPack(packID); err == nil {
+			gameVersion = pack.MCVersion
+		}
+	}
+	loader := strings.TrimSpace(req.Loader)
+	offset := req.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	limit := req.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+
+	client := modrinth.NewClient(o.modrinthConfig())
+	resp, err := client.SearchProjects(ctx, modrinthProjectType(kind), req.Query, gameVersion, loader, offset, limit)
+	if err != nil {
+		if o.log != nil {
+			o.log.Error("Content search failed for %s: %v", kind, err)
+		}
+		return ContentSearchResult{}, packwizError(http.StatusBadGateway, "search failed")
+	}
+
+	results := make([]ContentSearchHit, 0, len(resp.Hits))
+	for _, hit := range resp.Hits {
+		results = append(results, ContentSearchHit{
+			ID:           hit.ProjectID,
+			Slug:         hit.Slug,
+			Title:        hit.Title,
+			Description:  hit.Description,
+			IconURL:      hit.IconURL,
+			Author:       hit.Author,
+			Downloads:    hit.Downloads,
+			ProjectType:  hit.ProjectType,
+			GameVersions: hit.Versions,
+		})
+	}
+	return ContentSearchResult{
+		Kind:        kind,
+		GameVersion: gameVersion,
+		TotalHits:   resp.TotalHits,
+		Results:     results,
+	}, nil
+}
+
+// ContentVersionItem is one installable file version returned by Modrinth.
+type ContentVersionItem struct {
+	ID            string
+	Name          string
+	VersionNumber string
+	VersionType   string
+	GameVersions  []string
+	Loaders       []string
+	FileName      string
+	DownloadURL   string
+	FileSize      int64
+	HashFormat    string
+	Hash          string
+	SHA512        string
+	Changelog     string
+}
+
+// ListContentVersions returns installable versions for one Modrinth project,
+// filtered by the pack's game version and optional loader.
+func (o *PackwizOperations) ListContentVersions(ctx context.Context, packID, projectID, kind, gameVersion, loader string) ([]ContentVersionItem, error) {
+	if !o.Ready() {
+		return nil, packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, packwizError(http.StatusBadRequest, "project_id is required")
+	}
+	kind = strings.TrimSpace(kind)
+	if kind == "" {
+		kind = packwiz.ContentKindDatapack
+	}
+	gameVersion = strings.TrimSpace(gameVersion)
+	if gameVersion == "" {
+		if pack, err := o.manager.GetPack(packID); err == nil {
+			gameVersion = pack.MCVersion
+		}
+	}
+	loader = strings.TrimSpace(loader)
+
+	client := modrinth.NewClient(o.modrinthConfig())
+	versions, err := client.GetModpackVersions(ctx, projectID)
+	if err != nil {
+		if o.log != nil {
+			o.log.Error("Content versions failed for %s: %v", projectID, err)
+		}
+		return nil, packwizError(http.StatusBadGateway, "version lookup failed")
+	}
+
+	out := make([]ContentVersionItem, 0, len(versions))
+	for _, version := range versions {
+		if gameVersion != "" && !versionHasString(version.GameVersions, gameVersion) {
+			continue
+		}
+		if loader != "" && !versionHasString(version.Loaders, loader) {
+			continue
+		}
+		file := contentVersionFile(kind, version.Files)
+		if file == nil {
+			continue
+		}
+		hashFormat, hash := "sha512", file.Hashes.SHA512
+		if hash == "" {
+			hashFormat, hash = "sha1", file.Hashes.SHA1
+		}
+		changelog := ""
+		if version.Changelog != nil {
+			changelog = *version.Changelog
+		}
+		out = append(out, ContentVersionItem{
+			ID:            version.ID,
+			Name:          version.Name,
+			VersionNumber: version.VersionNumber,
+			VersionType:   version.VersionType,
+			GameVersions:  version.GameVersions,
+			Loaders:       version.Loaders,
+			FileName:      file.Filename,
+			DownloadURL:   file.URL,
+			FileSize:      file.Size,
+			HashFormat:    hashFormat,
+			Hash:          hash,
+			SHA512:        file.Hashes.SHA512,
+			Changelog:     changelog,
+		})
+	}
+	return out, nil
+}
+
+// AddContent adds a tracked Modrinth content item, resolving the newest
+// compatible file when the caller does not name a download URL or file name.
+func (o *PackwizOperations) AddContent(ctx context.Context, packID string, item packwiz.ModItem) (string, error) {
+	if !o.Ready() {
+		return "", packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	if !packwiz.ValidContentKind(item.Kind) {
+		return "", packwizError(http.StatusBadRequest, "invalid content kind")
+	}
+	if strings.TrimSpace(item.Name) == "" {
+		return "", packwizError(http.StatusBadRequest, "name is required")
+	}
+	if item.Platform == "" {
+		item.Platform = "modrinth"
+	}
+	if item.Platform == "modrinth" && strings.TrimSpace(item.ProjectID) == "" {
+		return "", packwizError(http.StatusBadRequest, "project_id is required for Modrinth content")
+	}
+	if strings.TrimSpace(item.DownloadURL) == "" || strings.TrimSpace(item.FileName) == "" {
+		if err := o.resolveModrinthContent(ctx, packID, &item); err != nil {
+			return "", packwizError(http.StatusBadGateway, "%s", err.Error())
+		}
+	}
+	if item.Slug == "" {
+		item.Slug = packwiz.SanitizeSlug(item.Name)
+	}
+	if err := o.manager.AddContent(packID, item); err != nil {
+		return "", packwizError(http.StatusBadRequest, "failed to add content: %v", err)
+	}
+	return item.Slug, nil
+}
+
+func (o *PackwizOperations) resolveModrinthContent(ctx context.Context, packID string, item *packwiz.ModItem) error {
+	pack, err := o.manager.GetPack(packID)
+	if err != nil {
+		return err
+	}
+	client := modrinth.NewClient(o.modrinthConfig())
+	versions, err := client.GetModpackVersions(ctx, item.ProjectID)
+	if err != nil {
+		return fmt.Errorf("version lookup failed: %w", err)
+	}
+	for _, version := range versions {
+		if item.VersionID != "" && version.ID != item.VersionID {
+			continue
+		}
+		if !versionHasString(version.GameVersions, pack.MCVersion) {
+			continue
+		}
+		if item.Kind == packwiz.ContentKindMod && !versionHasString(version.Loaders, pack.ModLoader) {
+			continue
+		}
+		file := contentVersionFile(item.Kind, version.Files)
+		if file == nil {
+			continue
+		}
+		item.VersionID = version.ID
+		if item.FileName == "" {
+			item.FileName = filepath.Base(file.Filename)
+		}
+		item.DownloadURL = file.URL
+		item.FileSize = file.Size
+		item.HashFormat, item.Hash = "sha512", file.Hashes.SHA512
+		if item.Hash == "" {
+			item.HashFormat, item.Hash = "sha1", file.Hashes.SHA1
+		}
+		item.SHA512 = file.Hashes.SHA512
+		return nil
+	}
+	return fmt.Errorf("no compatible %s version found for Minecraft %s", item.Kind, pack.MCVersion)
+}
+
+// AddContentFromURL adds a content item from a direct download URL.
+func (o *PackwizOperations) AddContentFromURL(ctx context.Context, packID string, req packwiz.DirectURLContentRequest) (*packwiz.ModItem, error) {
+	if !o.Ready() {
+		return nil, packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	item, err := o.manager.AddContentFromURL(packID, req)
+	if err != nil {
+		return nil, packwizError(http.StatusBadRequest, "failed to add content: %v", err)
+	}
+	return item, nil
+}
+
+// UpdateContent patches metadata on an existing content item.
+func (o *PackwizOperations) UpdateContent(ctx context.Context, packID, kind, slug string, patch packwiz.ContentPatch) error {
+	if !o.Ready() {
+		return packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	if err := o.manager.UpdateContent(packID, kind, slug, patch); err != nil {
+		return packwizError(http.StatusBadRequest, "failed to update content: %v", err)
+	}
+	return nil
+}
+
+// DeleteContent removes one content item from a pack.
+func (o *PackwizOperations) DeleteContent(ctx context.Context, packID, kind, slug string) error {
+	if !o.Ready() {
+		return packwizError(http.StatusInternalServerError, "pack manager not initialized")
+	}
+	if err := o.manager.DeleteContent(packID, kind, slug); err != nil {
+		return packwizError(http.StatusBadRequest, "failed to delete content: %v", err)
+	}
+	return nil
 }

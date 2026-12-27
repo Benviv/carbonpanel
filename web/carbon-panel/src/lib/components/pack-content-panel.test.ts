@@ -43,9 +43,10 @@ test('all three add sources are present', () => {
 	assert.match(panel, /addTab === 'modrinth'/);
 	assert.match(panel, /addTab === 'url'/);
 	assert.match(panel, /addTab === 'upload'/);
-	assert.ok(panel.includes('/content/search?'));
-	assert.ok(panel.includes('/content/versions?'));
-	assert.ok(panel.includes('/content/url'));
+	assert.ok(panel.includes('rpcClient.packwiz.searchContent'));
+	assert.ok(panel.includes('rpcClient.packwiz.listContentVersions'));
+	assert.ok(panel.includes('rpcClient.packwiz.addContent('));
+	assert.ok(panel.includes('rpcClient.packwiz.addContentUrl'));
 	assert.ok(panel.includes('/content/upload'));
 });
 
@@ -55,9 +56,10 @@ test('datapack folder is written through generated PackwizService.SetDatapackFol
 	assert.ok(panel.includes('moves existing datapack metadata'));
 });
 
-test('updates, edits and removal use generic content routes', () => {
-	assert.ok(panel.includes('/updates?kind='));
-	assert.match(panel, /target_version_id: update\.latest_version_id/);
-	assert.match(panel, /method: 'PATCH'/);
-	assert.match(panel, /method: 'DELETE'/);
+test('updates, edits and removal use generated PackwizService RPCs', () => {
+	assert.ok(panel.includes('rpcClient.packwiz.checkUpdates'));
+	assert.ok(panel.includes('rpcClient.packwiz.applyUpdates'));
+	assert.match(panel, /targetVersionId: update\.latest_version_id/);
+	assert.ok(panel.includes('rpcClient.packwiz.updateContent'));
+	assert.ok(panel.includes('rpcClient.packwiz.deleteContent'));
 });

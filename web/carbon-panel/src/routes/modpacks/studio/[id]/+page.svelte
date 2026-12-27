@@ -470,7 +470,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (!packId) return;
 		loadingFiles = true;
 		try {
-			packFiles = await fetchPackFiles(packId!, apiFetch);
+			packFiles = await fetchPackFiles(packId!);
 		} catch (err) {
 			console.error('Failed to load files:', err);
 		} finally {
@@ -485,7 +485,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 		savingFile = true;
 		try {
-			await savePackFile(packId!, uploadFilePath.trim(), uploadFileContent, apiFetch);
+			await savePackFile(packId!, uploadFilePath.trim(), uploadFileContent);
 			toast.success(`Saved override file: ${uploadFilePath}`);
 			uploadFileDialogOpen = false;
 			await loadFiles();
@@ -509,7 +509,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		const filePath = pendingDeleteFile;
 		if (!filePath) return;
 		try {
-			await deletePackFile(packId!, filePath, apiFetch);
+			await deletePackFile(packId!, filePath);
 			toast.success(`Deleted file "${filePath}"`);
 			await loadFiles();
 		} catch (err) {

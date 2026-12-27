@@ -37,20 +37,20 @@ OSS-370 remains open for supported families still missing.
 ### Current catalogue (superseding note, derived from the generator)
 
 The figures below are read from the checked-in generators and gates, not hand
-counted. `go run ./internal/mcp/cataloggen` reports `entries=259 services=27`
-and `combined tools=218`; `internal/mcp/family_audit_test.go` asserts 269
-declared proto RPCs and a 269/259/10 (declared/mounted/unmounted) matrix split,
-while `internal/mcp/drift_test.go` asserts 27 mounted services and 259 mounted
+counted. `go run ./internal/mcp/cataloggen` reports `entries=269 services=27`
+and `combined tools=218`; `internal/mcp/family_audit_test.go` asserts 279
+declared proto RPCs and a 279/269/10 (declared/mounted/unmounted) matrix split,
+while `internal/mcp/drift_test.go` asserts 27 mounted services and 269 mounted
 RPCs. `scripts/mcp-generated-artifacts-check.sh` reproduces the generated
 artifacts byte-for-byte from checked-in source.
 
-The gateway now mounts the **218-tool combined catalogue**: **269 declared
-RPCs**, of which **259 are mounted/reachable** across **27 mounted services**.
+The gateway now mounts the **218-tool combined catalogue**: **279 declared
+RPCs**, of which **269 are mounted/reachable** across **27 mounted services**.
 The 30-tool first slice is retained as the highest-precedence pinned subset
 inside that combined catalogue; it is not the total tool count. The three
 counts stay deliberately distinct: declared RPCs include 10 `NodeControlService`
 RPCs that are never mounted, and audit exclusions plus duplicate-name
-resolution reduce the 259 mounted reachable RPCs to 218 exposed tools. A `tools/list`
+resolution reduce the 269 mounted reachable RPCs to 218 exposed tools. A `tools/list`
 result is therefore evidence of the exposed tool catalogue, not of RPC
 coverage or of a panel build's capability (see the two compatibility concepts
 below). This note supersedes the historical counts above for present-tense

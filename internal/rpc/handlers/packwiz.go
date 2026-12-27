@@ -57,7 +57,10 @@ func (h *PackwizHandler) SetStorageResolver(resolver *nodestorage.Resolver) {
 }
 
 func NewPackwizHandler(manager *packwiz.Manager, store *storage.Store, uploadManager *upload.Manager, log *logger.Logger, authManager *auth.Manager, enforcer *rbac.Enforcer, cfg *config.Config) *PackwizHandler {
-	return NewPackwizHandlerWithOperations(NewPackwizOperations(manager), store, uploadManager, log, authManager, enforcer, cfg)
+	ops := NewPackwizOperations(manager)
+	ops.SetConfig(cfg)
+	ops.SetLogger(log)
+	return NewPackwizHandlerWithOperations(ops, store, uploadManager, log, authManager, enforcer, cfg)
 }
 
 // NewPackwizHandlerWithOperations builds the compatibility adapter over the
@@ -348,36 +351,23 @@ func (h *PackwizHandler) handleApplyUpdates(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	if req.Kind == "" {
-		req.Kind = packwiz.ContentKindMod
+	updatedCount, err := h.ops.ApplyUpdates(r.Context(), packID, ApplyUpdatesInput{
+		Slug:            req.Slug,
+		Kind:            req.Kind,
+		TargetVersionID: req.TargetVersionID,
+		TargetFileName:  req.TargetFileName,
+		TargetURL:       req.TargetURL,
+		HashFormat:      req.HashFormat,
+		Hash:            req.Hash,
+		SHA512:          req.SHA512,
+		ApplyAll:        req.ApplyAll,
+	})
+	if err != nil {
+		writePackwizError(w, err)
+		return
 	}
-
 	if req.ApplyAll {
-		updates, err := h.manager.CheckContentUpdatesContext(r.Context(), packID)
-		if err != nil {
-			http.Error(w, fmt.Sprintf("failed to check updates: %v", err), http.StatusInternalServerError)
-			return
-		}
-		updatedCount := 0
-		for _, u := range updates {
-			if u.Kind != req.Kind || !u.UpdateAvailable || u.LatestVersionID == "" {
-				continue
-			}
-			if err := h.manager.ApplyContentUpdate(packID, u.Kind, u.Slug, u.LatestVersionID, u.LatestFileName, u.LatestDownloadURL, u.LatestHashFormat, u.LatestHash, u.LatestSHA512); err == nil {
-				updatedCount++
-			}
-		}
 		writeJSON(w, http.StatusOK, map[string]any{"success": true, "updated_count": updatedCount})
-		return
-	}
-
-	if req.Slug == "" || req.TargetVersionID == "" {
-		http.Error(w, "slug and target_version_id are required", http.StatusBadRequest)
-		return
-	}
-
-	if err := h.manager.ApplyContentUpdate(packID, req.Kind, req.Slug, req.TargetVersionID, req.TargetFileName, req.TargetURL, req.HashFormat, req.Hash, req.SHA512); err != nil {
-		http.Error(w, fmt.Sprintf("failed to apply update: %v", err), http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
@@ -486,9 +476,9 @@ func (h *PackwizHandler) handleDeleteMod(w http.ResponseWriter, r *http.Request,
 }
 
 func (h *PackwizHandler) handleListFiles(w http.ResponseWriter, r *http.Request, packID string) {
-	files, err := h.manager.ListPackFiles(packID)
+	files, err := h.ops.ListFiles(r.Context(), packID)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to list files: %v", err), http.StatusInternalServerError)
+		writePackwizError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"files": files})
@@ -529,27 +519,16 @@ func (h *PackwizHandler) handleSaveFile(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	if req.Path == "" {
-		http.Error(w, "path is required", http.StatusBadRequest)
-		return
-	}
-
-	if err := h.manager.SavePackFile(packID, req.Path, strings.NewReader(req.Content)); err != nil {
-		http.Error(w, fmt.Sprintf("failed to save file: %v", err), http.StatusInternalServerError)
+	if err := h.ops.SaveTextFile(r.Context(), packID, req.Path, req.Content); err != nil {
+		writePackwizError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true, "path": req.Path})
 }
 
 func (h *PackwizHandler) handleDeleteFile(w http.ResponseWriter, r *http.Request, packID string) {
-	path := r.URL.Query().Get("path")
-	if path == "" {
-		http.Error(w, "path query parameter is required", http.StatusBadRequest)
-		return
-	}
-
-	if err := h.manager.DeletePackFile(packID, path); err != nil {
-		http.Error(w, fmt.Sprintf("failed to delete file: %v", err), http.StatusInternalServerError)
+	if err := h.ops.DeleteFile(r.Context(), packID, r.URL.Query().Get("path")); err != nil {
+		writePackwizError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})

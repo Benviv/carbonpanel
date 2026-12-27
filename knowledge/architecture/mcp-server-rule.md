@@ -25,7 +25,7 @@ mounts the combined OSS-370 catalog: 218 tools covering 207 supported operations
 download tools and four upload/commit tools to the earlier combined set. The 30 first-slice declarations are
 the highest-precedence source; family descriptors (server, content, admin),
 stream typed equivalents and integration-owned additions are merged by
-`internal/mcp/cataloggen` into one generated `exposedTools` list. The 90
+`internal/mcp/cataloggen` into one generated `exposedTools` list. The 100
 excluded operations stay outside the tool list with exact source reasons and supported
 equivalent flows in `family_audit_matrix.json`; free-form commands, node
 enrollment/TLS dumps, secret bootstrap and third-party egress are never tools.

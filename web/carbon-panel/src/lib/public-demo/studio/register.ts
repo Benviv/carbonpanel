@@ -3,10 +3,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// OSS-520 Studio adapter. Packwiz Studio's 16 control operations use generated
-// `PackwizService` RPCs, while adapter-only routes (import, files, content,
-// datapacks, loader versions, export, deploy, raw `pack.toml`) remain on
-// `/api/v1/packwiz/...`. Register both seams over the per-runtime demo store so
+// OSS-520 Studio adapter. Packwiz Studio's 26 control operations use generated
+// `PackwizService` RPCs, while adapter-only routes (multipart import/files,
+// content/datapack upload, datapack install, loader versions, export, deploy,
+// raw `pack.toml`) remain on `/api/v1/packwiz/...`. Register both seams over the per-runtime demo store so
 // every mutation reads back locally and nothing here contacts Modrinth,
 // CurseForge or a real archive host. The generated ModpackService gets a
 // deterministic disabled indexer/sync so `/modpacks` does not leak a transport
@@ -24,17 +24,21 @@ import {
 	CheckUpdatesResponseSchema,
 	ClonePackResponseSchema,
 	CreatePackResponseSchema,
+	DeletePackFileResponseSchema,
 	DeletePackResponseSchema,
 	GetPackResponseSchema,
+	ListPackFilesResponseSchema,
 	ListPacksResponseSchema,
 	MigratePackResponseSchema,
 	MigrationModItemSchema,
 	MigrationReportSchema,
+	PackFileInfoSchema,
 	PackModSchema,
 	PackSchema,
 	PackSummarySchema,
 	PackwizService,
 	RefreshPackResponseSchema,
+	SavePackFileResponseSchema,
 	SetDatapackFolderResponseSchema,
 	SetMcVersionResponseSchema,
 	StaleModInfoSchema,
@@ -43,11 +47,14 @@ import {
 	type CheckUpdatesRequest,
 	type ClonePackRequest,
 	type CreatePackRequest,
+	type DeletePackFileRequest,
 	type DeletePackRequest,
 	type GetPackRequest,
+	type ListPackFilesRequest,
 	type MigratePackRequest,
 	type PackMod as ProtoPackMod,
 	type RefreshPackRequest,
+	type SavePackFileRequest,
 	type SetDatapackFolderRequest,
 	type SetMcVersionRequest,
 	type UpdatePackRequest
@@ -135,6 +142,12 @@ function readBack(store: DemoStudioStore, id: string, status = 200): Response {
 const MISSING_PACK_MESSAGE = 'This modpack is not available in the public demo.';
 const ADD_MOD_REFUSAL_MESSAGE = 'Adding mods to a Studio pack is not available in the public demo.';
 const MOD_REFUSAL_MESSAGE = 'Changing mods in a Studio pack is not available in the public demo.';
+const CONTENT_REFUSAL_MESSAGE =
+	'Adding or changing datapacks, resource packs and shaders is not available in the public demo.';
+const UPDATE_APPLY_REFUSAL_MESSAGE =
+	'Applying content updates is not available in the public demo.';
+const EXTERNAL_SEARCH_REFUSAL_MESSAGE =
+	'Searching external content providers is not available in the public demo.';
 
 function toProtoPackSummary(entry: DemoStudioPackSummary) {
 	return create(PackSummarySchema, {
@@ -512,16 +525,10 @@ export function registerPublicDemoStudio(runtime: PublicDemoRuntime): void {
 	// Interactive Studio mod and datapack mutations need a real provider,
 	// archive host or server. Refuse each UI-called path with one sentence and
 	// leave the stored pack untouched; none of these may report success.
-	const modRefusal = () =>
-		demoActionRefusal('Changing mods in a Studio pack is not available in the public demo.');
-	const addModRefusal = () =>
-		demoActionRefusal('Adding mods to a Studio pack is not available in the public demo.');
-	const contentRefusal = () =>
-		demoActionRefusal(
-			'Adding or changing datapacks, resource packs and shaders is not available in the public demo.'
-		);
-	const updateRefusal = () =>
-		demoActionRefusal('Applying content updates is not available in the public demo.');
+	const modRefusal = () => demoActionRefusal(MOD_REFUSAL_MESSAGE);
+	const addModRefusal = () => demoActionRefusal(ADD_MOD_REFUSAL_MESSAGE);
+	const contentRefusal = () => demoActionRefusal(CONTENT_REFUSAL_MESSAGE);
+	const updateRefusal = () => demoActionRefusal(UPDATE_APPLY_REFUSAL_MESSAGE);
 	for (const [method, path] of [
 		['POST', '/api/v1/packwiz/packs/:id/mods'],
 		['POST', '/api/v1/packwiz/packs/:id/mods/url']
@@ -570,7 +577,7 @@ export function registerPublicDemoStudio(runtime: PublicDemoRuntime): void {
 		'/api/v1/packwiz/packs/:id/content/versions'
 	] as const) {
 		runtime.registerRestHandler('GET', path, () =>
-			demoActionRefusal('Searching external content providers is not available in the public demo.')
+			demoActionRefusal(EXTERNAL_SEARCH_REFUSAL_MESSAGE)
 		);
 	}
 
@@ -761,6 +768,67 @@ export function registerPublicDemoStudio(runtime: PublicDemoRuntime): void {
 			return create(MigratePackResponseSchema, {
 				report: buildDemoMigrationReport(committed, targetMc, targetLoader)
 			});
+		},
+		applyUpdates() {
+			throw new ConnectError(UPDATE_APPLY_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		},
+		listPackFiles(request: ListPackFilesRequest) {
+			if (!store.has(request.packId)) throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			return create(ListPackFilesResponseSchema, {
+				files: store.files(request.packId).map((file) =>
+					create(PackFileInfoSchema, {
+						path: file.path,
+						size: BigInt(file.size),
+						modTime: file.mod_time,
+						category: file.category
+					})
+				)
+			});
+		},
+		savePackFile(request: SavePackFileRequest) {
+			if (!store.has(request.packId)) throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			const path = request.path.trim();
+			if (!path) {
+				throw new ConnectError('Enter a file path to save an override.', Code.InvalidArgument);
+			}
+			const saved = store.saveFile(request.packId, path, request.content);
+			if (!saved) throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			if (!store.files(request.packId).some((file) => file.path === path)) {
+				throw new ConnectError('The demo could not read back the saved override.', Code.Internal);
+			}
+			return create(SavePackFileResponseSchema, { success: true, path });
+		},
+		deletePackFile(request: DeletePackFileRequest) {
+			if (!store.has(request.packId)) throw new ConnectError(MISSING_PACK_MESSAGE, Code.NotFound);
+			const path = request.path.trim();
+			if (!path) {
+				throw new ConnectError('Choose an override file to delete.', Code.InvalidArgument);
+			}
+			if (!store.deleteFile(request.packId, path)) {
+				throw new ConnectError(
+					'That override file is not available in the public demo.',
+					Code.NotFound
+				);
+			}
+			return create(DeletePackFileResponseSchema, { success: true });
+		},
+		searchContent() {
+			throw new ConnectError(EXTERNAL_SEARCH_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		},
+		listContentVersions() {
+			throw new ConnectError(EXTERNAL_SEARCH_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		},
+		addContent() {
+			throw new ConnectError(CONTENT_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		},
+		addContentUrl() {
+			throw new ConnectError(CONTENT_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		},
+		updateContent() {
+			throw new ConnectError(CONTENT_REFUSAL_MESSAGE, Code.FailedPrecondition);
+		},
+		deleteContent() {
+			throw new ConnectError(CONTENT_REFUSAL_MESSAGE, Code.FailedPrecondition);
 		}
 	});
 

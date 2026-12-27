@@ -414,3 +414,190 @@ func (s *PackwizService) MigratePack(ctx context.Context, req *connect.Request[v
 	}
 	return connect.NewResponse(&v1.MigratePackResponse{Report: migrationReportToProto(report)}), nil
 }
+
+// ApplyUpdates applies one content update or all available updates for a kind.
+func (s *PackwizService) ApplyUpdates(ctx context.Context, req *connect.Request[v1.ApplyUpdatesRequest]) (*connect.Response[v1.ApplyUpdatesResponse], error) {
+	msg := req.Msg
+	updatedCount, err := s.ops.ApplyUpdates(ctx, msg.PackId, handlers.ApplyUpdatesInput{
+		Slug:            msg.Slug,
+		Kind:            msg.Kind,
+		TargetVersionID: msg.TargetVersionId,
+		TargetFileName:  msg.TargetFileName,
+		TargetURL:       msg.TargetUrl,
+		HashFormat:      msg.HashFormat,
+		Hash:            msg.Hash,
+		SHA512:          msg.Sha512,
+		ApplyAll:        msg.ApplyAll,
+	})
+	if err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.ApplyUpdatesResponse{
+		Success:      true,
+		UpdatedCount: int32(updatedCount),
+	}), nil
+}
+
+// ListPackFiles lists override files stored inside a pack.
+func (s *PackwizService) ListPackFiles(ctx context.Context, req *connect.Request[v1.ListPackFilesRequest]) (*connect.Response[v1.ListPackFilesResponse], error) {
+	files, err := s.ops.ListFiles(ctx, req.Msg.PackId)
+	if err != nil {
+		return nil, packwizConnectError(err)
+	}
+	out := make([]*v1.PackFileInfo, 0, len(files))
+	for _, f := range files {
+		out = append(out, &v1.PackFileInfo{
+			Path:     f.Path,
+			Size:     f.Size,
+			ModTime:  f.ModTime.Format(time.RFC3339Nano),
+			Category: f.Category,
+		})
+	}
+	return connect.NewResponse(&v1.ListPackFilesResponse{Files: out}), nil
+}
+
+// SavePackFile writes a UTF-8 text override file at a pack-relative path.
+func (s *PackwizService) SavePackFile(ctx context.Context, req *connect.Request[v1.SavePackFileRequest]) (*connect.Response[v1.SavePackFileResponse], error) {
+	if err := s.ops.SaveTextFile(ctx, req.Msg.PackId, req.Msg.Path, req.Msg.Content); err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.SavePackFileResponse{Success: true, Path: req.Msg.Path}), nil
+}
+
+// DeletePackFile deletes an override file at a pack-relative path.
+func (s *PackwizService) DeletePackFile(ctx context.Context, req *connect.Request[v1.DeletePackFileRequest]) (*connect.Response[v1.DeletePackFileResponse], error) {
+	if err := s.ops.DeleteFile(ctx, req.Msg.PackId, req.Msg.Path); err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.DeletePackFileResponse{Success: true}), nil
+}
+
+// SearchContent searches Modrinth for installable content of one kind.
+func (s *PackwizService) SearchContent(ctx context.Context, req *connect.Request[v1.SearchContentRequest]) (*connect.Response[v1.SearchContentResponse], error) {
+	msg := req.Msg
+	resp, err := s.ops.SearchContent(ctx, msg.PackId, handlers.ContentSearchQuery{
+		Kind:        msg.Kind,
+		Query:       msg.Query,
+		GameVersion: msg.GameVersion,
+		Loader:      msg.Loader,
+		Offset:      int(msg.Offset),
+		Limit:       int(msg.Limit),
+	})
+	if err != nil {
+		return nil, packwizConnectError(err)
+	}
+	results := make([]*v1.ContentSearchResult, 0, len(resp.Results))
+	for _, hit := range resp.Results {
+		results = append(results, &v1.ContentSearchResult{
+			Id:           hit.ID,
+			Slug:         hit.Slug,
+			Title:        hit.Title,
+			Description:  hit.Description,
+			IconUrl:      hit.IconURL,
+			Author:       hit.Author,
+			Downloads:    hit.Downloads,
+			ProjectType:  hit.ProjectType,
+			GameVersions: hit.GameVersions,
+		})
+	}
+	return connect.NewResponse(&v1.SearchContentResponse{
+		Kind:        resp.Kind,
+		GameVersion: resp.GameVersion,
+		TotalHits:   int32(resp.TotalHits),
+		Results:     results,
+	}), nil
+}
+
+// ListContentVersions lists installable versions for a Modrinth project.
+func (s *PackwizService) ListContentVersions(ctx context.Context, req *connect.Request[v1.ListContentVersionsRequest]) (*connect.Response[v1.ListContentVersionsResponse], error) {
+	msg := req.Msg
+	versions, err := s.ops.ListContentVersions(ctx, msg.PackId, msg.ProjectId, msg.Kind, msg.GameVersion, msg.Loader)
+	if err != nil {
+		return nil, packwizConnectError(err)
+	}
+	out := make([]*v1.ContentVersion, 0, len(versions))
+	for _, v := range versions {
+		out = append(out, &v1.ContentVersion{
+			Id:            v.ID,
+			Name:          v.Name,
+			VersionNumber: v.VersionNumber,
+			VersionType:   v.VersionType,
+			GameVersions:  v.GameVersions,
+			Loaders:       v.Loaders,
+			FileName:      v.FileName,
+			DownloadUrl:   v.DownloadURL,
+			FileSize:      v.FileSize,
+			HashFormat:    v.HashFormat,
+			Hash:          v.Hash,
+			Sha512:        v.SHA512,
+			Changelog:     v.Changelog,
+		})
+	}
+	return connect.NewResponse(&v1.ListContentVersionsResponse{Versions: out}), nil
+}
+
+// AddContent adds a tracked content item, resolving the newest compatible file when needed.
+func (s *PackwizService) AddContent(ctx context.Context, req *connect.Request[v1.AddContentRequest]) (*connect.Response[v1.AddContentResponse], error) {
+	slug, err := s.ops.AddContent(ctx, req.Msg.PackId, protoToPackMod(req.Msg.Item))
+	if err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.AddContentResponse{Success: true, Slug: slug}), nil
+}
+
+// AddContentUrl adds a content item from a direct download URL.
+func (s *PackwizService) AddContentUrl(ctx context.Context, req *connect.Request[v1.AddContentUrlRequest]) (*connect.Response[v1.AddContentUrlResponse], error) {
+	msg := req.Msg
+	item, err := s.ops.AddContentFromURL(ctx, msg.PackId, packwiz.DirectURLContentRequest{
+		Kind:              msg.Kind,
+		Name:              msg.Name,
+		FileName:          msg.FileName,
+		DownloadURL:       msg.DownloadUrl,
+		Side:              msg.Side,
+		Pinned:            msg.Pinned,
+		Optional:          msg.Optional,
+		Default:           msg.Default,
+		OptionDescription: msg.OptionDescription,
+	})
+	if err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.AddContentUrlResponse{Item: packModToProto(*item)}), nil
+}
+
+func protoToContentPatch(p *v1.ContentPatch) packwiz.ContentPatch {
+	if p == nil {
+		return packwiz.ContentPatch{}
+	}
+	return packwiz.ContentPatch{
+		Name:              p.Name,
+		FileName:          p.FileName,
+		Side:              p.Side,
+		Pinned:            p.Pinned,
+		Optional:          p.Optional,
+		Default:           p.Default,
+		OptionDescription: p.OptionDescription,
+		DownloadURL:       p.DownloadUrl,
+		HashFormat:        p.HashFormat,
+		Hash:              p.Hash,
+		SHA512:            p.Sha512,
+	}
+}
+
+// UpdateContent patches metadata on an existing content item.
+func (s *PackwizService) UpdateContent(ctx context.Context, req *connect.Request[v1.UpdateContentRequest]) (*connect.Response[v1.UpdateContentResponse], error) {
+	msg := req.Msg
+	if err := s.ops.UpdateContent(ctx, msg.PackId, msg.Kind, msg.Slug, protoToContentPatch(msg.Patch)); err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.UpdateContentResponse{Success: true}), nil
+}
+
+// DeleteContent removes one content item from a pack.
+func (s *PackwizService) DeleteContent(ctx context.Context, req *connect.Request[v1.DeleteContentRequest]) (*connect.Response[v1.DeleteContentResponse], error) {
+	msg := req.Msg
+	if err := s.ops.DeleteContent(ctx, msg.PackId, msg.Kind, msg.Slug); err != nil {
+		return nil, packwizConnectError(err)
+	}
+	return connect.NewResponse(&v1.DeleteContentResponse{Success: true}), nil
+}

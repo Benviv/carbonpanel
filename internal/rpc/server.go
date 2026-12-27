@@ -239,6 +239,8 @@ func NewServer(
 	s.stagedConfigOps = handlers.NewStagedConfigOperations(s.store)
 	packwizDir := filepath.Join(cfg.Storage.DataDir, "packwiz")
 	s.packwizOps = handlers.NewPackwizOperations(packwiz.NewManager(packwizDir, log))
+	s.packwizOps.SetConfig(cfg)
+	s.packwizOps.SetLogger(log)
 
 	s.setupHandler()
 	return s

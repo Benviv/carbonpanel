@@ -903,3 +903,79 @@ test('PackwizService covers create, update, datapack folder, mc version and migr
 		(error: unknown) => error instanceof ConnectError && error.code === Code.NotFound
 	);
 });
+
+test('PackwizService covers pack files and refuses external content/update RPCs', async () => {
+	const runtime = runtimeWithStudio();
+	const registration = runtime
+		.getServiceRegistrations()
+		.find((entry) => entry.service.typeName === 'carbonpanel.v1.PackwizService');
+	assert.ok(registration, 'the demo registers PackwizService');
+	const packwiz = registration.implementation as Record<string, (...args: unknown[]) => unknown>;
+
+	// Text override files CRUD matches REST store semantics.
+	const saved = (await packwiz.savePackFile({
+		packId: 'sample',
+		path: 'config/demo.toml',
+		content: 'hello = true\n'
+	})) as { success: boolean; path: string };
+	assert.deepEqual(saved, {
+		$typeName: 'carbonpanel.v1.SavePackFileResponse',
+		success: true,
+		path: 'config/demo.toml'
+	});
+
+	const listed = (await packwiz.listPackFiles({ packId: 'sample' })) as {
+		files: Array<{ path: string; category: string }>;
+	};
+	assert.ok(listed.files.some((file) => file.path === 'config/demo.toml'));
+
+	assert.throws(
+		() => packwiz.savePackFile({ packId: 'sample', path: '   ', content: 'x' }),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.InvalidArgument
+	);
+	assert.throws(
+		() => packwiz.deletePackFile({ packId: 'sample', path: 'config/missing.toml' }),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.NotFound
+	);
+
+	const deleted = (await packwiz.deletePackFile({
+		packId: 'sample',
+		path: 'config/demo.toml'
+	})) as { success: boolean };
+	assert.equal(deleted.success, true);
+
+	// External content, provider search/version lookup, and update apply refuse identically to REST.
+	for (const [method, expectedMessage] of [
+		['applyUpdates', 'Applying content updates is not available in the public demo.'],
+		['searchContent', 'Searching external content providers is not available in the public demo.'],
+		[
+			'listContentVersions',
+			'Searching external content providers is not available in the public demo.'
+		],
+		[
+			'addContent',
+			'Adding or changing datapacks, resource packs and shaders is not available in the public demo.'
+		],
+		[
+			'addContentUrl',
+			'Adding or changing datapacks, resource packs and shaders is not available in the public demo.'
+		],
+		[
+			'updateContent',
+			'Adding or changing datapacks, resource packs and shaders is not available in the public demo.'
+		],
+		[
+			'deleteContent',
+			'Adding or changing datapacks, resource packs and shaders is not available in the public demo.'
+		]
+	] as const) {
+		assert.throws(
+			() => packwiz[method]({ packId: 'sample' }),
+			(error: unknown) =>
+				error instanceof ConnectError &&
+				error.code === Code.FailedPrecondition &&
+				error.rawMessage === expectedMessage,
+			`${method} must refuse with exact REST demo sentence`
+		);
+	}
+});

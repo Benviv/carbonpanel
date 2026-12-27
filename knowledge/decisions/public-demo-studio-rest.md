@@ -13,19 +13,21 @@ code_refs:
 
 # Choice
 
-Studio's 16 pack-control calls use generated `PackwizService` over Connect
-(OSS-337); adapter-only routes (import, files, loaders, `POST /updates`,
-content/datapacks, `pack.toml`, export, deploy) stay REST. The demo registers
-both over one per-runtime store seeded with `sample` and `demo-studio-starter`.
-Reset rebuilds the seed and runtimes stay isolated. Unknown ids return one demo
+Studio's 26 pack-control calls use generated `PackwizService` over Connect
+(OSS-337); adapter-only routes (multipart import/files, loaders, upload/datapack
+routes, `pack.toml`, export, deploy) stay REST. The demo registers both over
+one per-runtime store seeded with `sample` and `demo-studio-starter`. Reset
+rebuilds the seed and runtimes stay isolated. Unknown ids return one demo
 sentence (`Code.NotFound` / 404), never `HTTP <status>`. Malformed or non-object
 `options` JSON and invalid inputs return `Code.InvalidArgument`.
 
 No provider is contacted. `ModpackService` reports disabled indexers and refuses
-`SyncModpacks` with `FailedPrecondition`. The 5 `PackwizService` mod mutations
-refuse with `FailedPrecondition`; export, deploy and REST mod/datapack actions
-return one-sentence demo refusals without mutating state. Missing override
-deletes return 404; applied migrations report the stored record.
+`SyncModpacks` with `FailedPrecondition`. The `PackwizService` mod, update-apply,
+and external content RPCs refuse with `FailedPrecondition` using the same
+one-sentence strings as REST; export, deploy and the REST mod, datapack,
+content, update-apply and external-search actions also refuse without mutating
+state (multipart import creates a demo pack locally). Missing override deletes
+return 404 (`NotFound`); applied migrations report the stored record.
 
 Studio uploads call `UploadService.InitUpload` before any bytes move; the demo's
 `FailedPrecondition` refusal stops the pre-step with one sentence ("Uploading

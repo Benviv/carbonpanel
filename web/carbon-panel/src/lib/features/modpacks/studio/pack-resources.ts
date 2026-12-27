@@ -4,19 +4,46 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 /**
- * Packwiz Studio content-file workflows: override files and the raw pack.toml.
- * The route owns dialogs, flags and toasts; this module owns the exact URLs,
- * payloads and the byte-for-byte text/list results. Failed responses surface
- * their message through the shared response-error helper so a demo refusal
- * never renders as raw JSON or an `HTTP <status>` token.
+ * Packwiz Studio content-file workflows: override files via generated
+ * `PackwizService` RPCs, and raw pack.toml / indexed datapack install via HTTP.
+ * The route owns dialogs, flags and toasts; this module owns the exact payloads
+ * and text/list results. Failed responses surface their message through the
+ * shared response-error helper so a demo refusal never renders as raw JSON or
+ * an `HTTP <status>` token.
  */
 import { apiErrorMessage } from '$lib/api/response-error';
+import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+import type {
+	DeletePackFileRequestSchema,
+	ListPackFilesRequestSchema,
+	PackFileInfo as ProtoPackFileInfo,
+	SavePackFileRequestSchema
+} from '$lib/proto/carbonpanel/v1/packwiz_pb';
+import type { MessageInitShape } from '@bufbuild/protobuf';
+import type { CallOptions } from '@connectrpc/connect';
+import { protoInt64ToNumber } from './mod-actions';
 
 /** Transport seam: the panel's real `apiFetch` satisfies this signature. */
 export type ApiFetch = (
 	input: RequestInfo | URL,
 	init?: RequestInit
 ) => Response | Promise<Response>;
+
+/** Minimal RPC seam for override file operations. */
+export interface PackFilesRpcClient {
+	listPackFiles(
+		req: MessageInitShape<typeof ListPackFilesRequestSchema>,
+		options?: CallOptions
+	): Promise<{ files: ProtoPackFileInfo[] }>;
+	savePackFile(
+		req: MessageInitShape<typeof SavePackFileRequestSchema>,
+		options?: CallOptions
+	): Promise<{ success: boolean; path: string }>;
+	deletePackFile(
+		req: MessageInitShape<typeof DeletePackFileRequestSchema>,
+		options?: CallOptions
+	): Promise<{ success: boolean }>;
+}
 
 /** A file listed under a pack's overrides. */
 export interface PackFileInfo {
@@ -26,40 +53,37 @@ export interface PackFileInfo {
 	category: string;
 }
 
-/** GET the override files of a pack. Throws the response message on failure. */
-export async function fetchPackFiles(packId: string, apiFetch: ApiFetch): Promise<PackFileInfo[]> {
-	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/files`);
-	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
-	const data = await res.json();
-	return data.files || [];
+/** List the override files of a pack via `PackwizService.ListPackFiles`. */
+export async function fetchPackFiles(
+	packId: string,
+	client: PackFilesRpcClient = rpcClient.packwiz
+): Promise<PackFileInfo[]> {
+	const data = await client.listPackFiles({ packId }, silentCallOptions);
+	return (data.files ?? []).map((file) => ({
+		path: file.path,
+		size: protoInt64ToNumber(file.size),
+		mod_time: file.modTime,
+		category: file.category
+	}));
 }
 
-/** POST an override file. Throws `HTTP <status>` on a failed response. */
+/** Write a text override file via `PackwizService.SavePackFile`. */
 export async function savePackFile(
 	packId: string,
 	path: string,
 	content: string,
-	apiFetch: ApiFetch
+	client: PackFilesRpcClient = rpcClient.packwiz
 ): Promise<void> {
-	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/files`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ path, content })
-	});
-	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
+	await client.savePackFile({ packId, path, content }, silentCallOptions);
 }
 
-/** DELETE an override file. Throws the response message on failure. */
+/** Delete an override file via `PackwizService.DeletePackFile`. */
 export async function deletePackFile(
 	packId: string,
 	filePath: string,
-	apiFetch: ApiFetch
+	client: PackFilesRpcClient = rpcClient.packwiz
 ): Promise<void> {
-	const res = await apiFetch(
-		`/api/v1/packwiz/packs/${packId}/files?path=${encodeURIComponent(filePath)}`,
-		{ method: 'DELETE' }
-	);
-	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
+	await client.deletePackFile({ packId, path: filePath }, silentCallOptions);
 }
 
 /**

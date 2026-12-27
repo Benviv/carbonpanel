@@ -504,3 +504,188 @@ func TestPackwizServiceLifecycleAndOptionsParity(t *testing.T) {
 		t.Fatalf("MigratePack apply did not persist: %+v %v", loaded, err)
 	}
 }
+
+// TestPackwizServiceFilesAndContentControl covers the 10 Slice C2a RPCs over
+// the shared PackwizOperations instance: ApplyUpdates, ListPackFiles,
+// SavePackFile, DeletePackFile, SearchContent, ListContentVersions, AddContent,
+// AddContentUrl, UpdateContent, and DeleteContent.
+func TestPackwizServiceFilesAndContentControl(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
+	mgr := packwiz.NewManager(t.TempDir(), logger.New())
+	created, err := mgr.CreatePack(&packwiz.Pack{
+		Name: "Content Pack", Author: "qa", MCVersion: "1.21.1", ModLoader: "fabric",
+		Mods: []packwiz.ModItem{{
+			Slug: "tracked", Name: "Tracked", FileName: "tracked.jar", Side: "both",
+			Platform: "modrinth", ProjectID: "proj-1", VersionID: "v-1", Kind: packwiz.ContentKindMod,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	packID := created.ID
+	ops := handlers.NewPackwizOperations(mgr)
+	svc := NewPackwizService(ops)
+	ctx := context.Background()
+
+	// Pack text files CRUD.
+	saved, err := svc.SavePackFile(ctx, connect.NewRequest(&v1.SavePackFileRequest{
+		PackId: packID, Path: "config/hello.toml", Content: "enabled = true\n",
+	}))
+	if err != nil || !saved.Msg.Success || saved.Msg.Path != "config/hello.toml" {
+		t.Fatalf("SavePackFile: %v %v", saved, err)
+	}
+	if _, err := svc.SavePackFile(ctx, connect.NewRequest(&v1.SavePackFileRequest{PackId: packID, Path: ""})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("SavePackFile empty path code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+	listed, err := svc.ListPackFiles(ctx, connect.NewRequest(&v1.ListPackFilesRequest{PackId: packID}))
+	if err != nil || len(listed.Msg.Files) == 0 {
+		t.Fatalf("ListPackFiles: %v %v", listed, err)
+	}
+	foundFile := false
+	for _, f := range listed.Msg.Files {
+		if f.Path == "config/hello.toml" {
+			foundFile = true
+			if _, parseErr := time.Parse(time.RFC3339Nano, f.ModTime); parseErr != nil {
+				t.Fatalf("ListPackFiles ModTime not RFC3339Nano: %q (%v)", f.ModTime, parseErr)
+			}
+		}
+	}
+	if !foundFile {
+		t.Fatalf("ListPackFiles missing config/hello.toml: %+v", listed.Msg.Files)
+	}
+	if _, err := svc.DeletePackFile(ctx, connect.NewRequest(&v1.DeletePackFileRequest{PackId: packID, Path: ""})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("DeletePackFile empty path code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+	if _, err := svc.DeletePackFile(ctx, connect.NewRequest(&v1.DeletePackFileRequest{PackId: packID, Path: "config/hello.toml"})); err != nil {
+		t.Fatalf("DeletePackFile: %v", err)
+	}
+
+	// Input validation for SearchContent and ListContentVersions.
+	if _, err := svc.SearchContent(ctx, connect.NewRequest(&v1.SearchContentRequest{PackId: packID, Kind: "bogus"})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("SearchContent invalid kind code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+	if _, err := svc.ListContentVersions(ctx, connect.NewRequest(&v1.ListContentVersionsRequest{PackId: packID})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("ListContentVersions empty project_id code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+
+	// ApplyUpdates requires slug and target_version_id when apply_all is false.
+	if _, err := svc.ApplyUpdates(ctx, connect.NewRequest(&v1.ApplyUpdatesRequest{PackId: packID})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("ApplyUpdates missing slug/version code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+	appliedUpdate, err := svc.ApplyUpdates(ctx, connect.NewRequest(&v1.ApplyUpdatesRequest{
+		PackId: packID, Kind: packwiz.ContentKindMod, Slug: "tracked",
+		TargetVersionId: "v-2", TargetFileName: "tracked-2.jar",
+		TargetUrl: "https://cdn.example/tracked-2.jar", HashFormat: "sha512", Hash: "abc",
+	}))
+	if err != nil || !appliedUpdate.Msg.Success {
+		t.Fatalf("ApplyUpdates single: %v %v", appliedUpdate, err)
+	}
+
+	// Content CRUD (AddContent with explicit file metadata, UpdateContent patch, DeleteContent).
+	added, err := svc.AddContent(ctx, connect.NewRequest(&v1.AddContentRequest{
+		PackId: packID,
+		Item: &v1.PackMod{
+			Slug: "terralith", Kind: packwiz.ContentKindDatapack, Name: "Terralith", FileName: "terralith.zip",
+			Side: "server", Platform: "modrinth", ProjectId: "dp-proj", VersionId: "dp-v1",
+			DownloadUrl: "https://cdn.example/terralith.zip", FileSize: 1024,
+			HashFormat: "sha512", Hash: "def",
+		},
+	}))
+	if err != nil || !added.Msg.Success || added.Msg.Slug == "" {
+		t.Fatalf("AddContent: %v %v", added, err)
+	}
+	dpSlug := added.Msg.Slug
+	if _, err := svc.AddContent(ctx, connect.NewRequest(&v1.AddContentRequest{
+		PackId: packID, Item: &v1.PackMod{Kind: "bogus", Name: "Bad"},
+	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("AddContent invalid kind code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+
+	newName := "Terralith Updated"
+	pinned := true
+	if _, err := svc.UpdateContent(ctx, connect.NewRequest(&v1.UpdateContentRequest{
+		PackId: packID, Kind: packwiz.ContentKindDatapack, Slug: dpSlug,
+		Patch: &v1.ContentPatch{Name: &newName, Pinned: &pinned},
+	})); err != nil {
+		t.Fatalf("UpdateContent: %v", err)
+	}
+	got, err := mgr.GetPack(packID)
+	if err != nil || len(got.Datapacks) != 1 || got.Datapacks[0].Name != "Terralith Updated" || !got.Datapacks[0].Pinned {
+		t.Fatalf("UpdateContent did not persist: %+v %v", got, err)
+	}
+
+	if _, err := svc.DeleteContent(ctx, connect.NewRequest(&v1.DeleteContentRequest{
+		PackId: packID, Kind: packwiz.ContentKindDatapack, Slug: dpSlug,
+	})); err != nil {
+		t.Fatalf("DeleteContent: %v", err)
+	}
+	if got, err = mgr.GetPack(packID); err != nil || len(got.Datapacks) != 0 {
+		t.Fatalf("DeleteContent did not remove datapack: %+v %v", got, err)
+	}
+
+	// AddContentUrl rejects empty URL cleanly as InvalidArgument.
+	if _, err := svc.AddContentUrl(ctx, connect.NewRequest(&v1.AddContentUrlRequest{
+		PackId: packID, Kind: packwiz.ContentKindDatapack, Name: "Manual DP",
+	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("AddContentUrl missing URL code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+
+	// CodeRabbit regression checks:
+	// 1. AddContent with empty Slug returns the normalized stored slug.
+	emptySlugResp, err := svc.AddContent(ctx, connect.NewRequest(&v1.AddContentRequest{
+		PackId: packID,
+		Item: &v1.PackMod{
+			Kind: packwiz.ContentKindDatapack, Name: "My Cool Pack!", FileName: "my-cool-pack.zip",
+			Side: "server", Platform: "modrinth", ProjectId: "dp-proj-2", VersionId: "dp-v2",
+			DownloadUrl: "https://cdn.example/my-cool-pack.zip", FileSize: 512,
+			HashFormat: "sha512", Hash: "1234",
+		},
+	}))
+	if err != nil || !emptySlugResp.Msg.Success || emptySlugResp.Msg.Slug == "" {
+		t.Fatalf("AddContent empty slug: %+v %v", emptySlugResp, err)
+	}
+	if got, err = mgr.GetPack(packID); err != nil || len(got.Datapacks) != 1 || got.Datapacks[0].Slug != emptySlugResp.Msg.Slug {
+		t.Fatalf("AddContent returned slug %q does not match stored %+v (%v)", emptySlugResp.Msg.Slug, got, err)
+	}
+
+	// 2. SavePackFile/DeletePackFile preserve custom Options and datapack-folder.
+	if err := mgr.SetDatapackFolder(packID, "config/openloader/data"); err != nil {
+		t.Fatalf("SetDatapackFolder: %v", err)
+	}
+	if _, err := svc.SavePackFile(ctx, connect.NewRequest(&v1.SavePackFileRequest{
+		PackId: packID, Path: "config/keep.toml", Content: "keep = true\n",
+	})); err != nil {
+		t.Fatalf("SavePackFile with options: %v", err)
+	}
+	if got, err = mgr.GetPack(packID); err != nil || got.DatapackFolder != "config/openloader/data" || got.Options["datapack-folder"] != "config/openloader/data" {
+		t.Fatalf("SavePackFile wiped datapack-folder/Options: %+v %v", got, err)
+	}
+
+	// 3. DeletePackFile on a non-empty directory must fail instead of returning success.
+	if _, err := svc.DeletePackFile(ctx, connect.NewRequest(&v1.DeletePackFileRequest{
+		PackId: packID, Path: "config",
+	})); err == nil {
+		t.Fatal("DeletePackFile on non-empty directory unexpectedly succeeded")
+	}
+
+	if _, err := svc.DeletePackFile(ctx, connect.NewRequest(&v1.DeletePackFileRequest{
+		PackId: packID, Path: "config/keep.toml",
+	})); err != nil {
+		t.Fatalf("DeletePackFile with options: %v", err)
+	}
+	if got, err = mgr.GetPack(packID); err != nil || got.DatapackFolder != "config/openloader/data" || got.Options["datapack-folder"] != "config/openloader/data" {
+		t.Fatalf("DeletePackFile wiped datapack-folder/Options: %+v %v", got, err)
+	}
+
+	// 4. Path traversal errors map to InvalidArgument (HTTP 400), not Internal (500).
+	if _, err := svc.SavePackFile(ctx, connect.NewRequest(&v1.SavePackFileRequest{
+		PackId: packID, Path: "../escape.txt", Content: "nope",
+	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("SavePackFile traversal code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+	if _, err := svc.DeletePackFile(ctx, connect.NewRequest(&v1.DeletePackFileRequest{
+		PackId: packID, Path: "../escape.txt",
+	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("DeletePackFile traversal code=%v, want InvalidArgument", connect.CodeOf(err))
+	}
+}

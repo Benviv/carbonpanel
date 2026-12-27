@@ -18,6 +18,10 @@ import (
 	"github.com/athNdev/carbon-panel/pkg/utils"
 )
 
+// ErrInvalidPackPath marks a rejected pack-relative file path so callers can
+// map path validation failures to HTTP 400 / Connect InvalidArgument.
+var ErrInvalidPackPath = errors.New("invalid file path")
+
 // cleanRelativePath validates and normalizes a relative path so it cannot be
 // absolute, contain NUL bytes, or traverse upward via "..".
 func cleanRelativePath(rel string) (string, error) {
