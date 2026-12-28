@@ -16,10 +16,10 @@ import (
 )
 
 // rowReadError maps a failed read of one row by ID, for any service in this
-// package. It maps as ProxyService.readError does, and also asks the context:
-// a missing row is NotFound with the handler's own text, and a finished
-// context keeps its own code, as in notFoundOrInternal. Any other failure is
-// logged here with its cause and reported as a failed read without it.
+// package. A missing row is NotFound with the handler's own text, and a
+// finished context keeps its own code, as in notFoundOrInternal. Any other
+// failure is logged here with its cause and reported as a failed read without
+// it.
 func rowReadError(ctx context.Context, log *logger.Logger, err error, what, notFound string) error {
 	if isRecordNotFound(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return notFoundOrInternal(err, notFound)
