@@ -62,7 +62,8 @@ func failedReadLogs(svc *WorldService) []string {
 }
 
 // TestWorldHandlersReportAFailedReadByItsCause covers every read in world.go
-// that is answered through readError. A read that fails says nothing about
+// that is answered through readError. The reads that BindWorld makes through the
+// binder have their own test. A read that fails says nothing about
 // whether the row exists: only a missing row gets the not-found answer, a
 // finished context keeps its own code, and an error of the store is logged
 // and reported as a failed read without its cause.
@@ -217,6 +218,22 @@ func TestWorldHandlersReportAFailedReadByItsCause(t *testing.T) {
 				assert.Empty(t, failedReadLogs(svc), "a finished context is the caller's, not a fault to log")
 			})
 		}
+		// The context ends while the read runs, and the database driver reports
+		// the interrupted query with an error of its own.
+		t.Run(r.name+"/interrupted by a cancelled context", func(t *testing.T) {
+			svc, store, ids := newWorldReadErrorFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			reads := interruptReadsOf(t, store, r.table, cancel)
+
+			err := r.call(ctx, svc, ids)
+			var rpcErr *connect.Error
+			require.ErrorAs(t, err, &rpcErr)
+			assert.Equal(t, connect.CodeCanceled, rpcErr.Code(), "error: %v", err)
+			assert.Equal(t, context.Canceled.Error(), rpcErr.Message())
+			assert.Equal(t, int32(1), reads.Load(), "the handler stops at the read that was interrupted")
+			assert.Empty(t, failedReadLogs(svc), "a finished context is the caller's, not a fault to log")
+		})
 		t.Run(r.name+"/database error", func(t *testing.T) {
 			svc, store, ids := newWorldReadErrorFixture(t)
 			cause := errors.New("database is locked")

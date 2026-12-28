@@ -8,6 +8,7 @@ package services
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -60,35 +61,37 @@ func TestProxyHandlersReportAFailedReadByItsCause(t *testing.T) {
 		table string
 		// failed is the whole text of the Internal error for this read.
 		failed string
-		call   func(ctx context.Context, svc *ProxyService, serverID, listenerID string) error
+		// missing is the whole text of the answer for a row that is not stored.
+		missing string
+		call    func(ctx context.Context, svc *ProxyService, serverID, listenerID string) error
 	}{
-		{name: "GetServerRouting", table: "servers", failed: "failed to get server", call: func(ctx context.Context, svc *ProxyService, serverID, _ string) error {
+		{name: "GetServerRouting", table: "servers", failed: "failed to get server", missing: "server not found", call: func(ctx context.Context, svc *ProxyService, serverID, _ string) error {
 			_, err := svc.GetServerRouting(ctx, connect.NewRequest(&v1.GetServerRoutingRequest{ServerId: serverID}))
 			return err
 		}},
-		{name: "UpdateServerRouting", table: "servers", failed: "failed to get server", call: func(ctx context.Context, svc *ProxyService, serverID, _ string) error {
+		{name: "UpdateServerRouting", table: "servers", failed: "failed to get server", missing: "server not found", call: func(ctx context.Context, svc *ProxyService, serverID, _ string) error {
 			_, err := svc.UpdateServerRouting(ctx, connect.NewRequest(&v1.UpdateServerRoutingRequest{
 				ServerId: serverID, ProxyHostname: "new.example.com",
 			}))
 			return err
 		}},
-		{name: "StageServerRouting", table: "servers", failed: "failed to get server", call: func(ctx context.Context, svc *ProxyService, serverID, _ string) error {
+		{name: "StageServerRouting", table: "servers", failed: "failed to get server", missing: "server not found", call: func(ctx context.Context, svc *ProxyService, serverID, _ string) error {
 			_, err := svc.StageServerRouting(ctx, connect.NewRequest(&v1.StageServerRoutingRequest{
 				ServerId: serverID, ProxyHostname: "new.example.com",
 			}))
 			return err
 		}},
-		{name: "SyncVelocitySecretToServer", table: "servers", failed: "failed to get server", call: func(ctx context.Context, svc *ProxyService, serverID, _ string) error {
+		{name: "SyncVelocitySecretToServer", table: "servers", failed: "failed to get server", missing: "server not found: absent", call: func(ctx context.Context, svc *ProxyService, serverID, _ string) error {
 			_, err := svc.SyncVelocitySecretToServer(ctx, connect.NewRequest(&v1.SyncVelocitySecretToServerRequest{ServerId: serverID}))
 			return err
 		}},
-		{name: "UpdateProxyListener", table: "proxy_listeners", failed: "failed to get proxy listener", call: func(ctx context.Context, svc *ProxyService, _, listenerID string) error {
+		{name: "UpdateProxyListener", table: "proxy_listeners", failed: "failed to get proxy listener", missing: "listener not found", call: func(ctx context.Context, svc *ProxyService, _, listenerID string) error {
 			_, err := svc.UpdateProxyListener(ctx, connect.NewRequest(&v1.UpdateProxyListenerRequest{
 				Id: listenerID, Name: "renamed", Enabled: true,
 			}))
 			return err
 		}},
-		{name: "DeleteProxyListener", table: "proxy_listeners", failed: "failed to get proxy listener", call: func(ctx context.Context, svc *ProxyService, _, listenerID string) error {
+		{name: "DeleteProxyListener", table: "proxy_listeners", failed: "failed to get proxy listener", missing: "listener not found", call: func(ctx context.Context, svc *ProxyService, _, listenerID string) error {
 			_, err := svc.DeleteProxyListener(ctx, connect.NewRequest(&v1.DeleteProxyListenerRequest{Id: listenerID}))
 			return err
 		}},
@@ -120,15 +123,40 @@ func TestProxyHandlersReportAFailedReadByItsCause(t *testing.T) {
 					require.ErrorAs(t, err, &rpcErr)
 					assert.Equal(t, h.failed, rpcErr.Message())
 					assert.NotContains(t, err.Error(), f.err.Error())
+					// The cause goes to the log, once.
+					logged := svc.log.GetRecentLogs()
+					require.Len(t, logged, 1)
+					assert.True(t, strings.HasSuffix(logged[0], "ERROR: F"+strings.TrimPrefix(h.failed, "f")+": "+f.err.Error()), "log: %s", logged[0])
+				} else {
+					assert.Empty(t, svc.log.GetRecentLogs(), "a finished context is the caller's, not a fault to log")
 				}
 			})
 		}
+		// The context ends while the read runs, and the database driver reports
+		// the interrupted query with an error of its own.
+		t.Run(h.name+"/interrupted by a cancelled context", func(t *testing.T) {
+			svc, store := newProxyReadErrorFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			reads := interruptReadsOf(t, store, h.table, cancel)
+
+			err := h.call(ctx, svc, "read-errors", "primary")
+			var rpcErr *connect.Error
+			require.ErrorAs(t, err, &rpcErr)
+			assert.Equal(t, connect.CodeCanceled, rpcErr.Code(), "error: %v", err)
+			assert.Equal(t, context.Canceled.Error(), rpcErr.Message())
+			assert.Equal(t, int32(1), reads.Load(), "the handler stops at the read that was interrupted")
+			assert.Empty(t, svc.log.GetRecentLogs(), "a finished context is the caller's, not a fault to log")
+		})
 		t.Run(h.name+"/missing row", func(t *testing.T) {
 			svc, _ := newProxyReadErrorFixture(t)
 
 			err := h.call(context.Background(), svc, "absent", "absent")
-			require.Error(t, err)
-			assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err), "error: %v", err)
+			var rpcErr *connect.Error
+			require.ErrorAs(t, err, &rpcErr)
+			assert.Equal(t, connect.CodeNotFound, rpcErr.Code(), "error: %v", err)
+			assert.Equal(t, h.missing, rpcErr.Message())
+			assert.Empty(t, svc.log.GetRecentLogs(), "a missing row is not a failed read")
 		})
 	}
 }
