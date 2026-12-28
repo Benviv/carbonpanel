@@ -82,6 +82,12 @@ type serverReader struct {
 	// afterOtherRead marks a handler that reads another row before the server.
 	// A context that is already over is answered by that read, not this one.
 	afterOtherRead bool
+	// earlierReads counts reads of the server whose failure the handler
+	// ignores before the read that it answers for.
+	earlierReads int32
+	// missing is what the handler says of a server that is not stored, where
+	// that is not "server not found".
+	missing string
 	// build makes the service and returns the call for one server ID.
 	build func(t *testing.T, f serverReadFixture) func(ctx context.Context, serverID string) error
 }
@@ -275,6 +281,92 @@ func modReaders() []serverReader {
 	}
 }
 
+// lifecycleReaders are the handlers of server.go and server_archive.go that
+// read the server before they act on it.
+func lifecycleReaders() []serverReader {
+	server := func(name string, call func(svc *ServerService) func(context.Context, string) error) serverReader {
+		return serverReader{name: "ServerService." + name, build: func(t *testing.T, f serverReadFixture) func(context.Context, string) error {
+			svc := NewServerService(f.store, nil, nil, &appconfig.Config{}, nil, nil, nil, nil, nil, f.log, nil, nil, nil)
+			downloads := download.NewManager(t.TempDir(), time.Minute, f.log)
+			t.Cleanup(downloads.Stop)
+			svc.SetServerArchiveDownloads(downloads)
+			return call(svc)
+		}}
+	}
+	// StartServer looks at the server once before it claims the transition, to
+	// wait for a stop that is under way, and ignores a failure of that look.
+	start := server("StartServer", func(svc *ServerService) func(context.Context, string) error {
+		return handler(svc.StartServer, func(id string) *v1.StartServerRequest { return &v1.StartServerRequest{Id: id} })
+	})
+	start.earlierReads = 1
+	// MigrateServer names the server in its answer for a missing one.
+	migrate := server("MigrateServer", func(svc *ServerService) func(context.Context, string) error {
+		return handler(svc.MigrateServer, func(id string) *v1.MigrateServerRequest {
+			return &v1.MigrateServerRequest{Id: id, TargetNodeId: "other-node"}
+		})
+	})
+	migrate.missing = "server absent not found"
+	return []serverReader{
+		server("GetServer", func(svc *ServerService) func(context.Context, string) error {
+			return handler(svc.GetServer, func(id string) *v1.GetServerRequest { return &v1.GetServerRequest{Id: id} })
+		}),
+		server("UpdateServer", func(svc *ServerService) func(context.Context, string) error {
+			return handler(svc.UpdateServer, func(id string) *v1.UpdateServerRequest { return &v1.UpdateServerRequest{Id: id} })
+		}),
+		server("StageServerRuntimeUpdate", func(svc *ServerService) func(context.Context, string) error {
+			return handler(svc.StageServerRuntimeUpdate, func(id string) *v1.StageServerRuntimeUpdateRequest {
+				return &v1.StageServerRuntimeUpdateRequest{ServerId: id}
+			})
+		}),
+		// With no record of a finished deletion, DeleteServer answers as the
+		// others do. TestDeleteServerSettlesOnlyForAMissingServer has the rest.
+		server("DeleteServer", func(svc *ServerService) func(context.Context, string) error {
+			return handler(svc.DeleteServer, func(id string) *v1.DeleteServerRequest { return &v1.DeleteServerRequest{Id: id} })
+		}),
+		start,
+		server("StopServer", func(svc *ServerService) func(context.Context, string) error {
+			return handler(svc.StopServer, func(id string) *v1.StopServerRequest { return &v1.StopServerRequest{Id: id} })
+		}),
+		server("PauseServer", func(svc *ServerService) func(context.Context, string) error {
+			return handler(svc.PauseServer, func(id string) *v1.PauseServerRequest { return &v1.PauseServerRequest{Id: id} })
+		}),
+		server("DeepSleepServer", func(svc *ServerService) func(context.Context, string) error {
+			return handler(svc.DeepSleepServer, func(id string) *v1.DeepSleepServerRequest { return &v1.DeepSleepServerRequest{Id: id} })
+		}),
+		server("RestartServer", func(svc *ServerService) func(context.Context, string) error {
+			return handler(svc.RestartServer, func(id string) *v1.RestartServerRequest { return &v1.RestartServerRequest{Id: id} })
+		}),
+		server("RecreateServer", func(svc *ServerService) func(context.Context, string) error {
+			return handler(svc.RecreateServer, func(id string) *v1.RecreateServerRequest { return &v1.RecreateServerRequest{Id: id} })
+		}),
+		server("SendCommand", func(svc *ServerService) func(context.Context, string) error {
+			return handler(svc.SendCommand, func(id string) *v1.SendCommandRequest { return &v1.SendCommandRequest{Id: id, Command: "list"} })
+		}),
+		server("ListServerPlayers", func(svc *ServerService) func(context.Context, string) error {
+			return handler(svc.ListServerPlayers, func(id string) *v1.ListServerPlayersRequest { return &v1.ListServerPlayersRequest{ServerId: id} })
+		}),
+		server("UploadToMCLogs", func(svc *ServerService) func(context.Context, string) error {
+			return handler(svc.UploadToMCLogs, func(id string) *v1.UploadToMCLogsRequest { return &v1.UploadToMCLogsRequest{Id: id} })
+		}),
+		server("GetServerLogs", func(svc *ServerService) func(context.Context, string) error {
+			return handler(svc.GetServerLogs, func(id string) *v1.GetServerLogsRequest { return &v1.GetServerLogsRequest{Id: id} })
+		}),
+		server("ClearServerLogs", func(svc *ServerService) func(context.Context, string) error {
+			return handler(svc.ClearServerLogs, func(id string) *v1.ClearServerLogsRequest { return &v1.ClearServerLogsRequest{Id: id} })
+		}),
+		migrate,
+		server("ExportServerArchive", func(svc *ServerService) func(context.Context, string) error {
+			return handler(svc.ExportServerArchive, func(id string) *v1.ExportServerArchiveRequest {
+				return &v1.ExportServerArchiveRequest{
+					ServerId:    id,
+					Format:      v1.ServerArchiveFormat_SERVER_ARCHIVE_FORMAT_ZIP,
+					Consistency: v1.ServerArchiveConsistency_SERVER_ARCHIVE_CONSISTENCY_STOPPED,
+				}
+			})
+		}),
+	}
+}
+
 func taskAndPlayerReaders() []serverReader {
 	return []serverReader{
 		{name: "TaskService.CreateTask", build: func(_ *testing.T, f serverReadFixture) func(context.Context, string) error {
@@ -305,6 +397,7 @@ func TestHandlersReportAFailedServerReadByItsCause(t *testing.T) {
 	var readers []serverReader
 	for _, group := range [][]serverReader{
 		backupReaders(), configReaders(), datapackReaders(), fileReaders(), modReaders(), taskAndPlayerReaders(),
+		lifecycleReaders(),
 	} {
 		readers = append(readers, group...)
 	}
@@ -339,6 +432,11 @@ func TestHandlersReportAFailedServerReadByItsCause(t *testing.T) {
 	}
 
 	for _, r := range readers {
+		wantReads := r.earlierReads + 1
+		missing := r.missing
+		if missing == "" {
+			missing = "server not found"
+		}
 		t.Run(r.name+"/missing row", func(t *testing.T) {
 			f := newServerReadFixture(t)
 			call := r.build(t, f)
@@ -347,7 +445,7 @@ func TestHandlersReportAFailedServerReadByItsCause(t *testing.T) {
 			var rpcErr *connect.Error
 			require.ErrorAs(t, err, &rpcErr)
 			assert.Equal(t, connect.CodeNotFound, rpcErr.Code(), "error: %v", err)
-			assert.Equal(t, "server not found", rpcErr.Message())
+			assert.Equal(t, missing, rpcErr.Message())
 			assert.Empty(t, f.failedServerReadLogs(), "a missing row is not a failed read")
 		})
 		for _, c := range finished {
@@ -361,7 +459,7 @@ func TestHandlersReportAFailedServerReadByItsCause(t *testing.T) {
 				require.ErrorAs(t, err, &rpcErr)
 				assert.Equal(t, c.want, rpcErr.Code(), "error: %v", err)
 				assert.Equal(t, c.err.Error(), rpcErr.Message())
-				assert.Equal(t, int32(1), reads.Load(), "the handler stops at the read that failed")
+				assert.Equal(t, wantReads, reads.Load(), "the handler stops at the read that failed")
 				assert.Empty(t, f.failedServerReadLogs(), "a finished context is the caller's, not a fault to log")
 			})
 		}
@@ -377,7 +475,7 @@ func TestHandlersReportAFailedServerReadByItsCause(t *testing.T) {
 			require.ErrorAs(t, err, &rpcErr)
 			assert.Equal(t, connect.CodeCanceled, rpcErr.Code(), "error: %v", err)
 			assert.Equal(t, context.Canceled.Error(), rpcErr.Message())
-			assert.Equal(t, int32(1), reads.Load(), "the handler stops at the read that failed")
+			assert.Equal(t, wantReads, reads.Load(), "the handler stops at the read that failed")
 			assert.Empty(t, f.failedServerReadLogs(), "a finished context is the caller's, not a fault to log")
 		})
 		for _, c := range over {
@@ -410,7 +508,7 @@ func TestHandlersReportAFailedServerReadByItsCause(t *testing.T) {
 			// is missing, and does not see the store's own error.
 			assert.Equal(t, "failed to get server", rpcErr.Message())
 			assert.NotContains(t, err.Error(), cause.Error())
-			assert.Equal(t, int32(1), reads.Load(), "the handler stops at the read that failed")
+			assert.Equal(t, wantReads, reads.Load(), "the handler stops at the read that failed")
 			// The cause goes to the log, once.
 			logged := f.failedServerReadLogs()
 			require.Len(t, logged, 1, "log: %v", f.log.GetRecentLogs())

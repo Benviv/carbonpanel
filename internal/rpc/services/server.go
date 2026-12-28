@@ -1339,7 +1339,7 @@ func (s *ServerService) ListServers(ctx context.Context, req *connect.Request[v1
 func (s *ServerService) GetServer(ctx context.Context, req *connect.Request[v1.GetServerRequest]) (*connect.Response[v1.GetServerResponse], error) {
 	server, err := s.store.GetServer(ctx, req.Msg.Id)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	// If server uses proxy, ensure ProxyPort is populated from the listener
@@ -2212,7 +2212,7 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 
 	server, err := s.store.GetServer(ctx, msg.Id)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	currentServer := *server
 	currentConfig, err := s.store.GetServerConfig(ctx, server.ID)
@@ -2743,7 +2743,7 @@ func (s *ServerService) StageServerRuntimeUpdate(ctx context.Context, req *conne
 
 	server, err := s.store.GetServer(ctx, req.Msg.GetServerId())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	window, applyAt, idleMinutes, err := runtimeStageWindow(req.Msg)
 	if err != nil {
@@ -2945,6 +2945,11 @@ func (s *ServerService) DeleteServer(ctx context.Context, req *connect.Request[v
 
 	server, err := s.store.GetServer(ctx, req.Msg.Id)
 	if err != nil {
+		// Only a row that is gone can be a deletion that already finished. A
+		// read that failed says nothing about the row, so it settles nothing.
+		if !isRecordNotFound(err) {
+			return nil, serverReadError(ctx, s.log, err)
+		}
 		if settled, serr := s.settleFinishedDisposition(ctx, req.Msg.Id); serr != nil {
 			return nil, connect.NewError(connect.CodeInternal, serr)
 		} else if settled {
@@ -3483,7 +3488,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 
 	server, err := s.store.GetServer(ctx, req.Msg.Id)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	if err := s.refuseActiveOperation(ctx, server.ID); err != nil {
 		return nil, err
@@ -3953,7 +3958,7 @@ func (s *ServerService) StopServer(ctx context.Context, req *connect.Request[v1.
 
 	server, err := s.store.GetServer(ctx, req.Msg.Id)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	if err := s.refuseActiveOperation(ctx, server.ID); err != nil {
 		return nil, err
@@ -4129,7 +4134,7 @@ func (s *ServerService) PauseServer(ctx context.Context, req *connect.Request[v1
 
 	server, err := s.store.GetServer(ctx, req.Msg.Id)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	if err := s.refuseActiveOperation(ctx, server.ID); err != nil {
 		return nil, err
@@ -4178,7 +4183,7 @@ func (s *ServerService) DeepSleepServer(ctx context.Context, req *connect.Reques
 
 	server, err := s.store.GetServer(ctx, req.Msg.Id)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	if err := s.refuseActiveOperation(ctx, server.ID); err != nil {
 		return nil, err
@@ -4224,7 +4229,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 
 	server, err := s.store.GetServer(ctx, req.Msg.Id)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	if err := s.refuseActiveOperation(ctx, server.ID); err != nil {
 		return nil, err
@@ -4679,7 +4684,7 @@ func (s *ServerService) RecreateServer(ctx context.Context, req *connect.Request
 
 	server, err := s.store.GetServer(ctx, req.Msg.Id)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	if err := s.refuseActiveOperation(ctx, server.ID); err != nil {
 		return nil, err
@@ -4771,8 +4776,7 @@ func (s *ServerService) SendCommand(ctx context.Context, req *connect.Request[v1
 	}
 
 	if err != nil {
-		s.log.Error("Failed to get server: %v", err)
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	// Check if server is running
@@ -4881,7 +4885,7 @@ func commandBlockedReason(dbStatus, observed storage.ServerStatus, observeErr er
 func (s *ServerService) ListServerPlayers(ctx context.Context, req *connect.Request[v1.ListServerPlayersRequest]) (*connect.Response[v1.ListServerPlayersResponse], error) {
 	server, err := s.store.GetServer(ctx, req.Msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	players := []string{}
 	online := 0
@@ -4961,7 +4965,7 @@ func serverLatestLog(ctx context.Context, store *storage.Store, server *storage.
 func (s *ServerService) UploadToMCLogs(ctx context.Context, req *connect.Request[v1.UploadToMCLogsRequest]) (*connect.Response[v1.UploadToMCLogsResponse], error) {
 	server, err := s.store.GetServer(ctx, req.Msg.Id)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	content, err := serverLatestLog(ctx, s.store, server, s.storageResolver)
@@ -5039,7 +5043,7 @@ func (s *ServerService) GetServerLogs(ctx context.Context, req *connect.Request[
 
 	server, err := s.store.GetServer(ctx, req.Msg.Id)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	// If container not created yet, return empty logs
@@ -5066,7 +5070,7 @@ func (s *ServerService) GetServerLogs(ctx context.Context, req *connect.Request[
 func (s *ServerService) ClearServerLogs(ctx context.Context, req *connect.Request[v1.ClearServerLogsRequest]) (*connect.Response[v1.ClearServerLogsResponse], error) {
 	server, err := s.store.GetServer(ctx, req.Msg.Id)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	if server.ContainerID == "" {
@@ -5250,7 +5254,7 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 
 	server, err := s.store.GetServer(ctx, serverID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server %s not found: %w", serverID, err))
+		return nil, rowReadError(ctx, s.log, err, "server", fmt.Sprintf("server %s not found", serverID))
 	}
 
 	sourceNodeID := server.NodeID

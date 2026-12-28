@@ -75,7 +75,7 @@ func (s *ServerService) ExportServerArchive(ctx context.Context, req *connect.Re
 
 	server, err := s.store.GetServer(ctx, msg.GetServerId())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	if server.Detached || server.Status != storage.StatusStopped {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("stop the managed server before exporting it"))

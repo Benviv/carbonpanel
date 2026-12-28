@@ -512,7 +512,10 @@ func (s *ModService) UpdateMod(ctx context.Context, req *connect.Request[v1.Upda
 				"operation": "stage_reviewed_updates",
 				"error":     err.Error(),
 			})
-			if connect.CodeOf(err) == connect.CodeAborted {
+			// Staging has already answered a failed read of the server row and
+			// a refused data write. Those answers go to the caller as they are.
+			var answered *connect.Error
+			if errors.As(err, &answered) {
 				return nil, err
 			}
 			code := connect.CodeInternal
