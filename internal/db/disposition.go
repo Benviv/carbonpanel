@@ -24,6 +24,9 @@ const (
 	DispositionSettled     = "settled"
 )
 
+// dispositionKeeps orders the modes by how much each leaves in place.
+var dispositionKeeps = map[string]int{DispositionDelete: 0, DispositionKeepData: 1, DispositionDetach: 2}
+
 // ServerDisposition records what a delete chose to do with a server's
 // container and world. It outlives the panel row so a finished delete is
 // still accounted for, and an unfinished one can be retried.
@@ -39,10 +42,17 @@ type ServerDisposition struct {
 	Phase       string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	// WorldRemoved is written with data_settled: true when the delete found a
+	// world at the server's path and removed it. A row from before the field
+	// existed reads as false.
+	WorldRemoved bool
 }
 
 // BeginServerDisposition inserts the disposition, or returns the unfinished
-// row for this server so a retry continues the same record.
+// row for this server so a retry continues the same record. A pending row
+// takes the mode of the retry. Once the world outcome is recorded, a retry
+// can only make the row keep more: delete can become keep_data or detach, and
+// keep_data can become detach, never the other way.
 func (s *Store) BeginServerDisposition(ctx context.Context, row *ServerDisposition) (*ServerDisposition, error) {
 	if row == nil || row.ServerID == "" || row.Mode == "" {
 		return nil, errors.New("disposition requires a server and a mode")
@@ -58,7 +68,9 @@ func (s *Store) BeginServerDisposition(ctx context.Context, row *ServerDispositi
 		existing.ContainerID = row.ContainerID
 		existing.DataPath = row.DataPath
 		existing.Port = row.Port
-		existing.Mode = row.Mode
+		if existing.Phase != DispositionDataSettled || dispositionKeeps[row.Mode] > dispositionKeeps[existing.Mode] {
+			existing.Mode = row.Mode
+		}
 		existing.UpdatedAt = time.Now().UTC()
 		if err := s.db.WithContext(ctx).Save(&existing).Error; err != nil {
 			return nil, err
@@ -84,6 +96,20 @@ func (s *Store) SetServerDispositionPhase(ctx context.Context, id, phase string)
 	}
 	res := s.db.WithContext(ctx).Model(&ServerDisposition{}).Where("id = ?", id).
 		Updates(map[string]any{"phase": phase, "updated_at": time.Now().UTC()})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return errors.New("disposition not found")
+	}
+	return nil
+}
+
+// RecordServerDispositionData moves the row to data_settled and stores, in
+// the same write, whether the delete removed the world.
+func (s *Store) RecordServerDispositionData(ctx context.Context, id string, worldRemoved bool) error {
+	res := s.db.WithContext(ctx).Model(&ServerDisposition{}).Where("id = ?", id).
+		Updates(map[string]any{"phase": DispositionDataSettled, "world_removed": worldRemoved})
 	if res.Error != nil {
 		return res.Error
 	}

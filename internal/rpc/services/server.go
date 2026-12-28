@@ -2964,10 +2964,11 @@ func (s *ServerService) DeleteServer(ctx context.Context, req *connect.Request[v
 	peerIP := req.Peer().Addr
 
 	// One journal row covers every destructive step of a delete: modules, the
-	// container, the proxy route, the world, and the panel row. An active
-	// backup, restore, or migration lock refuses the delete before any of those
-	// are touched. A server whose container is already gone still takes the
-	// lock, so its world cannot be removed while another job owns it.
+	// container, the proxy route, the world, the panel row, and the server's
+	// pre-update snapshots. An active backup, restore, or migration lock
+	// refuses the delete before any of those are touched. A server whose
+	// container is already gone still takes the lock, so its world cannot be
+	// removed while another job owns it.
 	if err := s.runJournaledMutation(ctx, server, "delete", requestID, func() error {
 		// Startup resumes these records, so only the admitted operation can
 		// create or update one. Persist its choice before touching any resource.
@@ -2979,6 +2980,11 @@ func (s *ServerService) DeleteServer(ctx context.Context, req *connect.Request[v
 		if err != nil {
 			return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record deletion disposition: %w", err))
 		}
+		// Once the world outcome is recorded, a retry can make the row keep
+		// more and never less. The row delete, the port lease, the snapshots
+		// and the audit entry follow the recorded mode, not this request's.
+		detach = disposition.Mode == storage.DispositionDetach
+		keepData = detach || disposition.Mode == storage.DispositionKeepData
 		// A restart can observe that the world disposition was already recorded
 		// and only the panel row remains. Do not delete the world again.
 		if disposition.Phase != storage.DispositionDataSettled {
@@ -3046,6 +3052,10 @@ func (s *ServerService) DeleteServer(ctx context.Context, req *connect.Request[v
 			// addressable so the same delete can be retried. keep_data and detach
 			// leave the world directory in place and still remove the panel record.
 			if !keepData {
+				// A world that is not there to remove, for example on a volume
+				// that is not mounted, is not recorded as removed.
+				present, _ := s.serverWorldPresent(ctx, server)
+				disposition.WorldRemoved = present
 				if rmErr := s.removeServerData(ctx, server); rmErr != nil {
 					s.log.Error("Failed to delete server data: %v", rmErr)
 					code := connect.CodeInternal
@@ -3055,7 +3065,7 @@ func (s *ServerService) DeleteServer(ctx context.Context, req *connect.Request[v
 					return connect.NewError(code, fmt.Errorf("failed to delete server data: %w", rmErr))
 				}
 			}
-			if phaseErr := s.store.SetServerDispositionPhase(ctx, disposition.ID, storage.DispositionDataSettled); phaseErr != nil {
+			if phaseErr := s.store.RecordServerDispositionData(ctx, disposition.ID, disposition.WorldRemoved); phaseErr != nil {
 				return fmt.Errorf("failed to record data disposition: %w", phaseErr)
 			}
 		}
@@ -3069,6 +3079,27 @@ func (s *ServerService) DeleteServer(ctx context.Context, req *connect.Request[v
 		if delErr := deleteRecord(ctx, req.Msg.Id); delErr != nil {
 			s.log.Error("Failed to delete server: %v", delErr)
 			return fmt.Errorf("failed to delete server")
+		}
+		// The snapshots go only after the row, and only when the row records
+		// that a full delete removed the world and nothing is at the world's
+		// path now. A server that was started again since the removal has a
+		// world there again. With a backup directory a server that survives a
+		// failed delete keeps its snapshots. With none the archives are inside
+		// the world directory and went with it, before the row. A retry finds
+		// no row and only settles, so the cleanup has its own short deadline
+		// and a cancelled request does not stop it.
+		if !keepData && disposition.WorldRemoved {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detachedWriteBudget)
+			present, statErr := s.serverWorldPresent(cleanupCtx, server)
+			switch {
+			case statErr != nil:
+				s.log.Error("Keeping the snapshots of deleted server %s: its world path could not be checked: %v", server.ID, statErr)
+			case present:
+				s.log.Warn("Keeping the snapshots of deleted server %s: something is at its world path again: %s", server.ID, server.DataPath)
+			default:
+				s.removeServerSnapshots(cleanupCtx, server.ID)
+			}
+			cancel()
 		}
 		return s.store.SetServerDispositionPhase(ctx, disposition.ID, storage.DispositionSettled)
 	}); err != nil {
@@ -3102,8 +3133,11 @@ func createContainerError(err error) *connect.Error {
 
 // ResumeUnsettledDispositions finishes deletions that were recorded and then
 // interrupted. A pending row continues the original delete, keep_data, or
-// detach choice. A row that already recorded the world disposition only
-// removes the panel record. It does not delete files a second time.
+// detach choice. A row that already recorded the world disposition does not
+// delete the world a second time. It removes the panel record and then, if
+// it records that a full delete removed the world and nothing is at the
+// world's path, the server's pre-update snapshots. If the panel record is
+// already gone it only settles, and removes no files.
 func (s *ServerService) ResumeUnsettledDispositions(ctx context.Context) (int, error) {
 	rows, err := s.store.ListUnsettledDispositions(ctx)
 	if err != nil {
@@ -3150,14 +3184,7 @@ func (s *ServerService) settleFinishedDisposition(ctx context.Context, serverID 
 // A remote node without shared storage is refused so a controller-local path
 // is not removed in its place.
 func (s *ServerService) removeServerData(ctx context.Context, server *storage.Server) error {
-	if server == nil || strings.TrimSpace(server.DataPath) == "" {
-		return errors.New("server data path is empty")
-	}
-	info, err := storageNodeInfo(ctx, s.store, server.NodeID)
-	if err != nil {
-		return err
-	}
-	mapped, err := nodestorage.MapDataPath(info, server.DataPath)
+	mapped, info, err := s.mappedServerData(ctx, server)
 	if err != nil {
 		return err
 	}
@@ -3177,6 +3204,64 @@ func (s *ServerService) removeServerData(ctx context.Context, server *storage.Se
 		return s.removeData(mapped)
 	}
 	return os.RemoveAll(mapped)
+}
+
+// mappedServerData maps the server directory to where the controller reaches
+// it on the owning node's storage.
+func (s *ServerService) mappedServerData(ctx context.Context, server *storage.Server) (string, nodestorage.NodeInfo, error) {
+	if server == nil || strings.TrimSpace(server.DataPath) == "" {
+		return "", nodestorage.NodeInfo{}, errors.New("server data path is empty")
+	}
+	info, err := storageNodeInfo(ctx, s.store, server.NodeID)
+	if err != nil {
+		return "", info, err
+	}
+	mapped, err := nodestorage.MapDataPath(info, server.DataPath)
+	return mapped, info, err
+}
+
+// serverWorldPresent reports whether anything is at the server's world path.
+// An error means the path could not be mapped or read. A path whose volume is
+// not mounted reads as not present.
+func (s *ServerService) serverWorldPresent(ctx context.Context, server *storage.Server) (bool, error) {
+	mapped, _, err := s.mappedServerData(ctx, server)
+	if err != nil {
+		return false, err
+	}
+	if _, err = os.Lstat(mapped); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// removeServerSnapshots deletes the pre-update snapshot archives of a server
+// whose panel row is gone, with their checksum files and records. The daily
+// retention pass visits only servers that still have a row. The row is gone
+// by now, so a failure is logged and does not fail the delete. A snapshot
+// whose files could not both be removed keeps its record.
+func (s *ServerService) removeServerSnapshots(ctx context.Context, serverID string) {
+	snaps, err := s.store.ListSnapshots(ctx, serverID)
+	if err != nil {
+		s.log.Error("Failed to list the snapshots of deleted server %s; their archives stay on disk: %v", serverID, err)
+		return
+	}
+	for _, snap := range snaps {
+		// An empty path names no archive, and its checksum path would be a
+		// file in the working directory.
+		if snap.FilePath != "" {
+			rmErr := os.Remove(snap.FilePath)
+			if rmErr == nil || errors.Is(rmErr, os.ErrNotExist) {
+				rmErr = os.Remove(snap.FilePath + ".sha256")
+			}
+			if rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				s.log.Error("Failed to remove the files of snapshot %s of deleted server %s; its record is kept: %v", snap.ID, serverID, rmErr)
+				continue
+			}
+		}
+		if err := s.store.DeleteSnapshot(ctx, snap.ID); err != nil {
+			s.log.Error("Failed to remove the record of snapshot %s of deleted server %s: %v", snap.ID, serverID, err)
+		}
+	}
 }
 
 func unsafeDataRemoval(path string) bool {
