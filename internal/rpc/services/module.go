@@ -747,7 +747,7 @@ func (s *ModuleService) CreateModule(ctx context.Context, req *connect.Request[v
 	// Verify server exists
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	// Verify template exists

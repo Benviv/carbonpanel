@@ -26,3 +26,18 @@ func TestDeprecatedModBrowseShimIsMounted(t *testing.T) {
 		t.Fatalf("server.go no longer mounts the 410 shim:\n%s", want)
 	}
 }
+
+// TestModBrowseServiceIsGivenTheServerLogger pins the registration of the
+// service that replaced those routes, as text for the same reason. Without the
+// logger the service still answers a failed server read, and its cause is
+// written nowhere.
+func TestModBrowseServiceIsGivenTheServerLogger(t *testing.T) {
+	source, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `services.NewModBrowseService(s.store, s.modBrowseManager, s.log)`
+	if !strings.Contains(string(source), want) {
+		t.Fatalf("server.go no longer gives the mod browse service its logger:\n%s", want)
+	}
+}

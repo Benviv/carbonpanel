@@ -100,7 +100,7 @@ func TestModBrowseServiceInstallWritesAuditRow(t *testing.T) {
 	defer download.Close()
 
 	manager := handlers.NewModOnlineManager(store, logger.New(), nil, nil)
-	svc := NewModBrowseService(store, manager)
+	svc := NewModBrowseService(store, manager, nil)
 	if _, err := svc.InstallMods(ctx, connect.NewRequest(&v1.InstallModsRequest{
 		ServerId: server.ID,
 		Items: []*v1.InstallModEntry{{
