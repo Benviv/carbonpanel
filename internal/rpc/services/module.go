@@ -747,7 +747,7 @@ func (s *ModuleService) CreateModule(ctx context.Context, req *connect.Request[v
 	// Verify server exists
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	// Verify template exists
@@ -1063,7 +1063,7 @@ func (s *ModuleService) UpdateModule(ctx context.Context, req *connect.Request[v
 		// Get server for hostname context
 		server, err := s.store.GetServer(ctx, module.ServerID)
 		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get server: %w", err))
+			return nil, serverReadError(ctx, s.log, err)
 		}
 
 		// Validate new ports are available (excluding current module)
@@ -1152,7 +1152,7 @@ func (s *ModuleService) UpdateModule(ctx context.Context, req *connect.Request[v
 		}
 		server, err := s.store.GetServer(ctx, module.ServerID)
 		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get server: %w", err))
+			return nil, serverReadError(ctx, s.log, err)
 		}
 		if _, err := staging.StageModuleChange(ctx, s.store, server, module.ID, "module "+module.Name, needsRecreate, fields, s.storageResolver); err != nil {
 			if nodestorage.IsUnavailable(err) {

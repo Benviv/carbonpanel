@@ -29,7 +29,7 @@ func (s *ModService) StageAvailableUpdates(ctx context.Context, serverID string,
 	}
 	server, err := s.store.GetServer(ctx, serverID)
 	if err != nil {
-		return scheduler.ModUpdateStageReport{}, errors.New("server not found")
+		return scheduler.ModUpdateStageReport{}, serverReadError(ctx, s.log, err)
 	}
 	// This early check avoids provider work when the server is already running.
 	// It is not the authoritative decision: a server can start during retry or

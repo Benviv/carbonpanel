@@ -396,7 +396,7 @@ func (s *Server) registerServices(mux connectHandlerMux, opts []connect.HandlerO
 	}
 	// The generated RPC and the legacy JSON adapter share one operation
 	// instance so provider, credential and audit policy cannot diverge.
-	modBrowseService := services.NewModBrowseService(s.store, s.modBrowseManager)
+	modBrowseService := services.NewModBrowseService(s.store, s.modBrowseManager, s.log)
 	stagedConfigService := services.NewStagedConfigService(s.store, s.stagedConfigOps, s.enforcer)
 	packwizService := services.NewPackwizService(s.packwizOps)
 	modpackService := services.NewModpackService(s.store, s.config, s.uploadManager, s.log)

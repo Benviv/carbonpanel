@@ -242,14 +242,17 @@ func TestReviewedModUpdateKeepsItsOtherRefusals(t *testing.T) {
 	require.EqualError(t, err, "no mod updates selected")
 }
 
-// The scheduled policy stages through the same code, after a read of its own
-// that this test leaves alone. A failed read of staging is still an error of
-// the run, so the scheduler still retries it, and staging no longer reports it
-// as a server that does not exist. What the report counts beside the error is
-// not changed and not asserted, apart from nothing being staged.
-func TestScheduledModUpdateReportsAFailedServerReadOfStaging(t *testing.T) {
+// The scheduled policy reads the server itself and then stages through the
+// same code. A failed read at any of the three is still an error of the run,
+// which is what the scheduler retries, and none reports it as a server that
+// does not exist. What the report counts beside the error is not changed and
+// not asserted, apart from nothing being staged.
+func TestScheduledModUpdateReportsAFailedServerRead(t *testing.T) {
 	const cause = "database is locked"
-	for _, read := range stagingReads {
+	for _, read := range append([]struct {
+		name string
+		n    int32
+	}{{name: "the read of the policy", n: 1}}, stagingReads...) {
 		t.Run(read.name, func(t *testing.T) {
 			svc, store, server, log := newReviewedUpdateFixture(t, "scheduled-read")
 			count := atServerRead(t, store, read.n, func(tx *gorm.DB) { _ = tx.AddError(errors.New(cause)) })
@@ -267,4 +270,25 @@ func TestScheduledModUpdateReportsAFailedServerReadOfStaging(t *testing.T) {
 			require.True(t, strings.HasSuffix(lines[0], "ERROR: Failed to get server: "+cause), "log line: %s", lines[0])
 		})
 	}
+}
+
+// The policy's own read tells a server that is gone and a run that was
+// stopped while it read from a read that failed, and logs neither.
+func TestScheduledModUpdateReportsAMissingServerAndAStoppedRun(t *testing.T) {
+	svc, store, server, log := newReviewedUpdateFixture(t, "scheduled-policy-read")
+	cfg := storage.ModUpdateTaskConfig{Enabled: true}
+
+	_, err := svc.StageAvailableUpdates(context.Background(), "absent", cfg)
+	require.EqualError(t, err, "not_found: server not found")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	count := atServerRead(t, store, 1, func(tx *gorm.DB) {
+		cancel()
+		_ = tx.AddError(errors.New("interrupted (9)"))
+	})
+	_, err = svc.StageAvailableUpdates(ctx, server.ID, cfg)
+	require.EqualError(t, err, "canceled: context canceled")
+	require.Equal(t, int32(1), count.Load(), "the run stops at the read that failed")
+	require.Empty(t, failedReadLogLines(log))
 }
