@@ -254,6 +254,37 @@ function toggle(checkbox: HTMLInputElement, checked: boolean) {
 	checkbox.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
+for (const status of [ServerStatus.RUNNING, ServerStatus.STOPPED, ServerStatus.ERROR]) {
+	test(`migration confirmation explains both outcomes for displayed status ${ServerStatus[status]}`, async () => {
+		installOptions();
+		const source = create(ServerSchema, { ...editableServer, nodeId: localNode.id, status });
+		const ui = mountUi(source);
+		try {
+			await flush();
+			change(control<HTMLSelectElement>(ui.target, 'target_node'), targetNode.id);
+			await flush();
+			const migrate = Array.from(ui.target.querySelectorAll('button')).find(
+				(button) => button.textContent?.trim() === 'Migrate Node'
+			);
+			assert.ok(migrate && !migrate.disabled, 'the configured destination enables migration');
+			migrate.click();
+			await flush();
+			const dialog = document.querySelector('[role="dialog"]');
+			assert.ok(dialog, 'the migration confirmation opens before sending the request');
+			assert.match(dialog.textContent ?? '', /if the server is running, players will disconnect/i);
+			assert.match(dialog.textContent ?? '', /world.*copied and verified/i);
+			assert.match(dialog.textContent ?? '', /a stopped server stays stopped/i);
+			assert.match(
+				ui.target.textContent ?? '',
+				/if the server is running, players will disconnect/i
+			);
+			assert.match(ui.target.textContent ?? '', /a stopped server stays stopped/i);
+		} finally {
+			ui.destroy();
+		}
+	});
+}
+
 test('the migrated controls keep labels, accessible names and read-only states', async () => {
 	installOptions();
 	const runningProxyServer = create(ServerSchema, {

@@ -20,6 +20,10 @@ before the migration journal claims the world. A confirmed missing source
 container has no writer or source container to remove. A running container
 with an unhealthy health check still needs to stop before the copy.
 
+Migration rechecks runtime state. A running source stops and disconnects
+players. The world is copied and verified before the target starts. A stopped
+server moves its world and ownership without creating a target container.
+
 Migration writes the server's runtime ownership and port leases in one
 transaction. Rollback uses a bounded recovery context after a caller cancels.
 It restarts the source after confirming target cleanup and restoring any
