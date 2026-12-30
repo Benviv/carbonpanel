@@ -922,6 +922,15 @@ func closeBatchIfNoPendingWork(tx *gorm.DB, batchID string) error {
 		Updates(map[string]any{"status": UpdateBatchDiscarded, "open_key": nil}).Error
 }
 
+// CloseUpdateBatchIfEmpty closes a batch as discarded once no staged item of any
+// kind is left in it. Recovery of an item discard uses it, so it applies the
+// same rule as the discard request.
+func (s *Store) CloseUpdateBatchIfEmpty(ctx context.Context, batchID string) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return closeBatchIfNoPendingWork(tx, batchID)
+	})
+}
+
 // HasBatchCronConfig reports whether a legacy independently scheduled cron
 // row still owns the batch. The UI must not present it as a normal window.
 func (s *Store) HasBatchCronConfig(ctx context.Context, batchID string) (bool, error) {

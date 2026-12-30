@@ -38,7 +38,8 @@ sources:
   review while any staged work remains.
 - A recorded batch target is checked against the operation's server before any
   row or byte is discarded, so a corrupt payload cannot touch another server's
-  batch.
+  batch. An item target can be content, config, runtime or routing, and its
+  batch closes only when no item of any kind is left, as in the request itself.
 - `-operations resolve` refuses an active `discard-update-batch` operation
   unless `-force` is given. Resolve only clears the lock, so releasing a discard
   without `-force` could leave staged rows or bytes that startup reconciliation
@@ -50,8 +51,7 @@ sources:
   sweeps every such row across all batches and servers, bounded to one run, and
   removes only `.carbon-panel/staged/<row>` through the row server's accessor. A
   missing directory is success; a failure is logged and left for the next
-  startup. After a successful removal the row clears `stage_path` but keeps its
-  discarded status, so later startups do not rescan it.
+  startup. After a removal the row clears `stage_path` and stays discarded.
 
 # Read next
 

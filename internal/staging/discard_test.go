@@ -298,3 +298,186 @@ func TestRecoverInterruptedDiscardItemEmptyingSealedBatchKeepsBatchOpen(t *testi
 	require.NoError(t, err)
 	require.Equal(t, storage.UpdateBatchOpen, batch.Status, "emptying a sealed batch must leave it open for recovery")
 }
+
+// An item discard interrupted by a crash closes the batch only when nothing of
+// any kind is left in it, as the discard request does.
+func TestRecoverInterruptedItemDiscardKeepsOtherStagedWork(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// other stages one more item and returns a check that it survived.
+		other      func(t *testing.T, ctx context.Context, store *storage.Store, server *storage.Server, batchID string) func()
+		wantStatus string
+	}{
+		{
+			name: "a staged routing change",
+			other: func(t *testing.T, ctx context.Context, store *storage.Store, server *storage.Server, batchID string) func() {
+				id := stageHostname(t, ctx, store, server, batchID)
+				return func() {
+					row, err := store.GetStagedRoutingChange(ctx, id)
+					require.NoError(t, err)
+					require.Equal(t, storage.StagedStatusStaged, row.Status)
+				}
+			},
+			wantStatus: storage.UpdateBatchOpen,
+		},
+		{
+			name: "an applied engine change that still needs its new container",
+			other: func(t *testing.T, ctx context.Context, store *storage.Store, server *storage.Server, batchID string) func() {
+				row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+					storage.RuntimeFieldMCVersion: "1.21.4",
+				}, storage.UpdateWindowNextRestart, nil, 0, batchID, batchRevision(t, ctx, store, batchID))
+				require.NoError(t, err)
+				_, _, err = store.ApplyStagedRuntimeChange(ctx, row.ID)
+				require.NoError(t, err)
+				return func() {
+					rows, err := store.ListBatchRuntimeStatus(ctx, batchID, storage.StagedStatusApplied)
+					require.NoError(t, err)
+					require.Len(t, rows, 1)
+				}
+			},
+			wantStatus: storage.UpdateBatchOpen,
+		},
+		{
+			name: "nothing else",
+			other: func(*testing.T, context.Context, *storage.Store, *storage.Server, string) func() {
+				return func() {}
+			},
+			wantStatus: storage.UpdateBatchDiscarded,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store, _ := newStageStore(t)
+			createStageListener(t, store, "primary", 25565)
+			server := newRoutingStageServer(t, store, "discard-sibling", "old.example.com", "primary")
+			item, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"motd": "new"}, storage.UpdateWindowNextRestart, nil, 0)
+			require.NoError(t, err)
+			survived := tc.other(t, ctx, store, server, item.BatchID)
+			op, _, err := store.BeginServerOperation(ctx, server.ID, "", "", "discard-item", operation.KindDiscardBatch, operation.DiscardItemPayload(item.ID))
+			require.NoError(t, err)
+
+			summary, err := RecoverInterruptedDiscards(ctx, store, nil)
+			require.NoError(t, err)
+			require.Equal(t, 1, summary.Reconciled)
+
+			batch, err := store.GetUpdateBatch(ctx, item.BatchID)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantStatus, batch.Status)
+			survived()
+			finished, err := store.GetServerOperation(ctx, op.ID)
+			require.NoError(t, err)
+			require.Nil(t, finished.ActiveServer)
+		})
+	}
+}
+
+// A routing change is an item like any other: its interrupted discard is
+// finished from each point at which the panel can stop, and the lock is released.
+func TestRecoverInterruptedRoutingItemDiscard(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		stopped    func(t *testing.T, ctx context.Context, store *storage.Store, routingID string)
+		withConfig bool
+		wantStatus string
+	}{
+		{name: "before the row was discarded", wantStatus: storage.UpdateBatchDiscarded},
+		{
+			name: "after the row was discarded",
+			stopped: func(t *testing.T, ctx context.Context, store *storage.Store, routingID string) {
+				require.NoError(t, store.DiscardStagedRoutingChange(ctx, routingID))
+			},
+			wantStatus: storage.UpdateBatchDiscarded,
+		},
+		{
+			name: "after the row was discarded but before the batch was closed",
+			stopped: func(t *testing.T, ctx context.Context, store *storage.Store, routingID string) {
+				require.NoError(t, store.DB().Model(&storage.StagedRoutingChange{}).Where("id = ?", routingID).
+					Update("status", storage.StagedStatusDiscarded).Error)
+			},
+			wantStatus: storage.UpdateBatchDiscarded,
+		},
+		{name: "with another item in the batch", withConfig: true, wantStatus: storage.UpdateBatchOpen},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store, _ := newStageStore(t)
+			createStageListener(t, store, "primary", 25565)
+			server := newRoutingStageServer(t, store, "discard-routing", "old.example.com", "primary")
+			batchID := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
+			routingID := stageHostname(t, ctx, store, server, batchID)
+			if tc.withConfig {
+				_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"motd": "new"}, storage.UpdateWindowNextRestart, nil, 0)
+				require.NoError(t, err)
+			}
+			op, _, err := store.BeginServerOperation(ctx, server.ID, "", "", "discard-item", operation.KindDiscardBatch, operation.DiscardItemPayload(routingID))
+			require.NoError(t, err)
+			if tc.stopped != nil {
+				tc.stopped(t, ctx, store, routingID)
+			}
+
+			summary, err := RecoverInterruptedDiscards(ctx, store, nil)
+			require.NoError(t, err)
+			require.Equal(t, 1, summary.Reconciled)
+
+			row, err := store.GetStagedRoutingChange(ctx, routingID)
+			require.NoError(t, err)
+			require.Equal(t, storage.StagedStatusDiscarded, row.Status)
+			batch, err := store.GetUpdateBatch(ctx, batchID)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantStatus, batch.Status)
+			finished, err := store.GetServerOperation(ctx, op.ID)
+			require.NoError(t, err)
+			require.Nil(t, finished.ActiveServer)
+			live, err := store.GetServer(ctx, server.ID)
+			require.NoError(t, err)
+			require.Equal(t, "old.example.com", live.ProxyHostname)
+		})
+	}
+}
+
+// A discard that names an item of another server, or one that is not there,
+// keeps the lock and changes nothing.
+func TestRecoverInterruptedRoutingItemDiscardRefusesAnUnownedItem(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newStageStore(t)
+	createStageListener(t, store, "primary", 25565)
+	owner := newRoutingStageServer(t, store, "routing-owner", "owner.example.com", "primary")
+	other := newRoutingStageServer(t, store, "routing-other", "other.example.com", "primary")
+	batchID := openBatch(t, store, owner.ID, storage.UpdateWindowNextRestart, nil, 0)
+	routingID := stageHostname(t, ctx, store, owner, batchID)
+	foreign, _, err := store.BeginServerOperation(ctx, other.ID, "", "", "discard-foreign", operation.KindDiscardBatch, operation.DiscardItemPayload(routingID))
+	require.NoError(t, err)
+	missing, _, err := store.BeginServerOperation(ctx, owner.ID, "", "", "discard-missing", operation.KindDiscardBatch, operation.DiscardItemPayload("no-such-item"))
+	require.NoError(t, err)
+
+	summary, err := RecoverInterruptedDiscards(ctx, store, nil)
+	require.NoError(t, err)
+	require.Zero(t, summary.Reconciled)
+	require.Equal(t, 2, summary.NeedsReview)
+
+	for id, want := range map[string]string{foreign.ID: "is not on server", missing.ID: "is not in a batch"} {
+		held, err := store.GetServerOperation(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, held.ActiveServer)
+		require.Contains(t, held.LastError, want)
+	}
+	row, err := store.GetStagedRoutingChange(ctx, routingID)
+	require.NoError(t, err)
+	require.Equal(t, storage.StagedStatusStaged, row.Status)
+}
+
+func batchRevision(t *testing.T, ctx context.Context, store *storage.Store, batchID string) int64 {
+	t.Helper()
+	batch, err := store.GetUpdateBatch(ctx, batchID)
+	require.NoError(t, err)
+	return batch.Revision
+}
+
+func stageHostname(t *testing.T, ctx context.Context, store *storage.Store, server *storage.Server, batchID string) string {
+	t.Helper()
+	row, err := store.StageServerRoutingUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		"proxy_hostname": "new.example.com",
+	}, storage.UpdateWindowNextRestart, nil, 0, batchID, batchRevision(t, ctx, store, batchID))
+	require.NoError(t, err)
+	return row.ID
+}

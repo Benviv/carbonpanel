@@ -143,7 +143,7 @@ func reconcileDiscard(ctx context.Context, store *storage.Store, op storage.Serv
 			if err := removeStagedRows(ctx, store, server, resolver, []storage.StagedContentChange{*discarded}); err != nil {
 				return err
 			}
-			return closeDiscardedBatchIfEmpty(ctx, store, discarded.BatchID)
+			return store.CloseUpdateBatchIfEmpty(ctx, discarded.BatchID)
 		}
 		if !errors.Is(contentErr, gorm.ErrRecordNotFound) {
 			return contentErr
@@ -158,7 +158,7 @@ func reconcileDiscard(ctx context.Context, store *storage.Store, op storage.Serv
 				continue
 			}
 			if cfg.Status == storage.StagedStatusDiscarded {
-				return closeDiscardedBatchIfEmpty(ctx, store, cfg.BatchID)
+				return store.CloseUpdateBatchIfEmpty(ctx, cfg.BatchID)
 			}
 			if cfg.Status != storage.StagedStatusStaged {
 				return fmt.Errorf("staged config %s is %s", id, cfg.Status)
@@ -166,7 +166,7 @@ func reconcileDiscard(ctx context.Context, store *storage.Store, op storage.Serv
 			if err := store.DiscardStagedConfigChange(ctx, id); err != nil {
 				return err
 			}
-			return closeDiscardedBatchIfEmpty(ctx, store, cfg.BatchID)
+			return store.CloseUpdateBatchIfEmpty(ctx, cfg.BatchID)
 		}
 		runtimes, err := store.ListStagedRuntimeChanges(ctx, server.ID, "")
 		if err != nil {
@@ -177,7 +177,7 @@ func reconcileDiscard(ctx context.Context, store *storage.Store, op storage.Serv
 				continue
 			}
 			if runtimeRow.Status == storage.StagedStatusDiscarded {
-				return closeDiscardedBatchIfEmpty(ctx, store, runtimeRow.BatchID)
+				return store.CloseUpdateBatchIfEmpty(ctx, runtimeRow.BatchID)
 			}
 			if runtimeRow.Status != storage.StagedStatusStaged {
 				return fmt.Errorf("staged runtime %s is %s", id, runtimeRow.Status)
@@ -185,9 +185,22 @@ func reconcileDiscard(ctx context.Context, store *storage.Store, op storage.Serv
 			if err := store.DiscardStagedRuntimeChange(ctx, id); err != nil {
 				return err
 			}
-			return closeDiscardedBatchIfEmpty(ctx, store, runtimeRow.BatchID)
+			return store.CloseUpdateBatchIfEmpty(ctx, runtimeRow.BatchID)
 		}
-		return fmt.Errorf("staged item %s is not in a batch for server %s: %w", id, server.ID, contentErr)
+		routing, err := store.GetStagedRoutingChange(ctx, id)
+		if errors.Is(err, storage.ErrStagedItemNotFound) {
+			return fmt.Errorf("staged item %s is not in a batch for server %s: %w", id, server.ID, contentErr)
+		}
+		if err != nil {
+			return err
+		}
+		if routing.ServerID != server.ID {
+			return fmt.Errorf("staged routing %s is not on server %s", id, server.ID)
+		}
+		if routing.Status == storage.StagedStatusDiscarded {
+			return store.CloseUpdateBatchIfEmpty(ctx, routing.BatchID)
+		}
+		return store.DiscardStagedRoutingChange(ctx, id)
 	default:
 		return nil
 	}
@@ -261,40 +274,6 @@ func retainedBatchReason(ctx context.Context, store *storage.Store, batch *stora
 		return fmt.Sprintf("batch %s still has %d applied content row(s) awaiting resolution", batch.ID, applied), nil
 	}
 	return "", nil
-}
-
-func closeDiscardedBatchIfEmpty(ctx context.Context, store *storage.Store, batchID string) error {
-	if batchID == "" {
-		return nil
-	}
-	batch, err := store.GetUpdateBatch(ctx, batchID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
-		return err
-	}
-	if reason, err := retainedBatchReason(ctx, store, batch); err != nil {
-		return err
-	} else if reason != "" {
-		return nil
-	}
-	content, err := store.ListBatchContent(ctx, batchID)
-	if err != nil {
-		return err
-	}
-	configs, err := store.ListBatchConfig(ctx, batchID)
-	if err != nil {
-		return err
-	}
-	runtimes, err := store.ListBatchRuntime(ctx, batchID)
-	if err != nil {
-		return err
-	}
-	if len(content) > 0 || len(configs) > 0 || len(runtimes) > 0 {
-		return nil
-	}
-	return store.CloseUpdateBatch(ctx, batchID, storage.UpdateBatchDiscarded)
 }
 
 func noteDiscardReview(ctx context.Context, store *storage.Store, op storage.ServerOperation, cause error) error {
