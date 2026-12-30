@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -54,6 +55,13 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 	t.Cleanup(func() { _ = local.Close() })
 
 	emit := make(chan struct{})
+	cut := make(chan struct{})
+	restore := make(chan struct{})
+	resumed := make(chan string, 1)
+	resumedClosed := make(chan struct{})
+	const before = "2026-01-01T12:00:00.123456788Z node B starting"
+	const boundary = "2026-01-01T12:00:00.123456789Z repeat"
+	const after = "2026-01-01T12:00:00.123456790Z node B restored"
 	remoteAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/_ping":
@@ -65,16 +73,44 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"Config":{"Tty":true}}`)
 		case strings.HasSuffix(r.URL.Path, "/containers/game/logs"):
-			remoteStreams.Add(1)
+			attempt := remoteStreams.Add(1)
+			if r.URL.Query().Get("timestamps") != "1" || r.URL.Query().Get("follow") != "1" {
+				http.Error(w, "expected timestamped follow", http.StatusBadRequest)
+				return
+			}
+			if attempt == 1 {
+				select {
+				case <-emit:
+				case <-r.Context().Done():
+					return
+				}
+				_, _ = fmt.Fprintln(w, before)
+				_, _ = fmt.Fprintln(w, boundary)
+				_, _ = fmt.Fprintln(w, boundary)
+				w.(http.Flusher).Flush()
+				select {
+				case <-cut:
+				case <-r.Context().Done():
+				}
+				return
+			}
 			select {
-			case <-emit:
+			case <-restore:
+			default:
+				http.Error(w, "node B offline", http.StatusServiceUnavailable)
+				return
+			}
+			select {
+			case resumed <- r.URL.Query().Get("since"):
 			case <-r.Context().Done():
 				return
 			}
-			_, _ = fmt.Fprintln(w, "node B starting")
-			_, _ = fmt.Fprintln(w, "node B ready")
+			for _, record := range []string{before, boundary, boundary, boundary, after} {
+				_, _ = fmt.Fprintln(w, record)
+			}
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
+			close(resumedClosed)
 		default:
 			http.NotFound(w, r)
 		}
@@ -133,17 +169,78 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 		t.Fatalf("initial history = %v", history)
 	}
 	close(emit)
-	for _, want := range []string{"node B starting", "node B ready"} {
+	for _, want := range []string{"node B starting", "repeat", "repeat"} {
 		if msg := read(first); msg.GetLog().GetServerId() != "s1" || logText(msg) != want {
 			t.Fatalf("console message = %v, want %q for s1", msg, want)
 		}
 	}
-	_ = first.Close()
-	_, history = subscribe(1)
-	if len(history) != 1 || history[0].GetMessage() != "node B ready" {
+	second, history := subscribe(1)
+	if len(history) != 1 || history[0].GetMessage() != "repeat" {
 		t.Fatalf("reconnected tail = %v", history)
 	}
+	_ = second.Close()
 	if remoteStreams.Load() != 1 || localContainerRequests.Load() != 0 {
 		t.Fatalf("remote log streams = %d, local container requests = %d", remoteStreams.Load(), localContainerRequests.Load())
+	}
+
+	close(cut)
+	unavailable := read(first).GetLog()
+	if unavailable.GetServerId() != "s1" || !unavailable.GetStreamUnavailable() || unavailable.GetLog() != nil {
+		t.Fatalf("expected an out-of-band status for the existing subscription, got %v", unavailable)
+	}
+	var buffered []string
+	for _, log := range h.logStreamer.GetLogs("game", 0) {
+		buffered = append(buffered, log.GetMessage())
+	}
+	if want := []string{"node B starting", "repeat", "repeat"}; !slices.Equal(buffered, want) {
+		t.Fatalf("log history during node loss = %q, want %q", buffered, want)
+	}
+
+	close(restore)
+	select {
+	case since := <-resumed:
+		if since != "1767268800.123456789" {
+			t.Fatalf("resumed Docker log cursor = %q", since)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("Docker follow did not resume with the same browser subscription")
+	}
+	var appended []string
+	var recovered bool
+	for len(appended) < 2 || !recovered {
+		message := read(first).GetLog()
+		if message.GetServerId() != "s1" {
+			t.Fatalf("unexpected server after resuming: %v", message)
+		}
+		switch {
+		case message.StreamUnavailable != nil:
+			if *message.StreamUnavailable {
+				t.Fatal("stream unexpectedly stayed unavailable")
+			}
+			recovered = true
+		case message.GetLog() != nil:
+			appended = append(appended, message.GetLog().GetMessage())
+		default:
+			t.Fatalf("unexpected frame: %v", message)
+		}
+	}
+	if want := []string{"repeat", "node B restored"}; !slices.Equal(appended, want) {
+		t.Fatalf("new frames after inclusive replay = %q, want %q", appended, want)
+	}
+	buffered = buffered[:0]
+	for _, log := range h.logStreamer.GetLogs("game", 0) {
+		buffered = append(buffered, log.GetMessage())
+	}
+	if want := []string{"node B starting", "repeat", "repeat", "repeat", "node B restored"}; !slices.Equal(buffered, want) {
+		t.Fatalf("log history after node recovery = %q, want %q", buffered, want)
+	}
+	if got := localContainerRequests.Load(); got != 0 {
+		t.Fatalf("remote stream fell back to local Docker %d times", got)
+	}
+	h.logStreamer.StopStreaming("game")
+	select {
+	case <-resumedClosed:
+	case <-time.After(4 * time.Second):
+		t.Fatal("stopping the stream did not cancel its renewed Docker follow request")
 	}
 }

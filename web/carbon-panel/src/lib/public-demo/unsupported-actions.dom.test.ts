@@ -86,6 +86,7 @@ mock.module('$lib/stores/websocket.svelte', () => ({
 		sendCommand: noop,
 		onLogs: unsubscribe,
 		onLogEntry: unsubscribe,
+		onMessage: unsubscribe,
 		onCommandResult: unsubscribe
 	}
 }));

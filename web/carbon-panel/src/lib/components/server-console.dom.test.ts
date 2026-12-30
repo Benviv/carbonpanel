@@ -5,6 +5,7 @@
 // every loading spinner, and unmounting must clear fallback polling.
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import type { WebSocketServerMessage } from '$lib/proto/carbonpanel/v1/websocket_pb';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { jest, mock } from 'bun:test';
 import '../../../test/dom-setup.mjs';
@@ -61,6 +62,11 @@ mock.module('$lib/components/ui/resizable', () => ({
 // polling, matching an unauthenticated app before the socket handshakes.
 const noop = () => {};
 const unsubscribe = () => noop;
+const messageHandlers = new Set<(message: WebSocketServerMessage) => void>();
+const onMessage = (handler: (message: WebSocketServerMessage) => void) => {
+	messageHandlers.add(handler);
+	return () => messageHandlers.delete(handler);
+};
 const { wsState } = await import('../../../test/fixtures/websocket-state.svelte.js');
 mock.module('$lib/stores/websocket.svelte', () => ({
 	wsClient: {
@@ -75,6 +81,7 @@ mock.module('$lib/stores/websocket.svelte', () => ({
 		sendCommand: noop,
 		onLogs: unsubscribe,
 		onLogEntry: unsubscribe,
+		onMessage,
 		onCommandResult: unsubscribe
 	}
 }));
@@ -91,6 +98,8 @@ afterEach(() => {
 });
 const { ServerSchema, ServerStatus } = await import('$lib/proto/carbonpanel/v1/common_pb');
 const { LogEntrySchema } = await import('$lib/proto/carbonpanel/v1/server_pb');
+const { WebSocketServerMessageSchema, WSMessageType } =
+	await import('$lib/proto/carbonpanel/v1/websocket_pb');
 const { LifecycleOperationSchema } = await import('$lib/proto/carbonpanel/v1/operation_pb');
 const { default: ServerConsole } = await import('./server-console.svelte');
 
@@ -736,6 +745,47 @@ test('a backup holding the lock warns, refuses save-on, and still sends other co
 		send();
 		await flush();
 		assert.deepEqual(sent, ['say hi'], 'other commands still reach the server');
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a Docker stream interruption keeps viewed logs and only warns for the displayed server', async () => {
+	stubOperationClient();
+	stubServerClient({
+		getServerLogs: async () => ({
+			logs: [create(LogEntrySchema, { message: 'retained log' })]
+		})
+	});
+	const ui = mountUi(true);
+	const notify = (serverId: string, streamUnavailable: boolean) => {
+		const frame = create(WebSocketServerMessageSchema, {
+			type: WSMessageType.WS_MESSAGE_TYPE_LOG,
+			payload: { case: 'log', value: { serverId, streamUnavailable } }
+		});
+		for (const handler of messageHandlers) handler(frame);
+	};
+	const alerts = () =>
+		Array.from(ui.target.querySelectorAll('[role="alert"]'), (node) => node.textContent).join(' ');
+	const log = () => ui.target.querySelector('[role="log"]')?.textContent;
+	try {
+		await settle();
+		wsState.connectionState = 'authenticated';
+		await settle();
+		assert.match(log() ?? '', /retained log/);
+		notify('another-server', true);
+		await settle();
+		assert.doesNotMatch(alerts(), /Docker log source unavailable/);
+
+		notify(server.id, true);
+		await settle();
+		assert.match(alerts(), /Docker log source unavailable/);
+		assert.match(log() ?? '', /retained log/);
+
+		notify(server.id, false);
+		await settle();
+		assert.doesNotMatch(alerts(), /Docker log source unavailable/);
+		assert.match(log() ?? '', /retained log/);
 	} finally {
 		ui.unmount();
 	}

@@ -634,14 +634,14 @@ func (c *Client) handleSubscribe(msg *v1.SubscribeMessage) {
 		// Subscribe to log streamer
 		ch := c.hub.logStreamer.Subscribe(server.ContainerID)
 		c.subscriptions[msg.ServerId] = &subscription{ch: ch, containerID: server.ContainerID}
-		go c.forwardLogs(msg.ServerId, ch)
+		go c.forwardLogs(msg.ServerId, server.ContainerID, ch)
 	} else if sub.containerID != server.ContainerID {
 		// Container recreated or adopted: rebind subscription to current container
 		c.hub.logStreamer.Unsubscribe(sub.containerID, sub.ch)
 		ch := c.hub.logStreamer.Subscribe(server.ContainerID)
 		sub.containerID = server.ContainerID
 		sub.ch = ch
-		go c.forwardLogs(msg.ServerId, ch)
+		go c.forwardLogs(msg.ServerId, server.ContainerID, ch)
 	}
 	c.subscriptionsMu.Unlock()
 
@@ -656,9 +656,22 @@ func (c *Client) handleSubscribe(msg *v1.SubscribeMessage) {
 // forwardLogs forwards log entries from the log streamer to the client.
 // It also exits when the client is unregistered so the goroutine cannot
 // outlive the client when the streamer channel stays open.
-func (c *Client) forwardLogs(serverId string, ch chan *v1.LogEntry) {
+func (c *Client) forwardLogs(serverId, containerID string, ch chan *v1.LogEntry) {
+	var previousUnavailable bool
 	for {
+		unavailable, changed := c.hub.logStreamer.WatchAvailability(containerID)
+		if unavailable != previousUnavailable {
+			c.sendControl(&v1.WebSocketServerMessage{
+				Type: v1.WSMessageType_WS_MESSAGE_TYPE_LOG,
+				Payload: &v1.WebSocketServerMessage_Log{Log: &v1.LogMessage{
+					ServerId:          serverId,
+					StreamUnavailable: proto.Bool(unavailable),
+				}},
+			})
+			previousUnavailable = unavailable
+		}
 		select {
+		case <-changed:
 		case <-c.done:
 			return
 		case entry, ok := <-ch:

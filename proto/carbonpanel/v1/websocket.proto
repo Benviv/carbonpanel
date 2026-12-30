@@ -114,10 +114,12 @@ message LogsMessage {
   repeated LogEntry logs = 2;
 }
 
-// Single new log entry
+// Individual log entries and server-scoped stream availability updates.
 message LogMessage {
   string server_id = 1;
   LogEntry log = 2;
+  // Availability updates omit log, so existing clients can ignore them.
+  optional bool stream_unavailable = 3;
 }
 
 // Command execution result

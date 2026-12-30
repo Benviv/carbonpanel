@@ -3,7 +3,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package ws
 
 import (
@@ -18,10 +17,11 @@ import (
 // unregister branches.
 func newUnregisterTestHub() *Hub {
 	return &Hub{
-		clients:    make(map[*Client]bool),
-		register:   make(chan *Client),
-		unregister: make(chan *Client),
-		log:        logger.New(),
+		clients:     make(map[*Client]bool),
+		register:    make(chan *Client),
+		unregister:  make(chan *Client),
+		log:         logger.New(),
+		logStreamer: logger.NewLogStreamer(nil, nil, 100),
 	}
 }
 
@@ -39,7 +39,7 @@ func newUnregisterTestClient(h *Hub) *Client {
 //
 // Hub.Run's unregister branch used to call close(client.send). Any log
 // forwarder still draining the streamer buffer could then send on that closed
-// channel, and a send on a closed channel panics even inside a select — taking
+// channel, and a send on a closed channel panics even inside a select â€” taking
 // down the entire process, not just the offending connection.
 //
 // The invariant is now: unregister closes done (once), never send, and every
@@ -108,7 +108,7 @@ func TestUnregisterThenSendDoesNotPanic(t *testing.T) {
 		exited := make(chan struct{})
 		go func() {
 			defer close(exited)
-			c.forwardLogs("s1", logCh)
+			c.forwardLogs("s1", "container-1", logCh)
 		}()
 		select {
 		case <-exited:
@@ -132,7 +132,7 @@ func TestUnregisterUnderConcurrentForwardingDoesNotPanic(t *testing.T) {
 	forwarderDone := make(chan struct{})
 	go func() {
 		defer close(forwarderDone)
-		c.forwardLogs("s1", logCh)
+		c.forwardLogs("s1", "container-1", logCh)
 	}()
 
 	// Keep feeding entries while the disconnect lands.
