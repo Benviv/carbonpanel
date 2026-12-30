@@ -3,11 +3,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package db
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -41,7 +41,7 @@ func TestStore_GetServerByContainerID(t *testing.T) {
 		t.Fatalf("expected server %s, got %s", server.ID, fetched.ID)
 	}
 
-	if _, err := store.GetServerByContainerID(ctx, "does-not-exist"); err == nil {
-		t.Fatalf("expected error looking up unknown container id, got nil")
+	if _, err := store.GetServerByContainerID(ctx, "does-not-exist"); !errors.Is(err, ErrServerNotFound) {
+		t.Fatalf("unknown container error = %v, want ErrServerNotFound", err)
 	}
 }

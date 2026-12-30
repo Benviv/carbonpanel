@@ -8,6 +8,7 @@ code_refs:
   - pkg/logger/log_streamer.go
   - internal/ws/hub.go
   - internal/ws/console_node_test.go
+  - internal/docker/log_resolver.go
   - web/carbon-panel/src/lib/components/server-console.svelte
   - web/carbon-panel/src/lib/utils/request-sequence.ts
   - web/carbon-panel/src/lib/components/server-console.test.ts
@@ -38,13 +39,11 @@ Fail-closed authentication is part of the same boundary. A terminal
 spinner and manual reconnect affordance, and exposes a distinct signed-out
 label rather than presenting a rejected token as a transport outage.
 
-A Docker follow failure underneath an authenticated browser socket is
-scoped to the subscribed container. The follower retries on the owning Docker
-client without replacing its buffer or subscribers. It resumes from the last
-Docker timestamp, counts records at the inclusive boundary, and forwards
-missing lines without replaying the boundary records it already delivered.
-Server-scoped availability frames drive the inline console warning outside the
-log history. Stopping or removing a stream cancels the underlying Docker follow.
+A failed Docker follow retries on the owning node without replacing its
+buffer or subscribers. The cursor resumes at the last timestamp and counts
+records at the inclusive boundary. Unreadable placement retries rather than
+falling back to local Docker. Availability flags follow the current container
+and display outside log history. Stopping the stream cancels the Docker follow.
 
 # Verification
 

@@ -244,3 +244,76 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 		t.Fatal("stopping the stream did not cancel its renewed Docker follow request")
 	}
 }
+
+func TestConsoleAvailabilityOnlyFollowsTheCurrentSubscription(t *testing.T) {
+	h := newUnregisterTestHub()
+	c := newUnregisterTestClient(h)
+	t.Cleanup(func() { close(c.done) })
+
+	const serverID, oldID, newID = "game", "old-container", "replacement"
+	if err := h.logStreamer.StartStreaming(oldID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.logStreamer.StopStreaming(oldID) })
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	for {
+		unavailable, changed := h.logStreamer.WatchAvailability(oldID)
+		if unavailable {
+			break
+		}
+		select {
+		case <-changed:
+		case <-timer.C:
+			t.Fatal("old stream did not become unavailable")
+		}
+	}
+
+	old := h.logStreamer.Subscribe(oldID)
+	c.subscriptions[serverID] = &subscription{ch: old, containerID: oldID}
+	go c.forwardLogs(serverID, old, false)
+	read := func(wantUnavailable bool) {
+		t.Helper()
+		select {
+		case data := <-c.send:
+			status := unmarshalServerMessage(t, data).GetLog()
+			if status.GetServerId() != serverID || status.StreamUnavailable == nil || status.GetStreamUnavailable() != wantUnavailable {
+				t.Fatalf("availability frame = %v, want unavailable %v for %s", status, wantUnavailable, serverID)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("availability frame not delivered")
+		}
+	}
+	read(true)
+
+	// Controller reconciliation keeps the channel and advances ownership to
+	// the replacement. It must clear the old warning before any new log line.
+	h.logStreamer.MigrateSubscribers(oldID, newID)
+	c.migrateSubscription(serverID, newID)
+	read(false)
+
+	// Model an old forwarder resuming after the user's new subscription took
+	// ownership, while the old upstream is still unavailable.
+	newChannel := h.logStreamer.Subscribe(newID)
+	c.subscriptionsMu.Lock()
+	h.logStreamer.Unsubscribe(newID, old)
+	c.subscriptions[serverID] = &subscription{ch: newChannel, containerID: newID}
+	c.subscriptionsMu.Unlock()
+	obsoleteExited := make(chan struct{})
+	go func() {
+		defer close(obsoleteExited)
+		c.forwardLogs(serverID, old, true)
+	}()
+	select {
+	case <-obsoleteExited:
+	case <-time.After(time.Second):
+		t.Fatal("obsolete forwarder did not exit")
+	}
+	select {
+	case frame := <-c.send:
+		t.Fatalf("obsolete forwarder emitted frame %v", unmarshalServerMessage(t, frame))
+	default:
+	}
+	go c.forwardLogs(serverID, newChannel, true)
+	read(false)
+}

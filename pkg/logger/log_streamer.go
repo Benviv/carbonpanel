@@ -66,7 +66,7 @@ type LogStreamer struct {
 
 // LogClientResolver resolves the Docker SDK client responsible for a container.
 // It lets the streamer tail containers on non-local nodes (MINE-108). Returning
-// (nil, nil) means "unknown â€” fall back to the local client".
+// (nil, nil) means "unknown — fall back to the local client".
 type LogClientResolver interface {
 	ResolveLogClient(ctx context.Context, containerID string) (*client.Client, error)
 }
@@ -291,7 +291,7 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 	var logReader io.Reader = reader
 	if !inspect.Config.Tty {
 		pr, pw := io.Pipe()
-		defer pr.Close()
+		defer func() { _ = pr.Close() }()
 		go func() {
 			_, err := CopyDockerLogs(pw, pw, reader)
 			_ = pw.CloseWithError(err)

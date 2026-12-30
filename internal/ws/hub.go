@@ -140,8 +140,9 @@ type Client struct {
 // fresh DB lookup, which can fail (server deleted) and previously led to
 // closing an already-closed channel.
 type subscription struct {
-	ch          chan *v1.LogEntry
-	containerID string
+	ch               chan *v1.LogEntry
+	containerID      string
+	containerChanged chan struct{}
 }
 
 // NewHub creates a new WebSocket hub
@@ -327,8 +328,12 @@ func (c *Client) migrateSubscription(serverID, newContainerID string) {
 	c.subscriptionsMu.Lock()
 	defer c.subscriptionsMu.Unlock()
 
-	if sub, ok := c.subscriptions[serverID]; ok {
+	if sub, ok := c.subscriptions[serverID]; ok && sub.containerID != newContainerID {
 		sub.containerID = newContainerID
+		if sub.containerChanged != nil {
+			close(sub.containerChanged)
+			sub.containerChanged = make(chan struct{})
+		}
 	}
 }
 
@@ -628,20 +633,16 @@ func (c *Client) handleSubscribe(msg *v1.SubscribeMessage) {
 		c.hub.log.Warn("Failed to start log streaming for container %s: %v", server.ContainerID, err)
 	}
 
-	// Check if already subscribed
+	var forward chan *v1.LogEntry
+	var rebound bool
 	c.subscriptionsMu.Lock()
-	if sub, exists := c.subscriptions[msg.ServerId]; !exists {
-		// Subscribe to log streamer
-		ch := c.hub.logStreamer.Subscribe(server.ContainerID)
-		c.subscriptions[msg.ServerId] = &subscription{ch: ch, containerID: server.ContainerID}
-		go c.forwardLogs(msg.ServerId, server.ContainerID, ch)
-	} else if sub.containerID != server.ContainerID {
-		// Container recreated or adopted: rebind subscription to current container
-		c.hub.logStreamer.Unsubscribe(sub.containerID, sub.ch)
-		ch := c.hub.logStreamer.Subscribe(server.ContainerID)
-		sub.containerID = server.ContainerID
-		sub.ch = ch
-		go c.forwardLogs(msg.ServerId, server.ContainerID, ch)
+	if sub, exists := c.subscriptions[msg.ServerId]; !exists || sub.containerID != server.ContainerID {
+		if exists {
+			c.hub.logStreamer.Unsubscribe(sub.containerID, sub.ch)
+			rebound = true
+		}
+		forward = c.hub.logStreamer.Subscribe(server.ContainerID)
+		c.subscriptions[msg.ServerId] = &subscription{ch: forward, containerID: server.ContainerID}
 	}
 	c.subscriptionsMu.Unlock()
 
@@ -649,36 +650,53 @@ func (c *Client) handleSubscribe(msg *v1.SubscribeMessage) {
 	logs := c.hub.logStreamer.GetLogs(server.ContainerID, tail)
 	c.sendLogs(msg.ServerId, logs)
 
-	// Confirm subscription
+	// Send any availability state after the snapshot and subscription ack.
 	c.sendSubscribed(msg.ServerId)
+	if forward != nil {
+		go c.forwardLogs(msg.ServerId, forward, rebound)
+	}
 }
 
 // forwardLogs forwards log entries from the log streamer to the client.
 // It also exits when the client is unregistered so the goroutine cannot
 // outlive the client when the streamer channel stays open.
-func (c *Client) forwardLogs(serverId, containerID string, ch chan *v1.LogEntry) {
+func (c *Client) forwardLogs(serverID string, ch chan *v1.LogEntry, sendInitialStatus bool) {
 	var previousUnavailable bool
 	for {
-		unavailable, changed := c.hub.logStreamer.WatchAvailability(containerID)
-		if unavailable != previousUnavailable {
+		c.subscriptionsMu.Lock()
+		sub := c.subscriptions[serverID]
+		if sub == nil || sub.ch != ch {
+			c.subscriptionsMu.Unlock()
+			return
+		}
+		if sub.containerChanged == nil {
+			sub.containerChanged = make(chan struct{})
+		}
+		containerChanged := sub.containerChanged
+		unavailable, availabilityChanged := c.hub.logStreamer.WatchAvailability(sub.containerID)
+		if sendInitialStatus || unavailable != previousUnavailable {
 			c.sendControl(&v1.WebSocketServerMessage{
 				Type: v1.WSMessageType_WS_MESSAGE_TYPE_LOG,
 				Payload: &v1.WebSocketServerMessage_Log{Log: &v1.LogMessage{
-					ServerId:          serverId,
+					ServerId:          serverID,
 					StreamUnavailable: proto.Bool(unavailable),
 				}},
 			})
 			previousUnavailable = unavailable
+			sendInitialStatus = false
 		}
+		c.subscriptionsMu.Unlock()
+
 		select {
-		case <-changed:
+		case <-containerChanged:
+		case <-availabilityChanged:
 		case <-c.done:
 			return
 		case entry, ok := <-ch:
 			if !ok {
 				return
 			}
-			c.sendLog(serverId, entry)
+			c.sendLog(serverID, entry)
 		}
 	}
 }

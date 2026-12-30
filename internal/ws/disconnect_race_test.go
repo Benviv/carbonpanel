@@ -39,7 +39,7 @@ func newUnregisterTestClient(h *Hub) *Client {
 //
 // Hub.Run's unregister branch used to call close(client.send). Any log
 // forwarder still draining the streamer buffer could then send on that closed
-// channel, and a send on a closed channel panics even inside a select â€” taking
+// channel, and a send on a closed channel panics even inside a select — taking
 // down the entire process, not just the offending connection.
 //
 // The invariant is now: unregister closes done (once), never send, and every
@@ -108,7 +108,7 @@ func TestUnregisterThenSendDoesNotPanic(t *testing.T) {
 		exited := make(chan struct{})
 		go func() {
 			defer close(exited)
-			c.forwardLogs("s1", "container-1", logCh)
+			c.forwardLogs("s1", logCh, false)
 		}()
 		select {
 		case <-exited:
@@ -129,10 +129,13 @@ func TestUnregisterUnderConcurrentForwardingDoesNotPanic(t *testing.T) {
 	h.register <- c
 
 	logCh := make(chan *v1.LogEntry, 256)
+	c.subscriptionsMu.Lock()
+	c.subscriptions["s1"] = &subscription{ch: logCh, containerID: "container-1"}
+	c.subscriptionsMu.Unlock()
 	forwarderDone := make(chan struct{})
 	go func() {
 		defer close(forwarderDone)
-		c.forwardLogs("s1", "container-1", logCh)
+		c.forwardLogs("s1", logCh, false)
 	}()
 
 	// Keep feeding entries while the disconnect lands.
