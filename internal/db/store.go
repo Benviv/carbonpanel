@@ -320,6 +320,28 @@ func (s *Store) UpdateServerFields(ctx context.Context, id string, fields map[st
 	return s.db.WithContext(ctx).Model(&Server{}).Where("id = ?", id).Updates(fields).Error
 }
 
+// MoveServerToNode puts a server and its port leases on moved.NodeID and saves
+// the container, status and start time of moved with it. It returns the row as
+// it is then: every other column keeps what was saved since the caller read it.
+func (s *Store) MoveServerToNode(ctx context.Context, moved *Server) (*Server, error) {
+	var current *Server
+	err := s.Transaction(ctx, func(tx *Store) error {
+		err := tx.db.Model(&Server{}).Where("id = ?", moved.ID).
+			Select("node_id", "container_id", "status", "status_reason", "last_started").Updates(moved).Error
+		if err != nil {
+			return err
+		}
+		if current, err = tx.GetServer(ctx, moved.ID); err != nil {
+			return err
+		}
+		if err := tx.MovePortLeases(ctx, moved.ID, moved.NodeID); err != nil {
+			return err
+		}
+		return tx.SyncServerConfigWithServer(ctx, current)
+	})
+	return current, err
+}
+
 func (s *Store) DeleteServer(ctx context.Context, id string) error {
 	return s.deleteServer(ctx, id, true)
 }
