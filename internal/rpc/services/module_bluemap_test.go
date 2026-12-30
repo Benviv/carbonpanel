@@ -640,6 +640,11 @@ func TestBuiltinBlueMapStartImmediatelyRequiresModulesStartFixture(t *testing.T)
 	_ = tpl
 }
 
+// managedBlueMapTestLimit ends a case whose startup does not reach the next step
+// or does not let go of the server. A case makes many calls that use the
+// database, so it leaves room for a busy machine. No passing case waits for it.
+const managedBlueMapTestLimit = 60 * time.Second
+
 func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
@@ -652,13 +657,11 @@ func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 		{name: "stalled daemon start", stallStart: true, wantModuleStatus: storage.ModuleStatusError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
 			const serverID = "srv-managed-lease"
 			const containerID = "abcdef0123456789"
-			store, _ := blueMapFixtureStore(t, ctx, serverID, "default", "actual_world")
+			store, _ := blueMapFixtureStore(t, context.Background(), serverID, "default", "actual_world")
 			t.Cleanup(func() { _ = store.Close() })
-			if err := store.UpdateServerFields(ctx, serverID, map[string]any{"proxy_hostname": "world.test"}); err != nil {
+			if err := store.UpdateServerFields(context.Background(), serverID, map[string]any{"proxy_hostname": "world.test"}); err != nil {
 				t.Fatal(err)
 			}
 			creating, starting := make(chan struct{}, 1), make(chan struct{}, 1)
@@ -751,6 +754,9 @@ func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 			panel := httptest.NewServer(handler)
 			defer panel.Close()
 			client := carbonpanelv1connect.NewModuleServiceClient(panel.Client(), panel.URL)
+			// The limit starts once the fixture is ready.
+			ctx, cancel := context.WithTimeout(context.Background(), managedBlueMapTestLimit)
+			defer cancel()
 			install := func() (*connect.Response[v1.CreateModuleResponse], error) {
 				return client.CreateModule(ctx, connect.NewRequest(&v1.CreateModuleRequest{
 					Name: "BlueMap", ServerId: serverID, TemplateId: blueMapTemplateID, StartImmediately: true,

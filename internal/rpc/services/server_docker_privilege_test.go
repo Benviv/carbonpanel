@@ -106,6 +106,7 @@ func newDockerPrivilegeTestService(t *testing.T) (*ServerService, *rbac.Enforcer
 	svc.hostPortBound = func(port int) bool {
 		return isHostPortBoundWith(port, loopbackOnlyPortListener)
 	}
+	waitForCreatedServers(t, store)
 	return svc, enforcer
 }
 

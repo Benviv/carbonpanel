@@ -73,7 +73,6 @@ func TestInterruptedArchiveSubmissionRecoversProvenDestination(t *testing.T) {
 			// only inputs. The upload id is deliberately new because upload
 			// sessions do not survive a restart.
 			store = openArchiveRecoveryStore(t, env.dbPath)
-			defer func() { _ = store.Close() }()
 			svc = newArchiveRecoveryService(t, store, &env, t.TempDir())
 			retry := protoCloneRequest(req)
 			retry.ArchiveUploadId = env.upload(t, svc, archiveData)
@@ -133,7 +132,6 @@ func TestArchiveCreateWithoutImmediateStartPublishesStoppedIntent(t *testing.T) 
 	env := newArchiveRecoveryEnv(t, false)
 	archiveData := buildArchiveFixtureBytes(t)
 	store := openArchiveRecoveryStore(t, env.dbPath)
-	defer func() { _ = store.Close() }()
 	svc := newArchiveRecoveryService(t, store, &env, t.TempDir())
 	req := env.request(t, svc, archiveData)
 	req.StartImmediately = false
@@ -173,7 +171,6 @@ func TestInterruptedArchiveSubmissionFailsVisiblyWhenOwnershipIsUnproven(t *test
 	require.NoError(t, store.Close())
 
 	store = openArchiveRecoveryStore(t, env.dbPath)
-	defer func() { _ = store.Close() }()
 	svc = newArchiveRecoveryService(t, store, &env, t.TempDir())
 	retry := protoCloneRequest(req)
 	retry.ArchiveUploadId = env.upload(t, svc, archiveData)
@@ -197,7 +194,6 @@ func TestCommittedArchiveServerIsNeverRemovedByRecovery(t *testing.T) {
 	env := newArchiveRecoveryEnv(t, false)
 	archiveData := buildArchiveFixtureBytes(t)
 	store := openArchiveRecoveryStore(t, env.dbPath)
-	defer func() { _ = store.Close() }()
 	svc := newArchiveRecoveryService(t, store, &env, t.TempDir())
 	req := env.request(t, svc, archiveData)
 	imported, prior, err := svc.prepareArchiveImport(ctxWithRole("operator"), protoCloneRequest(req))
@@ -239,7 +235,6 @@ func TestLegacyIdempotencyClaimStillReplaysCommittedServer(t *testing.T) {
 	env := newArchiveRecoveryEnv(t, false)
 	archiveData := buildArchiveFixtureBytes(t)
 	store := openArchiveRecoveryStore(t, env.dbPath)
-	defer func() { _ = store.Close() }()
 	svc := newArchiveRecoveryService(t, store, &env, t.TempDir())
 	req := env.request(t, svc, archiveData)
 
@@ -275,7 +270,6 @@ func TestCommittedArchiveIntentIsNotReclaimedAfterKeepDataDelete(t *testing.T) {
 	env := newArchiveRecoveryEnv(t, false)
 	archiveData := buildArchiveFixtureBytes(t)
 	store := openArchiveRecoveryStore(t, env.dbPath)
-	defer func() { _ = store.Close() }()
 	svc := newArchiveRecoveryService(t, store, &env, t.TempDir())
 	req := env.request(t, svc, archiveData)
 	imported, prior, err := svc.prepareArchiveImport(ctxWithRole("operator"), protoCloneRequest(req))
@@ -338,7 +332,6 @@ func TestArchiveRecoveryUsesOriginalAllocationRoot(t *testing.T) {
 			env := newArchiveRecoveryEnv(t, fixture.remote)
 			archiveData := buildArchiveFixtureBytes(t)
 			store := openArchiveRecoveryStore(t, env.dbPath)
-			defer func() { _ = store.Close() }()
 			svc := newArchiveRecoveryService(t, store, &env, t.TempDir())
 			req := env.request(t, svc, archiveData)
 			imported, prior, err := svc.prepareArchiveImport(ctxWithRole("operator"), protoCloneRequest(req))
@@ -399,7 +392,6 @@ func TestArchiveRecoveryRefusesDifferentContentBeforeReclaim(t *testing.T) {
 	original := buildArchiveFixtureBytesWith(t, "original world")
 	replacement := buildArchiveFixtureBytesWith(t, "different world")
 	store := openArchiveRecoveryStore(t, env.dbPath)
-	defer func() { _ = store.Close() }()
 	svc := newArchiveRecoveryService(t, store, &env, t.TempDir())
 	req := env.request(t, svc, original)
 	imported, prior, err := svc.prepareArchiveImport(ctxWithRole("operator"), protoCloneRequest(req))
@@ -448,7 +440,6 @@ func TestCommittedArchiveWithoutReceiptFailsClosed(t *testing.T) {
 	env := newArchiveRecoveryEnv(t, false)
 	archiveData := buildArchiveFixtureBytes(t)
 	store := openArchiveRecoveryStore(t, env.dbPath)
-	defer func() { _ = store.Close() }()
 	svc := newArchiveRecoveryService(t, store, &env, t.TempDir())
 	ctx := ctxWithRole("operator")
 	req := env.request(t, svc, archiveData)
@@ -481,7 +472,6 @@ func TestCommittedArchiveReplayIdentity(t *testing.T) {
 	env := newArchiveRecoveryEnv(t, false)
 	original := buildArchiveFixtureBytesWith(t, "replay world")
 	store := openArchiveRecoveryStore(t, env.dbPath)
-	defer func() { _ = store.Close() }()
 	svc := newArchiveRecoveryService(t, store, &env, t.TempDir())
 	ctx := ctxWithRole("operator")
 	req := env.request(t, svc, original)
@@ -545,7 +535,6 @@ func TestArchiveRecoveryBindsRemoteHostIdentity(t *testing.T) {
 			env := newArchiveRecoveryEnv(t, true)
 			archiveData := buildArchiveFixtureBytes(t)
 			store := openArchiveRecoveryStore(t, env.dbPath)
-			defer func() { _ = store.Close() }()
 			svc := newArchiveRecoveryService(t, store, &env, t.TempDir())
 			env.transport.workerRoot = workerRoot
 			req := env.request(t, svc, archiveData)
@@ -613,7 +602,6 @@ func TestArchiveMarkerWriteFailureKeepsUnprovenAllocation(t *testing.T) {
 			env := newArchiveRecoveryEnv(t, true)
 			archiveData := buildArchiveFixtureBytes(t)
 			store := openArchiveRecoveryStore(t, env.dbPath)
-			defer func() { _ = store.Close() }()
 			svc := newArchiveRecoveryService(t, store, &env, t.TempDir())
 			env.transport.workerRoot = "/carbon-storage-root"
 			ctx := ctxWithRole("operator")
@@ -740,6 +728,12 @@ func openArchiveRecoveryStore(t *testing.T, path string) *db.Store {
 	}}
 	store, err := db.NewSQLiteStore(cfg)
 	require.NoError(t, err)
+	// The database file is in the test's temporary folder. The folder can be
+	// removed only after the work of a server create has let go of the file and
+	// the store is closed. A test that closes the store itself, as a stopped
+	// controller would, closes it twice, which is not an error.
+	t.Cleanup(func() { _ = store.Close() })
+	waitForCreatedServers(t, store)
 	return store
 }
 

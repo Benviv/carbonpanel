@@ -21,6 +21,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/events"
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"gorm.io/gorm"
 )
 
 // admissionStartGate blocks one Docker start so a test can hold a start inside
@@ -310,6 +311,54 @@ func TestConcurrentStartsOnDifferentNodesProceed(t *testing.T) {
 	}
 }
 
+// readsPausedContext is a context whose deadline has passed once done is closed.
+type readsPausedContext struct {
+	context.Context
+	done chan struct{}
+}
+
+type readsPausedKey struct{}
+
+func (c *readsPausedContext) Done() <-chan struct{} { return c.done }
+
+func (c *readsPausedContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// deadlineOutsideReads returns a context whose deadline passes when limit has
+// gone by without a read of the store under it. A read stops the clock, and the
+// limit starts again when the read ends. It is for one call that reads in turn,
+// once for each store.
+func deadlineOutsideReads(t *testing.T, store *db.Store, parent context.Context, limit time.Duration) context.Context {
+	t.Helper()
+	ctx := &readsPausedContext{Context: context.WithValue(parent, readsPausedKey{}, true), done: make(chan struct{})}
+	var once sync.Once
+	timer := time.AfterFunc(limit, func() { once.Do(func() { close(ctx.done) }) })
+	t.Cleanup(func() { timer.Stop() })
+	underDeadline := func(tx *gorm.DB) bool { return tx.Statement.Context.Value(readsPausedKey{}) != nil }
+	reads := store.DB().Callback().Query()
+	if err := reads.Before("*").Register("test:pause_deadline", func(tx *gorm.DB) {
+		if underDeadline(tx) {
+			timer.Stop()
+		}
+	}); err != nil {
+		t.Fatalf("pause the deadline for a read: %v", err)
+	}
+	if err := reads.After("*").Register("test:resume_deadline", func(tx *gorm.DB) {
+		if underDeadline(tx) {
+			timer.Reset(limit)
+		}
+	}); err != nil {
+		t.Fatalf("resume the deadline after a read: %v", err)
+	}
+	return ctx
+}
+
 // TestAdmissionWaitCancellationRefusesBeforeDockerMutation proves a request
 // that is cancelled while queued on the shared gate never reaches Docker or
 // mutates server state, and maps the cancellation to a Connect deadline.
@@ -344,8 +393,10 @@ func TestAdmissionWaitCancellationRefusesBeforeDockerMutation(t *testing.T) {
 		t.Fatal("holder start never reached the Docker gate")
 	}
 
-	waitCtx, cancel := context.WithTimeout(ctxWithRole("operator"), 120*time.Millisecond)
-	defer cancel()
+	// The start reads the server and its journal before it waits for the gate. A
+	// deadline that passes during those reads would be reported as another
+	// refusal, so this one does not run while they do.
+	waitCtx := deadlineOutsideReads(t, svc.store, ctxWithRole("operator"), 120*time.Millisecond)
 	_, err := svc.StartServer(waitCtx, connect.NewRequest(&v1.StartServerRequest{Id: serverB.ID}))
 	if err == nil {
 		t.Fatal("cancelled waiter succeeded")
