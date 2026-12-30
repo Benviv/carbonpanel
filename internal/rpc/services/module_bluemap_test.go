@@ -418,7 +418,7 @@ func TestBuiltinBlueMapCommitFailureRollbackAndRetry(t *testing.T) {
 func TestManagedBlueMapFirstContainerRecovery(t *testing.T) {
 	const moduleID, serverID = "managed-first-blue", "srv-first-blue"
 	const conflictID, freshID = "conflicting-renderer-id", "new-seeded-renderer-id"
-	for _, mode := range []string{"interrupted first create", "already created but unrecorded", "owned conflicting container", "foreign conflicting container",
+	for _, mode := range []string{"interrupted first create", "already created but unrecorded", "already running but unrecorded", "owned conflicting container", "foreign conflicting container",
 		"first start unrecorded", "first start recorded", "first start already running", "first start newly authorized"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := auth.WithUser(context.Background(), &auth.AuthenticatedUser{ID: "admin-1", Roles: []string{"admin"}})
@@ -460,12 +460,18 @@ func TestManagedBlueMapFirstContainerRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			startPending := strings.HasPrefix(mode, "first start ")
+			adoptUnrecorded := strings.HasSuffix(mode, "but unrecorded")
 			initiallyRequestedStart := startPending && mode != "first start newly authorized"
 			if err := store.CompleteManagedBlueMapWebapp(ctx, moduleID, serverID, "default", initiallyRequestedStart); err != nil {
 				t.Fatal(err)
 			}
 			if initiallyRequestedStart && mode != "first start unrecorded" {
 				if err := store.UpdateModuleContainerID(ctx, moduleID, conflictID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if adoptUnrecorded {
+				if err := store.UpdateModuleStatus(ctx, moduleID, storage.ModuleStatusCreating); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -494,11 +500,11 @@ func TestManagedBlueMapFirstContainerRecovery(t *testing.T) {
 						owner = "another-module"
 					}
 					image := "ghcr.io/bluemap-minecraft/bluemap:v5.29"
-					if mode == "already created but unrecorded" || startPending {
+					if adoptUnrecorded || startPending {
 						image = bluemapsetup.ManagedWebappImage
 					}
 					status := "created"
-					if mode == "first start already running" {
+					if mode == "first start already running" || mode == "already running but unrecorded" {
 						status = "running"
 					}
 					_ = json.NewEncoder(w).Encode(map[string]any{"Id": conflictID,
@@ -596,10 +602,23 @@ func TestManagedBlueMapFirstContainerRecovery(t *testing.T) {
 				}
 				return
 			}
-			if mode == "already created but unrecorded" {
+			if adoptUnrecorded {
 				response, err := svc.CreateModule(ctx, request(false, true))
 				if err != nil || response.Msg.Module.ContainerId != conflictID || creates.Load() != 0 || deletes.Load() != 0 || starts.Load() != 0 {
 					t.Fatalf("retry did not adopt the half-recorded immutable container without mutation: %v, %v", response, err)
+				}
+				status, responseStatus := storage.ModuleStatusStopped, v1.ModuleStatus_MODULE_STATUS_STOPPED
+				if mode == "already running but unrecorded" {
+					status, responseStatus = storage.ModuleStatusRunning, v1.ModuleStatus_MODULE_STATUS_RUNNING
+				}
+				row, err := store.GetModule(ctx, moduleID)
+				if err != nil || row.ContainerID != conflictID || row.Status != status || row.ManagedBlueMapWebapp != storage.BlueMapWebappReady ||
+					response.Msg.Module.Status != responseStatus {
+					t.Fatalf("adoption left a stale status instead of the exact observed first container: %v, %v, %v", row, response, err)
+				}
+				settled, err := svc.CreateModule(ctx, request(true, false))
+				if err != nil || settled.Msg.Module.GetStatus() != responseStatus || starts.Load() != 0 {
+					t.Fatalf("ordinary settled adoption changed an existing renderer: %v, %v", settled, err)
 				}
 				return
 			}

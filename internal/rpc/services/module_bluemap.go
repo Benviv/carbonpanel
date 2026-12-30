@@ -21,6 +21,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/internal/worldview"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
@@ -242,9 +243,12 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 		if s.docker == nil {
 			return fail(connect.NewError(connect.CodeFailedPrecondition, errors.New("the controller Docker client is required to resume BlueMap setup")))
 		}
-		id, err := s.docker.ResolveOwnedManagedBlueMap(ctx, currentModule.ID, bluemapsetup.ManagedWebappImage, server.DataPath)
+		id, observed, err := s.docker.ResolveOwnedManagedBlueMap(ctx, currentModule.ID, bluemapsetup.ManagedWebappImage, server.DataPath)
 		if err != nil {
 			return fail(connect.NewError(connect.CodeFailedPrecondition, err))
+		}
+		if id != "" && observed == storage.StatusError {
+			return fail(connect.NewError(connect.CodeFailedPrecondition, errors.New("the managed BlueMap container state is unavailable before adoption")))
 		}
 		if msg.StartImmediately && currentModule.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingContainer {
 			if err := s.store.RequestManagedBlueMapFirstStart(ctx, currentModule.ID); err != nil {
@@ -253,10 +257,12 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 			currentModule.ManagedBlueMapWebapp = storage.BlueMapWebappAwaitingStart
 		}
 		if id != "" {
-			if err := s.store.UpdateModuleContainerID(ctx, currentModule.ID, id); err != nil {
+			status := module.ObservedModuleStatus(observed)
+			if err := s.store.RecordManagedBlueMapFirstContainer(ctx, currentModule.ID, currentModule.ManagedBlueMapWebapp, id, status); err != nil {
 				return fail(connect.NewError(connect.CodeInternal, fmt.Errorf("record the existing managed BlueMap container: %w", err)))
 			}
 			currentModule.ContainerID = id
+			currentModule.Status = status
 			if currentModule.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingContainer {
 				currentModule.ManagedBlueMapWebapp = storage.BlueMapWebappReady
 				resp, err := s.blueMapResponse(ctx, currentModule)

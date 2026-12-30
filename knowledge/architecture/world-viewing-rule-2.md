@@ -35,8 +35,9 @@ probes and seeded rollback files before inode and content checks permit removal.
 The original path is recorded before moving it. Retry checks that record and
 retains unresolved operator files in staging. Rollback leaves directories in place.
 Server-owned phases resume
-verified files and first container creation or start with renewed authorization. Once setup
-settles, clearing the container ID does not reopen the first-install phase.
+verified files and first container creation or start with renewed authorization.
+Adoption records the verified first container ID and observed status atomically.
+Once setup settles, clearing the container ID does not reopen the first-install phase.
 World View offers recovery from the scoped ModuleService projection. A created
 first container without a lifecycle transition is stopped, so a crash does not
 leave the view waiting for an installer that exited.

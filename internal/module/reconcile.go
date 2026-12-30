@@ -108,6 +108,12 @@ func moduleObservationStatus(obs ModuleObservation) storage.ModuleStatus {
 	return storage.ModuleStatusStopped
 }
 
+// ObservedModuleStatus preserves active states such as paused or restarting
+// when a typed first-container adoption projects Docker status to a module.
+func ObservedModuleStatus(status storage.ServerStatus) storage.ModuleStatus {
+	return moduleObservationStatus(ModuleObservation{Alive: moduleContainerStatusAlive(status)})
+}
+
 // decideModule is the pure part of a convergence pass: given the record, the
 // parent's stored status, the observed container, and readiness gates, it says
 // what to do. Keeping this separate is what makes every branch testable without
@@ -325,7 +331,7 @@ func (m *Manager) reconcileModule(ctx context.Context, moduleID string) (Reconci
 			if err := verifySeededBlueMapAdoption(ctx, cli, mod, parent, obs.ContainerID); err != nil {
 				return ReconcileSkipped, err
 			}
-			if err := m.store.UpdateModuleContainerID(ctx, mod.ID, obs.ContainerID); err != nil {
+			if err := m.recordObservedModuleContainer(ctx, mod, obs); err != nil {
 				return ReconcileSkipped, fmt.Errorf("adopt container for module %s: %w", mod.Name, err)
 			}
 			m.logger.Info("Adopted container %s for module %s", shortID(obs.ContainerID), mod.Name)
@@ -451,7 +457,7 @@ func (m *Manager) restoreMissingModuleContainer(ctx context.Context, moduleID st
 			if err := verifySeededBlueMapAdoption(ctx, cli, mod, parent, obs.ContainerID); err != nil {
 				return err
 			}
-			if err := m.store.UpdateModuleContainerID(ctx, mod.ID, obs.ContainerID); err != nil {
+			if err := m.recordObservedModuleContainer(ctx, mod, obs); err != nil {
 				return err
 			}
 		}
@@ -493,6 +499,18 @@ func (m *Manager) restoreMissingModuleContainer(ctx context.Context, moduleID st
 	return m.CreateAndStartModule(ctx, moduleID, true)
 }
 
+func (m *Manager) recordObservedModuleContainer(ctx context.Context, mod *storage.Module, obs ModuleObservation) error {
+	if mod.ContainerID == "" && (mod.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingContainer || mod.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingStart) {
+		status := moduleObservationStatus(obs)
+		if err := m.store.RecordManagedBlueMapFirstContainer(ctx, mod.ID, mod.ManagedBlueMapWebapp, obs.ContainerID, status); err != nil {
+			return err
+		}
+		mod.Status = status
+		return nil
+	}
+	return m.store.UpdateModuleContainerID(ctx, mod.ID, obs.ContainerID)
+}
+
 func verifySeededBlueMapAdoption(ctx context.Context, cli *docker.Client, mod *storage.Module, parent *storage.Server, observedID string) error {
 	if !bluemapsetup.UsesManagedWebapp(mod) {
 		return nil
@@ -500,9 +518,12 @@ func verifySeededBlueMapAdoption(ctx context.Context, cli *docker.Client, mod *s
 	if !bluemapsetup.SameRendererNode(mod.NodeID, parent.NodeID) {
 		return errors.New("the managed BlueMap renderer belongs to a previous node assignment")
 	}
-	id, err := cli.ResolveOwnedManagedBlueMap(ctx, mod.ID, bluemapsetup.ManagedWebappImage, parent.DataPath)
+	id, status, err := cli.ResolveOwnedManagedBlueMap(ctx, mod.ID, bluemapsetup.ManagedWebappImage, parent.DataPath)
 	if err == nil && id != observedID {
 		return errors.New("the managed BlueMap container changed before adoption")
+	}
+	if err == nil && status == storage.StatusError {
+		return errors.New("the managed BlueMap container state is unavailable before adoption")
 	}
 	return err
 }

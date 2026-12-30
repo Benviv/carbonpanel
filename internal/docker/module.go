@@ -291,7 +291,8 @@ func (c *Client) CreateModuleContainer(ctx context.Context, module *models.Modul
 		// The newly seeded identity has no unlabeled legacy container. Only
 		// explicit Recreate may remove its owned, incompatible predecessor.
 		strictConflictLookup = func() (string, error) {
-			return c.ResolveOwnedManagedBlueMap(ctx, module.ID, imageName, server.DataPath)
+			id, _, err := c.ResolveOwnedManagedBlueMap(ctx, module.ID, imageName, server.DataPath)
+			return id, err
 		}
 		containerID, err = strictConflictLookup()
 	} else {

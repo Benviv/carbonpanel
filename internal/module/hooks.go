@@ -202,7 +202,7 @@ func (m *Manager) ensureModuleStarted(ctx context.Context, module *storage.Modul
 					return err
 				}
 			}
-			if err := m.store.UpdateModuleContainerID(ctx, module.ID, obs.ContainerID); err != nil {
+			if err := m.recordObservedModuleContainer(ctx, module, obs); err != nil {
 				return err
 			}
 			module.ContainerID = obs.ContainerID

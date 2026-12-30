@@ -2394,6 +2394,24 @@ func (s *Store) UpdateModuleContainerID(ctx context.Context, id string, containe
 	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Updates(fields).Error
 }
 
+// RecordManagedBlueMapFirstContainer records a verified daemon observation as
+// one field-only update. A retry cannot overwrite another container or settle
+// a changed first-provision request.
+func (s *Store) RecordManagedBlueMapFirstContainer(ctx context.Context, id, phase, containerID string, status ModuleStatus) error {
+	if containerID == "" || (phase != BlueMapWebappAwaitingContainer && phase != BlueMapWebappAwaitingStart) {
+		return fmt.Errorf("managed BlueMap first container requires a matching unfinished install")
+	}
+	fields := map[string]any{"container_id": containerID, "status": status}
+	recordManagedBlueMapFirstContainer(fields, containerID)
+	result := s.db.WithContext(ctx).Model(&Module{}).
+		Where("id = ? AND COALESCE(container_id, '') = '' AND managed_bluemap_webapp = ? AND template_id = ?",
+			id, phase, "builtin-bluemap").Updates(fields)
+	if result.Error == nil && result.RowsAffected != 1 {
+		return fmt.Errorf("managed BlueMap first container changed during adoption")
+	}
+	return result.Error
+}
+
 // For a stopped-by-request install, its first container settles the install in
 // the same write. A pending start instead waits for its start to finish.
 func recordManagedBlueMapFirstContainer(fields map[string]any, containerID string) {

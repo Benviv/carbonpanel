@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/athNdev/carbon-panel/internal/alias"
+	models "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/hostmount"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -56,39 +57,39 @@ func verifyManagedBlueMapRuntime(actual container.InspectResponse, image, server
 // ResolveOwnedManagedBlueMap verifies the daemon ID and exact ownership before
 // an installer retry may adopt it or an explicit Recreate may remove it. A
 // deterministic name by itself confers no ownership on a seeded module.
-func (c *Client) ResolveOwnedManagedBlueMap(ctx context.Context, moduleID, image, serverDataPath string) (string, error) {
+func (c *Client) ResolveOwnedManagedBlueMap(ctx context.Context, moduleID, image, serverDataPath string) (string, models.ServerStatus, error) {
 	ctx, cancel := boundedCall(ctx)
 	defer cancel()
 	resolved, err := c.ResolveModuleContainer(ctx, moduleID)
 	if errors.Is(err, ErrContainerNotResolved) {
-		return "", nil
+		return "", "", nil
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	result, err := c.docker.ContainerInspect(ctx, resolved.ID, client.ContainerInspectOptions{})
 	if errdefs.IsNotFound(err) {
-		return "", nil
+		return "", "", nil
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	actual := result.Container
 	if actual.ID != resolved.ID || actual.Config == nil || actual.Config.Labels["carbon-panel.module.id"] != moduleID {
-		return "", ErrManagedBlueMapContainerOwnership
+		return "", "", ErrManagedBlueMapContainerOwnership
 	}
 	ours := strings.TrimSpace(c.config.InstallationID)
 	if strings.TrimSpace(actual.Config.Labels[LabelInstallation]) != ours {
-		return "", ErrManagedBlueMapContainerOwnership
+		return "", "", ErrManagedBlueMapContainerOwnership
 	}
-	return actual.ID, verifyManagedBlueMapRuntime(actual, image, serverDataPath)
+	return actual.ID, mapContainerState(actual.State), verifyManagedBlueMapRuntime(actual, image, serverDataPath)
 }
 
 // RemoveConflictingManagedBlueMap is used only for explicit Recreate when no
 // ID was recorded. It retains volume data and leaves compatible containers
 // for ordinary adoption. A transient or unowned result authorizes no removal.
 func (c *Client) RemoveConflictingManagedBlueMap(ctx context.Context, moduleID, image, serverDataPath string) error {
-	id, err := c.ResolveOwnedManagedBlueMap(ctx, moduleID, image, serverDataPath)
+	id, _, err := c.ResolveOwnedManagedBlueMap(ctx, moduleID, image, serverDataPath)
 	if id == "" || (!errors.Is(err, ErrManagedBlueMapImage) && !errors.Is(err, ErrManagedBlueMapWebMount)) {
 		return err
 	}
