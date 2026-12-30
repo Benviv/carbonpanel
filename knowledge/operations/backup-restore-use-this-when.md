@@ -37,7 +37,7 @@ A backup, snapshot, restore or retention change is being made.
 Scheduled backup archives, snapshot create/restore, and scheduled modpack
 sync use the mapped world root, or the injected resolver's accessor when the node is
 transport-only. Mod installation and packwiz bake write the mods folder on
-that same root. Deleting a server still removes the stored data path.
+that same root. Deleting a server still removes the stored data path. A backup of the whole data folder leaves out the top-level `.carbon-panel_modpack_git` clone; a backup of named paths archives what it names, the clone too. After a restore of a folder backup, the next run of each modpack task clones again and copies or stages the pack once more. A copy can overwrite restored files that the pack also provides, and the pre-update snapshot before it is best effort.
 
 Panel database snapshots and the offline restore command are specified in
 [ADR 0007](../../docs/adr/0007-panel-sqlite-snapshots.md) and
