@@ -660,6 +660,7 @@ func (c *Client) handleSubscribe(msg *v1.SubscribeMessage) {
 // outlive the client when the streamer channel stays open.
 func (c *Client) forwardLogs(serverID string, ch chan *v1.LogEntry) {
 	var statusSent, previousUnavailable bool
+	var pendingLog *v1.LogEntry
 	var retryStatus *time.Timer
 	defer func() {
 		if retryStatus != nil {
@@ -702,6 +703,10 @@ func (c *Client) forwardLogs(serverID string, ch chan *v1.LogEntry) {
 				retryStatus = time.NewTimer(100 * time.Millisecond)
 			}
 		}
+		if pendingLog != nil {
+			c.sendLog(serverID, pendingLog)
+			pendingLog = nil
+		}
 		c.subscriptionsMu.Unlock()
 
 		var retry <-chan time.Time
@@ -719,7 +724,7 @@ func (c *Client) forwardLogs(serverID string, ch chan *v1.LogEntry) {
 			if !ok {
 				return
 			}
-			c.sendLog(serverID, entry)
+			pendingLog = entry
 		}
 	}
 }
