@@ -207,9 +207,11 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(set(headers), {"content-security-policy-report-only"})
         report_only = headers["content-security-policy-report-only"]
         self.assertEqual(report_only["operation"], "set")
-        directives = dict(
+        directive_pairs = [
             directive.strip().split(maxsplit=1) for directive in report_only["value"].split(";")
-        )
+        ]
+        directives = dict(directive_pairs)
+        self.assertEqual(len(directives), len(directive_pairs))
         self.assertEqual(directives["script-src-attr"], "'none'")
         self.assertEqual(directives["frame-ancestors"], "'self'")
         script_sources = directives["script-src"].split()
