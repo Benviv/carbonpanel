@@ -7,6 +7,7 @@ import (
 	"crypto"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/config"
@@ -327,33 +329,70 @@ func refreshLockedAuthority(ctx context.Context, locked *enroll.LockedBoundary) 
 	}
 }
 
+func validateNewManagedRegistration(msg *v1.CreateEnrollmentRequest) error {
+	id := msg.GetNodeId()
+	hexID := strings.TrimPrefix(id, "node-")
+	if parsed, err := uuid.Parse(id); err != nil || parsed.String() != id || parsed.Version() != 4 || parsed.Variant() != uuid.RFC4122 {
+		if _, err := hex.DecodeString(hexID); err != nil || len(hexID) != 32 || hexID != strings.ToLower(hexID) {
+			return connect.NewError(connect.CodeInvalidArgument, errors.New("a supported first-boot node ID is required"))
+		}
+	}
+	label := msg.GetNodeLabel()
+	if len(label) == 0 || len(label) > 128 || strings.TrimSpace(label) != label || strings.ContainsFunc(label, unicode.IsControl) {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("a node label of 1 to 128 bytes without edge whitespace or control characters is required"))
+	}
+	if !msg.GetTtl().IsValid() || msg.GetProtocolVersion() <= 0 || len(msg.GetRequiredCapabilities()) == 0 {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("an enrollment TTL, protocol version, and required capabilities are required"))
+	}
+	for _, capability := range msg.GetRequiredCapabilities() {
+		if capability == v1.NodeCapability_NODE_CAPABILITY_UNSPECIFIED || v1.NodeCapability_name[int32(capability)] == "" {
+			return connect.NewError(connect.CodeInvalidArgument, errors.New("an enrollment capability is unknown"))
+		}
+	}
+	return nil
+}
+
 func (s *nodeControlService) CreateEnrollment(ctx context.Context, req *connect.Request[v1.CreateEnrollmentRequest]) (*connect.Response[v1.CreateEnrollmentResponse], error) {
-	if err := s.authorizeOperator(ctx, req.Header(), rbac.ActionCreate, req.Msg.GetNodeId()); err != nil {
+	nodeID := req.Msg.GetNodeId()
+	if err := s.authorizeOperator(ctx, req.Header(), rbac.ActionCreate, nodeID); err != nil {
 		return nil, err
 	}
-	node, err := s.store.GetNode(ctx, req.Msg.GetNodeId())
-	if err != nil {
-		if errors.Is(err, storage.ErrNodeNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, errors.New("target node not found"))
+	registerNew := req.Msg.GetRegisterNewNode()
+	expectedEndpointGen := int64(1)
+	if registerNew {
+		if err := validateNewManagedRegistration(req.Msg); err != nil {
+			return nil, err
 		}
-		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to load target node"))
+	} else {
+		node, err := s.store.GetNode(ctx, nodeID)
+		if err != nil {
+			if errors.Is(err, storage.ErrNodeNotFound) {
+				return nil, connect.NewError(connect.CodeNotFound, errors.New("target node not found"))
+			}
+			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to load target node"))
+		}
+		if !node.Enabled {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("target node is disabled"))
+		}
+		if node.EndpointGeneration <= 0 {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("node has invalid endpoint generation"))
+		}
+		if node.EnrollmentState == storage.NodeEnrollmentStateActive {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("node already has an active enrollment; revoke it first"))
+		}
+		expectedEndpointGen = node.EndpointGeneration
 	}
-	if !node.Enabled {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("target node is disabled"))
-	}
-	if node.EndpointGeneration <= 0 {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("node has invalid endpoint generation"))
-	}
-	if node.EnrollmentState == "active" {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("node already has an active enrollment; revoke it first"))
-	}
-	expectedEndpointGen := node.EndpointGeneration
 	var reply *v1.CreateEnrollmentResponse
 	authorityMutated := false
 	// Hold a.mu outside InNodeControlTx so every path acquires locks in the
 	// uniform order: a.mu -> DB connection -> SQLite write lock.
 	txErr := s.boundary.WithMutationLock(func(locked *enroll.LockedBoundary) error {
 		err := s.store.InNodeControlTx(ctx, func(txCtx context.Context) error {
+			if registerNew {
+				if err := s.store.ReserveManagedEnrollmentNode(txCtx, nodeID, req.Msg.GetNodeLabel()); err != nil {
+					return err
+				}
+			}
 			var createErr error
 			reply, createErr = locked.CreateEnrollment(txCtx, enroll.Credential{Kind: enroll.CredentialOperator}, req.Msg)
 			if createErr != nil {
@@ -366,7 +405,7 @@ func (s *nodeControlService) CreateEnrollment(ctx context.Context, req *connect.
 					t := exp.AsTime()
 					expiresAt = &t
 				}
-				if err := s.store.RecordNodeEnrollmentPending(txCtx, node.ID, enrollment.GetEnrollmentId(), expectedEndpointGen, expiresAt); err != nil {
+				if err := s.store.RecordNodeEnrollmentPending(txCtx, nodeID, enrollment.GetEnrollmentId(), expectedEndpointGen, expiresAt); err != nil {
 					return err
 				}
 			}
@@ -378,6 +417,9 @@ func (s *nodeControlService) CreateEnrollment(ctx context.Context, req *connect.
 		return err
 	})
 	if txErr != nil {
+		if errors.Is(txErr, storage.ErrManagedNodeRegistrationConflict) {
+			return nil, connect.NewError(connect.CodeAlreadyExists, errors.New("the node ID or label is already registered"))
+		}
 		if authorityMutated {
 			switch {
 			case errors.Is(txErr, storage.ErrNodeEnrollmentConflict):

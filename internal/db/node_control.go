@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type nodeControlTxKey struct{}
@@ -82,6 +83,49 @@ var (
 	// references the same non-empty enrollment_id.
 	ErrDuplicateNodeEnrollmentID = errors.New("duplicate node enrollment id")
 )
+
+// NodeAgentEndpointPrefix identifies a logical node-control endpoint with no
+// legacy Docker address. Node control discovers the daemon from agent reports.
+const NodeAgentEndpointPrefix = "agent://"
+
+// ErrManagedNodeRegistrationConflict means a node already owns the requested
+// ID or display label.
+var ErrManagedNodeRegistrationConflict = errors.New("managed node ID or label is already registered")
+
+// ReserveManagedEnrollmentNode inserts the managed-only row inside an active
+// node-control transaction. Enrollment proof and pending metadata must commit
+// in that same transaction before this row is visible.
+func (s *Store) ReserveManagedEnrollmentNode(ctx context.Context, id, label string) error {
+	if nodeControlTxFor(ctx, s.db) == nil {
+		return errors.New("managed node registration requires a node-control transaction")
+	}
+	node := Node{
+		ID: id, Name: label, Host: NodeAgentEndpointPrefix + id, Enabled: true,
+		Status: NodeStatusOffline, EndpointGeneration: 1,
+		Transport: NodeTransportManagedAgent, EnrollmentState: NodeEnrollmentStatePending,
+	}
+	db := s.conn(ctx)
+	res := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&node)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return ErrManagedNodeRegistrationConflict
+	}
+	// Write first to acquire the SQLite writer before looking for differently
+	// cased aliases. A discovered conflict rolls back the inserted row.
+	var collisions int64
+	err := db.Model(&Node{}).
+		Where("id <> ? AND (id = ? COLLATE NOCASE OR name = ? COLLATE NOCASE)", id, id, label).
+		Count(&collisions).Error
+	if err != nil {
+		return err
+	}
+	if collisions != 0 {
+		return ErrManagedNodeRegistrationConflict
+	}
+	return nil
+}
 
 // GetNodeByEnrollmentID returns the node record associated with enrollmentID,
 // returning ErrNodeNotFound when enrollmentID is blank or no node matches, and

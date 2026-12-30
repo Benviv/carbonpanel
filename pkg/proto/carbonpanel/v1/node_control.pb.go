@@ -1347,7 +1347,8 @@ type CreateEnrollmentRequest struct {
 	Ttl                  *durationpb.Duration   `protobuf:"bytes,2,opt,name=ttl,proto3" json:"ttl,omitempty"`
 	RequiredCapabilities []NodeCapability       `protobuf:"varint,3,rep,packed,name=required_capabilities,json=requiredCapabilities,proto3,enum=carbonpanel.v1.NodeCapability" json:"required_capabilities,omitempty"`
 	ProtocolVersion      int32                  `protobuf:"varint,4,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
-	// Controller-assigned stable node ID bound into the fresh claim signature.
+	// Stable ID bound into the fresh claim signature. Registering a new node
+	// retains the ID that came from its approved first-boot identity.
 	NodeId string `protobuf:"bytes,5,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	// DER SPKI of the operator-approved node public key. Proof must come from
 	// this exact key; a signature from any other key is refused.
@@ -1360,9 +1361,12 @@ type CreateEnrollmentRequest struct {
 	EnrollmentSalt []byte `protobuf:"bytes,9,opt,name=enrollment_salt,json=enrollmentSalt,proto3" json:"enrollment_salt,omitempty"`
 	// Pre-registration CSR signed by the approved key. Registration material
 	// only; it is not the claim proof.
-	CsrPre        []byte `protobuf:"bytes,10,opt,name=csr_pre,json=csrPre,proto3" json:"csr_pre,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CsrPre []byte `protobuf:"bytes,10,opt,name=csr_pre,json=csrPre,proto3" json:"csr_pre,omitempty"`
+	// Explicitly register a new managed-only node and its pending enrollment
+	// together. Without this flag the target node must already exist.
+	RegisterNewNode bool `protobuf:"varint,11,opt,name=register_new_node,json=registerNewNode,proto3" json:"register_new_node,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CreateEnrollmentRequest) Reset() {
@@ -1463,6 +1467,13 @@ func (x *CreateEnrollmentRequest) GetCsrPre() []byte {
 		return x.CsrPre
 	}
 	return nil
+}
+
+func (x *CreateEnrollmentRequest) GetRegisterNewNode() bool {
+	if x != nil {
+		return x.RegisterNewNode
+	}
+	return false
 }
 
 // CreateEnrollmentResponse returns enrollment metadata without secret material.
@@ -2676,7 +2687,7 @@ const file_carbonpanel_v1_node_control_proto_rawDesc = "" +
 	"\ragent_version\x18\x01 \x01(\tR\fagentVersion\x12)\n" +
 	"\x10protocol_version\x18\x02 \x01(\x05R\x0fprotocolVersion\x122\n" +
 	"\x15min_supported_version\x18\x03 \x01(\x05R\x13minSupportedVersion\x122\n" +
-	"\x15max_supported_version\x18\x04 \x01(\x05R\x13maxSupportedVersion\"\xed\x03\n" +
+	"\x15max_supported_version\x18\x04 \x01(\x05R\x13maxSupportedVersion\"\x99\x04\n" +
 	"\x17CreateEnrollmentRequest\x12\x1d\n" +
 	"\n" +
 	"node_label\x18\x01 \x01(\tR\tnodeLabel\x12+\n" +
@@ -2689,7 +2700,8 @@ const file_carbonpanel_v1_node_control_proto_rawDesc = "" +
 	"\x18enrollment_secret_digest\x18\b \x01(\fR\x16enrollmentSecretDigest\x12'\n" +
 	"\x0fenrollment_salt\x18\t \x01(\fR\x0eenrollmentSalt\x12\x17\n" +
 	"\acsr_pre\x18\n" +
-	" \x01(\fR\x06csrPre\"]\n" +
+	" \x01(\fR\x06csrPre\x12*\n" +
+	"\x11register_new_node\x18\v \x01(\bR\x0fregisterNewNode\"]\n" +
 	"\x18CreateEnrollmentResponse\x12A\n" +
 	"\n" +
 	"enrollment\x18\x01 \x01(\v2!.carbonpanel.v1.OneTimeEnrollmentR\n" +

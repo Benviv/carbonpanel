@@ -43,10 +43,10 @@ and dispatch outcomes are defined for the agent path.
   (mTLS certificate with per-node scopes on its own object). A bootstrap secret
   is not a node credential; an operator cannot act as a node. Rotation and
   revocation are durable across restart.
-- Existing and new nodes stay `legacy` and unenrolled until an operator
-  explicitly opts in. No success evidence may be claimed from an unimplemented
-  stub; P0/P1 fixtures prove denial, contract shape and the enrollment state
-  machine only.
+- `CreateEnrollment` normally requires an existing node. An operator can set
+  `register_new_node` to atomically reserve the retained first-boot ID and
+  label with the approved pending enrollment. Collisions are refused. The
+  new node uses managed control and a verified claim must activate it.
 - Capability negotiation and an explicit supported-version range gate
   operations. Version skew is an `UPGRADE_REQUIRED` outcome, not silent
   degradation.
