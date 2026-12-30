@@ -697,11 +697,16 @@ func TestMigrateServerRejectsChangedRequestIDPayload(t *testing.T) {
 	third := &fakeNodeDaemon{daemonID: "daemon-c"}
 	thirdDaemon := httptest.NewServer(third.handler())
 	t.Cleanup(thirdDaemon.Close)
+	const thirdNodeID = "node-3"
 	thirdMount := t.TempDir()
 	if err := f.store.CreateNode(ctx, &db.Node{
-		ID: "node-3", Name: "Node 3", Host: "tcp://" + strings.TrimPrefix(thirdDaemon.URL, "http://"),
+		ID: thirdNodeID, Name: "Node 3", Host: "tcp://" + strings.TrimPrefix(thirdDaemon.URL, "http://"),
 		Enabled: true, AdvertisedIP: "127.0.0.1", Status: db.NodeStatusOnline, StorageRoot: thirdMount,
 	}); err != nil {
+		t.Fatal(err)
+	}
+	// The independent shared-storage guard also qualifies this destination.
+	if err := os.WriteFile(filepath.Join(thirdMount, ".carbonpanel-shared-storage"), []byte(thirdNodeID+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	f.target.createFails = true
@@ -725,7 +730,7 @@ func TestMigrateServerRejectsChangedRequestIDPayload(t *testing.T) {
 	if err := call("node-2", false); connect.CodeOf(err) != connect.CodeAlreadyExists {
 		t.Errorf("changed force must report a request conflict: %v", err)
 	}
-	if err := call("node-3", true); connect.CodeOf(err) != connect.CodeAlreadyExists {
+	if err := call(thirdNodeID, true); connect.CodeOf(err) != connect.CodeAlreadyExists {
 		t.Errorf("changed destination must report a request conflict: %v", err)
 	}
 	thirdWorld := filepath.Join(thirdMount, filepath.Base(f.worldA))
