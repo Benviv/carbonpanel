@@ -347,11 +347,17 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 			s.log.Error("Backup: failed to record backup %s: %v", destPath, catalogErr)
 			remoteNote = "; catalog: FAILED (verified local archive kept); offsite: skipped (backup is local-only)"
 		} else if s3uploader.Enabled(s.appConfig.Storage.S3) {
-			if key, uerr := s.uploadBackupToS3(ctx, server, rec, destPath); uerr != nil {
-				remoteNote = fmt.Sprintf("; offsite: FAILED (S3 upload: %v) â€” backup is local-only", uerr)
-				s.log.Error("Backup %s: %v", destPath, uerr)
-			} else {
+			key, uploadErr := s.uploadBackupToS3(ctx, server, rec, destPath)
+			switch {
+			case uploadErr == nil:
 				remoteNote = fmt.Sprintf("; offsite: S3 (%s)", key)
+			case key != "":
+				remoteNote = fmt.Sprintf("; offsite: catalog update FAILED after S3 upload (%s). Only the local copy is cataloged", key)
+			default:
+				remoteNote = fmt.Sprintf("; offsite: FAILED (%v). Backup is local-only", uploadErr)
+			}
+			if uploadErr != nil {
+				s.log.Error("Backup %s: %v", destPath, uploadErr)
 			}
 		} else {
 			remoteNote = "; offsite: disabled (backup is local-only)"
@@ -824,7 +830,8 @@ func pruneBackupsKeeping(dir, prefix string, retentionDays, minBackups, maxBacku
 }
 
 // uploadBackupToS3 offloads a finished archive and records the object key.
-// With DeleteLocalCopy it removes the local files after a verified upload.
+// It returns the object key if upload succeeds, even when cataloging fails.
+// DeleteLocalCopy removes local files only after the catalog update succeeds.
 func (s *Scheduler) uploadBackupToS3(ctx context.Context, server *storage.Server, rec *storage.BackupRecord, destPath string) (string, error) {
 	cfg := s.appConfig.Storage.S3
 	up, err := s3uploader.NewUploader(cfg)
@@ -836,7 +843,7 @@ func (s *Scheduler) uploadBackupToS3(ctx context.Context, server *storage.Server
 		return "", err
 	}
 	if err := s.store.CommitBackupRemote(ctx, rec.ID, key, cfg.DeleteLocalCopy); err != nil {
-		return "", fmt.Errorf("s3 object %s stored but the backup row was not updated; local copy kept: %w", key, err)
+		return key, fmt.Errorf("S3 object %s uploaded but its catalog update failed: %w", key, err)
 	}
 	rec.RemoteKey = key
 	if cfg.DeleteLocalCopy {

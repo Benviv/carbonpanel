@@ -541,3 +541,34 @@ func TestPruneKeepsTheLastOffsiteCopyUntilAnOffsiteReplacement(t *testing.T) {
 	want["srv_old.zip"] = false
 	checkBackups(t, s, dir, want)
 }
+
+func TestBackupReportsWhenAnUploadedCopyCannotBeCataloged(t *testing.T) {
+	s, server, sender := consistencyFixture(t)
+	s.sender = sender
+	requireNoErr(t, s.store.DB().Exec("CREATE TRIGGER refuse_offsite_catalog BEFORE UPDATE OF remote_key ON backup_records BEGIN SELECT RAISE(ABORT, 'offsite catalog unavailable'); END").Error)
+	setPruneS3Endpoint(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			t.Errorf("unexpected offsite request: %s %s", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	s.appConfig.Storage.S3.DeleteLocalCopy = true
+	output, made, err := s.RunManualBackup(t.Context(), server, BackupTaskConfig{BackupName: "nightly", Compress: true})
+	requireNoErr(t, err)
+	if made == nil {
+		t.Fatal("catalog lost the local backup")
+	}
+	key := server.ID + "/" + made.Name
+	if !strings.Contains(output, "catalog update FAILED after S3 upload ("+key+")") ||
+		!strings.Contains(output, "Only the local copy is cataloged") || strings.Contains(output, "offsite: FAILED (") {
+		t.Errorf("backup output must separate upload and catalog results: %s", output)
+	}
+	record, err := s.store.GetBackupRecord(t.Context(), made.ID)
+	requireNoErr(t, err)
+	if made.RemoteKey != "" || record.RemoteKey != "" || record.Path == "" {
+		t.Errorf("backup and catalog should still point only to the local archive: %+v, %+v", made, record)
+	}
+	if _, err := os.Stat(record.Path); err != nil {
+		t.Errorf("local backup did not survive the offsite catalog refusal: %v", err)
+	}
+}
