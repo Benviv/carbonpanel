@@ -27,7 +27,7 @@ import (
 // daemon than the one already accepted for that endpoint.
 var ErrDaemonIdentity = errors.New("docker: daemon identity mismatch")
 
-var errManagedAgentEndpoint = errors.New("node requires managed agent control; legacy Docker is unavailable")
+var errManagedAgentEndpoint = errors.New("node requires managed agent control")
 
 func requiresManagedAgent(node *models.Node) bool {
 	return strings.HasPrefix(node.Host, models.NodeAgentEndpointPrefix) ||

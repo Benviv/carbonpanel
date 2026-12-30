@@ -92,6 +92,10 @@ const NodeAgentEndpointPrefix = "agent://"
 // ID or display label.
 var ErrManagedNodeRegistrationConflict = errors.New("managed node ID or label is already registered")
 
+// ErrManagedNodeEndpointReadOnly means an update attempted to replace the
+// endpoint of a managed-only node.
+var ErrManagedNodeEndpointReadOnly = errors.New("the endpoint is fixed for managed-only nodes")
+
 // ReserveManagedEnrollmentNode inserts the managed-only row inside an active
 // node-control transaction. Enrollment proof and pending metadata must commit
 // in that same transaction before this row is visible.

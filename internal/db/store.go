@@ -1930,6 +1930,9 @@ func (s *Store) CreateNode(ctx context.Context, node *Node) error {
 // ErrNodeNotFound indicates that no node exists with the requested ID.
 var ErrNodeNotFound = errors.New("node not found")
 
+// ErrNodeUpdateConflict means a concurrent change replaced the node binding.
+var ErrNodeUpdateConflict = errors.New("node changed during update")
+
 func (s *Store) GetNode(ctx context.Context, id string) (*Node, error) {
 	var node Node
 	err := s.db.WithContext(ctx).First(&node, "id = ?", id).Error
@@ -1958,17 +1961,28 @@ func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 	if err != nil {
 		return err
 	}
+	if strings.HasPrefix(current.Host, NodeAgentEndpointPrefix) && node.Host != current.Host {
+		return ErrManagedNodeEndpointReadOnly
+	}
 	if !current.SameEndpoint(node) {
 		node.EndpointGeneration = current.EndpointGeneration + 1
 	} else {
 		node.EndpointGeneration = current.EndpointGeneration
 	}
-	// Without a Select, Save inserts the row when the update matches none.
-	res := s.db.WithContext(ctx).Select("*").Save(node)
-	if res.Error == nil && res.RowsAffected == 0 {
-		return ErrNodeNotFound
+	// Match the endpoint observed above and update rather than upsert.
+	res := s.db.WithContext(ctx).Model(&Node{}).
+		Where("id = ? AND host = ? AND COALESCE(endpoint_generation, 0) = ?", current.ID, current.Host, current.EndpointGeneration).
+		Select("*").Updates(node)
+	if res.Error != nil {
+		return res.Error
 	}
-	return res.Error
+	if res.RowsAffected == 0 {
+		if _, err := s.GetNode(ctx, node.ID); err != nil {
+			return err
+		}
+		return ErrNodeUpdateConflict
+	}
+	return nil
 }
 
 // ErrNodeCheckSuperseded is returned when a node was removed, or got another
@@ -1982,7 +1996,7 @@ var ErrNodeCheckSuperseded = errors.New("the node was removed or changed during 
 // the row is still there with the endpoint that was checked.
 func (s *Store) RecordNodeCheck(ctx context.Context, checked *Node) error {
 	row := s.db.WithContext(ctx).Model(&Node{}).
-		Where("id = ? AND COALESCE(endpoint_generation, 0) = ?", checked.ID, checked.EndpointGeneration)
+		Where("id = ? AND host = ? AND COALESCE(endpoint_generation, 0) = ?", checked.ID, checked.Host, checked.EndpointGeneration)
 	found := map[string]any{"status": checked.Status}
 	if checked.Status == NodeStatusOnline {
 		// Another check may have accepted a daemon in the meantime.

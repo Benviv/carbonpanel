@@ -87,8 +87,8 @@ node ID.
 
 The controller reserves the approved ID and label together with its pending
 enrollment. It rejects an ID or label that already belongs to another record.
-A pending managed node has no legacy Docker endpoint. After
-receiving the enrollment ID, use the same guest state directory with
+A managed-only node keeps its managed endpoint through future settings
+changes. After receiving the enrollment ID, use the same guest state directory with
 `carbon-node run` to complete the claim.
 
 Keep `registerNewNode` unset when enrolling a node whose controller record

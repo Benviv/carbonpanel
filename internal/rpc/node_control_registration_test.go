@@ -14,6 +14,8 @@ import (
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/noderuntime/enroll"
+	"github.com/athNdev/carbon-panel/internal/rpc/services"
+	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -215,9 +217,9 @@ func TestPendingManagedRegistrationNeverDialsLegacyDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Older endpoint settings can assign a hostname while the node is pending.
+	// Model a stored pending record with stale legacy endpoint metadata.
 	node.Host = "tcp://" + strings.TrimPrefix(legacy.URL, "http://")
-	if err := store.UpdateNode(ctx, node); err != nil {
+	if err := store.DB().Model(&storage.Node{}).Where("id = ?", id).Update("host", node.Host).Error; err != nil {
 		t.Fatal(err)
 	}
 	pool := docker.NewClientPool(store, nil, nil)
@@ -234,4 +236,58 @@ func TestPendingManagedRegistrationNeverDialsLegacyDocker(t *testing.T) {
 	if n := calls.Load(); n != 0 {
 		t.Fatalf("legacy Docker received %d requests for a pending managed node", n)
 	}
+}
+
+func TestNewManagedNodeKeepsItsEndpointThroughClaimAndRevocation(t *testing.T) {
+	ctx := t.Context()
+	const id = "b06bfeba-d77f-479b-92df-0036d1de79d0"
+	store, _, _, client, token := setupNodeControlConcurrentFixture(t, 4)
+	bundle, message, err := enroll.GenerateNodeBundle(t.TempDir(), id, "Agent-owned endpoint")
+	if err != nil {
+		t.Fatal(err)
+	}
+	message.RegisterNewNode = true
+	request := connect.NewRequest(message)
+	request.Header().Set("Authorization", "Bearer "+token)
+	created, err := client.CreateEnrollment(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodeService := services.NewNodeService(store, nil, logger.New())
+	legacyHost := "tcp://192.0.2.5:2376"
+	assertReadOnly := func(state string) {
+		t.Helper()
+		edit := connect.NewRequest(&v1.UpdateNodeRequest{Id: id, Host: &legacyHost})
+		if _, err := nodeService.UpdateNode(ctx, edit); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+			t.Fatalf("%s endpoint edit returned %v, want FailedPrecondition", state, err)
+		}
+		stored, err := store.GetNode(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.EnrollmentState != state || stored.Host != storage.NodeAgentEndpointPrefix+id ||
+			stored.EndpointGeneration != 1 {
+			t.Fatalf("rejected endpoint edit changed the %s node: %+v", state, stored)
+		}
+	}
+	assertReadOnly(storage.NodeEnrollmentStatePending)
+	enrollmentID := created.Msg.GetEnrollment().GetEnrollmentId()
+	challenge, err := client.BeginEnrollmentChallenge(ctx, connect.NewRequest(&v1.BeginEnrollmentChallengeRequest{EnrollmentId: enrollmentID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := bundle.BuildClaim(enrollmentID, challenge.Msg, message.GetRequiredCapabilities())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ClaimEnrollment(ctx, connect.NewRequest(claim)); err != nil {
+		t.Fatal(err)
+	}
+	assertReadOnly(storage.NodeEnrollmentStateActive)
+	revoke := connect.NewRequest(&v1.RevokeCredentialRequest{NodeId: id, ConfirmationPhrase: "REVOKE " + id})
+	revoke.Header().Set("Authorization", "Bearer "+token)
+	if _, err := client.RevokeCredential(ctx, revoke); err != nil {
+		t.Fatal(err)
+	}
+	assertReadOnly(storage.NodeEnrollmentStateRevoked)
 }

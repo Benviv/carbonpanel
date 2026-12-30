@@ -243,6 +243,8 @@ func TestRecordNodeCheckMatchesTheRowThatWasChecked(t *testing.T) {
 		{name: "another daemon accepted meanwhile", found: Node{Status: NodeStatusOnline, DaemonID: "a"}, between: map[string]any{"daemon_id": "b"}, dropped: true},
 		{name: "offline, daemon accepted meanwhile", found: Node{Status: NodeStatusOffline}, between: map[string]any{"daemon_id": "b"}},
 		{name: "another endpoint", found: Node{Status: NodeStatusOffline}, between: map[string]any{"endpoint_generation": 2}, dropped: true},
+		{name: "fresh managed endpoint at the same generation", found: Node{Status: NodeStatusOnline, DaemonID: "a"},
+			between: map[string]any{"host": NodeAgentEndpointPrefix + "n", "transport": NodeTransportManagedAgent, "enrollment_state": NodeEnrollmentStatePending}, dropped: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()

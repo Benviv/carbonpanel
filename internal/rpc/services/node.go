@@ -327,6 +327,12 @@ func (s *NodeService) UpdateNode(ctx context.Context, req *connect.Request[v1.Up
 		if errors.Is(err, storage.ErrNodeNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("node not found"))
 		}
+		if errors.Is(err, storage.ErrManagedNodeEndpointReadOnly) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
+		if errors.Is(err, storage.ErrNodeUpdateConflict) {
+			return nil, connect.NewError(connect.CodeAborted, err)
+		}
 		s.log.Error("Failed to update node: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update node: %w", err))
 	}
