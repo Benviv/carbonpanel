@@ -271,6 +271,54 @@ func TestLogStreamerRestartsAfterFinalUnterminatedRecord(t *testing.T) {
 	}
 }
 
+func TestLogStreamerKeepsStoppedBoundaryAcrossHistorySnapshots(t *testing.T) {
+	const earlier = "2026-01-01T12:00:00Z "
+	const previous = "2026-01-01T12:00:01Z "
+	const next = "2026-01-01T12:00:02Z "
+	const partial = "prior partial"
+	const literal = partial + next + "appears inside earlier app output"
+	const live = "new process output"
+	for _, tty := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tty=%t", tty), func(t *testing.T) {
+			var stopped atomic.Bool
+			stopped.Store(true)
+			ls := testDockerLogStreamer(t, tty, &stopped, func(w http.ResponseWriter, r *http.Request) {
+				query := r.URL.Query()
+				if query.Get("follow") == "1" {
+					if since := query.Get("since"); since != "1767268802.000000000" {
+						t.Errorf("live replay since = %q, want the new process record's timestamp", since)
+					}
+					writeTestDockerLog(t, w, tty, next+live+"\n")
+					return
+				}
+				writeTestDockerLog(t, w, tty, earlier+"prior complete\n")
+				writeTestDockerLog(t, w, tty, previous+literal+"\n")
+				writeTestDockerLog(t, w, tty, previous+partial)
+				if query.Get("since") != "" {
+					// The stopped probe attests the last partial before the
+					// next process writes during the second finite read.
+					stopped.Store(false)
+					writeTestDockerLog(t, w, tty, next+live+"\n")
+				}
+			})
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+			if retry, err := ls.followLogs(t.Context(), stream); retry || err != nil {
+				t.Fatalf("finite replay ended with retry=%v, error=%v", retry, err)
+			}
+			want := []string{"prior complete", literal, partial, live}
+			if got := logMessages(stream.logs); !slices.Equal(got, want) {
+				t.Fatalf("finite replay received %q, want %q", got, want)
+			}
+			if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) {
+				t.Fatalf("live replay ended with retry=%v, error=%v", retry, err)
+			}
+			if got := logMessages(stream.logs); !slices.Equal(got, want) {
+				t.Fatalf("live replay received %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestLogStreamerReplaysFirstTailTimestampWithoutDuplicatingItsSuffix(t *testing.T) {
 	const stamp = "2026-01-01T12:00:00.123456789Z "
 	const next = "2026-01-01T12:00:00.123456790Z "
