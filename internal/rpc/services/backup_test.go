@@ -3,7 +3,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package services
 
 import (
@@ -362,6 +361,17 @@ func TestDeleteBackupKeepsRecordWhenRemoteDeleteFails(t *testing.T) {
 	if err := store.CreateBackupRecord(ctx, rec); err != nil {
 		t.Fatal(err)
 	}
+	_, err = svc.DeleteBackup(ctx, connect.NewRequest(&v1.DeleteBackupRequest{Id: rec.ID}))
+	if connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("an unconfigured offsite backend must keep the record: %v", err)
+	}
+	if _, statErr := os.Stat(archive); statErr != nil {
+		t.Fatalf("local archive removed without offsite access: %v", statErr)
+	}
+	if _, getErr := store.GetBackupRecord(ctx, rec.ID); getErr != nil {
+		t.Fatalf("record dropped without offsite access: %v", getErr)
+	}
+
 	svc.remoteDelete = func(context.Context, string) error {
 		return os.ErrPermission
 	}

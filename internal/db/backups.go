@@ -160,7 +160,11 @@ func (s *Store) CommitBackupRemote(ctx context.Context, id, key string, clearLoc
 	if clearLocal {
 		updates["path"] = ""
 	}
-	return s.db.WithContext(ctx).Model(&BackupRecord{}).Where("id = ?", id).Updates(updates).Error
+	result := s.db.WithContext(ctx).Model(&BackupRecord{}).Where("id = ?", id).Updates(updates)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 // DeleteBackupRecord removes a backup row.

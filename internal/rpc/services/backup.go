@@ -69,8 +69,7 @@ type BackupService struct {
 }
 
 // deleteRemoteBackup removes the offsite object before the local archive and
-// the database row. With no remote key, or with S3 disabled and no test
-// override, it is a no-op.
+// the database row. A recorded object key requires a configured backend.
 func (s *BackupService) deleteRemoteBackup(ctx context.Context, key string) error {
 	if key == "" {
 		return nil
@@ -79,7 +78,7 @@ func (s *BackupService) deleteRemoteBackup(ctx context.Context, key string) erro
 		return s.remoteDelete(ctx, key)
 	}
 	if !s3uploader.Enabled(s.s3cfg) {
-		return nil
+		return errors.New("offsite storage is not configured")
 	}
 	up, err := s3uploader.NewUploader(s.s3cfg)
 	if err != nil {
