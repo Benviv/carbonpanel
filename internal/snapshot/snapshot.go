@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -279,17 +280,24 @@ func (e *Engine) warnIfRollbackCannotUnpack(snapshot *storage.ServerSnapshot, se
 // unpackedBytes adds up the sizes of an archive's entries as its listing states
 // them. A rollback counts the bytes it reads from each file against its limit,
 // and for an archive that passed verification those are the listed sizes.
+//
+// A listing can state any size. A size or a sum above the largest int64 is
+// returned as that largest value, so that it never turns negative and passes
+// for a small archive.
 func unpackedBytes(archivePath string) (int64, error) {
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = zr.Close() }()
-	var total int64
+	var total uint64
 	for _, f := range zr.File {
-		total += int64(f.UncompressedSize64)
+		total += f.UncompressedSize64
+		if total < f.UncompressedSize64 || total > math.MaxInt64 {
+			return math.MaxInt64, nil
+		}
 	}
-	return total, nil
+	return int64(total), nil
 }
 
 // Rollback restores a server to the specified snapshot state

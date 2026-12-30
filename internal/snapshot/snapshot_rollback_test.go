@@ -9,6 +9,7 @@ import (
 	"archive/zip"
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -195,4 +196,44 @@ func TestSnapshot_SaysWhenAnArchiveSizeCannotBeRead(t *testing.T) {
 	require.Len(t, said, 1)
 	assert.Contains(t, said[0], "pre-update snapshot snap-unreadable for server unreadable")
 	assert.Contains(t, said[0], "it is not known whether a rollback can unpack it")
+}
+
+// An archive whose listing states more bytes than an int64 holds is one a
+// rollback cannot unpack, and the warning says so. The sizes are counted up to
+// the largest int64 and no further: a single size above it, a sum above it, and
+// a sum that no longer fits in 64 bits.
+func TestSnapshot_SaysWhenAnArchiveListsMoreBytesThanCanBeCounted(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		sizes []uint64
+	}{
+		{"one size above the largest int64", []uint64{1 << 63}},
+		{"two sizes that add up above it", []uint64{1 << 62, 1 << 62}},
+		{"two sizes that add up past 64 bits", []uint64{1 << 62, math.MaxUint64}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			archive := filepath.Join(t.TempDir(), "listing.zip")
+			out, err := os.Create(archive)
+			require.NoError(t, err)
+			zw := zip.NewWriter(out)
+			for i, size := range tc.sizes {
+				_, err := zw.CreateRaw(&zip.FileHeader{Name: fmt.Sprintf("file-%d", i), Method: zip.Store, UncompressedSize64: size})
+				require.NoError(t, err)
+			}
+			require.NoError(t, zw.Close())
+			require.NoError(t, out.Close())
+
+			unpacked, err := unpackedBytes(archive)
+			require.NoError(t, err)
+			assert.Equal(t, int64(math.MaxInt64), unpacked)
+
+			log := logger.New()
+			engine := NewEngine(nil, nil, nil, log, Config{BackupDir: t.TempDir()})
+			engine.warnIfRollbackCannotUnpack(&storage.ServerSnapshot{ID: "snap-listing", FilePath: archive}, "listing")
+			said := warnings(log)
+			require.Len(t, said, 1, "no warning for an archive a rollback cannot unpack")
+			assert.Contains(t, said[0], fmt.Sprintf("unpacks to %d bytes", int64(math.MaxInt64)))
+			assert.Contains(t, said[0], "a rollback to this snapshot will be refused")
+		})
+	}
 }
