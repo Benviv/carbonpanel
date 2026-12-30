@@ -107,8 +107,8 @@ func assertSameSnapshot(t *testing.T, before, after map[string]string) {
 
 func managedFactsFixture() ManagedWorldFacts {
 	return ManagedWorldFacts{Level: "actual_world", Dimensions: []ManagedDimension{
-		{MapID: "actual_world", WorldPath: "/app/world", Dimension: "minecraft:overworld"},
-		{MapID: "actual_world_nether", WorldPath: "/app/world/DIM-1", Dimension: "minecraft:the_nether"},
+		{MapID: "actual_world", Dimension: "minecraft:overworld"},
+		{MapID: "actual_world_nether", Dimension: "minecraft:the_nether"},
 	}}
 }
 
@@ -237,11 +237,58 @@ func TestManagedRendererInstallPreservesWorldDataFixture(t *testing.T) {
 	_ = stager.Close()
 	assertSameSnapshot(t, before, fixtureSnapshot(t, dataRoot))
 
+	for mapID, dimension := range map[string]string{
+		level:             "minecraft:overworld",
+		level + "_nether": "minecraft:the_nether",
+		level + "_end":    "minecraft:the_end",
+		"custom_space":    "custom:space",
+	} {
+		file := filepath.Join(dataRoot, "modules", "bluemap", "config", "maps", mapID+".conf")
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "world: \"/app/world\"\ndimension: \"" + dimension + "\"\n"; !strings.Contains(string(raw), want) {
+			t.Errorf("%s does not pair the save root with %s: %s", mapID, dimension, raw)
+		}
+	}
+
 	core := filepath.Join(dataRoot, "modules", "bluemap", "config", "core.conf")
 	if raw, err := os.ReadFile(core); err != nil || !strings.Contains(string(raw), managedConfigMarker) {
 		t.Fatalf("managed config was not committed: %q %v", raw, err)
 	}
 	t.Logf("MEASURED adapter-install fixture: %d persistent files byte-identical, world bind read-only, config committed", len(before))
+}
+
+func TestManagedConfigPreservesLegacyDimensionConfig(t *testing.T) {
+	dataRoot := t.TempDir()
+	const level = "actual_world"
+	fixtureWorld(t, dataRoot, level)
+	server := &storage.Server{ID: "srv-a", DataPath: dataRoot}
+	resolver := nodestorage.NewResolver(nil)
+	node := nodestorage.LocalNode()
+	ctx := context.Background()
+
+	legacy := managedConfigMarker + "\n# Level actual_world.\n" +
+		"id: \"actual_world_nether\"\nname: \"actual_world_nether\"\n" +
+		"world: \"/app/world/DIM-1\"\ndimension: \"minecraft:the_nether\"\nstorage: file\n"
+	file := filepath.Join(dataRoot, "modules", "bluemap", "config", "maps", level+"_nether.conf")
+	writeFixture(t, file, legacy)
+	facts, err := InspectManagedWorld(ctx, resolver, node, server, level)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stager, err := StageManagedConfig(ctx, resolver, node, server, facts)
+	if stager != nil {
+		stager.Cleanup()
+		_ = stager.Close()
+	}
+	if !errors.Is(err, ErrManagedConfigExists) {
+		t.Fatalf("existing managed config should require explicit reuse or repair: %v", err)
+	}
+	if raw, err := os.ReadFile(file); err != nil || string(raw) != legacy {
+		t.Fatalf("existing managed config was changed: %q, %v", raw, err)
+	}
 }
 
 // TestManagedRendererAbortAndRemovePreserveWorldDataFixture covers both an

@@ -133,7 +133,7 @@ func TestManagedConfigNoClobberOnConcurrentTargetFixture(t *testing.T) {
 	dataRoot := t.TempDir()
 	server := &storage.Server{ID: "srv", DataPath: dataRoot}
 	facts := ManagedWorldFacts{Level: "actual_world", Dimensions: []ManagedDimension{
-		{MapID: "actual_world", WorldPath: "/app/world", Dimension: "minecraft:overworld"},
+		{MapID: "actual_world", Dimension: "minecraft:overworld"},
 	}}
 	resolver := nodestorage.NewResolver(nil)
 	stager, err := StageManagedConfig(context.Background(), resolver, nodestorage.LocalNode(), server, facts)
@@ -282,7 +282,7 @@ func TestManagedConfigStagingLifecycleFixture(t *testing.T) {
 	dataRoot := t.TempDir()
 	server := &storage.Server{ID: "srv", DataPath: dataRoot}
 	facts := ManagedWorldFacts{Level: "actual_world", Dimensions: []ManagedDimension{
-		{MapID: "actual_world", WorldPath: "/app/world", Dimension: "minecraft:overworld"},
+		{MapID: "actual_world", Dimension: "minecraft:overworld"},
 	}}
 	resolver := nodestorage.NewResolver(nil)
 

@@ -98,6 +98,17 @@ its logs and current volume settings:
   volume changes through the module's existing save/recreate flow, then start
   or restart the module. World View will pick it up after its first render.
 
+If an older Carbon Panel-generated Nether, End or custom map lists its
+dimension but produces no tiles, an administrator can repair its file under
+`modules/bluemap/config/maps/` from the server's **Files** tab. If a map has
+an explicit `dimension` and its `world` points to a subdirectory of the
+mounted save, set `world: "/app/world"` in that map. Keep the explicit
+`dimension` and the map's other settings. BlueMap resolves the dimension
+inside the save directory containing `level.dat`. Keep the existing read-only
+`/app/world` mount and the acknowledgement in `core.conf` as configured.
+Restart the BlueMap module from **Modules** to load the repaired maps and
+watch its logs for a completed render.
+
 The in-context **Install BlueMap** action uses the existing
 ModuleService create/start RPCs; it is a server-side singleton per server,
 records explicit operator consent (actor and time from the authenticated
