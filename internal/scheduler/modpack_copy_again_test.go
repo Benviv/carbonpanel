@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -87,10 +88,19 @@ func (f *modpackStageFixture) logged(text string) bool {
 	return strings.Contains(strings.Join(f.s.log.GetRecentLogs(), "\n"), text)
 }
 
+// recordIn reads the record of a task as a run does.
+func recordIn(t *testing.T, clone, taskID string) string {
+	t.Helper()
+	commit, err := refusedModpackCommit(clone, taskID)
+	require.NoError(t, err)
+	return commit
+}
+
 const (
 	copyOwedSummary = "was fetched earlier, and its copy did not happen"
 	notRecorded     = "the commit that was not copied may read as up to date"
 	notCleared      = "clear the record of the modpack commit that was not copied"
+	notRead         = "read the record of the modpack commit that was not copied"
 )
 
 var clearedRecord = strings.Repeat("0", 40)
@@ -319,7 +329,7 @@ func TestModpackUpdate_RecordOfARefusedCopyThatHappenedSince(t *testing.T) {
 // that holds no commit id counts as no record and is left as it is. A cleared
 // record is not written again by a copy that happens.
 func TestModpackUpdate_CopyWithoutARecordDoesNotNeedOne(t *testing.T) {
-	for _, file := range []string{"", "short", strings.Repeat("z", 40), clearedRecord, "a folder"} {
+	for _, file := range []string{"", "short", strings.Repeat("z", 40), clearedRecord} {
 		t.Run("the file holds "+file, func(t *testing.T) {
 			f := newModpackStageFixture(t)
 			asked, fails := f.recordWrites()
@@ -327,11 +337,7 @@ func TestModpackUpdate_CopyWithoutARecordDoesNotNeedOne(t *testing.T) {
 			task := f.copyTask("git-modpack-copy", "main", false)
 			f.run(task, storage.ExecutionStatusCompleted, []string{})
 			path, _ := f.owed(task)
-			switch file {
-			case "":
-			case "a folder":
-				require.NoError(t, os.MkdirAll(path, 0o755))
-			default:
+			if file != "" {
 				require.NoError(t, os.Mkdir(filepath.Dir(path), 0o755))
 				require.NoError(t, os.WriteFile(path, []byte(file), 0o600))
 			}
@@ -343,15 +349,181 @@ func TestModpackUpdate_CopyWithoutARecordDoesNotNeedOne(t *testing.T) {
 			require.Equal(t, `{"version": "1.1.0"}`, f.version(f.server.DataPath))
 			require.Zero(t, *asked)
 			require.False(t, f.logged(notCleared))
-			switch file {
-			case "":
+			if file == "" {
 				require.NoDirExists(t, filepath.Dir(path))
-			case "a folder":
-				require.DirExists(t, path)
-			default:
-				_, record := f.owed(task)
-				require.Equal(t, file, record)
+				return
 			}
+			_, record := f.owed(task)
+			require.Equal(t, file, record)
+		})
+	}
+}
+
+// A record that is there and cannot be read may name a copy that is owed. A run
+// that finds the clone at the fetched commit fails with the reason, unless the
+// task has recorded a copy of that commit since. A run that has a new commit
+// copies it, and the log says that the record stayed.
+func TestModpackUpdate_RecordThatCannotBeRead(t *testing.T) {
+	f := newModpackStageFixture(t)
+	task := f.copyTask("git-modpack-copy", "main", false)
+	f.run(task, storage.ExecutionStatusCompleted, []string{})
+	file, _ := f.owed(task)
+	require.NoError(t, os.MkdirAll(file, 0o755))
+
+	settled := f.run(task, storage.ExecutionStatusCompleted, []string{})
+	require.Contains(t, settled.Output, "is up to date at commit")
+	f.push(`{"version": "1.1.0"}`)
+	f.run(task, storage.ExecutionStatusCompleted, []string{})
+	require.Equal(t, `{"version": "1.1.0"}`, f.version(f.server.DataPath))
+	require.True(t, f.logged("ModpackTask "+task.Name+": "+notRead))
+
+	f.push(`{"version": "1.2.0"}`)
+	f.refusedCopy(task, []string{})
+	require.True(t, f.logged(notRecorded))
+	unread := f.run(task, storage.ExecutionStatusFailed, []string{})
+	require.Contains(t, unread.Error, notRead)
+	require.NotContains(t, unread.Output, copyOwedSummary, "the run cannot know that a copy is owed")
+	require.Equal(t, `{"version": "1.1.0"}`, f.version(f.server.DataPath))
+}
+
+// The record of a copy since says whether an owed copy was made. When it cannot
+// be read, the run fails and the copy stays owed: copying again could replace
+// what an operator has edited.
+func TestModpackUpdate_CopyOwedWhoseDeliveryRecordCannotBeRead(t *testing.T) {
+	f := newModpackStageFixture(t)
+	task := f.copyTask("git-modpack-copy", "main", false)
+	f.run(task, storage.ExecutionStatusCompleted, []string{})
+	f.push(`{"version": "1.1.0"}`)
+	f.refusedCopy(task, []string{})
+	_, owed := f.owed(task)
+
+	require.NoError(t, os.MkdirAll(filepath.Join(legacyModpackDir(f.cacheDir), task.ID, "in-the-way"), 0o755))
+	unread := f.run(task, storage.ExecutionStatusFailed, []string{})
+	require.Contains(t, unread.Error, "read the delivered modpack commit")
+	require.Equal(t, `{"version": "1.0.0"}`, f.version(f.server.DataPath))
+	_, record := f.owed(task)
+	require.Equal(t, owed, record)
+
+	require.NoError(t, os.RemoveAll(legacyModpackDir(f.cacheDir)))
+	again := f.run(task, storage.ExecutionStatusCompleted, []string{})
+	require.Contains(t, again.Output, copyOwedSummary)
+	require.Equal(t, `{"version": "1.1.0"}`, f.version(f.server.DataPath))
+}
+
+// A target_subfolder that does not resolve ends a run that has something to
+// copy before it makes or moves the clone. A run that reset the clone first
+// left it at a commit that it did not copy, and a run that cleared the record
+// first lost an owed copy. Once the setting is corrected the commit is copied,
+// with its manifest. A run that finds nothing new says so, as it did.
+func TestModpackUpdate_SubfolderThatDoesNotResolve(t *testing.T) {
+	for _, state := range []string{"no clone", "nothing new", "a new commit", "a copy that is owed"} {
+		t.Run(state, func(t *testing.T) {
+			f := newModpackStageFixture(t)
+			f.s.SetSnapshotEngine(snapshot.NewEngine(f.store, nil, nil, logger.New(), snapshot.Config{BackupDir: t.TempDir()}))
+			task := f.copyTask("git-modpack-subfolder", "main", false)
+			right := `{"git_url":"https://example.invalid/modpack.git","branch":"main","stage_config_updates":true}`
+			wrong := `{"git_url":"https://example.invalid/modpack.git","branch":"main","stage_config_updates":true,"target_subfolder":"../outside"}`
+			task.Config = right
+			want := `{"version": "1.0.0"}`
+			if state != "no clone" {
+				f.run(task, storage.ExecutionStatusCompleted, []string{})
+			}
+			if state == "nothing new" {
+				task.Config = wrong
+				settled := f.run(task, storage.ExecutionStatusCompleted, []string{})
+				require.Contains(t, settled.Output, "is up to date at commit")
+				return
+			}
+			if state != "no clone" {
+				want = `{"version": "1.1.0"}`
+				f.push(want)
+			}
+			if state == "a copy that is owed" {
+				f.refusedCopy(task, []string{})
+			}
+			head, _ := exec.Command("git", "-C", f.cacheDir, "rev-parse", "HEAD").Output()
+			_, owed := f.owed(task)
+			snapshots, err := f.store.ListSnapshots(context.Background(), f.server.ID)
+			require.NoError(t, err)
+			manifest := filepath.Join(f.server.DataPath, ".carbon-panel_modpack_staged", "staged_manifest.json")
+			written, _ := os.ReadFile(manifest)
+
+			task.Config = wrong
+			for range 2 {
+				stopped := f.run(task, storage.ExecutionStatusFailed, []string{})
+				require.ErrorContains(t, errors.New(stopped.Error), "must not contain '..'")
+			}
+			after, _ := exec.Command("git", "-C", f.cacheDir, "rev-parse", "HEAD").Output()
+			require.Equal(t, string(head), string(after), "the run moved the clone")
+			if state == "no clone" {
+				require.NoDirExists(t, f.cacheDir)
+			}
+			_, record := f.owed(task)
+			require.Equal(t, owed, record)
+			taken, err := f.store.ListSnapshots(context.Background(), f.server.ID)
+			require.NoError(t, err)
+			require.Len(t, taken, len(snapshots))
+			kept, _ := os.ReadFile(manifest)
+			require.Equal(t, string(written), string(kept))
+
+			task.Config = right
+			f.run(task, storage.ExecutionStatusCompleted, []string{})
+			require.Equal(t, want, f.version(f.server.DataPath))
+			if state != "no clone" {
+				commit := f.git(f.cacheDir, "rev-parse", "HEAD")
+				final, err := os.ReadFile(manifest)
+				require.NoError(t, err)
+				require.Contains(t, string(final), `"to_commit": "`+commit+`"`)
+				require.Contains(t, string(final), "config/modpack.json")
+			}
+			settled := f.run(task, storage.ExecutionStatusCompleted, []string{})
+			require.Contains(t, settled.Output, "is up to date at commit")
+		})
+	}
+}
+
+// A write that clears the record can fail after the zeros are in the file. The
+// commit is written back, so that the copy is still owed. When that fails too,
+// the error says so.
+func TestModpackUpdate_ClearThatFailsAfterItWrote(t *testing.T) {
+	for _, back := range []string{"the record is written back", "the record cannot be written back"} {
+		t.Run(back, func(t *testing.T) {
+			f := newModpackStageFixture(t)
+			task := f.copyTask("git-modpack-copy", "main", false)
+			f.run(task, storage.ExecutionStatusCompleted, []string{})
+			f.push(`{"version": "1.1.0"}`)
+			f.refusedCopy(task, []string{})
+			_, owed := f.owed(task)
+
+			write, writes := overwriteModpackFile, 0
+			t.Cleanup(func() { overwriteModpackFile = write })
+			overwriteModpackFile = func(path, value string) error {
+				writes++
+				if writes == 1 {
+					return errors.Join(write(path, value), errors.New("the file could not be synced"))
+				}
+				if back == "the record cannot be written back" {
+					return errors.New("the file cannot be written")
+				}
+				return write(path, value)
+			}
+			stuck := f.run(task, storage.ExecutionStatusFailed, []string{})
+			require.Contains(t, stuck.Error, notCleared)
+			require.Contains(t, stuck.Error, "the file could not be synced")
+			require.Equal(t, `{"version": "1.0.0"}`, f.version(f.server.DataPath))
+			_, record := f.owed(task)
+			if back == "the record cannot be written back" {
+				require.Contains(t, stuck.Error, "and the record could not be written back: the file cannot be written")
+				require.Equal(t, clearedRecord, record)
+				return
+			}
+			require.NotContains(t, stuck.Error, "could not be written back")
+			require.Equal(t, owed, record)
+
+			overwriteModpackFile = write
+			again := f.run(task, storage.ExecutionStatusCompleted, []string{})
+			require.Contains(t, again.Output, copyOwedSummary)
+			require.Equal(t, `{"version": "1.1.0"}`, f.version(f.server.DataPath))
 		})
 	}
 }
@@ -364,16 +536,16 @@ func TestModpackUpdate_RecordOfATaskWhoseIDIsNoFileName(t *testing.T) {
 	commit := strings.Repeat("a", 40)
 	for _, id := range []string{"", ".", "..", "../outside", "in/side", `in\side`, filepath.Join(clone, "absolute")} {
 		require.Error(t, writeRefusedModpack(clone, id, commit), id)
-		require.Empty(t, refusedModpackCommit(clone, id), id)
+		require.Empty(t, recordIn(t, clone, id), id)
 	}
 	entries, err := os.ReadDir(filepath.Join(clone, ".git"))
 	require.NoError(t, err)
 	require.Empty(t, entries)
 
 	require.NoError(t, writeRefusedModpack(clone, "task", commit))
-	require.Equal(t, commit, refusedModpackCommit(clone, "task"))
+	require.Equal(t, commit, recordIn(t, clone, "task"))
 	require.Error(t, writeRefusedModpack(clone, "task", "main"), "a record that is no commit id was written")
-	require.Equal(t, commit, refusedModpackCommit(clone, "task"))
+	require.Equal(t, commit, recordIn(t, clone, "task"))
 }
 
 // A record is written over the bytes that are there. The file is not emptied
@@ -390,12 +562,12 @@ func TestModpackUpdate_RecordIsWrittenInPlace(t *testing.T) {
 	clone, commit := t.TempDir(), strings.Repeat("c", 64)
 	require.NoError(t, os.Mkdir(filepath.Join(clone, ".git"), 0o755))
 	require.NoError(t, writeRefusedModpack(clone, "task", commit))
-	require.Equal(t, commit, refusedModpackCommit(clone, "task"))
+	require.Equal(t, commit, recordIn(t, clone, "task"))
 	require.NoError(t, clearRefusedModpack(clone, "task"))
 	record, err = os.ReadFile(filepath.Join(clone, ".git", "carbon-panel-refused", "task"))
 	require.NoError(t, err)
 	require.Equal(t, strings.Repeat("0", 64), string(record))
-	require.Empty(t, refusedModpackCommit(clone, "task"))
+	require.Empty(t, recordIn(t, clone, "task"))
 }
 
 // The run that copies an owed commit has no commit before it to compare with,

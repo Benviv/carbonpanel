@@ -2451,6 +2451,10 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 	}
 
 	cacheDir := filepath.Join(worldRoot, ".carbon-panel_modpack_git")
+	// A run whose target_subfolder is wrong ends before it makes or moves the
+	// clone. One that went on left the clone at a commit that it did not
+	// deliver, and the next run found nothing new.
+	_, srcErr := resolveModpackSourceDir(cacheDir, cfg.TargetSubfolder)
 	gitURL := cfg.GitURL
 	if cfg.AuthToken != "" && strings.HasPrefix(gitURL, "https://") {
 		// Embed auth token into clone URL
@@ -2474,6 +2478,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 	var copyOwed bool
 
 	if _, err := os.Stat(filepath.Join(cacheDir, ".git")); os.IsNotExist(err) {
+		if srcErr != nil {
+			return "", srcErr
+		}
 		// Initial clone
 		_ = os.MkdirAll(cacheDir, 0755)
 		s.log.Info("ModpackTask %s: Performing initial clone from %s (branch: %s)", task.Name, cfg.GitURL, branch)
@@ -2520,15 +2527,26 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 				if delivered, err = deliveredModpackCommit(ctx, cacheDir, task.ID); err != nil {
 					return "", err
 				}
-			} else if refusedModpackCommit(cacheDir, task.ID) == currentHash {
-				// A run of this task moved the clone here and its copy did not happen.
-				// The record is stale when a copy of the commit was recorded since.
-				delivered, _ = deliveredModpackCommit(ctx, cacheDir, task.ID)
+			} else if refused, readErr := refusedModpackCommit(cacheDir, task.ID); readErr != nil || refused == currentHash {
+				// A run of this task moved the clone here and its copy did not happen,
+				// or the record cannot be read and may say so. Neither counts when a
+				// copy of the commit was recorded since.
+				var err error
+				if delivered, err = deliveredModpackCommit(ctx, cacheDir, task.ID); err != nil {
+					return "", err
+				}
+				if readErr != nil && delivered != currentHash {
+					return "", readErr
+				}
 				copyOwed = true
 			}
 			if delivered == currentHash {
 				return fmt.Sprintf("Modpack is up to date at commit %s (no updates)", currentHash[:min(8, len(currentHash))]), nil
 			}
+		}
+
+		if srcErr != nil {
+			return "", srcErr
 		}
 
 		// Inspect changed files between current commit and new FETCH_HEAD

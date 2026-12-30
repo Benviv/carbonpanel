@@ -400,14 +400,21 @@ func refusedModpackFile(cacheDir, taskID string) (string, error) {
 }
 
 // refusedModpackCommit returns "" when the task has no record, and when the
-// record is cleared, cannot be read or is no commit id.
-func refusedModpackCommit(cacheDir, taskID string) string {
-	path, _ := refusedModpackFile(cacheDir, taskID)
-	record, _ := os.ReadFile(path)
-	if !fullCommit.Match(record) || strings.Trim(string(record), "0") == "" {
-		return ""
+// record is cleared or is no commit id. A file that is there and cannot be read
+// is an error: it may name a copy that is owed.
+func refusedModpackCommit(cacheDir, taskID string) (string, error) {
+	path, err := refusedModpackFile(cacheDir, taskID)
+	if err != nil {
+		return "", nil
 	}
-	return string(record)
+	record, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("read the record of the modpack commit that was not copied: %w", err)
+	}
+	if !fullCommit.Match(record) || strings.Trim(string(record), "0") == "" {
+		return "", nil
+	}
+	return string(record), nil
 }
 
 // overwriteModpackFile syncs, so that a record that is cleared before a copy
@@ -434,16 +441,21 @@ func writeRefusedModpack(cacheDir, taskID, value string) error {
 	return overwriteModpackFile(path, value)
 }
 
-// clearRefusedModpack does nothing for a task without a record.
+// clearRefusedModpack does nothing for a task without a record. When it fails,
+// the record is as it was: a write can fail after the zeros are in the file.
 func clearRefusedModpack(cacheDir, taskID string) error {
-	refused := refusedModpackCommit(cacheDir, taskID)
-	if refused == "" {
+	refused, err := refusedModpackCommit(cacheDir, taskID)
+	if err != nil || refused == "" {
+		return err
+	}
+	err = writeRefusedModpack(cacheDir, taskID, strings.Repeat("0", len(refused)))
+	if err == nil {
 		return nil
 	}
-	if err := writeRefusedModpack(cacheDir, taskID, strings.Repeat("0", len(refused))); err != nil {
-		return fmt.Errorf("clear the record of the modpack commit that was not copied: %w", err)
+	if back := writeRefusedModpack(cacheDir, taskID, refused); back != nil {
+		err = fmt.Errorf("%w, and the record could not be written back: %v", err, back)
 	}
-	return nil
+	return fmt.Errorf("clear the record of the modpack commit that was not copied: %w", err)
 }
 
 // ValidateModpackUpdateConfigJSON parses a modpack-update task config JSON and
