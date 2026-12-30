@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -114,21 +115,21 @@ func TestManagedWebappRecoversInterruptedTargetLinkProbes(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			original := managedWebappProbeRemove
+			original := managedFileRename
 			var probe string
-			managedWebappProbeRemove = func(root *os.Root, name string) error {
+			managedFileRename = func(root *os.Root, name, destination string) error {
 				if filepath.Dir(filepath.FromSlash(name)) == dir {
 					probe = name
-					return errors.New("injected unlink failure after creating target hard link")
+					return errors.New("injected interruption before moving target hard link")
 				}
-				return original(root, name)
+				return original(root, name, destination)
 			}
-			defer func() { managedWebappProbeRemove = original }()
+			defer func() { managedFileRename = original }()
 			ctx, node, resolver := context.Background(), nodestorage.LocalNode(), nodestorage.NewResolver(nil)
 			server := &storage.Server{ID: "srv-a", DataPath: root}
 			stager, err := tc.stage(ctx, resolver, node, server, managedFactsFixture())
 			if stager != nil || err == nil || probe == "" {
-				t.Fatalf("target probe unlink failure was not retained: %v, %v, %q", stager, err, probe)
+				t.Fatalf("interrupted target probe was not retained: %v, %v, %q", stager, err, probe)
 			}
 			stage := strings.TrimSuffix(filepath.Base(probe), managedWebappProbeSuffix)
 			source := filepath.Join(root, "modules", "bluemap", stage, "webapp", "index.html")
@@ -137,7 +138,7 @@ func TestManagedWebappRecoversInterruptedTargetLinkProbes(t *testing.T) {
 			if sourceErr != nil || probeErr != nil || !os.SameFile(originalInfo, probeInfo) {
 				t.Fatalf("failure discarded the ownership proof: %v, %v", sourceErr, probeErr)
 			}
-			managedWebappProbeRemove = original
+			managedFileRename = original
 			stager, err = tc.stage(ctx, resolver, node, server, managedFactsFixture())
 			if err != nil {
 				t.Fatal(err)
@@ -194,6 +195,220 @@ func TestManagedWebappProbeRecoveryPreservesOperatorLookalikes(t *testing.T) {
 				t.Fatalf("operator lookalike changed: %v", err)
 			}
 		})
+	}
+}
+
+func TestManagedWebappProbeQuarantinePreservesConcurrentReplacements(t *testing.T) {
+	for _, tc := range []struct {
+		name                           string
+		recoverProbe, replaceLiveAgain bool
+	}{
+		{name: "normal probe restores replacement"},
+		{name: "recovered probe preserves both competing entries", recoverProbe: true, replaceLiveAgain: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join("modules", "bluemap", "config", "maps")
+			if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.recoverProbe {
+				files, err := bluemapweb.Files()
+				if err != nil {
+					t.Fatal(err)
+				}
+				stage := managedStagePrefix + strings.Repeat("b", 32)
+				source := filepath.Join(root, "modules", "bluemap", stage, "webapp", "index.html")
+				writeFixture(t, source, string(files[len(files)-1].Data))
+				if err := os.Link(source, filepath.Join(root, dir, stage+managedWebappProbeSuffix)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const replacement, later = "operator replacement", "operator reused the live name"
+			original := managedFileRename
+			var live, quarantined string
+			managedFileRename = func(root *os.Root, name, destination string) error {
+				if filepath.Dir(filepath.FromSlash(name)) != dir {
+					return original(root, name, destination)
+				}
+				live, quarantined = name, destination
+				if err := root.Remove(name); err != nil {
+					return err
+				}
+				if err := root.WriteFile(name, []byte(replacement), 0o600); err != nil {
+					return err
+				}
+				if err := original(root, name, destination); err != nil {
+					return err
+				}
+				if tc.replaceLiveAgain {
+					return root.WriteFile(name, []byte(later), 0o600)
+				}
+				return nil
+			}
+			defer func() { managedFileRename = original }()
+			server := &storage.Server{ID: "srv-a", DataPath: root}
+			stager, err := StageManagedConfig(context.Background(), nodestorage.NewResolver(nil), nodestorage.LocalNode(), server, managedFactsFixture())
+			if stager != nil || err == nil || !strings.Contains(err.Error(), "was replaced") || quarantined == "" {
+				t.Fatalf("replacement between proof and rename was not reported: %v, %v", stager, err)
+			}
+			wantLive := replacement
+			if tc.replaceLiveAgain {
+				wantLive = later
+			}
+			if raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(live))); err != nil || string(raw) != wantLive {
+				t.Fatalf("live replacement was lost or overwritten: %q, %v", raw, err)
+			}
+			if raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(quarantined))); err != nil || string(raw) != replacement {
+				t.Fatalf("moved operator replacement was discarded: %q, %v", raw, err)
+			}
+		})
+	}
+}
+
+func TestManagedWebappKeepsStageWhenVerifiedQuarantineUnlinkFails(t *testing.T) {
+	root := t.TempDir()
+	var kept string
+	original := managedFileRemove
+	managedFileRemove = func(_ *os.Root, name string) error {
+		kept = name
+		return errors.New("injected failure removing the verified quarantine entry")
+	}
+	defer func() { managedFileRemove = original }()
+	server := &storage.Server{ID: "srv-a", DataPath: root}
+	stager, err := StageManagedConfig(context.Background(), nodestorage.NewResolver(nil), nodestorage.LocalNode(), server, managedFactsFixture())
+	if stager != nil || err == nil || kept == "" {
+		t.Fatalf("cleanup refusal was not returned: %v, %v", stager, err)
+	}
+	entry := filepath.Join(root, filepath.FromSlash(kept))
+	stage := filepath.Dir(filepath.Dir(entry))
+	originalInfo, sourceErr := os.Lstat(filepath.Join(stage, "webapp", "index.html"))
+	entryInfo, entryErr := os.Lstat(entry)
+	if sourceErr != nil || entryErr != nil || !os.SameFile(originalInfo, entryInfo) {
+		t.Fatalf("stage cleanup lost the original or quarantined inode: %v, %v", sourceErr, entryErr)
+	}
+}
+
+func TestSeededManagedFileRollbackPreservesConcurrentReplacement(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		config, directory bool
+	}{
+		{name: "config file", config: true},
+		{name: "web asset"},
+		{name: "populated replacement directory", directory: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			server := &storage.Server{ID: "srv-a", DataPath: root}
+			stager, err := StageManagedConfig(context.Background(), nodestorage.NewResolver(nil), nodestorage.LocalNode(), server, managedFactsFixture())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = stager.Close() }()
+			live := path.Join(bluemapsetup.WebPath, stager.webapp[0].Name)
+			if tc.config {
+				live = bluemapsetup.ModulePath + "/config/core.conf"
+			}
+			failPath := path.Join(bluemapsetup.WebPath, stager.webapp[1].Name)
+			previousLink := managedWebappLink
+			managedWebappLink = func(root *os.Root, source, target string) error {
+				if target == failPath {
+					return errors.New("fixture refused downstream webapp publication")
+				}
+				return previousLink(root, source, target)
+			}
+			defer func() { managedWebappLink = previousLink }()
+			var quarantined string
+			const operatorBytes = "operator file saved during failed install"
+			previousRename := managedFileRename
+			managedFileRename = func(root *os.Root, name, destination string) error {
+				if name == live {
+					quarantined = destination
+					if err := root.Remove(live); err != nil {
+						return err
+					}
+					operatorPath := live
+					if tc.directory {
+						if err := root.Mkdir(live, 0o755); err != nil {
+							return err
+						}
+						operatorPath = path.Join(live, "nested.conf")
+					}
+					if err := root.WriteFile(operatorPath, []byte(operatorBytes), 0o600); err != nil {
+						return err
+					}
+				}
+				return previousRename(root, name, destination)
+			}
+			defer func() { managedFileRename = previousRename }()
+			if err := stager.Commit(); err == nil || quarantined == "" {
+				t.Fatalf("seeded rollback did not exercise the race: %v", err)
+			}
+			operatorPath := live
+			if tc.directory {
+				operatorPath = path.Join(live, "nested.conf")
+				if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(quarantined))); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("rollback moved the replacement tree: %v", err)
+				}
+			} else if raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(quarantined))); err != nil || string(raw) != operatorBytes {
+				t.Fatalf("rollback did not retain the replacement in quarantine: %q, %v", raw, err)
+			}
+			if raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(operatorPath))); err != nil || string(raw) != operatorBytes {
+				t.Fatalf("rollback lost the operator file: %q, %v", raw, err)
+			}
+			if _, err := os.Lstat(filepath.Join(root, "modules", "bluemap", "web", "index.html")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("failed seed published an entry page: %v", err)
+			}
+		})
+	}
+}
+
+func TestManagedFileQuarantineDoesNotFollowExternalReplacementLink(t *testing.T) {
+	dataRoot, outside := t.TempDir(), t.TempDir()
+	stage := filepath.Join("modules", "bluemap", managedStagePrefix+strings.Repeat("c", 32))
+	stageSource := filepath.Join(dataRoot, stage, "webapp", "index.html")
+	const expected, operator = "verified fixture", "operator file outside server data"
+	writeFixture(t, stageSource, expected)
+	externalFile := filepath.Join(outside, "operator.conf")
+	writeFixture(t, externalFile, operator)
+	if err := os.Symlink(externalFile, filepath.Join(dataRoot, "fixture-link")); err != nil {
+		t.Skipf("creating a fixture symbolic link is unavailable: %v", err)
+	}
+	const live = "probe.conf"
+	if err := os.Link(stageSource, filepath.Join(dataRoot, live)); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.Lstat(stageSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dataRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	rename := managedFileRename
+	var moved string
+	managedFileRename = func(root *os.Root, source, target string) error {
+		moved = target
+		if err := root.Remove(source); err != nil {
+			return err
+		}
+		if err := root.Symlink(externalFile, source); err != nil {
+			return err
+		}
+		return rename(root, source, target)
+	}
+	defer func() { managedFileRename = rename }()
+	if err := quarantineManagedFile(root, filepath.ToSlash(stage), original, bluemapweb.File{Name: live, Data: []byte(expected)}); err == nil {
+		t.Fatal("quarantine should report a replacement link")
+	}
+	if raw, err := os.ReadFile(externalFile); err != nil || string(raw) != operator {
+		t.Fatalf("quarantine touched the external link target: %q, %v", raw, err)
+	}
+	if target, err := os.Readlink(filepath.Join(dataRoot, filepath.FromSlash(moved))); err != nil || target != externalFile {
+		t.Fatalf("the replacement link was not retained as a link: %q, %v", target, err)
 	}
 }
 func TestManagedWebappPreservesRetainedOperatorAssets(t *testing.T) {

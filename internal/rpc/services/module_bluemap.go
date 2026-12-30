@@ -348,7 +348,7 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 				// Rollback stays INSIDE the singleton lock so no racing caller
 				// can adopt a half-installed module row. Use a fresh bounded
 				// context: the RPC context may already be canceled.
-				stager.Cleanup()
+				commitErr = errors.Join(commitErr, stager.Cleanup())
 				cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
 				if ok && commitErr != nil && moduleID != "" && !seeded {

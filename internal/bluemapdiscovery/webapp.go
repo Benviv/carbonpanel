@@ -17,6 +17,7 @@ import (
 
 	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	"github.com/athNdev/carbon-panel/third_party/bluemapweb"
+	"github.com/google/uuid"
 )
 
 var ErrManagedWebappPublication = errors.New("fresh managed BlueMap requires a server filesystem that supports exclusive hard links")
@@ -24,9 +25,11 @@ var ErrManagedWebappPublication = errors.New("fresh managed BlueMap requires a s
 // This seam lets a regression test exercise an unsupported filesystem without
 // mounting test-owned filesystems in the production process.
 var managedWebappLink = (*os.Root).Link
-var managedWebappProbeRemove = (*os.Root).Remove
+var managedFileRemove = (*os.Root).Remove
+var managedFileRename = renameManagedRegularFile
 
 const managedWebappProbeSuffix = ".link-probe"
+const managedQuarantineEntry = "entry"
 
 var managedWebappProbeName = regexp.MustCompile(`^` + regexp.QuoteMeta(managedStagePrefix) + `[a-f0-9]{32}` + regexp.QuoteMeta(managedWebappProbeSuffix) + `$`)
 
@@ -61,14 +64,14 @@ func (s *ManagedConfigStager) stageManagedWebapp(dataRoot string) error {
 	defer func() { _ = root.Close() }()
 	// Try the exact operation on the private staging filesystem before the
 	// installer reserves a row or publishes configuration or web assets.
-	if err := s.probeManagedWebappPublication(root); err != nil {
+	if err := s.probeManagedWebappPublication(root, files[len(files)-1]); err != nil {
 		return err
 	}
 	s.webapp = files
 	return nil
 }
 
-func (s *ManagedConfigStager) probeManagedWebappPublication(root *os.Root) error {
+func (s *ManagedConfigStager) probeManagedWebappPublication(root *os.Root, index bluemapweb.File) error {
 	source := s.stageDir + "/webapp/index.html"
 	sourceInfo, err := root.Lstat(source)
 	if err != nil {
@@ -94,14 +97,15 @@ func (s *ManagedConfigStager) probeManagedWebappPublication(root *os.Root) error
 		// Retain the source inode if reporting failure after publishing a
 		// probe. A later retry needs it to distinguish our file from an
 		// unrelated file at the same name in a target directory.
-		s.keepProbeSource = true
+		s.keepStage = true
 		if current, err := root.Lstat(probe); err != nil || !os.SameFile(sourceInfo, current) {
 			return fmt.Errorf("managed link probe changed in %s", dir)
 		}
-		if err := managedWebappProbeRemove(root, probe); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove managed link probe from %s: %w", dir, err)
+		index.Name = probe
+		if err := quarantineManagedFile(root, s.stageDir, sourceInfo, index); err != nil {
+			return err
 		}
-		s.keepProbeSource = false
+		s.keepStage = false
 	}
 	return nil
 }
@@ -192,8 +196,54 @@ func removeOwnedWebappProbe(root *os.Root, dir, name string) error {
 	if current, err := root.Lstat(probe); err != nil || !os.SameFile(sourceInfo, current) {
 		return nil
 	}
-	if err := managedWebappProbeRemove(root, probe); err != nil && !errors.Is(err, os.ErrNotExist) {
+	index.Name = probe
+	return quarantineManagedFile(root, stage, sourceInfo, index)
+}
+
+// Quarantine pins the directory entry removed from the live path. Rechecking
+// the live name just before unlink cannot establish which entry unlink removes.
+// The original stage is on the filesystem already qualified by the hard link.
+// The new private quarantine directory sits under the controller's stage.
+func quarantineManagedFile(root *os.Root, stage string, sourceInfo os.FileInfo, file bluemapweb.File) error {
+	live := file.Name
+	quarantine := path.Join(stage, ".file-quarantine-"+uuid.NewString())
+	if err := root.Mkdir(quarantine, 0o700); err != nil {
+		return fmt.Errorf("create private managed BlueMap quarantine: %w", err)
+	}
+	entry := path.Join(quarantine, managedQuarantineEntry)
+	// Renaming over a private regular file refuses a replacement directory.
+	// A concurrent operator can leave a directory at the live name, and no
+	// populated tree should move with this file rollback.
+	placeholder, err := root.OpenFile(entry, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return err
+	}
+	if err := placeholder.Close(); err != nil {
+		return err
+	}
+	if err := managedFileRename(root, live, entry); err != nil {
+		_ = root.Remove(entry)
+		_ = root.Remove(quarantine)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("quarantine managed BlueMap file %s: %w", live, err)
+	}
+	current, err := root.Lstat(entry)
+	file.Name = entry
+	if err != nil || !current.Mode().IsRegular() || !os.SameFile(sourceInfo, current) || bluemapsetup.VerifyFile(root, file) != nil {
+		// The live name may have been reused. Restore with a no-clobber link
+		// and retain the quarantined object even when the link succeeds.
+		if root.Link(entry, live) == nil {
+			return fmt.Errorf("managed BlueMap file %s was replaced. The replacement was restored and retained in %s", live, quarantine)
+		}
+		return fmt.Errorf("managed BlueMap file %s was replaced. The object was preserved in %s", live, quarantine)
+	}
+	if err := managedFileRemove(root, entry); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove confirmed managed file from %s: %w", quarantine, err)
+	}
+	if err := root.Remove(quarantine); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove empty managed BlueMap quarantine %s: %w", quarantine, err)
 	}
 	return nil
 }
@@ -230,17 +280,20 @@ func managedWebappTargetFresh(dataRoot string) (bool, error) {
 // placeManagedWebapp publishes staged files as exclusive links. A process
 // interruption can leave complete files, never a partially written final
 // asset. The pending install may reuse verified files and add missing ones.
-func placeManagedWebapp(root *os.Root, staged string, files []bluemapweb.File, resume bool) (err error) {
-	if resume {
-		if err := checkWebappResume(root, files); err != nil {
+func (s *ManagedConfigStager) placeManagedWebapp(root *os.Root) (err error) {
+	if s.resume {
+		if err := checkWebappResume(root, s.webapp); err != nil {
 			return err
 		}
 	}
-	made := make([]createdAsset, 0, len(files)+3)
+	made := make([]createdAsset, 0, len(s.webapp))
 	defer func() {
 		if err != nil {
 			for _, entry := range slices.Backward(made) {
-				removeOwnedAsset(root, entry)
+				if rollbackErr := removeOwnedManagedFile(root, s.stageDir, entry.info, entry.file); rollbackErr != nil {
+					s.keepStage = true
+					err = errors.Join(err, rollbackErr)
+				}
 			}
 		}
 	}()
@@ -249,19 +302,14 @@ func placeManagedWebapp(root *os.Root, staged string, files []bluemapweb.File, r
 			if !errors.Is(err, os.ErrExist) {
 				return err
 			}
-			if info, statErr := root.Lstat(dir); !resume || statErr != nil || !info.IsDir() {
+			if info, statErr := root.Lstat(dir); !s.resume || statErr != nil || !info.IsDir() {
 				return fmt.Errorf("%w: %s", ErrManagedConfigExists, dir)
 			}
 			continue
 		}
-		info, err := root.Lstat(dir)
-		if err != nil {
-			return err
-		}
-		made = append(made, createdAsset{name: dir, info: info})
 	}
-	for _, asset := range files {
-		source := staged + "/" + asset.Name
+	for _, asset := range s.webapp {
+		source := s.stageDir + "/webapp/" + asset.Name
 		target := bluemapsetup.WebPath + "/" + asset.Name
 		info, err := root.Lstat(source)
 		if err != nil {
@@ -272,12 +320,12 @@ func placeManagedWebapp(root *os.Root, staged string, files []bluemapweb.File, r
 			if !errors.Is(err, os.ErrExist) {
 				return err
 			}
-			if !resume || bluemapsetup.VerifyFile(root, asset) != nil {
+			if !s.resume || bluemapsetup.VerifyFile(root, asset) != nil {
 				return fmt.Errorf("%w: %s", ErrManagedConfigExists, target)
 			}
 			continue
 		}
-		made = append(made, createdAsset{name: target, info: info, content: asset.Data})
+		made = append(made, createdAsset{file: asset, info: info})
 		if err := bluemapsetup.VerifyFile(root, asset); err != nil {
 			return err
 		}
@@ -313,18 +361,20 @@ func checkWebappResume(root *os.Root, files []bluemapweb.File) error {
 }
 
 type createdAsset struct {
-	name    string
-	info    os.FileInfo
-	content []byte
+	file bluemapweb.File
+	info os.FileInfo
 }
 
-func removeOwnedAsset(root *os.Root, entry createdAsset) {
-	info, err := root.Lstat(entry.name)
-	if err != nil || !os.SameFile(info, entry.info) {
-		return
+func removeOwnedManagedFile(root *os.Root, stage string, original os.FileInfo, file bluemapweb.File) error {
+	info, err := root.Lstat(file.Name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	if info.Mode().IsRegular() && bluemapsetup.VerifyFile(root, bluemapweb.File{Name: entry.name, Data: entry.content}) != nil {
-		return
+	if err != nil {
+		return err
 	}
-	_ = root.Remove(entry.name)
+	if !info.Mode().IsRegular() || !os.SameFile(info, original) || bluemapsetup.VerifyFile(root, file) != nil {
+		return nil
+	}
+	return quarantineManagedFile(root, stage, original, file)
 }

@@ -169,15 +169,15 @@ var (
 // ManagedConfigStager holds staged files inside the server data root until the
 // caller commits. Cleanup rolls back both staged and already-committed files.
 type ManagedConfigStager struct {
-	accessor        managedAccessor
-	dataRoot        string
-	stageDir        string
-	staged          map[string]string // target rel -> staged rel
-	desired         map[string][]byte
-	committed       []string
-	webapp          []bluemapweb.File
-	resume          bool
-	keepProbeSource bool
+	accessor  managedAccessor
+	dataRoot  string
+	stageDir  string
+	staged    map[string]string // target rel -> staged rel
+	desired   map[string][]byte
+	committed []string
+	webapp    []bluemapweb.File
+	resume    bool
+	keepStage bool
 }
 
 // SeedsWebapp reports whether this fresh install will use the verified webapp.
@@ -249,25 +249,21 @@ func stageManagedConfig(ctx context.Context, resolver *nodestorage.Resolver, nod
 			if bytes.Contains(existing, []byte(managedConfigMarker)) && bytes.Equal(existing, content) {
 				continue // identical managed file: retry-safe no-op
 			}
-			stager.Cleanup()
-			return nil, fmt.Errorf("%w: %s", ErrManagedConfigExists, rel)
+			return nil, errors.Join(fmt.Errorf("%w: %s", ErrManagedConfigExists, rel), stager.Cleanup())
 		}
 		if !errors.Is(readErr, os.ErrNotExist) {
 			// A permission/lock/transient error is NOT an absent file. Refuse
 			// rather than risk replacing an operator config we could not read.
-			stager.Cleanup()
-			return nil, fmt.Errorf("read existing BlueMap config %s (preserved): %w", rel, readErr)
+			return nil, errors.Join(fmt.Errorf("read existing BlueMap config %s (preserved): %w", rel, readErr), stager.Cleanup())
 		}
 		stagedRel := stageDir + "/" + path.Base(rel)
 		if err := accessor.WriteFile(stagedRel, content); err != nil {
-			stager.Cleanup()
-			return nil, fmt.Errorf("stage BlueMap config %s: %w", rel, err)
+			return nil, errors.Join(fmt.Errorf("stage BlueMap config %s: %w", rel, err), stager.Cleanup())
 		}
 		stager.staged[rel] = stagedRel
 	}
 	if err := stager.stageManagedWebapp(server.DataPath); err != nil {
-		stager.Cleanup()
-		return nil, fmt.Errorf("prepare managed BlueMap webapp: %w", err)
+		return nil, errors.Join(fmt.Errorf("prepare managed BlueMap webapp: %w", err), stager.Cleanup())
 	}
 	ok = true
 	return stager, nil
@@ -298,22 +294,25 @@ func checkConfigResume(accessor managedAccessor, desired map[string][]byte) erro
 
 // Commit moves staged files into their live paths. On any failure it removes
 // every file it created so no partial config remains.
-func (s *ManagedConfigStager) Commit() error {
+func (s *ManagedConfigStager) Commit() (err error) {
 	if s == nil {
 		return ErrManagedUnsupported
 	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, s.Cleanup())
+		}
+	}()
 	if ManagedConfigPreCommitHook != nil {
 		ManagedConfigPreCommitHook()
 	}
 	if ManagedConfigCommitHook != nil {
 		err := ManagedConfigCommitHook()
-		s.Cleanup()
 		return fmt.Errorf("injected managed config commit failure: %w", err)
 	}
 	if s.SeedsWebapp() && !s.resume {
 		fresh, err := managedWebappTargetFresh(s.dataRoot)
 		if err != nil || !fresh {
-			s.Cleanup()
 			if err != nil {
 				return fmt.Errorf("recheck managed BlueMap webapp target: %w", err)
 			}
@@ -321,7 +320,6 @@ func (s *ManagedConfigStager) Commit() error {
 		}
 	}
 	if err := s.accessor.MkdirAll("modules/bluemap/config/maps"); err != nil {
-		s.Cleanup()
 		return fmt.Errorf("create BlueMap config dirs: %w", err)
 	}
 	var seedRoot *os.Root
@@ -329,7 +327,6 @@ func (s *ManagedConfigStager) Commit() error {
 		var err error
 		seedRoot, err = os.OpenRoot(s.dataRoot)
 		if err != nil {
-			s.Cleanup()
 			return err
 		}
 		defer func() { _ = seedRoot.Close() }()
@@ -340,13 +337,11 @@ func (s *ManagedConfigStager) Commit() error {
 		if _, statErr := s.accessor.Stat(rel); statErr == nil {
 			existing, readErr := s.accessor.ReadFile(rel)
 			if readErr != nil || !bytes.Equal(existing, s.desired[rel]) {
-				s.Cleanup()
 				return fmt.Errorf("%w: target appeared before commit: %s", ErrManagedConfigExists, rel)
 			}
 			// Identical managed file: leave it in place, nothing to promote.
 			continue
 		} else if !errors.Is(statErr, os.ErrNotExist) {
-			s.Cleanup()
 			return fmt.Errorf("inspect BlueMap config target %s: %w", rel, statErr)
 		}
 		var err error
@@ -356,20 +351,17 @@ func (s *ManagedConfigStager) Commit() error {
 			err = s.accessor.Rename(staged, rel)
 		}
 		if err != nil {
-			s.Cleanup()
 			return fmt.Errorf("commit BlueMap config %s: %w", rel, err)
 		}
 		s.committed = append(s.committed, rel)
 		if seedRoot != nil {
 			if data, err := s.accessor.ReadFile(rel); err != nil || !bytes.Equal(data, s.desired[rel]) {
-				s.Cleanup()
 				return fmt.Errorf("managed BlueMap config changed during commit: %s", rel)
 			}
 		}
 	}
 	if s.SeedsWebapp() {
-		if err := placeManagedWebapp(seedRoot, s.stageDir+"/webapp", s.webapp, s.resume); err != nil {
-			s.Cleanup()
+		if err := s.placeManagedWebapp(seedRoot); err != nil {
 			return fmt.Errorf("commit managed BlueMap webapp: %w", err)
 		}
 	}
@@ -383,34 +375,48 @@ func (s *ManagedConfigStager) Commit() error {
 	return nil
 }
 
-// Cleanup removes staged files and any committed file that still carries our
-// managed marker. It deliberately leaves operator/legacy files untouched.
-func (s *ManagedConfigStager) Cleanup() {
+// Cleanup rolls back seeded files only after verifying them in quarantine.
+// Legacy config retries keep their existing managed-marker cleanup rule.
+func (s *ManagedConfigStager) Cleanup() error {
 	if s == nil || s.accessor == nil {
-		return
+		return nil
 	}
-	for _, rel := range s.committed {
-		data, err := s.accessor.ReadFile(rel)
-		if err != nil {
-			continue
+	var err error
+	if s.SeedsWebapp() {
+		if len(s.committed) > 0 {
+			err = s.rollbackSeededConfig()
+			s.keepStage = s.keepStage || err != nil
 		}
-		if s.SeedsWebapp() {
-			staged := s.staged[rel]
-			current, currentErr := s.accessor.Stat(rel)
-			original, originalErr := s.accessor.Stat(staged)
-			if currentErr != nil || originalErr != nil || !os.SameFile(current, original) || !bytes.Equal(data, s.desired[rel]) {
-				continue
+	} else {
+		for _, rel := range s.committed {
+			if data, err := s.accessor.ReadFile(rel); err == nil && bytes.Contains(data, []byte(managedConfigMarker)) {
+				_ = s.accessor.Remove(rel)
 			}
 		}
-		if bytes.Contains(data, []byte(managedConfigMarker)) {
-			_ = s.accessor.Remove(rel)
-		}
 	}
-	if s.stageDir != "" && !s.keepProbeSource {
+	if s.stageDir != "" && !s.keepStage {
 		_ = s.accessor.RemoveAll(s.stageDir)
 	}
 	s.committed = nil
 	s.staged = nil
+	return err
+}
+
+func (s *ManagedConfigStager) rollbackSeededConfig() error {
+	root, err := os.OpenRoot(s.dataRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	var rollbackErr error
+	for _, rel := range s.committed {
+		original, err := root.Lstat(s.staged[rel])
+		if err == nil {
+			err = removeOwnedManagedFile(root, s.stageDir, original, bluemapweb.File{Name: rel, Data: s.desired[rel]})
+		}
+		rollbackErr = errors.Join(rollbackErr, err)
+	}
+	return rollbackErr
 }
 
 // Close releases the accessor after commit or refusal.

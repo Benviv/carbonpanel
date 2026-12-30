@@ -279,7 +279,9 @@ func TestManagedConfigPreservesLegacyDimensionConfig(t *testing.T) {
 	}
 	stager, err := StageManagedConfig(ctx, resolver, node, server, facts)
 	if stager != nil {
-		stager.Cleanup()
+		if err := stager.Cleanup(); err != nil {
+			t.Fatal(err)
+		}
 		_ = stager.Close()
 	}
 	if !errors.Is(err, ErrManagedConfigExists) {

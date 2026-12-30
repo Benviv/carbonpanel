@@ -200,8 +200,10 @@ The install checks hard-link support in staging and any existing target
 directories before reserving the module. Repeat Install BlueMap from World
 View to complete an interrupted seed, first container creation or requested
 first start. The installer verifies files that survived and fills missing files.
-It removes interrupted link probes whose original staged inode and hash still
-match. It preserves conflicting operator files. The
+Cleanup moves interrupted link probes and seeded files being rolled back into
+private staging before checking their inode and bytes. If a file is replaced
+during that operation, Panel preserves the replacement and reports its recovery
+path. Rollback leaves directories in place. The
 renderer is pinned to the v5.29 multiarchitecture image
 index `sha256:bb49bfdef996c6fd9cf68c8c6a2b79189e6711fa90ae4d43cf22d81a6811301e`.
 The normal BlueMap command preserves those web files while generating the map
