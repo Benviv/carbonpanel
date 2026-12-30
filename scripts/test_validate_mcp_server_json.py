@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -92,8 +93,17 @@ class ManifestContractTests(unittest.TestCase):
     def test_name_must_match_oci_ownership_label(self):
         self.assertEqual(errors_for(BASELINE, dockerfile_label="io.github.other/name"), [
             "OCI label 'io.github.other/name' does not match registry name "
-            "'io.github.athNdev/carbon-panel'"
+            "'io.github.carbon-mine/carbon-panel'"
         ])
+
+    def test_workflow_publication_coordinates_belong_to_repository_owner(self):
+        owner = BASELINE["repository"]["url"].split("/")[-2]
+        workflow = (ROOT / ".github" / "workflows" / "mcp-dist.yml").read_text(encoding="utf-8")
+        coordinates = dict(re.findall(r"^  (GHCR_IMAGE|MCP_SERVER_NAME): (\S+)$", workflow, re.MULTILINE))
+        self.assertEqual(coordinates["GHCR_IMAGE"], f"ghcr.io/{owner}/carbonpanel-mcp")
+        self.assertEqual(coordinates["MCP_SERVER_NAME"], f"io.github.{owner}/carbon-panel")
+        self.assertEqual(BASELINE["name"], coordinates["MCP_SERVER_NAME"])
+        self.assertTrue(BASELINE["packages"][0]["identifier"].startswith(coordinates["GHCR_IMAGE"] + ":"))
 
     def test_checked_in_dockerfile_label_matches(self):
         label = validator.read_dockerfile_label(ROOT / "docker" / "Dockerfile.mcp")

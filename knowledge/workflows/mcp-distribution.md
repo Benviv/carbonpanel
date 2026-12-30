@@ -26,6 +26,8 @@ Publication requires trusted-main dispatch, exact-main CI, the strict coverage
 gate and the packaged smoke. GHCR must resolve the immutable digest to both
 platforms and permit anonymous pull before official MCP Registry publication.
 
+Publish under the repository organization's namespace. The workflow, OCI
+label, Registry name and GitHub Packages preflight use the same owner.
 The OCI package identifier carries the registry, version tag and digest.
 Verify the public Registry response for the exact version and an active
 record with the submitted OCI identifier. Keep the MCP version and release
