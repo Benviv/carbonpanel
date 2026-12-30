@@ -64,6 +64,17 @@ var defaultBackupExcludes = []string{
 	".tmp",
 }
 
+// modpackCloneDir is the clone that a server's modpack tasks keep in its data
+// folder. A backup of the whole folder leaves it out: a modpack run changes it
+// while a backup reads it, and a run makes it again when it is not there.
+const modpackCloneDir = ".carbon-panel_modpack_git"
+
+// leftOutOfFolderBackup reports whether a backup of the whole data folder
+// leaves rel out. rel is separated by slashes.
+func leftOutOfFolderBackup(rel string, excludes []string) bool {
+	return rel == modpackCloneDir || strings.HasPrefix(rel, modpackCloneDir+"/") || files.PathExcluded(rel, excludes)
+}
+
 // beforeBackupArchive, when set, runs after the backup journal row is
 // executing and before world saves are paused or the archive is written.
 // Tests use it to observe that a crash at that point would leave the row
@@ -244,7 +255,7 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 				return fmt.Errorf("world store recovery: %w", rerr)
 			}
 			if _, cerr := ws.BackupTo(ws.Identity(), destPath, func(rel string) bool {
-				return files.PathExcluded(rel, excludes)
+				return leftOutOfFolderBackup(rel, excludes)
 			}); cerr != nil {
 				return fmt.Errorf("failed to create backup archive: %w", cerr)
 			}
@@ -379,7 +390,7 @@ func (s *Scheduler) archiveWorldViaAccessor(ctx context.Context, server *storage
 
 	if len(config.Paths) == 0 {
 		if _, err := worldstore.BackupToAccessor(acc, destPath, func(rel string) bool {
-			return files.PathExcluded(rel, excludes)
+			return leftOutOfFolderBackup(rel, excludes)
 		}); err != nil {
 			return 0, err
 		}
