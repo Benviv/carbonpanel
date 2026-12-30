@@ -108,7 +108,7 @@ func TestUnregisterThenSendDoesNotPanic(t *testing.T) {
 		exited := make(chan struct{})
 		go func() {
 			defer close(exited)
-			c.forwardLogs("s1", logCh, false)
+			c.forwardLogs("s1", logCh)
 		}()
 		select {
 		case <-exited:
@@ -135,7 +135,7 @@ func TestUnregisterUnderConcurrentForwardingDoesNotPanic(t *testing.T) {
 	forwarderDone := make(chan struct{})
 	go func() {
 		defer close(forwarderDone)
-		c.forwardLogs("s1", logCh, false)
+		c.forwardLogs("s1", logCh)
 	}()
 
 	// Keep feeding entries while the disconnect lands.

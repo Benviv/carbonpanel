@@ -634,12 +634,10 @@ func (c *Client) handleSubscribe(msg *v1.SubscribeMessage) {
 	}
 
 	var forward chan *v1.LogEntry
-	var rebound bool
 	c.subscriptionsMu.Lock()
 	if sub, exists := c.subscriptions[msg.ServerId]; !exists || sub.containerID != server.ContainerID {
 		if exists {
 			c.hub.logStreamer.Unsubscribe(sub.containerID, sub.ch)
-			rebound = true
 		}
 		forward = c.hub.logStreamer.Subscribe(server.ContainerID)
 		c.subscriptions[msg.ServerId] = &subscription{ch: forward, containerID: server.ContainerID}
@@ -653,15 +651,22 @@ func (c *Client) handleSubscribe(msg *v1.SubscribeMessage) {
 	// Send any availability state after the snapshot and subscription ack.
 	c.sendSubscribed(msg.ServerId)
 	if forward != nil {
-		go c.forwardLogs(msg.ServerId, forward, rebound)
+		go c.forwardLogs(msg.ServerId, forward)
 	}
 }
 
 // forwardLogs forwards log entries from the log streamer to the client.
 // It also exits when the client is unregistered so the goroutine cannot
 // outlive the client when the streamer channel stays open.
-func (c *Client) forwardLogs(serverID string, ch chan *v1.LogEntry, sendInitialStatus bool) {
-	var previousUnavailable bool
+func (c *Client) forwardLogs(serverID string, ch chan *v1.LogEntry) {
+	var statusSent, previousUnavailable bool
+	var retryStatus *time.Timer
+	defer func() {
+		if retryStatus != nil {
+			retryStatus.Stop()
+		}
+	}()
+
 	for {
 		c.subscriptionsMu.Lock()
 		sub := c.subscriptions[serverID]
@@ -674,22 +679,40 @@ func (c *Client) forwardLogs(serverID string, ch chan *v1.LogEntry, sendInitialS
 		}
 		containerChanged := sub.containerChanged
 		unavailable, availabilityChanged := c.hub.logStreamer.WatchAvailability(sub.containerID)
-		if sendInitialStatus || unavailable != previousUnavailable {
-			c.sendControl(&v1.WebSocketServerMessage{
+		if !statusSent || unavailable != previousUnavailable {
+			frame, err := proto.Marshal(&v1.WebSocketServerMessage{
 				Type: v1.WSMessageType_WS_MESSAGE_TYPE_LOG,
 				Payload: &v1.WebSocketServerMessage_Log{Log: &v1.LogMessage{
 					ServerId:          serverID,
 					StreamUnavailable: proto.Bool(unavailable),
 				}},
 			})
-			previousUnavailable = unavailable
-			sendInitialStatus = false
+			if err != nil {
+				c.subscriptionsMu.Unlock()
+				c.hub.log.Error("Failed to marshal console stream status: %v", err)
+				return
+			}
+
+			// Keep the ownership check and enqueue atomic. A full queue is
+			// retried outside the subscription lock against its current owner.
+			if c.trySend(frame) {
+				statusSent = true
+				previousUnavailable = unavailable
+			} else if retryStatus == nil {
+				retryStatus = time.NewTimer(100 * time.Millisecond)
+			}
 		}
 		c.subscriptionsMu.Unlock()
 
+		var retry <-chan time.Time
+		if retryStatus != nil {
+			retry = retryStatus.C
+		}
 		select {
 		case <-containerChanged:
 		case <-availabilityChanged:
+		case <-retry:
+			retryStatus = nil
 		case <-c.done:
 			return
 		case entry, ok := <-ch:

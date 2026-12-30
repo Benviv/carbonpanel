@@ -22,6 +22,7 @@ import (
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/gorilla/websocket"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
@@ -161,6 +162,10 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 		if ack := read(conn); ack.GetSubscribed().GetServerId() != "s1" {
 			t.Fatalf("subscription ack = %v", ack)
 		}
+		status := read(conn).GetLog()
+		if status.GetServerId() != "s1" || status.StreamUnavailable == nil || status.GetStreamUnavailable() {
+			t.Fatalf("healthy subscribe must establish console availability, got %v", status)
+		}
 		return conn, msg.GetLogs().GetLogs()
 	}
 
@@ -271,7 +276,7 @@ func TestConsoleAvailabilityOnlyFollowsTheCurrentSubscription(t *testing.T) {
 
 	old := h.logStreamer.Subscribe(oldID)
 	c.subscriptions[serverID] = &subscription{ch: old, containerID: oldID}
-	go c.forwardLogs(serverID, old, false)
+	go c.forwardLogs(serverID, old)
 	read := func(wantUnavailable bool) {
 		t.Helper()
 		select {
@@ -302,7 +307,7 @@ func TestConsoleAvailabilityOnlyFollowsTheCurrentSubscription(t *testing.T) {
 	obsoleteExited := make(chan struct{})
 	go func() {
 		defer close(obsoleteExited)
-		c.forwardLogs(serverID, old, true)
+		c.forwardLogs(serverID, old)
 	}()
 	select {
 	case <-obsoleteExited:
@@ -314,6 +319,78 @@ func TestConsoleAvailabilityOnlyFollowsTheCurrentSubscription(t *testing.T) {
 		t.Fatalf("obsolete forwarder emitted frame %v", unmarshalServerMessage(t, frame))
 	default:
 	}
-	go c.forwardLogs(serverID, newChannel, true)
+	go c.forwardLogs(serverID, newChannel)
 	read(false)
+}
+
+func TestConsoleAvailabilityRecoversFromFullSendQueueAndTailResubscribe(t *testing.T) {
+	h := newUnregisterTestHub()
+	c := newUnregisterTestClient(h)
+	c.send = make(chan []byte, 1)
+	t.Cleanup(func() { close(c.done) })
+	const serverID, oldID, newID = "game", "old-container", "replacement-container"
+
+	if err := h.logStreamer.StartStreaming(oldID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.logStreamer.StopStreaming(oldID) })
+	unavailable, changed := h.logStreamer.WatchAvailability(oldID)
+	if !unavailable {
+		select {
+		case <-changed:
+		case <-time.After(time.Second):
+			t.Fatal("old stream did not become unavailable")
+		}
+	}
+
+	// A queued old warning is already on its way to the browser when a Tail
+	// change removes the old subscription and installs a healthy one.
+	oldWarning, err := proto.Marshal(&v1.WebSocketServerMessage{
+		Type: v1.WSMessageType_WS_MESSAGE_TYPE_LOG,
+		Payload: &v1.WebSocketServerMessage_Log{Log: &v1.LogMessage{
+			ServerId:          serverID,
+			StreamUnavailable: proto.Bool(true),
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.send <- oldWarning
+	ch := make(chan *v1.LogEntry)
+	c.subscriptions[serverID] = &subscription{ch: ch, containerID: oldID}
+	go c.forwardLogs(serverID, ch)
+	select {
+	case ch <- &v1.LogEntry{Message: "send queue full"}:
+	case <-time.After(time.Second):
+		t.Fatal("full output queue blocked the forwarder from reaching its select")
+	}
+
+	newChannel := h.logStreamer.Subscribe(newID)
+	replaced := make(chan struct{})
+	go func() {
+		defer close(replaced)
+		c.subscriptionsMu.Lock()
+		close(ch)
+		delete(c.subscriptions, serverID)
+		c.subscriptions[serverID] = &subscription{ch: newChannel, containerID: newID}
+		c.subscriptionsMu.Unlock()
+		go c.forwardLogs(serverID, newChannel)
+	}()
+	select {
+	case <-replaced:
+	case <-time.After(time.Second):
+		t.Fatal("full output queue blocked subscription replacement")
+	}
+	if queued := unmarshalServerMessage(t, <-c.send).GetLog(); !queued.GetStreamUnavailable() {
+		t.Fatal("expected the preceding outage frame")
+	}
+	select {
+	case data := <-c.send:
+		status := unmarshalServerMessage(t, data).GetLog()
+		if status.GetServerId() != serverID || status.StreamUnavailable == nil || status.GetStreamUnavailable() {
+			t.Fatalf("resubscribe did not clear the queued stale warning: %v", status)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("healthy stream did not announce its status after queue drained")
+	}
 }
