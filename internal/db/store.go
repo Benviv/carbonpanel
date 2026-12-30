@@ -1954,6 +1954,23 @@ func (s *Store) ListNodes(ctx context.Context) ([]*Node, error) {
 // UpdateNode edits an existing node. Managed-only nodes keep control-plane
 // state under the claim, revocation and heartbeat writers.
 func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
+	return s.updateNode(ctx, node, nil)
+}
+
+// UpdateNodeSettings saves operator settings while preserving node-control state.
+func (s *Store) UpdateNodeSettings(ctx context.Context, node *Node) error {
+	return s.updateNode(ctx, node, []string{
+		"Name", "Host", "AdvertisedIP", "TLSCACert", "TLSCert", "TLSKey", "TLSEnabled", "TLSSkipVerify",
+		"MaxMemoryMB", "MaxServers", "Enabled", "StorageRoot", "ControllerStorageRoot", "EndpointGeneration",
+	})
+}
+
+// UpdateNodeTLSCredentials saves only Docker TLS credentials and their endpoint generation.
+func (s *Store) UpdateNodeTLSCredentials(ctx context.Context, node *Node) error {
+	return s.updateNode(ctx, node, []string{"TLSCACert", "TLSCert", "TLSKey", "EndpointGeneration"})
+}
+
+func (s *Store) updateNode(ctx context.Context, node *Node, fields []string) error {
 	if node == nil || node.ID == "" {
 		return errors.New("node id is required")
 	}
@@ -1980,15 +1997,17 @@ func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 	// Match the endpoint observed above and update rather than upsert.
 	row := s.db.WithContext(ctx).
 		Where("id = ? AND host = ? AND COALESCE(endpoint_generation, 0) = ?", current.ID, current.Host, current.EndpointGeneration)
-	var res *gorm.DB
 	if managedOnly {
-		// Keep agent state and the creation identity even if a claim or health
-		// report commits while the operator's request is in flight.
-		res = row.Model(node).Where("created_at = ?", node.CreatedAt).Clauses(clause.Returning{}).
-			Select("Name", "AdvertisedIP", "MaxMemoryMB", "MaxServers", "Enabled", "StorageRoot", "ControllerStorageRoot").
-			Updates(node)
-	} else {
+		row = row.Where("created_at = ?", node.CreatedAt)
+		fields = []string{"Name", "AdvertisedIP", "MaxMemoryMB", "MaxServers", "Enabled", "StorageRoot", "ControllerStorageRoot"}
+	}
+	var res *gorm.DB
+	if fields == nil {
 		res = row.Model(&Node{}).Select("*").Updates(node)
+	} else {
+		// Claims and reports can commit without changing the endpoint. Update
+		// only the caller's fields and return the current control-plane state.
+		res = row.Model(node).Clauses(clause.Returning{}).Select(fields).Updates(node)
 	}
 	if res.Error != nil {
 		return res.Error

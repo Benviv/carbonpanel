@@ -73,7 +73,7 @@ func (s *NodeService) ClearNodeTLSCredentials(ctx context.Context, nodeID string
 	node.TLSCACert = ""
 	node.TLSCert = ""
 	node.TLSKey = ""
-	if err := s.store.UpdateNode(ctx, node); err != nil {
+	if err := s.store.UpdateNodeTLSCredentials(ctx, node); err != nil {
 		return fmt.Errorf("%w: persistence failed: %v", ErrNodeTLSClearRefused, err)
 	}
 	if s.pool != nil {

@@ -3,6 +3,7 @@
 package rpc
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"google.golang.org/protobuf/proto"
+	"gorm.io/gorm"
 )
 
 func TestCreateEnrollmentRegistersFreshManagedNodeOnlyWithOptIn(t *testing.T) {
@@ -290,4 +292,114 @@ func TestNewManagedNodeKeepsItsEndpointThroughClaimAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertReadOnly(storage.NodeEnrollmentStateRevoked)
+}
+
+func TestExistingNodeSettingsPreserveConcurrentEnrollmentClaim(t *testing.T) {
+	type settingsEditKey struct{}
+	const nodeID = "existing-node"
+	const host = "tcp://192.0.2.5:2376"
+	cases := []struct {
+		name           string
+		edit           func(context.Context, *services.NodeService) error
+		wantQuota      int
+		wantGen        int64
+		wantTLSCleared bool
+	}{
+		{
+			name: "quota update",
+			edit: func(ctx context.Context, svc *services.NodeService) error {
+				quota := int32(7)
+				_, err := svc.UpdateNode(ctx, connect.NewRequest(&v1.UpdateNodeRequest{Id: nodeID, MaxServers: &quota}))
+				return err
+			},
+			wantQuota: 7,
+			wantGen:   1,
+		},
+		{
+			name: "TLS clear",
+			edit: func(ctx context.Context, svc *services.NodeService) error {
+				return svc.ClearNodeTLSCredentials(ctx, nodeID, services.NodeTLSClearAction{
+					OperatorID: "operator", OperatorCanUpdateNode: true,
+					TargetNodeName: "Existing node", ConfirmationPhrase: services.NodeTLSClearConfirmationPhrase,
+				})
+			},
+			wantQuota: 2, wantGen: 2, wantTLSCleared: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store, _, _, client, token := setupNodeControlConcurrentFixture(t, 4)
+			node := &storage.Node{
+				ID: nodeID, Name: "Existing node", Host: host, Enabled: true, MaxServers: 2,
+				TLSCACert: "fixture-ca", TLSCert: "fixture-cert", TLSKey: "fixture-key",
+			}
+			if err := store.CreateNode(ctx, node); err != nil {
+				t.Fatal(err)
+			}
+			bundle, message, err := enroll.GenerateNodeBundle(t.TempDir(), nodeID, node.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := connect.NewRequest(message)
+			request.Header().Set("Authorization", "Bearer "+token)
+			created, err := client.CreateEnrollment(ctx, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			enrollmentID := created.Msg.GetEnrollment().GetEnrollmentId()
+			challenge, err := client.BeginEnrollmentChallenge(ctx, connect.NewRequest(&v1.BeginEnrollmentChallengeRequest{EnrollmentId: enrollmentID}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim, err := bundle.BuildClaim(enrollmentID, challenge.Msg, message.GetRequiredCapabilities())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Commit the real claim after the settings path read the pending
+			// node and before it writes. Neither request changes the host.
+			var active *v1.ClaimEnrollmentResponse
+			err = store.DB().Callback().Update().Before("gorm:begin_transaction").Register("test:claim-before-settings-write", func(tx *gorm.DB) {
+				if tx.Statement.Context.Value(settingsEditKey{}) == nil {
+					return
+				}
+				resp, claimErr := client.ClaimEnrollment(ctx, connect.NewRequest(claim))
+				if claimErr != nil {
+					_ = tx.AddError(claimErr)
+					return
+				}
+				active = resp.Msg
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			service := services.NewNodeService(store, nil, logger.New())
+			if err := tc.edit(context.WithValue(ctx, settingsEditKey{}, true), service); err != nil {
+				t.Fatal(err)
+			}
+			if active == nil || active.GetCredentialGeneration() == 0 {
+				t.Fatal("claim did not commit before settings write")
+			}
+			saved, err := store.GetNode(ctx, nodeID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if saved.EnrollmentState != storage.NodeEnrollmentStateActive ||
+				saved.Transport != storage.NodeTransportManagedAgent ||
+				saved.EnrollmentID != enrollmentID || saved.EnrollmentExpiresAt != nil ||
+				saved.CredentialGeneration != active.GetCredentialGeneration() ||
+				saved.KeyFingerprint != active.GetIdentity().GetKeyFingerprint() {
+				t.Fatalf("settings overwrote the committed claim: state=%s transport=%s generation=%d",
+					saved.EnrollmentState, saved.Transport, saved.CredentialGeneration)
+			}
+			if saved.Host != host || saved.MaxServers != tc.wantQuota || saved.EndpointGeneration != tc.wantGen {
+				t.Fatalf("settings were not applied: quota=%d endpoint generation=%d", saved.MaxServers, saved.EndpointGeneration)
+			}
+			tlsCleared := saved.TLSCACert == "" && saved.TLSCert == "" && saved.TLSKey == ""
+			if tlsCleared != tc.wantTLSCleared {
+				t.Fatal("unexpected TLS credential state after settings edit")
+			}
+		})
+	}
 }

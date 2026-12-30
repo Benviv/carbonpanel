@@ -323,7 +323,7 @@ func (s *NodeService) UpdateNode(ctx context.Context, req *connect.Request[v1.Up
 		changed = append(changed, "controller_storage_root")
 	}
 
-	if err := s.store.UpdateNode(ctx, node); err != nil {
+	if err := s.store.UpdateNodeSettings(ctx, node); err != nil {
 		if errors.Is(err, storage.ErrNodeNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("node not found"))
 		}
