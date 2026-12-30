@@ -26,6 +26,7 @@ import (
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func newBackupRecord(id, serverID, path string) *storage.BackupRecord {
@@ -51,12 +52,12 @@ func TestBackupService_ListDeleteLock(t *testing.T) {
 	ctx = auth.WithUser(ctx, &auth.AuthenticatedUser{ID: "u-admin", Username: "admin", Roles: []string{"admin"}})
 
 	dir := t.TempDir()
-	archive := filepath.Join(dir, "srv_20200101-000000.zip")
-	if err := os.WriteFile(archive, []byte("zip"), 0644); err != nil {
-		t.Fatal(err)
-	}
 	serverID := "srv-bak"
 	for _, id := range []string{"b1", "b2"} {
+		archive := filepath.Join(dir, id+".zip")
+		if err := os.WriteFile(archive, []byte("zip"), 0644); err != nil {
+			t.Fatal(err)
+		}
 		if err := store.CreateBackupRecord(ctx, newBackupRecord(id, serverID, archive)); err != nil {
 			t.Fatal(err)
 		}
@@ -81,9 +82,8 @@ func TestBackupService_ListDeleteLock(t *testing.T) {
 	if _, err := svc.DeleteBackup(ctx, connect.NewRequest(&v1.DeleteBackupRequest{Id: "b2"})); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if _, err := os.Stat(archive); !os.IsNotExist(err) {
-		t.Fatalf("archive not removed")
-	}
+	require.NoFileExists(t, filepath.Join(dir, "b2.zip"))
+	require.FileExists(t, filepath.Join(dir, "b1.zip"))
 	list, err = svc.ListBackups(ctx, connect.NewRequest(&v1.ListBackupsRequest{ServerId: serverID}))
 	if err != nil || len(list.Msg.Backups) != 1 {
 		t.Fatalf("expected 1 remaining, got %+v err=%v", list, err)
@@ -502,4 +502,153 @@ func TestDeleteBackupCannotRemoveTheReplacementDuringRetention(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, records, 1)
 	require.Equal(t, replacement.ID, records[0].ID)
+}
+
+func TestBackupDeletionWithAnUnfinishedCatalogWriteDoesNotCountAsAnOffsiteCopy(t *testing.T) {
+	for _, mode := range []string{"manual", "retention"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, store, serverID, world := restoreFixture(t)
+			ctx, cancel := context.WithTimeout(restoreContext(t), 30*time.Second)
+			defer cancel()
+			var rejectPUT atomic.Bool
+			var objectsMu sync.Mutex
+			objects := map[string]bool{"/backups/older-verified": true, "/backups/target-verified": true}
+			bucket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				objectsMu.Lock()
+				defer objectsMu.Unlock()
+				switch r.Method {
+				case http.MethodPut:
+					if rejectPUT.Load() {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+					objects[r.URL.Path] = true
+					w.WriteHeader(http.StatusOK)
+				case http.MethodDelete:
+					delete(objects, r.URL.Path)
+					w.WriteHeader(http.StatusNoContent)
+				case http.MethodHead:
+					if objects[r.URL.Path] {
+						w.WriteHeader(http.StatusOK)
+						return
+					}
+					w.WriteHeader(http.StatusNotFound)
+				default:
+					w.WriteHeader(http.StatusMethodNotAllowed)
+				}
+			}))
+			t.Cleanup(bucket.Close)
+			checkObject := func(key string, status int) {
+				t.Helper()
+				request, err := http.NewRequestWithContext(ctx, http.MethodHead, bucket.URL+"/backups/"+key, nil)
+				require.NoError(t, err)
+				response, err := bucket.Client().Do(request)
+				require.NoError(t, err)
+				defer response.Body.Close()
+				require.Equal(t, status, response.StatusCode, key)
+			}
+			cfg := appconfig.S3Config{
+				Enabled: true, Bucket: "backups", Endpoint: bucket.URL, ForcePathStyle: true,
+				AccessKey: "fixture", SecretKey: "fixture",
+			}
+			svc.s3cfg = cfg
+			backupDir := t.TempDir()
+			dir := filepath.Join(backupDir, filepath.Base(world))
+			require.NoError(t, os.MkdirAll(dir, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(world, "server.properties"), []byte("motd=fixture"), 0o600))
+			seed := func(id, remoteKey string, age int, locked bool) *storage.BackupRecord {
+				t.Helper()
+				name := "nightly_" + id + ".zip"
+				record := newBackupRecord(id, serverID, filepath.Join(dir, name))
+				record.Name = name
+				record.RemoteKey = remoteKey
+				record.CreatedAt = time.Now().AddDate(0, 0, -age)
+				record.Locked = locked
+				require.NoError(t, os.WriteFile(record.Path, []byte("existing archive"), 0o600))
+				require.NoError(t, store.CreateBackupRecord(ctx, record))
+				return record
+			}
+			older := seed("older", "older-verified", 50, mode == "retention")
+			target := seed("target", "target-verified", 30, false)
+			require.NoError(t, store.DB().Exec(`CREATE TRIGGER refuse_target_backup_delete
+				BEFORE DELETE ON backup_records WHEN OLD.id = 'target'
+				BEGIN SELECT RAISE(ABORT, 'catalog unavailable'); END`).Error)
+			server, err := store.GetServer(ctx, serverID)
+			require.NoError(t, err)
+			runner := scheduler.NewScheduler(store, nil, nil, &appconfig.Config{
+				Storage: appconfig.StorageConfig{DataDir: t.TempDir(), BackupDir: backupDir, S3: cfg},
+			}, nil, logger.New())
+			backupConfig := scheduler.BackupTaskConfig{BackupName: "nightly", MaxBackups: 1}
+			deleteRequest := func(id string) *connect.Request[v1.DeleteBackupRequest] {
+				return connect.NewRequest(&v1.DeleteBackupRequest{Id: id})
+			}
+			if mode == "manual" {
+				_, err = svc.DeleteBackup(ctx, deleteRequest(target.ID))
+				require.Equal(t, connect.CodeInternal, connect.CodeOf(err))
+			} else {
+				output, replacement, err := runner.RunManualBackup(ctx, server, backupConfig)
+				require.NoError(t, err)
+				require.Contains(t, output, "failed to delete backup record")
+				require.NotEmpty(t, replacement.RemoteKey)
+				_, err = svc.DeleteBackup(ctx, deleteRequest(replacement.ID))
+				require.NoError(t, err)
+				_, err = svc.SetBackupLocked(ctx, connect.NewRequest(&v1.SetBackupLockedRequest{Id: older.ID}))
+				require.NoError(t, err)
+			}
+			checkObject(target.RemoteKey, http.StatusNotFound)
+			checkObject(older.RemoteKey, http.StatusOK)
+
+			rejectPUT.Store(true)
+			output, localOnly, err := runner.RunManualBackup(ctx, server, backupConfig)
+			require.NoError(t, err)
+			require.Contains(t, output, "Backup is local-only")
+			require.NotNil(t, localOnly)
+			require.Empty(t, localOnly.RemoteKey)
+			checkObject(older.RemoteKey, http.StatusOK)
+			require.Contains(t, localOnly.Name, "_"+localOnly.ID+".zip")
+			pending, err := store.GetBackupRecord(ctx, target.ID)
+			require.NoError(t, err)
+			require.Equal(t, "deleting", pending.Status)
+			_, err = svc.RestoreBackup(ctx, connect.NewRequest(&v1.RestoreBackupRequest{Id: target.ID}))
+			require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+			_, err = svc.SetBackupLocked(ctx, connect.NewRequest(&v1.SetBackupLockedRequest{Id: target.ID, Locked: true}))
+			require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+			_, err = store.GetBackupRecord(ctx, older.ID)
+			require.NoError(t, err)
+
+			require.NoError(t, store.DB().Exec(`DROP TRIGGER refuse_target_backup_delete`).Error)
+			_, err = svc.DeleteBackup(ctx, deleteRequest(target.ID))
+			require.NoError(t, err)
+			_, err = store.GetBackupRecord(ctx, target.ID)
+			require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+			checkObject(older.RemoteKey, http.StatusOK)
+		})
+	}
+}
+
+func TestDeleteBackupRefusesHistoricallySharedArtifacts(t *testing.T) {
+	svc, store, serverID, _ := restoreFixture(t)
+	ctx := restoreContext(t)
+	archive := filepath.Join(t.TempDir(), "unique-local.zip")
+	require.NoError(t, os.WriteFile(archive, []byte("existing verified local archive"), 0o600))
+	row := newBackupRecord("first", serverID, archive)
+	row.RemoteKey = "historically-shared"
+	require.NoError(t, store.CreateBackupRecord(ctx, row))
+	alias := newBackupRecord("second", serverID, "")
+	alias.RemoteKey = row.RemoteKey
+	require.NoError(t, store.CreateBackupRecord(ctx, alias))
+	svc.remoteDelete = func(context.Context, string) error {
+		t.Error("a shared object must never reach the offsite delete")
+		return nil
+	}
+
+	_, err := svc.DeleteBackup(ctx, connect.NewRequest(&v1.DeleteBackupRequest{Id: row.ID}))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	require.ErrorContains(t, err, "another backup record references the same archive")
+	require.FileExists(t, archive)
+	unchanged, err := store.GetBackupRecord(ctx, row.ID)
+	require.NoError(t, err)
+	require.Equal(t, "complete", unchanged.Status)
+	_, err = store.GetBackupRecord(ctx, alias.ID)
+	require.NoError(t, err)
 }

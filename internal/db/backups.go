@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -15,8 +16,14 @@ import (
 
 const (
 	BackupStatusRestoring         = "restoring"
+	BackupStatusDeleting          = "deleting"
 	backupStatusFailed            = "failed"
 	EventBackupRestoreInterrupted = "backup.restore.interrupted"
+)
+
+var (
+	ErrBackupDeletionInProgress = errors.New("backup deletion is in progress")
+	ErrBackupSharesArtifact     = errors.New("another backup record references the same archive")
 )
 
 // CreateBackupRecord inserts a backup row.
@@ -66,8 +73,39 @@ func (s *Store) ListLockedBackupRecords(ctx context.Context, serverID string) ([
 
 // SetBackupLocked toggles the sticky flag.
 func (s *Store) SetBackupLocked(ctx context.Context, id string, locked bool) error {
-	return s.db.WithContext(ctx).Model(&BackupRecord{}).
-		Where("id = ?", id).Update("locked", locked).Error
+	result := s.db.WithContext(ctx).Model(&BackupRecord{}).
+		Where("id = ? AND COALESCE(status, '') <> ?", id, BackupStatusDeleting).
+		Update("locked", locked)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return ErrBackupDeletionInProgress
+	}
+	return result.Error
+}
+
+// BeginBackupDeletion excludes a record from restore and retention's verified
+// copies before any destructive side effect. A deleting record can be retried.
+func (s *Store) BeginBackupDeletion(ctx context.Context, id, serverID string) (bool, error) {
+	store := s.db.WithContext(ctx)
+	backup := store.Model(&BackupRecord{}).
+		Where("id = ? AND server_id = ?", id, serverID).
+		Where("COALESCE(locked, false) = false AND COALESCE(status, '') <> ?", BackupStatusRestoring)
+	aliases := store.Table("backup_records AS alias").Select("1").Where(`alias.id <> backup_records.id AND (
+		(alias.server_id = backup_records.server_id AND alias.name = backup_records.name COLLATE NOCASE) OR
+		(backup_records.path <> '' AND alias.path = backup_records.path COLLATE NOCASE) OR
+		(backup_records.remote_key <> '' AND alias.remote_key = backup_records.remote_key)
+	)`)
+	result := backup.Session(&gorm.Session{}).Where("NOT EXISTS (?)", aliases).Update("status", BackupStatusDeleting)
+	if result.Error != nil || result.RowsAffected > 0 {
+		return result.RowsAffected > 0 && result.Error == nil, result.Error
+	}
+	var conflicts int64
+	if err := backup.Session(&gorm.Session{}).Where("EXISTS (?)", aliases).Count(&conflicts).Error; err != nil {
+		return false, err
+	}
+	if conflicts > 0 {
+		return false, ErrBackupSharesArtifact
+	}
+	return false, nil
 }
 
 // ListBackupRecordsByStatus returns every backup in one lifecycle state. Startup

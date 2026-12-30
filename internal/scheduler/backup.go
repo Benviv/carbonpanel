@@ -169,7 +169,8 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 	}
 
 	prefix := files.SanitizePathName(displayName)
-	destPath := filepath.Join(destDir, fmt.Sprintf("%s_%s.zip", prefix, time.Now().UTC().Format("20060102-150405")))
+	backupID := uuid.NewString()
+	destPath := filepath.Join(destDir, fmt.Sprintf("%s_%s_%s.zip", prefix, time.Now().UTC().Format("20060102-150405"), backupID))
 
 	transition, terr := docker.TryBeginServerTransition(server.ID)
 	if terr != nil {
@@ -332,7 +333,7 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 		// A verified archive survives even if the catalog is unavailable.
 		// Publication and retention need a recorded archive to proceed.
 		rec := &storage.BackupRecord{
-			ID: uuid.New().String(), ServerID: server.ID,
+			ID: backupID, ServerID: server.ID,
 			Name: filepath.Base(destPath), Path: destPath,
 			SizeBytes: size, SHA256: sum, Status: "complete",
 			Encrypted: encrypted, EncryptionKeyID: keyID,
@@ -572,31 +573,36 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 					lockedNames[filepath.Base(r.Path)] = true
 				}
 			}
-			var eligible []*storage.BackupRecord
+			var eligible, retained []*storage.BackupRecord
+			toDelete := make(map[string]*storage.BackupRecord)
 
 			for _, r := range recs {
 				isLocked := r.Locked || lockedNames[r.Name]
-				if isLocked {
+				if isLocked || r.Status == storage.BackupStatusRestoring {
 					continue
 				}
 				if prefix != "" && !strings.HasPrefix(r.Name, prefix) && (r.Path == "" || !strings.HasPrefix(filepath.Base(r.Path), prefix)) {
 					continue
 				}
 				eligible = append(eligible, r)
+				if r.Status == storage.BackupStatusDeleting {
+					toDelete[r.ID] = r
+				} else {
+					retained = append(retained, r)
+				}
 			}
 
 			// ListAllBackupRecords is newest-first (Order("created_at DESC")).
-			toDelete := make(map[string]*storage.BackupRecord)
-			if maxBackups > 0 && len(eligible) > maxBackups {
-				for _, r := range eligible[maxBackups:] {
+			if maxBackups > 0 && len(retained) > maxBackups {
+				for _, r := range retained[maxBackups:] {
 					toDelete[r.ID] = r
 				}
 			}
 			if retentionDays > 0 {
 				cutoff := time.Now().AddDate(0, 0, -retentionDays)
 				protected := max(minBackups, 1)
-				if len(eligible) > protected {
-					for _, r := range eligible[protected:] {
+				if len(retained) > protected {
+					for _, r := range retained[protected:] {
 						if r.CreatedAt.Before(cutoff) {
 							toDelete[r.ID] = r
 						}
@@ -606,7 +612,7 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 			// Preserve both the newest complete backup and the newest complete
 			// offsite copy. A newer local-only backup cannot replace the latter.
 			keptComplete, keptOffsite := false, false
-			for _, r := range eligible {
+			for _, r := range retained {
 				if r.Status != "complete" {
 					continue
 				}
@@ -666,16 +672,30 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 					}
 					break
 				}
+				if r.RemoteKey != "" && backendErr != nil {
+					if firstErr == nil {
+						firstErr = fmt.Errorf("failed to delete remote backup %s: %w", r.Name, backendErr)
+					}
+					continue
+				}
+				beginCtx, begun := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				started, err := s.store.BeginBackupDeletion(beginCtx, r.ID, server.ID)
+				begun()
+				if err != nil {
+					if firstErr == nil {
+						firstErr = fmt.Errorf("failed to mark backup %s for deletion: %w", r.Name, err)
+					}
+					continue
+				}
+				if !started {
+					continue
+				}
 				// Delete remote S3 backup first: a failed remote delete must not
 				// orphan the object, so the record stays and a later prune
 				// retries (OSS-236). Locked and sole verified copies never
 				// reach this loop.
 				if r.RemoteKey != "" {
-					remoteErr := backendErr
-					if remoteErr == nil {
-						remoteErr = up.Delete(ctx, r.RemoteKey)
-					}
-					if remoteErr != nil {
+					if remoteErr := up.Delete(ctx, r.RemoteKey); remoteErr != nil {
 						s.log.Warn("Failed to delete remote S3 backup %s during pruning (keeping the record to retry): %v", r.RemoteKey, remoteErr)
 						if firstErr == nil {
 							firstErr = fmt.Errorf("failed to delete remote backup %s: %w", r.Name, remoteErr)
@@ -692,7 +712,7 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 
 				// Delete database record
 				deleteCtx, deleted := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				err := s.store.DeleteBackupRecord(deleteCtx, r.ID)
+				err = s.store.DeleteBackupRecord(deleteCtx, r.ID)
 				deleted()
 				if err != nil {
 					if firstErr == nil {

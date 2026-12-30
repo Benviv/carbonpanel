@@ -193,6 +193,40 @@ test('an unmarked backup-listing failure produces exactly one component toast', 
 	}
 });
 
+test('an interrupted deletion refreshes the row and offers only a deletion retry', async () => {
+	let firstDelete = true;
+	stubBackupClient({
+		listBackups: async () => ({
+			backups: firstDelete ? [backup] : [{ ...backup, status: 'deleting' }]
+		}),
+		deleteBackup: async () => {
+			firstDelete = false;
+			throw new Error('Deletion interrupted');
+		}
+	});
+	const ui = mountUi();
+	const buttonWithText = (within: HTMLElement, text: string) => {
+		const button = [...within.querySelectorAll('button')].find(
+			(entry) => entry.textContent?.trim() === text
+		);
+		assert.ok(button, `${text} button is present`);
+		return button;
+	};
+	try {
+		await flush();
+		buttonWithText(ui.target, 'Delete').click();
+		await flush();
+		buttonWithText(document.body, 'Delete backup').click();
+		await flush();
+		assert.equal(buttonWithText(ui.target, 'Retry delete').disabled, false);
+		assert.equal(buttonWithText(ui.target, 'Restore').disabled, true);
+		assert.equal(buttonWithText(ui.target, 'Lock').disabled, true);
+		assert.deepEqual(errorToasts, ['Failed to delete backup: Deletion interrupted']);
+	} finally {
+		ui.unmount();
+	}
+});
+
 test('the read-only empty state describes the seed instead of offering create actions', async () => {
 	stubBackupClient({ listBackups: async () => ({ backups: [] }) });
 	const ui = mountUi({ readOnly: true });

@@ -929,7 +929,7 @@ type BackupRecord struct {
 	SizeBytes int64  `json:"size_bytes" gorm:"column:size_bytes"`
 	SHA256    string `json:"sha256"`
 	Locked    bool   `json:"locked" gorm:"default:false"`
-	Status    string `json:"status" gorm:"default:complete"`      // complete, restoring, failed
+	Status    string `json:"status" gorm:"default:complete"`      // complete, restoring, deleting, failed
 	RemoteKey string `json:"remote_key" gorm:"column:remote_key"` // S3 object key when offloaded (MINE-138)
 	// Encrypted marks an authenticated-encrypted artifact (OSS-236);
 	// EncryptionKeyID is the non-secret key label recorded for rotation and

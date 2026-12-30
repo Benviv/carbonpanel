@@ -60,12 +60,16 @@ Retention is scoped to the task's backup name, so multiple backup tasks for the 
 
 One run removes at most 100 old backups, oldest first. When more are due, for example after Max Backups is lowered by more than 100, the following runs remove the rest.
 
+If a deletion is interrupted, the backup shows **deleting** in the Backups tab. Use **Retry delete** after access is restored. While deletion is pending, the entry cannot be locked or restored and does not count as a retained copy.
+
+If two older catalog entries reference the same archive, Carbon Panel refuses to delete it. Create and verify a new backup before reconciling the duplicate entries against the retained archive and a copy of the panel database.
+
 ## Where backups are stored
 
 Backups are written as `.zip` files to Carbon Panel's backup directory, grouped per server:
 
 ```
-<backup_dir>/<server_folder>/<backup_name>_<timestamp>.zip
+<backup_dir>/<server_folder>/<backup_name>_<timestamp>_<backup_id>.zip
 ```
 
 The backup directory is set by `storage.backup_dir` in `config.yaml` (default `./backups`), or the `CARBONPANEL_STORAGE_BACKUP_DIR` environment variable. If you run Carbon Panel in Docker, make sure it's mounted as a volume so backups survive container recreation:
