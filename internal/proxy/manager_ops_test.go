@@ -8,12 +8,14 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/pkg/logger"
+	"github.com/stretchr/testify/require"
 )
 
 func newManagerUnitTest(t *testing.T, cfg config.ProxyConfig) (*Manager, *storage.Store) {
@@ -41,6 +43,60 @@ func newManagerUnitTest(t *testing.T, cfg config.ProxyConfig) (*Manager, *storag
 		logger:  logger.New(),
 	}
 	return m, store
+}
+
+func TestManagerInitializesDirectKnocksWithUnfinishedDeletes(t *testing.T) {
+	ctx := context.Background()
+	cfg := &config.Config{Proxy: config.ProxyConfig{BindHost: "127.0.0.1"}}
+	_, store := newManagerUnitTest(t, cfg.Proxy)
+	cases := []struct {
+		id      string
+		mode    string
+		phase   string
+		listens bool
+	}{
+		{id: "ordinary", listens: true},
+		{id: "pending-delete", mode: storage.DispositionDelete, phase: storage.DispositionPending, listens: true},
+		{id: "data-settled-delete", mode: storage.DispositionDelete, phase: storage.DispositionDataSettled},
+		{id: "data-settled-keep", mode: storage.DispositionKeepData, phase: storage.DispositionDataSettled},
+		{id: "data-settled-detach", mode: storage.DispositionDetach, phase: storage.DispositionDataSettled, listens: true},
+		{id: "finalized-delete", mode: storage.DispositionDelete, phase: storage.DispositionSettled, listens: true},
+	}
+	for i, tc := range cases {
+		require.NoError(t, store.CreateServer(ctx, &storage.Server{
+			ID: tc.id, Name: tc.id, Port: 25570 + i, DataPath: t.TempDir(), Status: storage.StatusDeepSleep,
+		}))
+		if tc.mode != "" {
+			row, err := store.BeginServerDisposition(ctx, &storage.ServerDisposition{ServerID: tc.id, Mode: tc.mode})
+			require.NoError(t, err)
+			require.NoError(t, store.SetServerDispositionPhase(ctx, row.ID, tc.phase))
+		}
+		removed, err := store.HasDataSettledServerRemoval(ctx, tc.id)
+		require.NoError(t, err)
+		require.Equal(t, !tc.listens, removed, tc.id)
+	}
+
+	manager := NewManagerWithListeners(store, cfg, logger.New(), ListenerFactory{
+		TCP: func(network, address string) (net.Listener, error) {
+			host, _, err := net.SplitHostPort(address)
+			require.NoError(t, err)
+			require.Equal(t, "127.0.0.1", host)
+			return net.Listen(network, "127.0.0.1:0")
+		},
+	})
+	t.Cleanup(func() { _ = manager.Stop() })
+	assertKnocks := func() {
+		t.Helper()
+		for _, tc := range cases {
+			require.Equal(t, tc.listens, manager.GetDirectKnockManager().HasKnock(tc.id), tc.id)
+		}
+	}
+
+	require.NoError(t, manager.Start())
+	assertKnocks()
+	require.NoError(t, manager.Stop())
+	manager.InitDirectKnocks()
+	assertKnocks()
 }
 
 func TestManager_HandlersAndRunning(t *testing.T) {

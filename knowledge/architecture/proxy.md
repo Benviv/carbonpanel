@@ -29,14 +29,14 @@ The address builder handles IPv6 hosts without losing their brackets.
 
 # Rules
 
-- An unknown or ambiguous host closes the connection. There is no default
-  fallback server.
-- Route lookup is owned by `pkg/routing`; the proxy does not invent a second
-  routing model.
+- Unknown or ambiguous hosts close the connection without a default server.
+- `pkg/routing` owns route lookup.
 - Route mutation policy is `PlanFor` in `internal/proxy/plan.go`. The manager
   observes state, then applies the plan. See [runtime seams](runtime-seams.md).
-- A route change must be reflected in the console and the proxy without a
-  restart where the existing implementation allows it.
+- Startup loads proxy routes and direct knocks from one snapshot. While a server
+  row remains, an unfinished full or keep-data delete at `data_settled` suppresses
+  routing, boot auto-start, and reconciliation. Pending and detach stay eligible.
+- Route changes appear in the console and proxy without a restart where supported.
 - An RPC or scheduled start or restart applies the stored route again once the
   server runs. A cleared hostname removes the routes recorded as this server's
   from this controller's listeners. A failure only warns.

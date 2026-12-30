@@ -674,7 +674,7 @@ func main() {
 
 	// Auto-start servers that have auto_start enabled
 	log.Info("Checking for servers with auto-start enabled...")
-	autoStartServers, err := store.ListServers(ctx)
+	autoStartServers, err := store.ListServersForStartup(ctx)
 	if err != nil {
 		log.Warn("Failed to auto-start server instances due to error: %v\n", err)
 	}
