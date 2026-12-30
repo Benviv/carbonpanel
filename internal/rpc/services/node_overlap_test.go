@@ -126,6 +126,15 @@ func TestNodeWritesThatOverlapKeepEachOther(t *testing.T) {
 							defer close(finished)
 							secondDone <- second.run(ctx, svc, node.Id)
 						}()
+						if afterRead == 1 {
+							// The first write holds nothing yet, so the second one goes first.
+							select {
+							case <-finished:
+							case <-time.After(time.Minute):
+								t.Error("the second write did not end while nothing held it")
+							}
+							return
+						}
 						select {
 						case <-finished:
 						case <-time.After(300 * time.Millisecond): // it waits for the first write
