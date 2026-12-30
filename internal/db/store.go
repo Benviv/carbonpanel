@@ -1951,8 +1951,8 @@ func (s *Store) ListNodes(ctx context.Context) ([]*Node, error) {
 	return nodes, err
 }
 
-// UpdateNode saves every column of a node that exists. It does not create one:
-// a node that was deleted since the caller read it stays deleted.
+// UpdateNode edits an existing node. Managed-only nodes keep control-plane
+// state under the claim, revocation and heartbeat writers.
 func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 	if node == nil || node.ID == "" {
 		return errors.New("node id is required")
@@ -1961,7 +1961,15 @@ func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 	if err != nil {
 		return err
 	}
-	if strings.HasPrefix(current.Host, NodeAgentEndpointPrefix) && node.Host != current.Host {
+	managedOnly := strings.HasPrefix(current.Host, NodeAgentEndpointPrefix)
+	if managedOnly {
+		if !node.CreatedAt.Equal(current.CreatedAt) {
+			return ErrNodeUpdateConflict
+		}
+		if !current.SameEndpoint(node) {
+			return ErrManagedNodeEndpointReadOnly
+		}
+	} else if strings.HasPrefix(node.Host, NodeAgentEndpointPrefix) {
 		return ErrManagedNodeEndpointReadOnly
 	}
 	if !current.SameEndpoint(node) {
@@ -1970,9 +1978,18 @@ func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 		node.EndpointGeneration = current.EndpointGeneration
 	}
 	// Match the endpoint observed above and update rather than upsert.
-	res := s.db.WithContext(ctx).Model(&Node{}).
-		Where("id = ? AND host = ? AND COALESCE(endpoint_generation, 0) = ?", current.ID, current.Host, current.EndpointGeneration).
-		Select("*").Updates(node)
+	row := s.db.WithContext(ctx).
+		Where("id = ? AND host = ? AND COALESCE(endpoint_generation, 0) = ?", current.ID, current.Host, current.EndpointGeneration)
+	var res *gorm.DB
+	if managedOnly {
+		// Keep agent state and the creation identity even if a claim or health
+		// report commits while the operator's request is in flight.
+		res = row.Model(node).Where("created_at = ?", node.CreatedAt).Clauses(clause.Returning{}).
+			Select("Name", "AdvertisedIP", "MaxMemoryMB", "MaxServers", "Enabled", "StorageRoot", "ControllerStorageRoot").
+			Updates(node)
+	} else {
+		res = row.Model(&Node{}).Select("*").Updates(node)
+	}
 	if res.Error != nil {
 		return res.Error
 	}

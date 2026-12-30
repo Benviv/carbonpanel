@@ -319,3 +319,109 @@ func TestPinNodeDaemonAcceptsAnOlderRow(t *testing.T) {
 		t.Fatalf("another daemon = %v, want ErrNodeDaemonMismatch", err)
 	}
 }
+
+func TestManagedNodeSettingsKeepCurrentControlState(t *testing.T) {
+	ctx := t.Context()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	const id, enrollment = "new-managed-node", "pending-enrollment"
+	if err := store.InNodeControlTx(ctx, func(txCtx context.Context) error {
+		if err := store.ReserveManagedEnrollmentNode(txCtx, id, "Before edit"); err != nil {
+			return err
+		}
+		expires := time.Now().Add(time.Hour)
+		return store.RecordNodeEnrollmentPending(txCtx, id, enrollment, 1, &expires)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The operator reads a pending row. The claim and heartbeat finish before
+	// the request saves the proposed settings.
+	pending, err := store.GetNode(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ActivateNodeEnrollment(ctx, id, enrollment, 1, 1, "approved-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PinNodeDaemon(ctx, id, "private-engine"); err != nil {
+		t.Fatal(err)
+	}
+	heartbeat := time.Now().UTC().Truncate(time.Second)
+	if err := store.RecordNodeHealth(ctx, id, "private-engine", true, heartbeat, 2, "{}", "managed_agent"); err != nil {
+		t.Fatal(err)
+	}
+	pending.Name = "After claim"
+	pending.MaxServers = 11
+	if err := store.UpdateNode(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	active, err := store.GetNode(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active.Name != "After claim" || active.MaxServers != 11 ||
+		active.EnrollmentState != NodeEnrollmentStateActive || active.EnrollmentExpiresAt != nil ||
+		active.EnrollmentID != enrollment || active.KeyFingerprint != "approved-key" || active.CredentialGeneration != 1 ||
+		active.ProtocolVersion != 2 || active.CapabilityOwner != "managed_agent" || active.DaemonID != "private-engine" ||
+		active.Status != NodeStatusOnline || active.LastHeartbeat == nil || !active.LastHeartbeat.Equal(heartbeat) {
+		t.Fatalf("settings edit lost claimed identity or heartbeat: %+v", active)
+	}
+	if pending.EnrollmentState != active.EnrollmentState || pending.Status != active.Status {
+		t.Fatal("settings response retained a stale node projection")
+	}
+	if err := store.RevokeNodeEnrollment(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	active.Name = "After revocation"
+	if err := store.UpdateNode(ctx, active); err != nil {
+		t.Fatal(err)
+	}
+	revoked, err := store.GetNode(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revoked.Name != "After revocation" || revoked.EnrollmentState != NodeEnrollmentStateRevoked || revoked.Status != NodeStatusOffline {
+		t.Fatalf("settings edit lost revoked state: %+v", revoked)
+	}
+}
+
+func TestManagedNodeSettingsRejectReplacementWithSameID(t *testing.T) {
+	ctx := t.Context()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	const id = "reused-managed-node"
+	if err := store.CreateNode(ctx, &Node{
+		ID: id, Name: "Original", Host: NodeAgentEndpointPrefix + id, Enabled: true,
+		Transport: NodeTransportManagedAgent, EnrollmentState: NodeEnrollmentStatePending,
+		CreatedAt: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := store.GetNode(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteNode(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InNodeControlTx(ctx, func(txCtx context.Context) error {
+		if err := store.ReserveManagedEnrollmentNode(txCtx, id, "Replacement"); err != nil {
+			return err
+		}
+		return store.RecordNodeEnrollmentPending(txCtx, id, "replacement-enrollment", 1, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stale.Name = "Stale settings"
+	if err := store.UpdateNode(ctx, stale); !errors.Is(err, ErrNodeUpdateConflict) {
+		t.Fatalf("stale settings = %v, want conflict", err)
+	}
+	replacement, err := store.GetNode(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replacement.Name != "Replacement" || replacement.EnrollmentID != "replacement-enrollment" {
+		t.Fatalf("stale update changed the replacement: %+v", replacement)
+	}
+}

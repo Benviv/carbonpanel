@@ -46,7 +46,7 @@ and dispatch outcomes are defined for the agent path.
 - `CreateEnrollment` normally requires an existing node. An operator can set
   `register_new_node` to atomically reserve the retained first-boot ID and
   label with the approved pending enrollment. Collisions are refused. The
-  new node keeps its managed endpoint and a verified claim must activate it.
+  new node keeps its endpoint and agent state during operator settings edits.
 - Capability negotiation and an explicit supported-version range gate
   operations. Version skew is an `UPGRADE_REQUIRED` outcome, not silent
   degradation.
