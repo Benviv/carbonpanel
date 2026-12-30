@@ -5336,10 +5336,10 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 
 	// The durable journal claims the world before transfer or container changes.
 	var migrateResp *v1.MigrateServerResponse
-	migrateErr := s.runJournaledMutation(ctx, server, "migrate", requestID, func() error {
-		var mErr error
-		migrateResp, mErr = s.migrateServerNow(ctx, server, targetNode, sourceDockerCli, targetDockerCli, srcRoot, dstRoot, isRunning, oldContainerID, startTime)
-		return mErr
+	_, migrateErr := operation.RunJournaledOutcome(ctx, s.store, s.log, server, "migrate", requestID, "", func(opCtx context.Context) (bool, error) {
+		var err error
+		migrateResp, err = s.migrateServerNow(opCtx, server, targetNode, sourceDockerCli, targetDockerCli, srcRoot, dstRoot, isRunning, oldContainerID, startTime)
+		return errors.Is(err, errMigrationNeedsReconciliation), err
 	})
 	if migrateErr != nil {
 		return nil, migrationResponseError(migrateErr)

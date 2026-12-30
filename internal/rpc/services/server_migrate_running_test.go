@@ -7,6 +7,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -22,20 +23,25 @@ import (
 	"github.com/athNdev/carbon-panel/internal/config"
 	"github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/internal/operation"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 )
 
 // fakeNodeDaemon is a minimal Docker daemon for two-host migration tests.
 type fakeNodeDaemon struct {
-	mu          sync.Mutex
-	calls       []string
-	createFails bool
-	startFails  bool
-	stopFails   bool
-	inspectCode int
-	noState     bool
-	unhealthy   bool
+	mu                 sync.Mutex
+	calls              []string
+	createFails        bool
+	startFails         bool
+	stopFails          bool
+	inspectCode        int
+	noState            bool
+	unhealthy          bool
+	targetStopFails    bool
+	targetRemoveFails  bool
+	sourceRestartFails bool
+	onTargetStart      func()
 }
 
 // record stores "METHOD /path" with the negotiated API version prefix
@@ -103,15 +109,33 @@ func (f *fakeNodeDaemon) handler() http.HandlerFunc {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"Id":"new-2","Warnings":[]}`))
+		case r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/containers/new-2/stop") ||
+			strings.HasSuffix(r.URL.Path, "/containers/new-2/kill")):
+			if f.targetStopFails {
+				http.Error(w, `{"message":"target daemon unavailable"}`, http.StatusServiceUnavailable)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/new-2/start"):
+			if f.onTargetStart != nil {
+				f.onTargetStart()
+			}
 			if f.startFails {
 				http.Error(w, `{"message":"start failed"}`, http.StatusInternalServerError)
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/old-1/start"):
+			if f.sourceRestartFails {
+				http.Error(w, `{"message":"source daemon unavailable"}`, http.StatusServiceUnavailable)
+				return
+			}
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodDelete:
+			if f.targetRemoveFails && strings.HasSuffix(r.URL.Path, "/containers/new-2") {
+				http.Error(w, `{"message":"target daemon unavailable"}`, http.StatusServiceUnavailable)
+				return
+			}
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.NotFound(w, r)
@@ -233,7 +257,11 @@ func newRunningMigrationFixture(t *testing.T) *runningMigrationFixture {
 
 func (f *runningMigrationFixture) migrate(t *testing.T) error {
 	t.Helper()
-	_, err := f.svc.MigrateServer(context.Background(), connect.NewRequest(&v1.MigrateServerRequest{
+	return f.migrateContext(context.Background())
+}
+
+func (f *runningMigrationFixture) migrateContext(ctx context.Context) error {
+	_, err := f.svc.MigrateServer(ctx, connect.NewRequest(&v1.MigrateServerRequest{
 		Id:           "server-1",
 		TargetNodeId: "node-2",
 		Force:        boolPtr(true),
@@ -358,9 +386,7 @@ func TestMigrateServerStopFailureAbortsBeforeTransfer(t *testing.T) {
 	f := newRunningMigrationFixture(t)
 	f.source.stopFails = true
 
-	if err := f.migrate(t); err == nil {
-		t.Fatal("unclean source stop must abort the migration")
-	}
+	assertMigrationNeedsReconciliation(t, f, f.migrate(t))
 	if f.target.has("POST /containers/create") {
 		t.Fatal("no target container may be created while the source is not quiesced")
 	}
@@ -444,5 +470,195 @@ func TestMigrateServerPlayabilityTimeoutRollsBack(t *testing.T) {
 	}
 	if updated.NodeID != "node-1" {
 		t.Fatalf("rollback must keep source ownership, got %s", updated.NodeID)
+	}
+}
+
+func TestMigrateServerUnknownTargetRollbackKeepsSourceStopped(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		stopFails   bool
+		removeFails bool
+	}{
+		{name: "target stop unconfirmed", stopFails: true},
+		{name: "target removal unconfirmed", removeFails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRunningMigrationFixture(t)
+			f.target.targetStopFails = tc.stopFails
+			f.target.targetRemoveFails = tc.removeFails
+			_ = f.listener.Close()
+			oldTimeout := migrationPlayabilityTimeout
+			migrationPlayabilityTimeout = 300 * time.Millisecond
+			t.Cleanup(func() { migrationPlayabilityTimeout = oldTimeout })
+
+			assertMigrationNeedsReconciliation(t, f, f.migrate(t))
+			if !f.target.has("POST /containers/new-2/start") || !f.target.has("POST /containers/new-2/stop") {
+				t.Fatal("fixture never reached rollback after starting the target")
+			}
+			if got := f.target.has("DELETE /containers/new-2"); got != tc.removeFails {
+				t.Errorf("target removal called = %t; want %t after target stop", got, tc.removeFails)
+			}
+			if f.source.has("POST /containers/old-1/start") {
+				t.Error("uncertain rollback must keep the source stopped")
+			}
+			if f.source.has("DELETE /containers/old-1") {
+				t.Error("rollback must preserve the source container")
+			}
+		})
+	}
+}
+
+func TestMigrateServerSourceRestartFailureKeepsJournalLock(t *testing.T) {
+	f := newRunningMigrationFixture(t)
+	f.target.createFails = true
+	f.source.sourceRestartFails = true
+
+	assertMigrationNeedsReconciliation(t, f, f.migrate(t))
+	if !f.source.has("POST /containers/old-1/start") {
+		t.Fatal("fixture never reached the source restart")
+	}
+}
+
+func TestMigrateServerRollbackSurvivesCallerCancellation(t *testing.T) {
+	f := newRunningMigrationFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.target.onTargetStart = cancel
+
+	if err := f.migrateContext(ctx); connect.CodeOf(err) != connect.CodeCanceled {
+		t.Fatalf("migration cancelled by the caller: %v", err)
+	}
+	if !f.target.has("POST /containers/new-2/stop") || !f.target.has("DELETE /containers/new-2") {
+		t.Fatal("cancellation must allow rollback to quiesce and remove the target")
+	}
+	if !f.source.has("POST /containers/old-1/start") {
+		t.Fatal("confirmed target removal must allow restarting the source")
+	}
+	if err := f.store.AssertNoServerOperation(context.Background(), "server-1"); err != nil {
+		t.Fatalf("confirmed rollback must release the lifecycle lock: %v", err)
+	}
+}
+
+func assertMigrationNeedsReconciliation(t *testing.T, f *runningMigrationFixture, err error) {
+	t.Helper()
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Errorf("expected a migration reconciliation precondition, got %v", err)
+	}
+	var rpcErr *connect.Error
+	if !errors.As(err, &rpcErr) || rpcErr.Message() != errMigrationNeedsReconciliation.Error() {
+		t.Errorf("RPC must give only the operator-facing reconciliation message, got %v", err)
+	}
+	active, err := f.store.ListActiveServerOperations(context.Background())
+	if err != nil || len(active) != 1 {
+		t.Fatalf("expected one held migration lock, got %+v, %v", active, err)
+	}
+	if !strings.Contains(active[0].LastError, "could not ") {
+		t.Errorf("journal must keep the underlying recovery detail, got %q", active[0].LastError)
+	}
+	view := operation.DescribeAt(&active[0], time.Now())
+	if active[0].Kind != "migrate" || view.Outcome != operation.OutcomeUnknown || view.NextAction != operation.ActionResolve || !view.HoldsLock {
+		t.Errorf("expected an unknown migration that needs resolution, got %+v", view)
+	}
+}
+
+type migrationFailureRouter struct {
+	recordingRouter
+	fail func(*db.Server) error
+}
+
+func (r *migrationFailureRouter) UpdateServerRoute(server *db.Server) error {
+	return r.fail(server)
+}
+
+func TestMigrateServerRouteFailureRestoresOwnershipBeforeRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		rejectWrite bool
+	}{
+		{name: "caller cancelled after cutover"},
+		{name: "source ownership restoration unconfirmed", rejectWrite: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRunningMigrationFixture(t)
+			readCtx := context.Background()
+			migrationCtx, cancel := context.WithCancel(readCtx)
+			defer cancel()
+
+			original, err := f.store.GetServer(readCtx, "server-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+			original.LastStarted = &before
+			original.ProxyHostname = "migration.example.test"
+			if err := f.store.UpdateServer(readCtx, original); err != nil {
+				t.Fatal(err)
+			}
+			lease := db.BackendPortLease{
+				NodeID: original.NodeID, ServerID: original.ID, Port: original.Port,
+				Protocol: "tcp", Address: "0.0.0.0",
+			}
+			if err := f.store.DB().Create(&lease).Error; err != nil {
+				t.Fatal(err)
+			}
+			readOwnership := func() (*db.Server, string) {
+				t.Helper()
+				server, err := f.store.GetServer(readCtx, original.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				leases, err := f.store.ListBackendPortLeases(readCtx)
+				if err != nil || len(leases) != 1 {
+					t.Fatalf("expected one owned lease, got %+v, %v", leases, err)
+				}
+				return server, leases[0].NodeID
+			}
+			f.svc.proxy = &migrationFailureRouter{fail: func(routed *db.Server) error {
+				server, leaseNode := readOwnership()
+				if routed.NodeID != "node-2" || server.NodeID != "node-2" || server.ContainerID != "new-2" || leaseNode != "node-2" {
+					t.Fatalf("route cutover did not see target ownership and lease: row=%s container=%s lease=%s", server.NodeID, server.ContainerID, leaseNode)
+				}
+				if tc.rejectWrite {
+					const trigger = `CREATE TRIGGER reject_migration_ownership_restore
+						BEFORE UPDATE OF node_id ON servers
+						WHEN OLD.node_id = 'node-2' AND NEW.node_id = 'node-1'
+						BEGIN SELECT RAISE(ABORT, 'fixture ownership restoration unavailable'); END`
+					if err := f.store.DB().Exec(trigger).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				cancel()
+				return errors.New("fixture route cutover failed")
+			}}
+
+			err = f.migrateContext(migrationCtx)
+			server, leaseNode := readOwnership()
+			if !f.target.has("DELETE /containers/new-2") {
+				t.Fatal("rollback must remove the known stopped target")
+			}
+			if tc.rejectWrite {
+				assertMigrationNeedsReconciliation(t, f, err)
+				if server.NodeID != "node-2" || leaseNode != "node-2" {
+					t.Fatalf("failed restoration must leave row and lease together: row=%s lease=%s", server.NodeID, leaseNode)
+				}
+				if f.source.has("POST /containers/old-1/start") {
+					t.Fatal("rollback must not restart the source with target ownership recorded")
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "fixture route cutover failed") {
+				t.Fatalf("migration should report the route failure: %v", err)
+			}
+			if server.NodeID != original.NodeID || server.ContainerID != original.ContainerID || leaseNode != original.NodeID ||
+				server.LastStarted == nil || !server.LastStarted.Equal(before) {
+				t.Errorf("expected original row, lease and LastStarted: row=%s container=%s lease=%s started=%v", server.NodeID, server.ContainerID, leaseNode, server.LastStarted)
+			}
+			if !f.source.has("POST /containers/old-1/start") {
+				t.Error("confirmed ownership restoration must allow the source restart")
+			}
+			if err := f.store.AssertNoServerOperation(readCtx, original.ID); err != nil {
+				t.Errorf("confirmed rollback must release the journal: %v", err)
+			}
+		})
 	}
 }

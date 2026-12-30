@@ -29,6 +29,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
 	"github.com/athNdev/carbon-panel/internal/worldstore"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"github.com/containerd/errdefs"
 )
 
 // migrationPlayabilityTimeout bounds how long a migration waits for the
@@ -43,6 +44,8 @@ var migrationPlayabilityTimeout = 5 * time.Minute
 var restorePlayabilityTimeout = 2 * time.Minute
 
 const migrationPlayabilityPoll = 5 * time.Second
+
+var errMigrationNeedsReconciliation = errors.New("confirm which node holds the world before retrying the migration")
 
 // acquireMigrationNodeGates holds both node keys for the whole migration. The
 // sorted order makes a pair of migrations with swapped source/target nodes
@@ -78,9 +81,8 @@ func (s *ServerService) acquireMigrationNodeGates(ctx context.Context, a, b stri
 // migrateServerNow performs one journaled migration attempt: quiesce the
 // source world, transfer and verify it at the target, cut the container over
 // per the preserved intent, commit DB and route ownership, and only then
-// clean up the source container. Every failure before the final cleanup rolls
-// back to the source identity, so exactly one authoritative playable world
-// remains (OSS-234).
+// clean up the source container. A confirmed rollback may restore the source
+// identity. An uncertain result keeps the journal lock for reconciliation.
 func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Server, targetNode *storage.Node, sourceDockerCli, targetDockerCli *docker.Client, srcRoot, dstRoot string, isRunning bool, oldContainerID string, startTime time.Time) (*v1.MigrateServerResponse, error) {
 	sourceNodeID := server.NodeID
 
@@ -111,33 +113,78 @@ func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Se
 		}
 		if sourceDockerCli != nil {
 			if _, serr := sourceDockerCli.StopContainer(ctx, oldContainerID); serr != nil {
-				return nil, fmt.Errorf("source container did not stop cleanly; migration aborted: %w", serr)
+				return nil, errors.Join(errMigrationNeedsReconciliation, fmt.Errorf("could not confirm that the source stopped: %w", serr))
 			}
 		}
 	}
 
-	// rollback returns the server to its source container identity. Every
-	// failure path below uses it so the source world stays authoritative.
-	rollback := func(targetContainerID string) {
-		if targetContainerID != "" && targetDockerCli != nil {
-			if _, rerr := targetDockerCli.StopContainer(ctx, targetContainerID); rerr != nil {
-				s.log.Warn("Failed to stop target container %s during rollback: %v", targetContainerID, rerr)
+	// Together the row and its port leases identify which node can own the
+	// world. Refresh unrelated settings inside the same transaction.
+	recordOwnership := func(writeCtx context.Context) error {
+		var saved *storage.Server
+		err := s.store.Transaction(writeCtx, func(store *storage.Store) error {
+			current, err := store.GetServer(writeCtx, server.ID)
+			if err != nil {
+				return err
 			}
-			if rerr := targetDockerCli.RemoveContainer(ctx, targetContainerID); rerr != nil {
-				s.log.Error("Failed to remove target container %s during rollback: %v", targetContainerID, rerr)
+			if err := store.MovePortLeases(writeCtx, server.ID, server.NodeID); err != nil {
+				return fmt.Errorf("move port leases to node %q: %w", server.NodeID, err)
+			}
+			current.NodeID = server.NodeID
+			current.ContainerID = server.ContainerID
+			current.Status = server.Status
+			current.LastStarted = server.LastStarted
+			if err := store.UpdateServer(writeCtx, current); err != nil {
+				return err
+			}
+			saved = current
+			return nil
+		})
+		if err == nil {
+			*server = *saved
+		}
+		return err
+	}
+	originalContainer, originalStatus, originalLastStarted := server.ContainerID, server.Status, server.LastStarted
+	ownershipAttempted := false
+
+	// Once the source has stopped, recovery cannot depend on the caller's
+	// connection. Restart it after target cleanup and ownership restoration.
+	rollback := func(targetContainerID string, cause error) error {
+		recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), docker.DefaultStopWindow+30*time.Second)
+		defer cancel()
+
+		if targetContainerID != "" {
+			found, err := targetDockerCli.StopContainer(recoveryCtx, targetContainerID)
+			if err != nil {
+				return errors.Join(cause, errMigrationNeedsReconciliation, fmt.Errorf("could not confirm that the target stopped: %w", err))
+			}
+			if found {
+				if err := targetDockerCli.RemoveContainer(recoveryCtx, targetContainerID); err != nil && !errdefs.IsNotFound(err) {
+					return errors.Join(cause, errMigrationNeedsReconciliation, fmt.Errorf("could not remove the stopped target: %w", err))
+				}
+			}
+		}
+		if ownershipAttempted {
+			server.NodeID = sourceNodeID
+			server.ContainerID = originalContainer
+			server.Status = originalStatus
+			server.LastStarted = originalLastStarted
+			if err := recordOwnership(recoveryCtx); err != nil {
+				return errors.Join(cause, errMigrationNeedsReconciliation, fmt.Errorf("could not restore source ownership: %w", err))
 			}
 		}
 		if isRunning && oldContainerID != "" && sourceDockerCli != nil {
-			if rerr := sourceDockerCli.StartContainer(ctx, oldContainerID); rerr != nil {
-				s.log.Error("Failed to restart source container %s after rollback: %v", oldContainerID, rerr)
+			if err := sourceDockerCli.StartContainer(recoveryCtx, oldContainerID); err != nil {
+				return errors.Join(cause, errMigrationNeedsReconciliation, fmt.Errorf("could not confirm that the source restarted: %w", err))
 			}
 		}
+		return cause
 	}
 
 	// Transfer and verify the world before any container change.
 	if err := s.transferWorld(server, targetNode.ID, srcRoot, dstRoot); err != nil {
-		rollback("")
-		return nil, fmt.Errorf("world transfer failed; source preserved: %w", err)
+		return nil, rollback("", fmt.Errorf("world transfer failed; source preserved: %w", err))
 	}
 
 	// Target container per preserved intent: running servers are created and
@@ -147,19 +194,16 @@ func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Se
 	endpoint := ""
 	if isRunning {
 		if targetDockerCli == nil {
-			rollback("")
-			return nil, errors.New("target docker client unavailable")
+			return nil, rollback("", errors.New("target docker client unavailable"))
 		}
 		s.prepareServerConfig(ctx, server, serverConfig)
 		id, cerr := targetDockerCli.CreateContainer(ctx, server, serverConfig)
 		if cerr != nil {
-			rollback("")
-			return nil, fmt.Errorf("failed to create container on target node: %w", cerr)
+			return nil, rollback("", fmt.Errorf("failed to create container on target node: %w", cerr))
 		}
 		newContainerID = id
 		if serr := targetDockerCli.StartContainer(ctx, newContainerID); serr != nil {
-			rollback(newContainerID)
-			return nil, fmt.Errorf("failed to start container on target node: %w", serr)
+			return nil, rollback(newContainerID, fmt.Errorf("failed to start container on target node: %w", serr))
 		}
 
 		// Players must be able to connect before the migration is called
@@ -167,19 +211,13 @@ func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Se
 		// becomes playable.
 		endpoint = gameEndpoint(server, targetNode, s.proxyListenPort())
 		if perr := waitForPlayable(ctx, endpoint, migrationPlayabilityTimeout); perr != nil {
-			rollback(newContainerID)
-			return nil, fmt.Errorf("target did not become playable: %w", perr)
+			return nil, rollback(newContainerID, fmt.Errorf("target did not become playable: %w", perr))
 		}
 	}
 
 	// Commit ownership before any source cleanup (OSS-234 acceptance): a DB
 	// or route failure must stay reversible and must never leave the world
 	// without its recoverable source.
-	prevNodeID, prevContainerID, prevStatus := server.NodeID, server.ContainerID, server.Status
-	if err := s.store.MovePortLeases(ctx, server.ID, targetNode.ID); err != nil {
-		rollback(newContainerID)
-		return nil, fmt.Errorf("target node already holds a port this server needs: %w", err)
-	}
 	server.NodeID = targetNode.ID
 	server.ContainerID = newContainerID
 	if isRunning {
@@ -187,27 +225,13 @@ func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Se
 		server.Status = storage.StatusRunning
 		server.LastStarted = &now
 	}
-	if derr := s.store.UpdateServer(ctx, server); derr != nil {
-		server.NodeID, server.ContainerID, server.Status = prevNodeID, prevContainerID, prevStatus
-		if merr := s.store.MovePortLeases(ctx, server.ID, prevNodeID); merr != nil {
-			s.log.Error("Failed to restore port leases after ownership commit failed: %v", merr)
-		}
-		rollback(newContainerID)
-		return nil, fmt.Errorf("world transferred but ownership commit failed; rolled back: %w", derr)
+	ownershipAttempted = true
+	if err := recordOwnership(ctx); err != nil {
+		return nil, rollback(newContainerID, fmt.Errorf("commit target ownership: %w", err))
 	}
-
 	if s.proxy != nil && server.ProxyHostname != "" {
-		if rerr := s.proxy.UpdateServerRoute(server); rerr != nil {
-			// Route and record ownership roll back to the source together.
-			server.NodeID, server.ContainerID, server.Status = prevNodeID, prevContainerID, prevStatus
-			if merr := s.store.MovePortLeases(ctx, server.ID, prevNodeID); merr != nil {
-				s.log.Error("Failed to restore port leases after route cutover failure: %v", merr)
-			}
-			if uerr := s.store.UpdateServer(ctx, server); uerr != nil {
-				s.log.Error("Failed to restore server record after route cutover failure: %v", uerr)
-			}
-			rollback(newContainerID)
-			return nil, fmt.Errorf("route cutover failed; rolled back: %w", rerr)
+		if err := s.proxy.UpdateServerRoute(server); err != nil {
+			return nil, rollback(newContainerID, fmt.Errorf("route cutover failed: %w", err))
 		}
 	}
 
@@ -248,6 +272,11 @@ func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Se
 // unreachable storage side is a refusal, everything else is internal. The
 // journaled operation stays visible for recovery in either case.
 func migrationResponseError(err error) error {
+	if errors.Is(err, errMigrationNeedsReconciliation) {
+		// The journal records backend causes. The RPC gives the operator the
+		// action to take without exposing Docker or database details.
+		return connect.NewError(connect.CodeFailedPrecondition, errMigrationNeedsReconciliation)
+	}
 	if nodestorage.IsUnavailable(err) {
 		return connect.NewError(connect.CodeUnavailable, err)
 	}

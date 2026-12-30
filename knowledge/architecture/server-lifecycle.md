@@ -20,6 +20,13 @@ before the migration journal claims the world. A confirmed missing source
 container has no writer or source container to remove. A running container
 with an unhealthy health check still needs to stop before the copy.
 
+Migration writes the server's runtime ownership and port leases in one
+transaction. Rollback uses a bounded recovery context after a caller cancels.
+It restarts the source after confirming target cleanup and restoring any
+ownership write, including the original start timestamp. An unconfirmed stop,
+cleanup, ownership restoration or restart keeps the migration journal locked
+for an operator to reconcile the world location.
+
 # Parts
 
 - [Server lifecycle policy — Policy](server-lifecycle-policy.md) — Start admission uses the smaller of the daemon memory and positive operator cap,
