@@ -41,18 +41,29 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let container = $state<HTMLDivElement | null>(null);
 	let indicatorLeft = $state(0);
 	let indicatorWidth = $state(0);
+	let animateIndicator = $state(false);
+	let pointerSelection: string | undefined;
 
 	function measure() {
 		if (!container) return;
 		const buttons = container.querySelectorAll<HTMLButtonElement>('[data-tab]');
 		const index = tabs.findIndex((tab) => tab.id === selectedTab);
 		const button = buttons[index >= 0 ? index : 0];
+		const isPointerSelection = pointerSelection === selectedTab;
+		pointerSelection = undefined;
 		if (!button) {
 			indicatorWidth = 0;
 			return;
 		}
-		indicatorLeft = button.offsetLeft;
-		indicatorWidth = button.offsetWidth;
+		const nextLeft = button.offsetLeft;
+		const nextWidth = button.offsetWidth;
+		if (nextLeft !== indicatorLeft || nextWidth !== indicatorWidth) {
+			// Only the first geometry change for a pointer selection slides.
+			// A duplicate measure must leave an in-flight transition alone.
+			animateIndicator = isPointerSelection;
+			indicatorLeft = nextLeft;
+			indicatorWidth = nextWidth;
+		}
 		// Keep a selected tab visible after programmatic selection or resize,
 		// without scrolling any ancestor or moving the page vertically.
 		// offsetLeft is relative to the offset parent, not necessarily this scroll
@@ -107,7 +118,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		};
 	});
 
-	function handleTabClick(id: string) {
+	function selectTab(id: string, fromPointer = false) {
+		pointerSelection = fromPointer && id !== selectedTab ? id : undefined;
 		selectedTab = id;
 		onselect?.(id);
 	}
@@ -131,7 +143,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		else next = count - 1;
 		const target = tabs[next];
 		if (!target) return;
-		handleTabClick(target.id);
+		selectTab(target.id);
 		container?.querySelectorAll<HTMLButtonElement>('[data-tab]')[next]?.focus();
 	}
 </script>
@@ -156,7 +168,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			tabindex={selectedTab === tab.id ? 0 : -1}
 			data-tab
 			data-testid="tab-{tab.id}"
-			onclick={() => handleTabClick(tab.id)}
+			onclick={(event) => selectTab(tab.id, event.detail > 0)}
 			onkeydown={(event) => handleTabKeydown(event, index)}
 			class="focus-ring relative z-10 flex h-[var(--carbon-control-md)] shrink-0 cursor-pointer items-center gap-2 border-b-2 border-transparent px-3 text-sm font-normal whitespace-nowrap transition-colors select-none {selectedTab ===
 			tab.id
@@ -175,7 +187,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		<!-- GPU-only motion: translateX + scaleX on a 1px base avoids transitioning
 		     the layout `width` property, which is what made tab switches janky. -->
 		<div
-			class="pointer-events-none absolute bottom-0 left-0 z-20 h-0.5 w-px origin-left bg-primary transition-transform duration-[var(--motion-fast)] ease-[var(--ease-in-out-standard)]"
+			class="pointer-events-none absolute bottom-0 left-0 z-20 h-0.5 w-px origin-left bg-primary {animateIndicator
+				? 'transition-transform duration-[var(--motion-fast)] ease-[var(--ease-in-out-standard)]'
+				: 'transition-none'}"
 			style="transform: translateX({indicatorLeft}px) scaleX({indicatorWidth})"
 		></div>
 	{/if}
