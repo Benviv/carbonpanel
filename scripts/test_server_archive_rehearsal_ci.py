@@ -778,6 +778,43 @@ class HostedFixtureBindingTests(unittest.TestCase):
         self.assertEqual(record["remote_address"], "192.0.2.10")
         self.assertEqual(record["destination_probe_host"], "192.0.2.10")
 
+    def test_fixture_storage_marker_identifies_registered_node_on_remote_bind(self):
+        self.verify()
+        mount = Path(self.fixture["remote_controller_storage"])
+        mount.mkdir()
+        marker = mount / ".carbonpanel-shared-storage"
+        self.assertFalse(marker.exists(), "fixture verification alone must leave storage unmarked")
+
+        rehearsal.mark_fixture_storage(mount, "node-remote")
+
+        self.assertEqual(marker.read_bytes(), b"node-remote\n")
+        self.assertFalse((self.workspace / "data" / marker.name).exists())
+
+    def test_remote_engine_storage_must_match_the_controller_shared_export(self):
+        self.fixture["remote_controller_storage"] = str(self.workspace / "another-export")
+        record = _write_private_json(self.workspace / "alternate-fixture.json", self.fixture)
+        with self.assertRaisesRegex(rehearsal.RehearsalError, "fixture's shared export"):
+            self.verify(fixture_path=record)
+
+    def test_fixture_storage_marker_does_not_overwrite_existing_identity(self):
+        mount = Path(self.fixture["remote_controller_storage"])
+        mount.mkdir()
+        marker = mount / ".carbonpanel-shared-storage"
+        marker.write_text("other-node\n", encoding="utf-8")
+
+        with self.assertRaisesRegex(rehearsal.RehearsalError, "already exists"):
+            rehearsal.mark_fixture_storage(mount, "node-remote")
+
+        self.assertEqual(marker.read_text(encoding="utf-8"), "other-node\n")
+
+    def test_fixture_storage_marker_rejects_multiple_node_ids(self):
+        mount = Path(self.fixture["remote_controller_storage"])
+        mount.mkdir()
+        with self.assertRaisesRegex(rehearsal.RehearsalError, "one valid node ID"):
+            rehearsal.mark_fixture_storage(mount, "node-remote\nother-node")
+
+        self.assertFalse((mount / ".carbonpanel-shared-storage").exists())
+
     def test_missing_fixture_is_refused(self):
         with self.assertRaisesRegex(rehearsal.RehearsalError, "missing"):
             self.verify(fixture_path=self.workspace / "absent.json")
