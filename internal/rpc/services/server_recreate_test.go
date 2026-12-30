@@ -23,6 +23,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"gorm.io/gorm"
 )
 
 func ensureLocalTestNode(t *testing.T, store *storage.Store, id string) {
@@ -462,4 +463,42 @@ func TestStatusAfterContainerRecreationPreservesDeepSleep(t *testing.T) {
 			}
 		})
 	}
+}
+
+// createdServerWorkLimit ends the wait for a create that never finishes, and
+// fails its test. A test whose creates finish does not wait for it.
+const createdServerWorkLimit = 60 * time.Second
+
+// waitForCreatedServers makes the test wait, when it ends, for the work that
+// CreateServer leaves running after it answers. That work uses the store and
+// the data folder, and it holds the server's transition until it is done. Call
+// it after the cleanups that close or remove either: cleanups run last in,
+// first out.
+func waitForCreatedServers(t *testing.T, store *storage.Store) {
+	t.Helper()
+	// Take the IDs as the rows are written. A test may delete a row, make its
+	// reads fail or close the store before it ends.
+	var mu sync.Mutex
+	var created []string
+	if err := store.DB().Callback().Create().After("gorm:create").Register("test:created_servers", func(tx *gorm.DB) {
+		if server, ok := tx.Statement.Dest.(*storage.Server); ok {
+			mu.Lock()
+			created = append(created, server.ID)
+			mu.Unlock()
+		}
+	}); err != nil {
+		t.Fatalf("record created servers: %v", err)
+	}
+	t.Cleanup(func() {
+		mu.Lock()
+		ids := created
+		mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), createdServerWorkLimit)
+		defer cancel()
+		for _, id := range ids {
+			if err := docker.WaitForServerTransition(ctx, id); err != nil {
+				t.Errorf("work on server %s did not finish: %v (%s)", id, err, docker.TransitionDebug(id))
+			}
+		}
+	})
 }
