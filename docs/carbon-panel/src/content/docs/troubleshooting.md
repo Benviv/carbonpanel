@@ -116,6 +116,36 @@ Bake needs the server's node storage to be reachable. A remote node with
 unreachable storage returns `503` instead of writing a partial pack. Restore the
 node's storage, then deploy again.
 
+## Modpack Auto-Update tasks
+
+The Modpack Auto-Update tasks of a server share one Git clone of the pack, kept
+in `.carbon-panel_modpack_git` in the server's data folder. A task compares the
+commit of that clone with the newest commit of its branch or tag. This sets
+three limits.
+
+### Two tasks deliver the pack at every run
+
+Two tasks that follow branches or tags at different commits each find the
+clone at the other's commit, so each of their runs delivers its pack again.
+Tasks that copy change the live pack back and forth. Tasks that stage add an
+item to the open batch at each run. The clone also keeps fetching from the
+repository it was first made from, so the **Git Repository URL** of the other
+task is not used. Use one Modpack Auto-Update task for each server.
+
+### A second task on the same branch copies nothing
+
+Two tasks that copy from the same branch, each with its own **Repository
+Subfolder**, do not both deliver. The task that runs first after a commit moves
+the clone to it and copies its subfolder. The other then finds the clone up to
+date and copies nothing until the next commit, when the same happens again. Put
+what a server needs in one subfolder and use one task.
+
+### A changed Repository Subfolder has no effect
+
+A task that has delivered a commit reports "up to date" for it, also after its
+**Repository Subfolder** is changed. The new subfolder is copied or staged when
+the branch or tag moves to another commit.
+
 ## Backups
 
 - Backups live in the directory configured by `storage.backup_dir`, grouped per
