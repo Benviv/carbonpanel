@@ -268,6 +268,10 @@ func TestPruneServerBackups_S3Only_DeleteLocalCopy(t *testing.T) {
 	s := NewScheduler(store, nil, nil, appCfg, nil, logger.New())
 
 	setPruneS3Endpoint(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead && r.URL.Path == "/backups/backups/"+serverID+"/srv_3.zip" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		if r.Method != http.MethodDelete || r.URL.Path != "/backups/backups/"+serverID+"/srv_1.zip" {
 			t.Errorf("unexpected offsite request: %s %s", r.Method, r.URL.Path)
 		}

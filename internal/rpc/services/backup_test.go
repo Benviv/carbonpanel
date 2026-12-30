@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -417,9 +418,14 @@ func TestDeleteBackupCannotRemoveTheReplacementDuringRetention(t *testing.T) {
 	release := func() { releaseOnce.Do(func() { close(proceed) }) }
 	defer release()
 	var replacementDeletes atomic.Int32
+	var replacementSize atomic.Int64
 	bucket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPut:
+			replacementSize.Store(backupFixtureContentSize(r))
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodHead:
+			w.Header().Set("Content-Length", strconv.FormatInt(replacementSize.Load(), 10))
 			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodDelete && r.URL.Path == "/backups/old-offsite":
 			startOnce.Do(func() { close(oldDeleteStarted) })
@@ -504,6 +510,13 @@ func TestDeleteBackupCannotRemoveTheReplacementDuringRetention(t *testing.T) {
 	require.Equal(t, replacement.ID, records[0].ID)
 }
 
+func backupFixtureContentSize(r *http.Request) int64 {
+	if size, err := strconv.ParseInt(r.Header.Get("X-Amz-Decoded-Content-Length"), 10, 64); err == nil {
+		return size
+	}
+	return r.ContentLength
+}
+
 func TestBackupDeletionWithAnUnfinishedCatalogWriteDoesNotCountAsAnOffsiteCopy(t *testing.T) {
 	for _, mode := range []string{"manual", "retention"} {
 		t.Run(mode, func(t *testing.T) {
@@ -512,7 +525,7 @@ func TestBackupDeletionWithAnUnfinishedCatalogWriteDoesNotCountAsAnOffsiteCopy(t
 			defer cancel()
 			var rejectPUT atomic.Bool
 			var objectsMu sync.Mutex
-			objects := map[string]bool{"/backups/older-verified": true, "/backups/target-verified": true}
+			objects := map[string]int64{"/backups/older-verified": 1, "/backups/target-verified": 1}
 			bucket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				objectsMu.Lock()
 				defer objectsMu.Unlock()
@@ -522,13 +535,14 @@ func TestBackupDeletionWithAnUnfinishedCatalogWriteDoesNotCountAsAnOffsiteCopy(t
 						w.WriteHeader(http.StatusForbidden)
 						return
 					}
-					objects[r.URL.Path] = true
+					objects[r.URL.Path] = backupFixtureContentSize(r)
 					w.WriteHeader(http.StatusOK)
 				case http.MethodDelete:
 					delete(objects, r.URL.Path)
 					w.WriteHeader(http.StatusNoContent)
 				case http.MethodHead:
-					if objects[r.URL.Path] {
+					if size, ok := objects[r.URL.Path]; ok {
+						w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 						w.WriteHeader(http.StatusOK)
 						return
 					}
@@ -544,7 +558,7 @@ func TestBackupDeletionWithAnUnfinishedCatalogWriteDoesNotCountAsAnOffsiteCopy(t
 				require.NoError(t, err)
 				response, err := bucket.Client().Do(request)
 				require.NoError(t, err)
-				defer response.Body.Close()
+				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, status, response.StatusCode, key)
 			}
 			cfg := appconfig.S3Config{

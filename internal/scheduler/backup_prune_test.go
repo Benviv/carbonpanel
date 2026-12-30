@@ -22,6 +22,7 @@ import (
 
 	appconfig "github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/pkg/files"
 	"gorm.io/gorm"
 )
 
@@ -488,6 +489,10 @@ func TestPruneRetainsAnArchiveWhenItsOffsiteDeleteCannotRun(t *testing.T) {
 	var reject atomic.Bool
 	reject.Store(true)
 	setPruneS3Endpoint(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead && r.URL.Path == "/backups/remote-new" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		if r.Method != http.MethodDelete || r.URL.Path != "/backups/remote-old" {
 			t.Errorf("unexpected offsite request: %s %s", r.Method, r.URL.Path)
 		}
@@ -518,6 +523,10 @@ func TestPruneKeepsTheLastOffsiteCopyUntilAnOffsiteReplacement(t *testing.T) {
 	requireNoErr(t, s.store.CommitBackupRemote(ctx, "srv_old.zip", "remote-old", false))
 	var deletes atomic.Int32
 	setPruneS3Endpoint(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead && r.URL.Path == "/backups/remote-new" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		if r.Method != http.MethodDelete || r.URL.Path != "/backups/remote-old" {
 			t.Errorf("unexpected offsite request: %s %s", r.Method, r.URL.Path)
 		}
@@ -540,6 +549,104 @@ func TestPruneKeepsTheLastOffsiteCopyUntilAnOffsiteReplacement(t *testing.T) {
 	}
 	want["srv_old.zip"] = false
 	checkBackups(t, s, dir, want)
+}
+
+func TestPruneDoesNotTrustAStaleCompleteOffsiteRecord(t *testing.T) {
+	s, server, dir := pruneFixture(t)
+	ctx := t.Context()
+	requireNoErr(t, s.store.CommitBackupRemote(ctx, "srv_old.zip", "remote-old", false))
+	requireNoErr(t, s.store.CommitBackupRemote(ctx, "srv_new.zip", "remote-new", false))
+	requireNoErr(t, s.store.DB().Model(&storage.BackupRecord{}).Where("id = ?", "srv_new.zip").Update("size_bytes", 32).Error)
+	var responseCode atomic.Int32
+	var witnessSize atomic.Int64
+	var oldExists atomic.Bool
+	oldExists.Store(true)
+	setPruneS3Endpoint(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodHead && r.URL.Path == "/backups/remote-new":
+			w.Header().Set("Content-Length", fmt.Sprint(witnessSize.Load()))
+			w.WriteHeader(int(responseCode.Load()))
+		case r.Method == http.MethodDelete && r.URL.Path == "/backups/remote-old":
+			oldExists.Store(false)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected S3 request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden, http.StatusOK} {
+		responseCode.Store(int32(status))
+		witnessSize.Store(31)
+		pruned, err := s.pruneServerBackups(ctx, server, dir, "srv_", 0, 1, 1)
+		if pruned != 0 || err == nil || !strings.Contains(err.Error(), "the protected copy could not be verified") {
+			t.Fatalf("witness response %d: pruned %d, %v; expected refusal", status, pruned, err)
+		}
+		if !oldExists.Load() {
+			t.Fatalf("witness response %d: previous known offsite object was removed", status)
+		}
+		checkBackups(t, s, dir, map[string]bool{"srv_old.zip": true, "srv_new.zip": true})
+	}
+
+	witnessSize.Store(32)
+	pruned, err := s.pruneServerBackups(ctx, server, dir, "srv_", 0, 1, 1)
+	requireNoErr(t, err)
+	if pruned != 1 || oldExists.Load() {
+		t.Fatalf("verified witness must permit retirement: pruned %d, previous object exists = %t", pruned, oldExists.Load())
+	}
+	checkBackups(t, s, dir, map[string]bool{"srv_old.zip": false, "srv_new.zip": true})
+}
+
+func TestBackupLongNameKeepsLegacyRetentionScope(t *testing.T) {
+	s, server, sender := consistencyFixture(t)
+	s.sender = sender
+	name := strings.Repeat("nightly", 28) + "🌏west"
+	legacyPrefix := files.SanitizePathName(name)
+	dir := filepath.Join(s.appConfig.Storage.BackupDir, filepath.Base(server.DataPath))
+	requireNoErr(t, os.MkdirAll(dir, 0o700))
+	old, orphan, other := legacyPrefix+"_old.zip", legacyPrefix+"_orphan.zip", legacyPrefix+"-different_old.zip"
+	then := time.Now().AddDate(0, 0, -20)
+	addBackup(t, s, server.ID, dir, old, "complete", then)
+	addBackup(t, s, server.ID, dir, other, "complete", then)
+	orphanPath := filepath.Join(dir, orphan)
+	requireNoErr(t, os.WriteFile(orphanPath, []byte("legacy archive"), 0o600))
+	requireNoErr(t, os.Chtimes(orphanPath, then, then))
+	config := BackupTaskConfig{BackupName: name, MaxBackups: 1}
+	_, first, err := s.RunManualBackup(t.Context(), server, config)
+	requireNoErr(t, err)
+	if first == nil || len(first.Name+".partial") > 255 || !strings.Contains(first.Name, "_"+first.ID+".zip") {
+		t.Fatalf("first archive does not fit with staging or carry its ID: %+v", first)
+	}
+	if _, err := os.Stat(orphanPath); !os.IsNotExist(err) {
+		t.Fatalf("legacy orphan still exists: %v", err)
+	}
+	checkBackups(t, s, dir, map[string]bool{old: false, other: true})
+	if _, err := os.Stat(first.Path); err != nil {
+		t.Fatalf("first new archive was not retained: %v", err)
+	}
+	_, second, err := s.RunManualBackup(t.Context(), server, config)
+	requireNoErr(t, err)
+	if second == nil || second.Name == first.Name || !strings.Contains(second.Name, "_"+second.ID+".zip") {
+		t.Fatalf("expected independent archive identity; first %+v, second %+v", first, second)
+	}
+	checkBackups(t, s, dir, map[string]bool{other: true})
+	if _, err := os.Stat(first.Path); !os.IsNotExist(err) {
+		t.Fatalf("first new archive still exists: %v", err)
+	}
+	if _, err := s.store.GetBackupRecord(t.Context(), first.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("first new archive is still in the catalog: %v", err)
+	}
+	if _, err := os.Stat(second.Path); err != nil {
+		t.Fatalf("second new archive was not retained: %v", err)
+	}
+	config.BackupName += "-sibling"
+	_, sibling, err := s.RunManualBackup(t.Context(), server, config)
+	requireNoErr(t, err)
+	if sibling == nil || sibling.Name == second.Name {
+		t.Fatalf("a distinct long task should create a separate archive: %+v", sibling)
+	}
+	if _, err := os.Stat(second.Path); err != nil {
+		t.Fatalf("a neighboring long task pruned another task's archive: %v", err)
+	}
 }
 
 func TestBackupReportsWhenAnUploadedCopyCannotBeCataloged(t *testing.T) {

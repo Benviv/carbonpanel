@@ -11,6 +11,8 @@ package scheduler
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -169,8 +171,9 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 	}
 
 	prefix := files.SanitizePathName(displayName)
+	archivePrefix := boundedBackupPrefix(prefix)
 	backupID := uuid.NewString()
-	destPath := filepath.Join(destDir, fmt.Sprintf("%s_%s_%s.zip", prefix, time.Now().UTC().Format("20060102-150405"), backupID))
+	destPath := filepath.Join(destDir, fmt.Sprintf("%s_%s_%s.zip", archivePrefix, time.Now().UTC().Format("20060102-150405"), backupID))
 
 	transition, terr := docker.TryBeginServerTransition(server.ID)
 	if terr != nil {
@@ -374,7 +377,7 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 		if catalogErr == nil {
 			created = rec
 			if !offsiteCatalogIncomplete {
-				pruned, pruneErr = s.pruneServerBackups(ctx, server, destDir, prefix+"_", config.RetentionDays, config.MinBackups, config.MaxBackups)
+				pruned, pruneErr = s.pruneServerBackups(ctx, server, destDir, prefix+"_", config.RetentionDays, config.MinBackups, config.MaxBackups, archivePrefix+"_")
 			}
 		}
 
@@ -539,11 +542,25 @@ func (s *Scheduler) backupKey() (*backupcrypt.Key, error) {
 // restarted, so a long backlog is removed over several runs.
 const maxBackupsPrunedPerRun = 100
 
+// The prefix is already sanitized to ASCII. Reserve filename bytes for the
+// timestamp, UUID and the longest suffix (.partial or .enc-tmp).
+func boundedBackupPrefix(prefix string) string {
+	const maxPrefix = 255 - len("_20060102-150405_12345678-1234-1234-1234-123456789abc.zip.partial")
+	if len(prefix) <= maxPrefix {
+		return prefix
+	}
+	sum := sha256.Sum256([]byte(prefix))
+	// '~' cannot appear in the sanitized task prefix, so this namespace does
+	// not overlap with ordinary names. Keep the full prefix for legacy reads.
+	suffix := "~" + hex.EncodeToString(sum[:16])
+	return prefix[:maxPrefix-len(suffix)] + suffix
+}
+
 // pruneServerBackups enforces backup retention rules (retentionDays, minBackups, maxBackups)
 // across both database records (including remote S3 copies) and local disk files.
 // Files and records marked locked or ending in .locked.zip are sticky and never pruned.
 // One run removes at most maxBackupsPrunedPerRun records, the oldest first.
-func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Server, destDir, prefix string, retentionDays, minBackups, maxBackups int) (int, error) {
+func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Server, destDir, prefix string, retentionDays, minBackups, maxBackups int, alternatePrefixes ...string) (int, error) {
 	if retentionDays <= 0 && maxBackups <= 0 {
 		return 0, nil
 	}
@@ -551,6 +568,17 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 	var lockedNames, keptNames map[string]bool
 	totalPruned := 0
 	var firstErr error
+	matches := func(name string) bool {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+		for _, alternate := range alternatePrefixes {
+			if strings.HasPrefix(name, alternate) {
+				return true
+			}
+		}
+		return false
+	}
 
 	if s.store != nil && server != nil {
 		// The backup is finished, so its caller may have left.
@@ -581,7 +609,7 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 				if isLocked || r.Status == storage.BackupStatusRestoring {
 					continue
 				}
-				if prefix != "" && !strings.HasPrefix(r.Name, prefix) && (r.Path == "" || !strings.HasPrefix(filepath.Base(r.Path), prefix)) {
+				if !matches(r.Name) && (r.Path == "" || !matches(filepath.Base(r.Path))) {
 					continue
 				}
 				eligible = append(eligible, r)
@@ -611,7 +639,8 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 			}
 			// Preserve both the newest complete backup and the newest complete
 			// offsite copy. A newer local-only backup cannot replace the latter.
-			keptComplete, keptOffsite := false, false
+			keptComplete := false
+			var offsiteWitness *storage.BackupRecord
 			for _, r := range retained {
 				if r.Status != "complete" {
 					continue
@@ -620,11 +649,11 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 					delete(toDelete, r.ID)
 					keptComplete = true
 				}
-				if !keptOffsite && r.RemoteKey != "" {
+				if offsiteWitness == nil && r.RemoteKey != "" {
 					delete(toDelete, r.ID)
-					keptOffsite = true
+					offsiteWitness = r
 				}
-				if keptComplete && keptOffsite {
+				if keptComplete && offsiteWitness != nil {
 					break
 				}
 			}
@@ -660,6 +689,24 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 				up, backendErr = s3uploader.NewUploader(s.appConfig.Storage.S3)
 			} else {
 				backendErr = errors.New("offsite storage is not configured")
+			}
+			if backendErr == nil {
+				for _, r := range toDelete {
+					if r.RemoteKey == "" {
+						continue
+					}
+					if offsiteWitness == nil {
+						backendErr = errors.New("the catalog has no complete offsite copy to verify")
+					} else {
+						verifyCtx, verified := context.WithTimeout(ctx, 5*time.Second)
+						backendErr = up.CheckObjectSize(verifyCtx, offsiteWitness.RemoteKey, offsiteWitness.SizeBytes)
+						verified()
+					}
+					if backendErr != nil {
+						backendErr = fmt.Errorf("the protected copy could not be verified: %w", backendErr)
+					}
+					break
+				}
 			}
 
 			deadline, limited := ctx.Deadline()
@@ -726,7 +773,7 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 	}
 
 	// Clean up any unrecorded or legacy files on disk matching the prefix
-	diskPruned, diskErr := pruneBackupsKeeping(destDir, prefix, retentionDays, minBackups, maxBackups, keptNames, lockedNames)
+	diskPruned, diskErr := pruneBackupsKeeping(destDir, matches, retentionDays, minBackups, maxBackups, keptNames, lockedNames)
 	if diskErr != nil && firstErr == nil {
 		firstErr = diskErr
 	}
@@ -763,14 +810,15 @@ func removeRecordedBackupFiles(record *storage.BackupRecord, destDir string) err
 // Files ending in .locked.zip are sticky: never pruned (MINE-146).
 // Returns the number of backups removed.
 func pruneBackups(dir, prefix string, retentionDays, minBackups, maxBackups int, lockedNames ...map[string]bool) (int, error) {
-	return pruneBackupsKeeping(dir, prefix, retentionDays, minBackups, maxBackups, nil, lockedNames...)
+	matches := func(name string) bool { return strings.HasPrefix(name, prefix) }
+	return pruneBackupsKeeping(dir, matches, retentionDays, minBackups, maxBackups, nil, lockedNames...)
 }
 
 // pruneBackupsKeeping is pruneBackups for a caller that has already chosen
 // which recorded backups to keep. An archive named in keptNames, with or
 // without its extension as for lockedNames, is counted in its place among the
 // others, newest first, and is never removed.
-func pruneBackupsKeeping(dir, prefix string, retentionDays, minBackups, maxBackups int, keptNames map[string]bool, lockedNames ...map[string]bool) (int, error) {
+func pruneBackupsKeeping(dir string, matches func(string) bool, retentionDays, minBackups, maxBackups int, keptNames map[string]bool, lockedNames ...map[string]bool) (int, error) {
 	if retentionDays <= 0 && maxBackups <= 0 {
 		return 0, nil
 	}
@@ -786,7 +834,7 @@ func pruneBackupsKeeping(dir, prefix string, retentionDays, minBackups, maxBacku
 	}
 	var backups []backupFile
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) || !strings.HasSuffix(entry.Name(), ".zip") {
+		if entry.IsDir() || !matches(entry.Name()) || !strings.HasSuffix(entry.Name(), ".zip") {
 			continue
 		}
 		if strings.HasSuffix(entry.Name(), ".locked.zip") {

@@ -106,6 +106,19 @@ func (u *Uploader) Download(ctx context.Context, key, localPath string) error {
 	return nil
 }
 
+// CheckObjectSize confirms that an object is accessible. Older catalog rows
+// without a recorded size only require a successful metadata read.
+func (u *Uploader) CheckObjectSize(ctx context.Context, key string, size int64) error {
+	object, err := u.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &u.bucket, Key: &key})
+	if err != nil {
+		return fmt.Errorf("s3 read object metadata: %w", err)
+	}
+	if size > 0 && (object.ContentLength == nil || *object.ContentLength != size) {
+		return fmt.Errorf("offsite backup size does not match the catalog")
+	}
+	return nil
+}
+
 // Delete removes an object key from the configured S3 bucket.
 func (u *Uploader) Delete(ctx context.Context, key string) error {
 	if key == "" {

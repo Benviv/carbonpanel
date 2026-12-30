@@ -56,7 +56,7 @@ For a running server, the task reports **verified quiesced** when it confirms bo
 | **Min Backups** | Age-based expiry never reduces the backup count below this. The most recent backup is always kept. |
 | **Max Backups** | Target number of backups, with the oldest eligible backups deleted first. `0` = unlimited. Takes precedence over Min Backups. |
 
-Retention is scoped to the task's backup name, so multiple backup tasks for the same server (e.g. an hourly world backup and a weekly full backup) never prune each other's archives. The target can be exceeded because retention preserves locked backups, the newest complete backup, and the newest complete offsite copy.
+Retention is scoped to the task's backup name, so multiple backup tasks for the same server (e.g. an hourly world backup and a weekly full backup) never prune each other's archives. The target can be exceeded because retention preserves locked backups, the newest complete backup, and the newest complete offsite copy. If the panel cannot read the protected offsite object's metadata or its recorded size differs, it reports a warning and keeps the older offsite copies.
 
 One run removes at most 100 old backups, oldest first. When more are due, for example after Max Backups is lowered by more than 100, the following runs remove the rest.
 
@@ -71,6 +71,8 @@ Backups are written as `.zip` files to Carbon Panel's backup directory, grouped 
 ```
 <backup_dir>/<server_folder>/<backup_name>_<timestamp>_<backup_id>.zip
 ```
+
+Long backup names are shortened in archive filenames. Retention still recognizes the task's older filenames.
 
 The backup directory is set by `storage.backup_dir` in `config.yaml` (default `./backups`), or the `CARBONPANEL_STORAGE_BACKUP_DIR` environment variable. If you run Carbon Panel in Docker, make sure it's mounted as a volume so backups survive container recreation:
 
