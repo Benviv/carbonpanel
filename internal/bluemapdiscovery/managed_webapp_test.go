@@ -47,6 +47,27 @@ func TestFreshManagedInstallSeedsVerifiedWebapp(t *testing.T) {
 		}
 	}
 }
+
+func TestFreshManagedInstallQualifiesExclusiveLinksBeforeReservation(t *testing.T) {
+	root := t.TempDir()
+	server := &storage.Server{ID: "srv-a", DataPath: root}
+	original := managedWebappLink
+	managedWebappLink = func(_ *os.Root, source, target string) error {
+		if filepath.Base(source) != "index.html" || filepath.Base(target) != ".link-probe" {
+			t.Fatalf("attempted a publication outside the staged probe: %s -> %s", source, target)
+		}
+		return errors.New("fixture filesystem rejects hard links")
+	}
+	t.Cleanup(func() { managedWebappLink = original })
+	stager, err := StageManagedConfig(context.Background(), nodestorage.NewResolver(nil), nodestorage.LocalNode(), server, managedFactsFixture())
+	if stager != nil || !errors.Is(err, ErrManagedWebappPublication) {
+		t.Fatalf("staged an unsupported install: %v, %v", stager, err)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "modules", "bluemap"))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("failed staging left config, web assets or private files: %v, %v", entries, err)
+	}
+}
 func TestManagedWebappPreservesRetainedOperatorAssets(t *testing.T) {
 	root := t.TempDir()
 	web := filepath.Join(root, "modules", "bluemap", "web")

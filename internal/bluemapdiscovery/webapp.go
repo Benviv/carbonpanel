@@ -16,6 +16,12 @@ import (
 	"github.com/athNdev/carbon-panel/third_party/bluemapweb"
 )
 
+var ErrManagedWebappPublication = errors.New("fresh managed BlueMap requires a server filesystem that supports exclusive hard links")
+
+// This seam lets a regression test exercise an unsupported filesystem without
+// mounting test-owned filesystems in the production process.
+var managedWebappLink = (*os.Root).Link
+
 // stageManagedWebapp checks freshness in the same server root used for the
 // config transaction. An operator's existing config layout or webroot remains
 // eligible for the previous install behavior and is never overlaid.
@@ -34,6 +40,17 @@ func (s *ManagedConfigStager) stageManagedWebapp(dataRoot string) error {
 		if err := s.accessor.WriteFile(s.stageDir+"/webapp/"+asset.Name, asset.Data); err != nil {
 			return err
 		}
+	}
+	root, err := os.OpenRoot(dataRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	// Try the exact operation on the private staging filesystem before the
+	// installer reserves a row or publishes configuration or web assets.
+	err = managedWebappLink(root, s.stageDir+"/webapp/index.html", s.stageDir+"/.link-probe")
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrManagedWebappPublication, err)
 	}
 	s.webapp = files
 	return nil
@@ -109,7 +126,7 @@ func placeManagedWebapp(root *os.Root, staged string, files []bluemapweb.File, r
 			return err
 		}
 		asset.Name = target
-		if err := root.Link(source, target); err != nil {
+		if err := managedWebappLink(root, source, target); err != nil {
 			if !errors.Is(err, os.ErrExist) {
 				return err
 			}

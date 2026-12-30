@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
@@ -321,6 +322,9 @@ func (m *Manager) reconcileModule(ctx context.Context, moduleID string) (Reconci
 
 	case actionAdopt:
 		if obs.ContainerID != "" && obs.ContainerID != mod.ContainerID {
+			if err := verifySeededBlueMapAdoption(ctx, cli, mod, parent, obs.ContainerID); err != nil {
+				return ReconcileSkipped, err
+			}
 			if err := m.store.UpdateModuleContainerID(ctx, mod.ID, obs.ContainerID); err != nil {
 				return ReconcileSkipped, fmt.Errorf("adopt container for module %s: %w", mod.Name, err)
 			}
@@ -444,6 +448,9 @@ func (m *Manager) restoreMissingModuleContainer(ctx context.Context, moduleID st
 	}
 	if obs.Exists {
 		if obs.ContainerID != "" && obs.ContainerID != mod.ContainerID {
+			if err := verifySeededBlueMapAdoption(ctx, cli, mod, parent, obs.ContainerID); err != nil {
+				return err
+			}
 			if err := m.store.UpdateModuleContainerID(ctx, mod.ID, obs.ContainerID); err != nil {
 				return err
 			}
@@ -484,6 +491,20 @@ func (m *Manager) restoreMissingModuleContainer(ctx context.Context, moduleID st
 		}
 	}
 	return m.CreateAndStartModule(ctx, moduleID, true)
+}
+
+func verifySeededBlueMapAdoption(ctx context.Context, cli *docker.Client, mod *storage.Module, parent *storage.Server, observedID string) error {
+	if !bluemapsetup.UsesManagedWebapp(mod) {
+		return nil
+	}
+	if !bluemapsetup.SameRendererNode(mod.NodeID, parent.NodeID) {
+		return errors.New("the managed BlueMap renderer belongs to a previous node assignment")
+	}
+	id, err := cli.ResolveOwnedManagedBlueMap(ctx, mod.ID, bluemapsetup.ManagedWebappImage, parent.DataPath)
+	if err == nil && id != observedID {
+		return errors.New("the managed BlueMap container changed before adoption")
+	}
+	return err
 }
 
 // observeModule resolves and inspects a module's container. A container that

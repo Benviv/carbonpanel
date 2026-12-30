@@ -29,9 +29,14 @@ supply the explicit dimension key separately. BlueMap resolves the dimension
 folder from that pair. The installer preserves retained config files.
 
 Fresh managed installs seed one checksum-verified webapp into an absent webroot
-and publish `index.html` last. The stored pending phase can resume from verified
-files, and the ready phase selects the paired immutable v5.29 image. Provisioning
-and discovery require the effective writable web bind. Start and recreation
-refuse altered or incomplete seeded assets. Retained configs, retained webroots
+and publish `index.html` last. The staging filesystem must support exclusive
+hard links. Server-owned phases resume verified files and first container
+creation with renewed authorization. Once recorded, clearing the container ID
+does not reopen the first-install phase. Provisioning and discovery require
+the paired immutable v5.29 image and effective writable web bind. Stored
+managed bind sources use controller paths and translate once for the daemon.
+Recreate can remove an unrecorded incompatible container only with verified
+ownership and retains its volumes. Start and recreation refuse altered or
+incomplete seeded assets. Retained configs, retained webroots
 and adopted modules keep their previous behavior. See
 [ADR 0048](../../docs/adr/0048-bluemap-asset-routing-and-csp.md).

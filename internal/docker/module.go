@@ -191,7 +191,7 @@ func (c *Client) CreateModuleContainer(ctx context.Context, module *models.Modul
 	}
 
 	mounts := c.moduleVolumesToMounts(vols, server.DataPath, mountRoots...)
-	if module.ManagedBlueMapWebapp == models.BlueMapWebappReady {
+	if module.HasSeededBlueMapWebapp() {
 		actual := make([]ModuleRuntimeMount, 0, len(mounts))
 		for _, entry := range mounts {
 			actual = append(actual, ModuleRuntimeMount{Type: string(entry.Type), Source: entry.Source, Target: entry.Target, ReadOnly: entry.ReadOnly})
@@ -285,21 +285,31 @@ func (c *Client) CreateModuleContainer(ctx context.Context, module *models.Modul
 
 	containerName := fmt.Sprintf("carbon-panel-module-%s", module.ID)
 
-	// Idempotent create (Wings pattern, MINE-104): adopt an already-alive module container with
-	// this identity instead of duplicating it, or clear away a stale leftover before creating.
-	containerID, adopted, err := c.preflightResolveForCreate(ctx, "module", module.ID, c.ResolveModuleContainer)
+	var strictConflictLookup func() (string, error)
+	var containerID string
+	if module.HasSeededBlueMapWebapp() {
+		// The newly seeded identity has no unlabeled legacy container. Only
+		// explicit Recreate may remove its owned, incompatible predecessor.
+		strictConflictLookup = func() (string, error) {
+			return c.ResolveOwnedManagedBlueMap(ctx, module.ID, imageName, server.DataPath)
+		}
+		containerID, err = strictConflictLookup()
+	} else {
+		// Preserve ordinary adoption and stale name recovery for legacy modules.
+		containerID, _, err = c.preflightResolveForCreate(ctx, "module", module.ID, c.ResolveModuleContainer)
+	}
 	if err != nil {
 		return "", err
 	}
-	if !adopted {
+	if containerID == "" {
 		containerID, err = c.createContainerWithConflictRetry(ctx, config, hostConfig, networkConfig, containerName, func() (*container.Summary, error) {
 			return c.ResolveModuleContainer(ctx, module.ID)
-		})
+		}, strictConflictLookup)
 		if err != nil {
 			return "", fmt.Errorf("failed to create module container: %w", err)
 		}
 	}
-	if module.ManagedBlueMapWebapp == models.BlueMapWebappReady {
+	if module.HasSeededBlueMapWebapp() {
 		if err := c.VerifyManagedBlueMapContainer(ctx, containerID, imageName, server.DataPath); err != nil {
 			return "", err
 		}

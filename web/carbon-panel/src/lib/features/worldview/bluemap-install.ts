@@ -152,7 +152,11 @@ export async function installBlueMap(
 	const adopted = existing.modules.find(
 		(m) => m && m.serverId === serverId && m.templateId === BLUEMAP_TEMPLATE_ID
 	);
-	if (adopted && adopted.metadata.bluemap_webapp !== 'pending-v5.29-jit') {
+	const setupState = adopted?.metadata.bluemap_webapp;
+	const unfinished =
+		setupState === 'pending-v5.29-jit' ||
+		(setupState === 'ready-v5.29-jit' && !adopted?.containerId);
+	if (adopted && !unfinished) {
 		// Never overwrite config, reconfigure, restart or duplicate. The
 		// existing container and its config remain authoritative.
 		return { outcome: 'adopted', module: adopted };

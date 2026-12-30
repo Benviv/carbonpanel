@@ -47,7 +47,7 @@ func ManagedWebappProvisionError(module *storage.Module) error {
 
 func UsesManagedWebapp(module *storage.Module) bool {
 	return module.TemplateID == "builtin-bluemap" && module.ServerID != "" &&
-		module.ManagedBlueMapWebapp == storage.BlueMapWebappReady
+		module.HasSeededBlueMapWebapp()
 }
 
 // VerifyManagedWebapp refuses an incomplete or edited bundle before new

@@ -84,7 +84,7 @@ func TestCreateSeededBlueMapRefusesMismatchedExistingContainer(t *testing.T) {
 					_, _ = w.Write([]byte("{\"Id\":\"" + containerID + "\",\"State\":{\"Status\":\"running\"}}"))
 				case strings.HasSuffix(r.URL.Path, "/containers/"+containerID+"/json"):
 					_ = json.NewEncoder(w).Encode(map[string]any{
-						"Config": map[string]string{"Image": tc.image},
+						"Id": containerID, "Config": map[string]any{"Image": tc.image, "Labels": map[string]string{"carbon-panel.module.id": "seeded-module"}},
 						"Mounts": []map[string]any{{"Type": "bind", "Source": tc.source, "Destination": "/app/web", "RW": true}},
 					})
 				default:

@@ -196,9 +196,10 @@ and evidence limits.
 For fresh managed installs, Carbon Panel verifies and seeds the bundled webapp
 into `modules/bluemap/web` before creating the renderer. The seed writes the
 entry page last using same-filesystem links from the verified staging files.
-An interrupted setup stays pending. Repeat Install BlueMap from World View to
-complete the same authorized setup. The installer verifies files that survived
-and fills missing files. A conflicting operator file must be retained. The
+The install checks hard-link support before reserving the module. Repeat
+Install BlueMap from World View to complete an interrupted seed or first
+container creation. The installer verifies files that survived and fills missing
+files. It preserves conflicting operator files. The
 renderer is pinned to the v5.29 multiarchitecture image
 index `sha256:bb49bfdef996c6fd9cf68c8c6a2b79189e6711fa90ae4d43cf22d81a6811301e`.
 The normal BlueMap command preserves those web files while generating the map
@@ -207,6 +208,11 @@ recreation. If the webapp is incomplete or edited, the Panel refuses to start
 or recreate the seeded renderer. Restore the exact bundled files from that Panel
 release before retrying. The installed `THIRD-PARTY-NOTICES.txt` names the source
 and licenses.
+
+If an incompatible container blocked the first creation, use Recreate on the
+module after restoring the managed settings. Panel verifies module and
+installation ownership before removing an unrecorded conflict and retains its
+volumes. Resolve a foreign name conflict with the owner of that container.
 
 Existing modules, retained configs and retained webroots keep their installation
 behavior. An existing upstream stock webapp can still encounter the CSP issue in

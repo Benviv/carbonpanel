@@ -1142,6 +1142,15 @@ func (m *Manager) recreateModule(ctx context.Context, moduleID string) error {
 	if err != nil {
 		return fmt.Errorf("%w: failed to recreate module %s: %w", ErrModuleRecreatePreMutation, module.Name, err)
 	}
+	if module.ContainerID == "" && bluemapsetup.UsesManagedWebapp(module) {
+		server, err := m.store.GetServer(ctx, module.ServerID)
+		if err != nil {
+			return fmt.Errorf("%w: load managed BlueMap server: %w", ErrModuleRecreatePreMutation, err)
+		}
+		if err := dockerCli.RemoveConflictingManagedBlueMap(ctx, module.ID, bluemapsetup.ManagedWebappImage, server.DataPath); err != nil {
+			return fmt.Errorf("resolve unrecorded BlueMap container for recreation: %w", err)
+		}
+	}
 
 	wasRunning := module.Status == storage.ModuleStatusRunning
 

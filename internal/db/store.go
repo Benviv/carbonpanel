@@ -2306,9 +2306,14 @@ func (s *Store) UpdateModule(ctx context.Context, module *Module) error {
 }
 
 const (
-	BlueMapWebappPending = "pending-v5.29-jit"
-	BlueMapWebappReady   = "v5.29-jit"
+	BlueMapWebappPending           = "pending-v5.29-jit"
+	BlueMapWebappAwaitingContainer = "ready-v5.29-jit"
+	BlueMapWebappReady             = "v5.29-jit"
 )
+
+func (m *Module) HasSeededBlueMapWebapp() bool {
+	return m.ManagedBlueMapWebapp == BlueMapWebappAwaitingContainer || m.ManagedBlueMapWebapp == BlueMapWebappReady
+}
 
 // CompleteManagedBlueMapWebapp advances only the empty-container row for the
 // exact server assignment held by the managed installer.
@@ -2316,7 +2321,7 @@ func (s *Store) CompleteManagedBlueMapWebapp(ctx context.Context, id, serverID, 
 	result := s.db.WithContext(ctx).Model(&Module{}).
 		Where("id = ? AND server_id = ? AND node_id = ? AND template_id = ? AND container_id = ? AND managed_bluemap_webapp = ?",
 			id, serverID, nodeID, "builtin-bluemap", "", BlueMapWebappPending).
-		Update("managed_bluemap_webapp", BlueMapWebappReady)
+		Update("managed_bluemap_webapp", BlueMapWebappAwaitingContainer)
 	if result.Error == nil && result.RowsAffected != 1 {
 		return fmt.Errorf("managed BlueMap install changed before webapp completion")
 	}
@@ -2328,13 +2333,15 @@ func (s *Store) CompleteManagedBlueMapWebapp(ctx context.Context, id, serverID, 
 // an UpdateModule with an older row may have undone, and the node it is on. The
 // caller must hold the server's module lifecycle gate.
 func (s *Store) UpdateModuleStartState(ctx context.Context, module *Module) error {
-	result := s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", module.ID).Updates(map[string]any{
+	fields := map[string]any{
 		"node_id":                    module.NodeID,
 		"container_id":               module.ContainerID,
 		"status":                     module.Status,
 		"last_started":               module.LastStarted,
 		"pending_start_container_id": module.PendingStartContainerID,
-	})
+	}
+	recordManagedBlueMapFirstContainer(fields, module.ContainerID)
+	result := s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", module.ID).Updates(fields)
 	if result.Error == nil && result.RowsAffected == 0 {
 		return gorm.ErrRecordNotFound
 	}
@@ -2350,10 +2357,21 @@ func (s *Store) ClearModulePendingStart(ctx context.Context, id, containerID str
 		Update("pending_start_container_id", "").Error
 }
 
-// UpdateModuleContainerID updates only the container_id column for a module,
-// avoiding the full-row clobber that UpdateModule's Save performs.
+// UpdateModuleContainerID records a discovered container without changing user
+// configuration, including advancing seeded BlueMap past its first container.
 func (s *Store) UpdateModuleContainerID(ctx context.Context, id string, containerID string) error {
-	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Update("container_id", containerID).Error
+	fields := map[string]any{"container_id": containerID}
+	recordManagedBlueMapFirstContainer(fields, containerID)
+	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Updates(fields).Error
+}
+
+// An ID and the fact that a seeded module had a container become durable in
+// the same write. Clearing an ID later must not reopen the first-install path.
+func recordManagedBlueMapFirstContainer(fields map[string]any, containerID string) {
+	if containerID != "" {
+		fields["managed_bluemap_webapp"] = gorm.Expr("CASE WHEN managed_bluemap_webapp = ? THEN ? ELSE managed_bluemap_webapp END",
+			BlueMapWebappAwaitingContainer, BlueMapWebappReady)
+	}
 }
 
 // ClearModuleContainerID records that a container is gone and reports whether it
@@ -2439,9 +2457,11 @@ func (s *Store) UpdateModuleHostExtensionApproval(ctx context.Context, id, appro
 // canceled write. Record the ID and stopped state together, and leave a row
 // that has already moved beyond creation alone.
 func (s *Store) RecordCreatedModuleContainer(ctx context.Context, id, containerID string) error {
+	fields := map[string]any{"container_id": containerID, "status": ModuleStatusStopped}
+	recordManagedBlueMapFirstContainer(fields, containerID)
 	return s.db.WithContext(ctx).Model(&Module{}).
 		Where("id = ? AND status = ?", id, ModuleStatusCreating).
-		Updates(map[string]any{"container_id": containerID, "status": ModuleStatusStopped}).Error
+		Updates(fields).Error
 }
 
 // MoveServerModulesToNode retargets every module on a server after the parent

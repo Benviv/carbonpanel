@@ -51,6 +51,8 @@ func blueMapConfigPrecondition(cause error) *connect.Error {
 		reason, message = "download-consent", cause.Error()
 	case errors.Is(cause, bluemapdiscovery.ErrReuseWorldConfig):
 		reason, message = "world-config", cause.Error()
+	case errors.Is(cause, bluemapdiscovery.ErrManagedWebappPublication):
+		reason, message = "webapp-storage", cause.Error()
 	default:
 		return connect.NewError(connect.CodeInternal, fmt.Errorf("prepare BlueMap configuration: %w", cause))
 	}
@@ -67,8 +69,8 @@ func blueMapConfigPrecondition(cause error) *connect.Error {
 // handled=true means the caller must return resp/err without creating a module.
 // When handled=false the caller must finalize, committing config and handing
 // the transition to the runtime worker after the module row has persisted.
-// A module that already exists is ADOPTED: no create, start, reconfigure,
-// restart or config overwrite; every concurrent caller receives that same row.
+// An existing provisioned module is adopted unchanged. A guarded explicit
+// retry can finish an interrupted install before its first container.
 func (s *ModuleService) prepareBuiltinBlueMap(
 	ctx context.Context,
 	msg *v1.CreateModuleRequest,
@@ -161,7 +163,10 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 	if startingID != "" && (currentModule == nil || currentModule.ID != startingID) {
 		return fail(connect.NewError(connect.CodeAborted, docker.ErrTransitionInFlight))
 	}
-	resuming := currentModule != nil && currentModule.ManagedBlueMapWebapp == storage.BlueMapWebappPending
+	resumeConfig := startingID == "" && currentModule != nil && currentModule.ManagedBlueMapWebapp == storage.BlueMapWebappPending
+	resumeRuntime := startingID == "" && currentModule != nil && currentModule.ContainerID == "" &&
+		currentModule.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingContainer
+	resuming := resumeConfig || resumeRuntime
 	if currentModule != nil && !resuming {
 		resp, convErr := s.blueMapResponse(ctx, currentModule)
 		release()
@@ -230,7 +235,26 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 		return fail(connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("derive read-only world mount: %w", volErr)))
 	}
 	if resuming && currentModule.VolumeOverrides != volumes {
-		return fail(connect.NewError(connect.CodeFailedPrecondition, errors.New("the pending BlueMap install belongs to a previous world or mount assignment")))
+		return fail(connect.NewError(connect.CodeFailedPrecondition, errors.New("the unfinished BlueMap install belongs to a previous world or mount assignment")))
+	}
+	if resumeRuntime {
+		if s.docker == nil {
+			return fail(connect.NewError(connect.CodeFailedPrecondition, errors.New("the controller Docker client is required to resume BlueMap setup")))
+		}
+		id, err := s.docker.ResolveOwnedManagedBlueMap(ctx, currentModule.ID, bluemapsetup.ManagedWebappImage, server.DataPath)
+		if err != nil {
+			return fail(connect.NewError(connect.CodeFailedPrecondition, err))
+		}
+		if id != "" {
+			if err := s.store.UpdateModuleContainerID(ctx, currentModule.ID, id); err != nil {
+				return fail(connect.NewError(connect.CodeInternal, fmt.Errorf("record the existing managed BlueMap container: %w", err)))
+			}
+			currentModule.ContainerID = id
+			currentModule.ManagedBlueMapWebapp = storage.BlueMapWebappReady
+			resp, err := s.blueMapResponse(ctx, currentModule)
+			release()
+			return true, resp, nil, err
+		}
 	}
 	msg.Ports = bluemapdiscovery.ManagedPorts()
 	msg.VolumeOverrides = volumes
@@ -248,7 +272,8 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 	// It is STAGED now and committed only after the module row persists; an
 	// existing operator config is preserved, never overwritten.
 	var stager *bluemapdiscovery.ManagedConfigStager
-	if resuming {
+	switch {
+	case resumeConfig:
 		var stageErr error
 		stager, stageErr = bluemapdiscovery.ResumeManagedConfig(ctx, s.storageResolver, node, server, world)
 		if stageErr != nil {
@@ -257,11 +282,14 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 			}
 			return fail(blueMapConfigPrecondition(stageErr))
 		}
-	} else if msg.Metadata[blueMapReuseSignalKey] == "true" {
+	case resumeRuntime:
+		// The bundle and config were already committed. Normal container
+		// provisioning checks the assets and mounts again before touching Docker.
+	case msg.Metadata[blueMapReuseSignalKey] == "true":
 		if err := bluemapdiscovery.CheckRetainedConfig(ctx, s.storageResolver, node, server); err != nil {
 			return fail(blueMapConfigPrecondition(err))
 		}
-	} else {
+	default:
 		var stageErr error
 		stager, stageErr = bluemapdiscovery.StageManagedConfig(ctx, s.storageResolver, node, server, world)
 		if stageErr != nil {
@@ -349,7 +377,7 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 			}
 			return true, nil, nil, blueMapConfigPrecondition(err)
 		}
-		currentModule.ManagedBlueMapWebapp = storage.BlueMapWebappReady
+		currentModule.ManagedBlueMapWebapp = storage.BlueMapWebappAwaitingContainer
 		resp, err := s.blueMapResponse(ctx, currentModule)
 		return true, resp, nil, err
 	}

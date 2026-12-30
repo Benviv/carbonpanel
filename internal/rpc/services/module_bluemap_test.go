@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,6 +28,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/internal/hostmount"
 	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/proxy"
@@ -402,7 +404,7 @@ func TestBuiltinBlueMapCommitFailureRollbackAndRetry(t *testing.T) {
 		t.Fatalf("retry after rollback should succeed: %v", err)
 	}
 	modules, _ = store.ListModulesByTemplate(ctx, blueMapTemplateID)
-	if len(modules) != 1 || modules[0].ID != reservedID || modules[0].ManagedBlueMapWebapp != storage.BlueMapWebappReady {
+	if len(modules) != 1 || modules[0].ID != reservedID || modules[0].ManagedBlueMapWebapp != storage.BlueMapWebappAwaitingContainer {
 		t.Fatalf("retry did not finish the original pending reservation: %v", modules)
 	}
 	if _, err := os.Stat(filepath.Join(dataRoot, "modules", "bluemap", "config", "core.conf")); err != nil {
@@ -410,6 +412,193 @@ func TestBuiltinBlueMapCommitFailureRollbackAndRetry(t *testing.T) {
 	}
 	if err := bluemapsetup.VerifyManagedWebapp(dataRoot); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestManagedBlueMapFirstContainerRecovery(t *testing.T) {
+	const moduleID, serverID = "managed-first-blue", "srv-first-blue"
+	const conflictID, freshID = "conflicting-renderer-id", "new-seeded-renderer-id"
+	for _, mode := range []string{"interrupted first create", "already created but unrecorded", "owned conflicting container", "foreign conflicting container"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := auth.WithUser(context.Background(), &auth.AuthenticatedUser{ID: "admin-1", Roles: []string{"admin"}})
+			store, root := blueMapFixtureStore(t, ctx, serverID, "default", "actual_world")
+			defer func() { _ = store.Close() }()
+			oldMapping := hostmount.Current()
+			hostRoot := filepath.Join(root, "daemon")
+			hostmount.Configure(hostmount.Mapping{ContainerDir: root, HostDir: filepath.ToSlash(hostRoot), Translated: true})
+			defer hostmount.Configure(oldMapping)
+			wantWeb := filepath.Join(hostRoot, "modules", "bluemap", "web")
+			wantWorld := filepath.Join(hostRoot, "actual_world")
+			server, err := store.GetServer(ctx, serverID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			volumes, err := bluemapdiscovery.ManagedVolumes(server, "actual_world")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := docker.ValidateManagedBlueMapWebOverride(volumes, server.DataPath); err != nil {
+				t.Fatal(err)
+			}
+			node, resolver := nodestorage.LocalNode(), nodestorage.NewResolver(nil)
+			world, err := bluemapdiscovery.InspectManagedWorld(ctx, resolver, node, server, "actual_world")
+			if err != nil {
+				t.Fatal(err)
+			}
+			stager, err := bluemapdiscovery.StageManagedConfig(ctx, resolver, node, server, world)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = stager.Close() }()
+			if err := store.CreateModule(ctx, &storage.Module{ID: moduleID, ServerID: serverID, NodeID: "default", Name: "BlueMap",
+				TemplateID: blueMapTemplateID, Status: storage.ModuleStatusStopped, VolumeOverrides: volumes,
+				ManagedBlueMapWebapp: storage.BlueMapWebappPending, Metadata: map[string]string{blueMapManagedSignalKey: "true"}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := stager.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.CompleteManagedBlueMapWebapp(ctx, moduleID, serverID, "default"); err != nil {
+				t.Fatal(err)
+			}
+			var conflicts atomic.Bool
+			conflicts.Store(mode != "interrupted first create")
+			var creates, deletes, starts atomic.Int32
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.URL.Path == "/_ping":
+					w.Header().Set("Api-Version", "1.45")
+				case strings.Contains(r.URL.Path, "/images/") && strings.HasSuffix(r.URL.Path, "/json"):
+					_, _ = w.Write([]byte(`{"Id":"sha256:fixture"}`))
+				case strings.HasSuffix(r.URL.Path, "/containers/json"):
+					_, _ = w.Write([]byte(`[]`))
+				case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/containers/"+conflictID):
+					deletes.Add(1)
+					if !conflicts.Swap(false) || r.URL.Query().Get("v") != "" {
+						t.Errorf("unsafe conflicting-container removal: %s", r.URL)
+					}
+					w.WriteHeader(http.StatusNoContent)
+				case conflicts.Load() && (strings.HasSuffix(r.URL.Path, "/containers/"+conflictID+"/json") ||
+					strings.HasSuffix(r.URL.Path, "/containers/carbon-panel-module-"+moduleID+"/json")):
+					owner := moduleID
+					if mode == "foreign conflicting container" {
+						owner = "another-module"
+					}
+					image := "ghcr.io/bluemap-minecraft/bluemap:v5.29"
+					if mode == "already created but unrecorded" {
+						image = bluemapsetup.ManagedWebappImage
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"Id": conflictID,
+						"Config": map[string]any{"Image": image, "Labels": map[string]string{"carbon-panel.module.id": owner}},
+						"State":  map[string]string{"Status": "created"},
+						"Mounts": []map[string]any{{"Type": "bind", "Source": wantWeb, "Destination": "/app/web", "RW": true}}})
+				case strings.HasSuffix(r.URL.Path, "/containers/create"):
+					if conflicts.Load() {
+						t.Error("attempted to create before recovering the conflict")
+					}
+					creates.Add(1)
+					var request struct {
+						Image      string
+						HostConfig struct {
+							Mounts []struct {
+								Source, Target string
+								ReadOnly       bool
+							}
+						}
+					}
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						t.Errorf("decode container request: %v", err)
+					}
+					found := make(map[string]bool)
+					for _, mount := range request.HostConfig.Mounts {
+						switch mount.Target {
+						case "/app/web":
+							found[mount.Target] = filepath.Clean(mount.Source) == wantWeb && !mount.ReadOnly
+						case "/app/world":
+							found[mount.Target] = filepath.Clean(mount.Source) == wantWorld && mount.ReadOnly
+						}
+					}
+					if !found["/app/web"] || !found["/app/world"] || request.Image != bluemapsetup.ManagedWebappImage {
+						t.Errorf("wrong image or daemon binds: %+v", request)
+					}
+					_, _ = w.Write([]byte(`{"Id":"` + freshID + `"}`))
+				case strings.HasSuffix(r.URL.Path, "/containers/"+freshID+"/json"):
+					_ = json.NewEncoder(w).Encode(map[string]any{"Id": freshID, "Config": map[string]string{"Image": bluemapsetup.ManagedWebappImage},
+						"State":  map[string]string{"Status": "created"},
+						"Mounts": []map[string]any{{"Type": "bind", "Source": wantWeb, "Destination": "/app/web", "RW": true}}})
+				case strings.HasSuffix(r.URL.Path, "/start"):
+					starts.Add(1)
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer api.Close()
+			log := logger.New()
+			cli, err := docker.NewClient(strings.Replace(api.URL, "http://", "tcp://", 1), log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cli.Close() }()
+			manager := module.NewManager(store, cli, nil, &config.Config{}, nil, log)
+			svc := &ModuleService{store: store, docker: cli, storageResolver: resolver, moduleManager: manager, log: log,
+				enforcer: fakeModuleAuthorizer{allowCreate: true, allowStart: false}}
+			request := func(start, consent bool) *connect.Request[v1.CreateModuleRequest] {
+				return connect.NewRequest(&v1.CreateModuleRequest{Name: "BlueMap", ServerId: serverID, TemplateId: blueMapTemplateID,
+					StartImmediately: start, Metadata: map[string]string{blueMapManagedSignalKey: "true", blueMapConsentSignalKey: fmt.Sprint(consent)}})
+			}
+			if mode == "already created but unrecorded" {
+				response, err := svc.CreateModule(ctx, request(false, true))
+				if err != nil || response.Msg.Module.ContainerId != conflictID || creates.Load() != 0 || deletes.Load() != 0 || starts.Load() != 0 {
+					t.Fatalf("retry did not adopt the half-recorded immutable container without mutation: %v, %v", response, err)
+				}
+				return
+			}
+			if conflicts.Load() {
+				if err := manager.CreateAndStartModule(ctx, moduleID, false); err == nil ||
+					(mode == "owned conflicting container" && !errors.Is(err, docker.ErrManagedBlueMapImage)) {
+					t.Fatalf("incompatible adoption was not refused: %v", err)
+				}
+				if err := manager.RecreateModule(ctx, moduleID); (err != nil) != (mode == "foreign conflicting container") {
+					t.Fatalf("recreate selected the wrong conflict policy: %v", err)
+				}
+				if mode == "foreign conflicting container" {
+					if creates.Load() != 0 || deletes.Load() != 0 || starts.Load() != 0 {
+						t.Fatal("foreign container recovery mutated Docker")
+					}
+					return
+				}
+				if deletes.Load() != 1 {
+					t.Fatal("recreate did not remove the exact owned incompatible container")
+				}
+			} else {
+				if _, err := svc.CreateModule(ctx, request(true, true)); connect.CodeOf(err) != connect.CodePermissionDenied {
+					t.Fatalf("resume bypassed start authorization: %v", err)
+				}
+				if _, err := svc.CreateModule(ctx, request(false, false)); connect.CodeOf(err) != connect.CodeInvalidArgument {
+					t.Fatalf("resume bypassed explicit consent: %v", err)
+				}
+				if response, err := svc.CreateModule(ctx, request(false, true)); err != nil || response.Msg.Module.Id != moduleID {
+					t.Fatalf("explicit retry did not preserve the reserved module: %v, %v", response, err)
+				}
+				wait, cancel := context.WithTimeout(ctx, managedBlueMapTestLimit)
+				defer cancel()
+				if err := docker.WaitForServerTransition(wait, serverID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			row, err := store.GetModule(ctx, moduleID)
+			if err != nil || row.ContainerID != freshID || row.ManagedBlueMapWebapp != storage.BlueMapWebappReady || creates.Load() != 1 || starts.Load() != 0 {
+				t.Fatalf("first container was not recorded stopped exactly once: %+v, %v", row, err)
+			}
+			if _, err := store.ClearModuleContainerID(ctx, moduleID, freshID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.CreateModule(ctx, request(true, false)); err != nil || creates.Load() != 1 {
+				t.Fatalf("previously provisioned module did not keep ordinary adoption: %v", err)
+			}
+		})
 	}
 }
 
@@ -708,6 +897,8 @@ func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 					w.Header().Set("Api-Version", "1.45")
 				case strings.Contains(r.URL.Path, "/images/") && strings.HasSuffix(r.URL.Path, "/json"):
 					_, _ = w.Write([]byte(`{"Id":"sha256:fixture"}`))
+				case strings.HasSuffix(r.URL.Path, "/containers/json"):
+					_, _ = w.Write([]byte(`[]`))
 				case strings.HasSuffix(r.URL.Path, "/containers/create"):
 					var request struct{ Image string }
 					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {

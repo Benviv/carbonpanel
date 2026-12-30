@@ -948,7 +948,7 @@ func (s *ModuleService) CreateModule(ctx context.Context, req *connect.Request[v
 			return nil, blueMapConfigPrecondition(commitErr)
 		}
 		if module.ManagedBlueMapWebapp == storage.BlueMapWebappPending {
-			module.ManagedBlueMapWebapp = storage.BlueMapWebappReady
+			module.ManagedBlueMapWebapp = storage.BlueMapWebappAwaitingContainer
 		}
 	} else {
 		reservation := moduleReservation
@@ -982,7 +982,7 @@ func moduleLifecycleError(err error) error {
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("a staged update is applying to this server, or a backup restore is replacing its data; retry after it finishes"))
 	case errors.Is(err, module.ErrModuleLifecycleInFlight):
 		return connect.NewError(connect.CodeAborted, errors.New("another module lifecycle operation is in progress; retry"))
-	case errors.Is(err, docker.ErrManagedBlueMapWebMount), errors.Is(err, docker.ErrManagedBlueMapImage):
+	case errors.Is(err, docker.ErrManagedBlueMapWebMount), errors.Is(err, docker.ErrManagedBlueMapImage), errors.Is(err, docker.ErrManagedBlueMapContainerOwnership):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	default:
 		return connect.NewError(connect.CodeInternal, err)
