@@ -3,16 +3,233 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package logger
 
 import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"github.com/moby/moby/client"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+func TestLogStreamerWatchesSameContainerRestart(t *testing.T) {
+	ls := NewLogStreamer(nil, nil, 10)
+	const id = "game"
+	if err := ls.StartStreaming(id); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ls.StopStreaming(id) })
+	_, before := ls.WatchAvailability(id)
+	ls.StopStreaming(id)
+	select {
+	case <-before:
+	default:
+		t.Fatal("stopping the container did not wake its availability watcher")
+	}
+	unavailable, absent := ls.WatchAvailability(id)
+	if unavailable {
+		t.Fatal("a stopped container was shown as unavailable")
+	}
+	if err := ls.StartStreaming(id); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-absent:
+	case <-time.After(time.Second):
+		t.Fatal("the original availability watcher missed the restart without any log output")
+	}
+	for {
+		unavailable, changed := ls.WatchAvailability(id)
+		if unavailable {
+			return
+		}
+		select {
+		case <-changed:
+		case <-time.After(time.Second):
+			t.Fatal("the restarted container's unavailable state was not observed")
+		}
+	}
+}
+
+func TestLogStreamerReplaysTruncatedDockerRecord(t *testing.T) {
+	const stamp = "2026-01-01T12:00:00.123456789Z "
+	for _, tty := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tty=%t", tty), func(t *testing.T) {
+			var attempts atomic.Int32
+			ls := testDockerLogStreamer(t, tty, nil, func(w http.ResponseWriter, r *http.Request) {
+				if attempts.Add(1) == 1 {
+					writeTestDockerLog(t, w, tty, stamp+"first\n")
+					fragment := testDockerLogFrame(tty, stamp+"complete message\n")
+					_, _ = w.Write(fragment[:len(fragment)-5])
+					return
+				}
+				if since := r.URL.Query().Get("since"); since != "1767268800.123456789" {
+					t.Errorf("replay since = %q", since)
+				}
+				writeTestDockerLog(t, w, tty, stamp+"first\n")
+				writeTestDockerLog(t, w, tty, stamp+"complete message\n")
+			})
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+			_, _ = ls.followLogs(t.Context(), stream)
+			_, _ = ls.followLogs(t.Context(), stream)
+			if want := []string{"first", "complete message"}; !slices.Equal(logMessages(stream.logs), want) {
+				t.Fatalf("received %q, want %q", logMessages(stream.logs), want)
+			}
+		})
+	}
+}
+
+func TestLogStreamerFiniteReplayDeliversFinalUnterminatedRecord(t *testing.T) {
+	const stamp = "2026-01-01T12:00:00.123456789Z "
+	for _, tty := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tty=%t", tty), func(t *testing.T) {
+			var stopped atomic.Bool
+			ls := testDockerLogStreamer(t, tty, &stopped, func(w http.ResponseWriter, r *http.Request) {
+				if stopped.Load() && r.URL.Query().Get("since") != "1767268800.123456789" {
+					t.Errorf("finite replay did not use the last complete timestamp: %s", r.URL.RawQuery)
+				}
+				writeTestDockerLog(t, w, tty, stamp+"first\n")
+				// json-file preserves the lack of a newline on the final
+				// partial record emitted when the application's output closes.
+				writeTestDockerLog(t, w, tty, stamp+"final line from application")
+			})
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+			if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) {
+				t.Fatalf("first follow ended with retry=%v, error=%v", retry, err)
+			}
+			if got := logMessages(stream.logs); !slices.Equal(got, []string{"first"}) {
+				t.Fatalf("follow delivered an unconfirmed record: %q", got)
+			}
+			stopped.Store(true)
+			if retry, err := ls.followLogs(t.Context(), stream); retry || err != nil {
+				t.Fatalf("finite replay ended with retry=%v, error=%v", retry, err)
+			}
+			if got := logMessages(stream.logs); !slices.Equal(got, []string{"first", "final line from application"}) {
+				t.Fatalf("finite replay logs = %q", got)
+			}
+		})
+	}
+}
+
+func TestLogStreamerDockerRecordLimitAndContinuation(t *testing.T) {
+	const stamp = "2026-01-01T12:00:00.123456789Z "
+	const size, fragmentSize = 1 << 20, 16 << 10
+	for _, tty := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tty=%t", tty), func(t *testing.T) {
+			nearLimit := strings.Repeat("x", size-16)
+			fragmented := strings.Repeat("abc", fragmentSize/3) + stamp + "application content"
+			ls := testDockerLogStreamer(t, tty, nil, func(w http.ResponseWriter, _ *http.Request) {
+				// Bytes attributed to a framing prefix must not consume the payload limit.
+				writeTestDockerLog(t, w, tty, stamp+nearLimit+"\n")
+				for _, line := range []string{fragmented, strings.Repeat("x", size+1)} {
+					for len(line) > fragmentSize {
+						writeTestDockerLog(t, w, tty, stamp+line[:fragmentSize])
+						line = line[fragmentSize:]
+					}
+					writeTestDockerLog(t, w, tty, stamp+line+"\n")
+				}
+				writeTestDockerLog(t, w, tty, stamp+"after the oversized message\n")
+			})
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+			if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) {
+				t.Fatalf("complete follow ended with retry=%v, error=%v", retry, err)
+			}
+			if got := logMessages(stream.logs); !slices.Equal(got, []string{nearLimit, fragmented, "after the oversized message"}) {
+				var lengths []int
+				for _, line := range got {
+					lengths = append(lengths, len(line))
+				}
+				t.Fatalf("lengths %v, want [%d %d 27] with untouched payload", lengths, len(nearLimit), len(fragmented))
+			}
+			if stream.lastTimestampCount != 4 {
+				t.Fatalf("replay boundary consumed %d records, want 4", stream.lastTimestampCount)
+			}
+		})
+	}
+}
+
+func TestLogStreamerTerminalFailureRemainsUnavailable(t *testing.T) {
+	ls := testDockerLogStreamer(t, true, nil, http.NotFound)
+	const id = "game"
+	if err := ls.StartStreaming(id); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ls.StopStreaming(id) })
+	unavailable, changed := ls.WatchAvailability(id)
+	if !unavailable {
+		select {
+		case <-changed:
+		case <-time.After(time.Second):
+			t.Fatal("terminal failure did not notify the console")
+		}
+	}
+	if unavailable, _ := ls.WatchAvailability(id); !unavailable {
+		t.Fatal("a missing Docker log source was presented as available")
+	}
+}
+
+func logMessages(entries []*v1.LogEntry) []string {
+	messages := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		messages = append(messages, entry.GetMessage())
+	}
+	return messages
+}
+
+func testDockerLogStreamer(t *testing.T, tty bool, stopped *atomic.Bool, logs http.HandlerFunc) *LogStreamer {
+	t.Helper()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		running := stopped == nil || !stopped.Load()
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/json"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"Config":{"Tty":%t},"State":{"Running":%t}}`, tty, running)
+		case strings.HasSuffix(r.URL.Path, "/logs"):
+			if r.URL.Query().Get("timestamps") != "1" || (r.URL.Query().Get("follow") == "1") != running {
+				http.Error(w, "unexpected logs query", http.StatusBadRequest)
+				return
+			}
+			logs(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(api.Close)
+	dock, err := client.New(client.WithHost(api.URL), client.WithAPIVersion("1.45"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dock.Close() })
+	return NewLogStreamer(dock, nil, 10)
+}
+
+func testDockerLogFrame(tty bool, text string) []byte {
+	if tty {
+		return []byte(text)
+	}
+	var header [8]byte
+	header[0] = 1
+	binary.BigEndian.PutUint32(header[4:], uint32(len(text)))
+	return append(header[:], text...)
+}
+
+func writeTestDockerLog(t *testing.T, w io.Writer, tty bool, text string) {
+	t.Helper()
+	if _, err := w.Write(testDockerLogFrame(tty, text)); err != nil {
+		t.Error(err)
+	}
+}
 
 func TestLogStreamer_StopStreaming_FreesMemory(t *testing.T) {
 	log := New()

@@ -6,6 +6,7 @@ status: stable
 owners: [oss-runtime]
 code_refs:
   - pkg/logger/log_streamer.go
+  - pkg/logger/docker_log_records.go
   - internal/ws/hub.go
   - internal/ws/console_node_test.go
   - internal/docker/log_resolver.go
@@ -39,11 +40,12 @@ Fail-closed authentication is part of the same boundary. A terminal
 spinner and manual reconnect affordance, and exposes a distinct signed-out
 label rather than presenting a rejected token as a transport outage.
 
-A failed Docker follow retries on the owning node without replacing its
-buffer or subscribers. The cursor resumes at the last timestamp and counts
-records at the inclusive boundary. Unreadable placement retries rather than
-falling back to local Docker. Availability flags follow the current container
-and display outside log history. Stopping the stream cancels the Docker follow.
+A failed Docker follow retries on the owning node with the same buffer and
+subscribers. The cursor counts complete records at the inclusive timestamp, even
+if they exceed the payload limit after stripping Docker's fragment timestamps.
+Placement lookup failures retry on the owning node. Availability is separate
+from log history. Stopping cancels the follow, and watchers wake when the same
+container's stream restarts.
 
 # Verification
 

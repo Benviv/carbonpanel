@@ -712,7 +712,7 @@ one at https://mozilla.org/MPL/2.0/.
 							role="alert"
 							class="shrink-0 border-b border-border bg-background px-3 py-2 text-xs text-warning-text"
 						>
-							Docker log source unavailable. Retrying. Viewed logs remain available.
+							Docker log source unavailable. Viewed logs remain available.
 						</p>
 					{/if}
 					<!-- Terminal Output Stream: role=log is implicitly aria-live=polite -->

@@ -779,7 +779,7 @@ test('a Docker stream interruption keeps viewed logs and only warns for the disp
 
 		notify(server.id, true);
 		await settle();
-		assert.match(alerts(), /Docker log source unavailable/);
+		assert.match(alerts(), /Docker log source unavailable\. Viewed logs remain available\./);
 		assert.match(log() ?? '', /retained log/);
 
 		notify(server.id, false);

@@ -9,8 +9,8 @@
 package logger
 
 import (
-	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -48,6 +48,8 @@ type LogStreamer struct {
 	mu         sync.RWMutex
 	log        *Logger
 	maxEntries int
+	// Wakes availability watchers that are waiting for a stopped stream to return.
+	streamStarted chan struct{}
 
 	subscribers map[string]map[chan *v1.LogEntry]bool // containerID -> set of subscriber channels
 	subMu       sync.RWMutex                          // mutex for subscribers
@@ -81,6 +83,7 @@ func NewLogStreamer(dockerClient *client.Client, log *Logger, maxEntriesPerConta
 		streams:          make(map[string]*ContainerLogStream),
 		log:              log,
 		maxEntries:       maxEntriesPerContainer,
+		streamStarted:    make(chan struct{}),
 		subscribers:      make(map[string]map[chan *v1.LogEntry]bool),
 		containerAliases: make(map[string]string),
 	}
@@ -119,6 +122,8 @@ func (ls *LogStreamer) StartStreaming(containerID string) error {
 	stream.active = true
 	if stream.availabilityChanged == nil {
 		stream.availabilityChanged = make(chan struct{})
+		close(ls.streamStarted)
+		ls.streamStarted = make(chan struct{})
 	}
 	go ls.streamLogs(ctx, stream)
 
@@ -177,19 +182,22 @@ func (ls *LogStreamer) CleanupContainer(containerID string) {
 }
 
 // WatchAvailability returns the current state and a notification that it may
-// have changed. The notification is closed on a transition or stream removal.
+// have changed. If the stream is absent, the notification wakes the caller on stream creation.
 func (ls *LogStreamer) WatchAvailability(containerID string) (bool, <-chan struct{}) {
 	ls.subMu.RLock()
 	containerID = ls.resolveContainerIDLocked(containerID)
 	ls.subMu.RUnlock()
 	ls.mu.RLock()
+	defer ls.mu.RUnlock()
 	stream := ls.streams[containerID]
-	ls.mu.RUnlock()
 	if stream == nil {
-		return false, nil
+		return false, ls.streamStarted
 	}
 	stream.mu.RLock()
 	defer stream.mu.RUnlock()
+	if stream.availabilityChanged == nil {
+		return false, ls.streamStarted
+	}
 	return stream.unavailable, stream.availabilityChanged
 }
 
@@ -237,7 +245,13 @@ func (ls *LogStreamer) streamLogs(ctx context.Context, stream *ContainerLogStrea
 	const retryDelay = 2 * time.Second
 	for ctx.Err() == nil {
 		retry, err := ls.followLogs(ctx, stream)
-		if !retry || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		if !retry {
+			if err != nil {
+				stream.setUnavailable(true)
+			}
 			return
 		}
 		// An ordinary stop can end the follow body cleanly. Confirm that
@@ -299,24 +313,19 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 		logReader = pr
 	}
 
-	scanner := bufio.NewScanner(logReader)
-	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
-	for scanner.Scan() {
+	err = readDockerLogRecords(logReader, follow, func(line string, timestamp time.Time, oversized bool) error {
 		if ctx.Err() != nil {
-			return false, nil
+			return ctx.Err()
 		}
-		line := scanner.Text()
-		record, timestamp, ok := splitDockerLogTimestamp(line)
-		if ok {
-			line = record
+		if !timestamp.IsZero() {
 			if timestamp.Before(boundary) {
-				continue
+				return nil
 			}
 			// Docker's since cursor is inclusive. Count records at the
 			// boundary rather than treating identical messages as one.
 			if timestamp.Equal(boundary) && remaining > 0 {
 				remaining--
-				continue
+				return nil
 			}
 			switch {
 			case timestamp.After(stream.lastTimestamp):
@@ -328,11 +337,15 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 		} else {
 			timestamp = time.Now()
 		}
+		if oversized {
+			return nil
+		}
 
 		// Keep the last overwrite in progress lines with carriage returns.
+		line = strings.TrimSuffix(line, "\r")
 		line = line[strings.LastIndexByte(line, '\r')+1:]
 		if line == "" || ls.shouldFilterLine(line) {
-			continue
+			return nil
 		}
 
 		entry := &v1.LogEntry{
@@ -344,7 +357,7 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 		stream.mu.Lock()
 		if ctx.Err() != nil {
 			stream.mu.Unlock()
-			return false, nil
+			return ctx.Err()
 		}
 		stream.logs = append(stream.logs, entry)
 		if len(stream.logs) > stream.maxEntries {
@@ -356,24 +369,16 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 			ls.broadcast(stream.containerID, entry)
 		}
 		ls.mu.RUnlock()
-	}
+		return nil
+	})
 
-	if err := scanner.Err(); err != nil {
+	if !errors.Is(err, io.EOF) {
 		return true, err
 	}
 	if follow {
 		return true, io.EOF
 	}
 	return false, nil
-}
-
-func splitDockerLogTimestamp(line string) (string, time.Time, bool) {
-	head, message, found := strings.Cut(line, " ")
-	if !found {
-		return "", time.Time{}, false
-	}
-	timestamp, err := time.Parse(time.RFC3339Nano, head)
-	return message, timestamp, err == nil
 }
 
 // shouldFilterLine checks if a log line should be filtered
