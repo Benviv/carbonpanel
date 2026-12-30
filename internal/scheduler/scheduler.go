@@ -2471,6 +2471,7 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 	var currentHash string
 	var remoteHash string
 	var changedFiles []string
+	var copyOwed bool
 
 	if _, err := os.Stat(filepath.Join(cacheDir, ".git")); os.IsNotExist(err) {
 		// Initial clone
@@ -2519,6 +2520,11 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 				if delivered, err = deliveredModpackCommit(ctx, cacheDir, task.ID); err != nil {
 					return "", err
 				}
+			} else if refusedModpackCommit(cacheDir, task.ID) == currentHash {
+				// A run of this task moved the clone here and its copy did not happen.
+				// The record is stale when a copy of the commit was recorded since.
+				delivered, _ = deliveredModpackCommit(ctx, cacheDir, task.ID)
+				copyOwed = true
 			}
 			if delivered == currentHash {
 				return fmt.Sprintf("Modpack is up to date at commit %s (no updates)", currentHash[:min(8, len(currentHash))]), nil
@@ -2551,6 +2557,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		if currentHash == remoteHash {
 			updateSummary = fmt.Sprintf("Modpack commit %s was fetched earlier, with no record that this task staged it", remoteHash[:min(8, len(remoteHash))])
 		}
+		if copyOwed {
+			updateSummary = fmt.Sprintf("Modpack commit %s was fetched earlier, and its copy did not happen", remoteHash[:min(8, len(remoteHash))])
+		}
 	}
 
 	if hasUpdates {
@@ -2574,7 +2583,21 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			if err := recordDeliveredModpack(ctx, cacheDir, task.ID, remoteHash); err != nil {
 				s.log.Warn("ModpackTask %s: the next run will stage this commit again: %v", task.Name, err)
 			}
+			// The commit of an earlier copy that did not happen is in the batch now.
+			if err := clearRefusedModpack(cacheDir, task.ID); err != nil {
+				s.log.Warn("ModpackTask %s: %v", task.Name, err)
+			}
 			return updateSummary + "; staged into the open batch", nil
+		}
+
+		// The record of a copy that did not happen ends before the next copy starts,
+		// and a copy that fails writes it again. One that stayed would have every
+		// later run copy the commit again, so a copy that it asks for is not made.
+		if err := clearRefusedModpack(cacheDir, task.ID); err != nil {
+			if copyOwed {
+				return updateSummary, err
+			}
+			s.log.Warn("ModpackTask %s: %v", task.Name, err)
 		}
 
 		var createdSnapshot *storage.ServerSnapshot
@@ -2590,8 +2613,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			}
 		}
 
-		// Stage configuration updates if requested
-		if cfg.StageConfigUpdates {
+		// Stage configuration updates if requested. The run that fetched the commit
+		// wrote the manifest, and this one has no commit before it to compare with.
+		if cfg.StageConfigUpdates && !copyOwed {
 			stagedDir := filepath.Join(worldRoot, ".carbon-panel_modpack_staged")
 			_ = os.MkdirAll(stagedDir, 0755)
 			manifest := map[string]any{
@@ -2628,9 +2652,15 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			if cfg.AutoRollbackOnFailure && createdSnapshot != nil && s.snapshotEngine != nil {
 				_ = s.snapshotEngine.Rollback(ctx, server, createdSnapshot.ID)
 			}
+			// The clone is at the commit that was not copied, which the next run
+			// would take for up to date. After a rollback there is no clone.
+			if err := writeRefusedModpack(cacheDir, task.ID, remoteHash); err != nil && !errors.Is(err, os.ErrNotExist) {
+				s.log.Warn("ModpackTask %s: the commit that was not copied may read as up to date: %v", task.Name, err)
+			}
 			return out, syncErr
 		}
-		// Only a run that stages reads this, after the task is switched to that.
+		// A run that stages reads this, after the task is switched to that, and a
+		// run that finds an old record of a copy that did not happen.
 		if err := recordDeliveredModpack(ctx, cacheDir, task.ID, remoteHash); err != nil {
 			s.log.Warn("ModpackTask %s: this commit will be staged again if the task is switched to staging: %v", task.Name, err)
 		}

@@ -384,6 +384,68 @@ func forgetDeliveredModpack(ctx context.Context, cacheDir, taskID string) error 
 	return nil
 }
 
+// refusedModpackFile names the commit that a run of the task fetched and whose
+// copy into the live tree was refused or failed. The clone is at that commit by
+// then, so the task's next run would find nothing new. Only a run of that task
+// that copies reads the record.
+//
+// It is a file and no ref, overwritten in place at one length and never removed:
+// a backup archives the clone and fails when a file that it has listed is gone,
+// and Git stops at a ref whose commit a restore did not bring back.
+func refusedModpackFile(cacheDir, taskID string) (string, error) {
+	if !filepath.IsLocal(taskID) || taskID == "." || strings.ContainsAny(taskID, `/\`) {
+		return "", fmt.Errorf("modpack task id %q is no file name", taskID)
+	}
+	return filepath.Join(cacheDir, ".git", "carbon-panel-refused", taskID), nil
+}
+
+// refusedModpackCommit returns "" when the task has no record, and when the
+// record is cleared, cannot be read or is no commit id.
+func refusedModpackCommit(cacheDir, taskID string) string {
+	path, _ := refusedModpackFile(cacheDir, taskID)
+	record, _ := os.ReadFile(path)
+	if !fullCommit.Match(record) || strings.Trim(string(record), "0") == "" {
+		return ""
+	}
+	return string(record)
+}
+
+// overwriteModpackFile syncs, so that a record that is cleared before a copy
+// stays cleared. It is a variable so that a test can make it fail.
+var overwriteModpackFile = func(path, value string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteAt([]byte(value), 0)
+	return errors.Join(err, f.Sync(), f.Close())
+}
+
+// writeRefusedModpack fails with os.ErrNotExist when a rollback has left no clone.
+func writeRefusedModpack(cacheDir, taskID, value string) error {
+	path, err := refusedModpackFile(cacheDir, taskID)
+	if err == nil && !fullCommit.MatchString(value) {
+		err = fmt.Errorf("%q is no commit id", value)
+	}
+	if err != nil {
+		return err
+	}
+	_ = os.Mkdir(filepath.Dir(path), 0o750)
+	return overwriteModpackFile(path, value)
+}
+
+// clearRefusedModpack does nothing for a task without a record.
+func clearRefusedModpack(cacheDir, taskID string) error {
+	refused := refusedModpackCommit(cacheDir, taskID)
+	if refused == "" {
+		return nil
+	}
+	if err := writeRefusedModpack(cacheDir, taskID, strings.Repeat("0", len(refused))); err != nil {
+		return fmt.Errorf("clear the record of the modpack commit that was not copied: %w", err)
+	}
+	return nil
+}
+
 // ValidateModpackUpdateConfigJSON parses a modpack-update task config JSON and
 // validates its git source coordinates. Exported so the task RPC service can
 // reject a hostile config at create/update time with a clear InvalidArgument,
