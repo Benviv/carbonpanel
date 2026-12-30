@@ -42,6 +42,10 @@ itself.
 - A row that was read before a long step can be out of date when the step ends.
   Save only the columns that the step changed, as `UpdateServerFields` and
   `MoveServerToNode` do.
+- `UpdateServer` saves only the fields it changes, on the rows as they are then.
+  It saves nothing and answers `aborted` if it sets the version, loader, loader
+  build or modpack and one of the first three has changed since it read the
+  server, or if it needs a recreation and the proxy was switched on or off.
 - `GetServerConfig` in the config service writes only to repair: when the config
   is missing, or its type, version, port or player limit is not the server's.
 - A server moves to a node only while the node's row is there, and a node is

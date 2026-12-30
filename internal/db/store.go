@@ -494,21 +494,21 @@ func (s *Store) SaveSyncedServerConfig(ctx context.Context, config *ServerConfig
 
 // UpdateServerConfigMemory updates memory settings in ServerConfig
 func (s *Store) UpdateServerConfigMemory(ctx context.Context, serverID string, memory int) error {
-	config, err := s.GetServerConfig(ctx, serverID)
-	if err != nil {
+	if _, err := s.GetServerConfig(ctx, serverID); err != nil {
 		return err
 	}
+	_, err := s.ChangeServerConfig(ctx, serverID, func(config *ServerConfig) error {
+		// Update memory and max memory dynamically with headroom (MINE-4)
+		alloc := utils.CalculateMemoryAllocation(memory)
+		config.MaxMemory = &alloc.MaxMemoryStr
+		config.InitMemory = &alloc.InitMemoryStr
 
-	// Update memory and max memory dynamically with headroom (MINE-4)
-	alloc := utils.CalculateMemoryAllocation(memory)
-	config.MaxMemory = &alloc.MaxMemoryStr
-	config.InitMemory = &alloc.InitMemoryStr
-
-	if config.Memory != nil {
-		config.Memory = &alloc.MaxMemoryStr
-	}
-
-	return s.SaveServerConfig(ctx, config)
+		if config.Memory != nil {
+			config.Memory = &alloc.MaxMemoryStr
+		}
+		return nil
+	})
+	return err
 }
 
 // ClearEphemeralConfigFields clears all ephemeral configuration fields
