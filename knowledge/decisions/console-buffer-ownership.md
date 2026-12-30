@@ -40,12 +40,13 @@ Fail-closed authentication is part of the same boundary. A terminal
 spinner and manual reconnect affordance, and exposes a distinct signed-out
 label rather than presenting a rejected token as a transport outage.
 
-A failed Docker follow retries on the owning node with the same buffer and
-subscribers. The cursor counts complete records at the inclusive timestamp, even
-if they exceed the payload limit after stripping Docker's fragment timestamps.
+Docker follow retries on the owning node with the same buffer and subscribers.
+The inclusive cursor counts complete records, including oversized ones.
+The first interrupted timestamp can anchor replay with zero consumed records.
+Without a usable timestamp the retry still asks for the latest 100 entries.
 Placement lookup failures retry on the owning node. Availability is separate
-from log history. Stopping cancels the follow, and watchers wake when the same
-container's stream restarts.
+from history. Stop cancels follow. A start during finite replay requests a fresh
+inspection. Watchers wake when a stopped stream returns.
 
 # Verification
 

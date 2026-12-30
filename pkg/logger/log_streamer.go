@@ -25,12 +25,13 @@ import (
 
 // ContainerLogStream manages log streaming for a single container
 type ContainerLogStream struct {
-	containerID string
-	logs        []*v1.LogEntry
-	mu          sync.RWMutex
-	maxEntries  int
-	cancelFunc  context.CancelFunc
-	active      bool
+	containerID  string
+	logs         []*v1.LogEntry
+	mu           sync.RWMutex
+	maxEntries   int
+	cancelFunc   context.CancelFunc
+	active       bool
+	startPending bool
 
 	// Availability is separate from the buffered log records.
 	unavailable         bool
@@ -114,6 +115,7 @@ func (ls *LogStreamer) StartStreaming(containerID string) error {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
 	if stream.active {
+		stream.startPending = true
 		return nil
 	}
 
@@ -233,15 +235,26 @@ func (ls *LogStreamer) clientForContainer(ctx context.Context, containerID strin
 	return local, nil
 }
 
-// streamLogs keeps the same buffer and subscribers through a failed follow
-// request. A stopped container's finite replay ends the worker normally.
+// streamLogs coalesces starts during a replay into a fresh Docker inspection.
 func (ls *LogStreamer) streamLogs(ctx context.Context, stream *ContainerLogStream) {
-	defer func() {
+	for {
+		ls.followUntilIdle(ctx, stream)
 		stream.mu.Lock()
-		stream.active = false
+		// A concurrent start either asks this worker to continue or sees
+		// active=false and starts a new worker after we release the lock.
+		continueFollowing := ctx.Err() == nil && stream.startPending
+		stream.startPending = false
+		stream.active = continueFollowing
 		stream.mu.Unlock()
-	}()
+		if !continueFollowing {
+			return
+		}
+	}
+}
 
+// followUntilIdle keeps the same buffer and subscribers through a failed follow
+// request. A stopped container's finite replay ends the follow normally.
+func (ls *LogStreamer) followUntilIdle(ctx context.Context, stream *ContainerLogStream) {
 	const retryDelay = 2 * time.Second
 	for ctx.Err() == nil {
 		retry, err := ls.followLogs(ctx, stream)
@@ -313,7 +326,7 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 		logReader = pr
 	}
 
-	err = readDockerLogRecords(logReader, follow, func(line string, timestamp time.Time, oversized bool) error {
+	incompleteTimestamp, err := readDockerLogRecords(logReader, follow, func(line string, timestamp time.Time, oversized bool) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -371,6 +384,11 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 		ls.mu.RUnlock()
 		return nil
 	})
+	if ctx.Err() == nil && stream.lastTimestamp.IsZero() && !incompleteTimestamp.IsZero() {
+		// Anchor a first interrupted record without counting it as consumed.
+		// Once a cursor exists, resume from it to cover every undelivered line.
+		stream.lastTimestamp = incompleteTimestamp
+	}
 
 	if !errors.Is(err, io.EOF) {
 		return true, err

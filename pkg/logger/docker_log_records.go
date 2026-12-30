@@ -23,7 +23,8 @@ const (
 
 // readDockerLogRecords uses only bounded space per logical line. Complete
 // oversized lines still reach the cursor, which must advance beyond them.
-func readDockerLogRecords(src io.Reader, follow bool, record func(string, time.Time, bool) error) error {
+// An incomplete final record can return its timestamp without being delivered.
+func readDockerLogRecords(src io.Reader, follow bool, record func(string, time.Time, bool) error) (time.Time, error) {
 	reader := bufio.NewReader(src)
 	var line []byte
 	oversized := false
@@ -51,13 +52,14 @@ func readDockerLogRecords(src io.Reader, follow bool, record func(string, time.T
 				message = string(payload)
 			}
 			if err := record(message, timestamp, oversized); err != nil {
-				return err
+				return time.Time{}, err
 			}
 			line = line[:0]
 			oversized = false
 		}
 		if err != nil {
-			return err
+			_, incompleteTimestamp := dockerLogPayload(line)
+			return incompleteTimestamp, err
 		}
 	}
 }
