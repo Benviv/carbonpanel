@@ -1204,10 +1204,8 @@ func (o *PackwizOperations) Deploy(ctx context.Context, packID, serverID, mode s
 	}
 
 	// Align Minecraft version and mod loader
-	oldMCVersion, oldModLoader := server.MCVersion, server.ModLoader
 	server.MCVersion = pack.MCVersion
 	server.ModLoader = storage.ModLoader(strings.ToLower(pack.ModLoader))
-	runtimeChanged := oldMCVersion != server.MCVersion || oldModLoader != server.ModLoader
 	deployed := storage.ServerRuntime{MCVersion: server.MCVersion, ModLoader: server.ModLoader}
 
 	if mode == "sync" {
@@ -1285,10 +1283,8 @@ func (o *PackwizOperations) Deploy(ctx context.Context, packID, serverID, mode s
 			}
 		}
 
-		if runtimeChanged {
-			if previous, err = o.store.SetServerRuntime(ctx, server.ID, deployed, nil); err != nil {
-				return DeployPackResult{}, runtimeWritePackwizError(err)
-			}
+		if previous, err = o.store.SetServerRuntime(ctx, server.ID, deployed, nil); err != nil {
+			return DeployPackResult{}, runtimeWritePackwizError(err)
 		}
 
 		result, err = o.manager.BakeToServerContentThrough(ctx, packID,
@@ -1297,7 +1293,7 @@ func (o *PackwizOperations) Deploy(ctx context.Context, packID, serverID, mode s
 		)
 		if err != nil {
 			reason := fmt.Sprintf("failed to bake to server: %v", err)
-			if runtimeChanged {
+			if !previous.SameAs(deployed) {
 				reason += o.restoreRuntime(ctx, server.ID, deployed, previous, err)
 			}
 			return DeployPackResult{}, packwizError(http.StatusInternalServerError, "%s", reason)
@@ -1328,20 +1324,23 @@ func (o *PackwizOperations) Deploy(ctx context.Context, packID, serverID, mode s
 			levelName = props.GetString("level-name", "")
 		}
 
-		if runtimeChanged {
-			if previous, err = o.store.SetServerRuntime(ctx, server.ID, deployed, nil); err != nil {
-				return DeployPackResult{}, runtimeWritePackwizError(err)
-			}
+		if previous, err = o.store.SetServerRuntime(ctx, server.ID, deployed, nil); err != nil {
+			return DeployPackResult{}, runtimeWritePackwizError(err)
 		}
 
 		result, err = o.manager.BakeToServerContent(packID, modsDir, minecraft.GetDatapacksPath(dataRoot, levelName))
 		if err != nil {
 			reason := fmt.Sprintf("failed to bake to server: %v", err)
-			if runtimeChanged {
+			if !previous.SameAs(deployed) {
 				reason += o.restoreRuntime(ctx, server.ID, deployed, previous, err)
 			}
 			return DeployPackResult{}, packwizError(http.StatusInternalServerError, "%s", reason)
 		}
+	}
+
+	note, err := o.checkBakedRuntime(ctx, server.ID, deployed)
+	if err != nil {
+		return DeployPackResult{}, err
 	}
 
 	installed := []string{fmt.Sprintf("%d mod(s)", result.Mods)}
@@ -1352,6 +1351,7 @@ func (o *PackwizOperations) Deploy(ctx context.Context, packID, serverID, mode s
 	if result.ClientOnly > 0 {
 		message += fmt.Sprintf("; %d client-side item(s) ship through packwiz sync or an export", result.ClientOnly)
 	}
+	message += note
 
 	return DeployPackResult{
 		Mode:       "bake",
@@ -1394,6 +1394,34 @@ func runtimeWritePackwizError(err error) error {
 		return packwizError(http.StatusNotFound, "server not found")
 	}
 	return packwizError(http.StatusInternalServerError, "failed to update server: %v", err)
+}
+
+// checkBakedRuntime reports a server that another request changed or deleted
+// while the pack was installed. A newer version and loader are kept. If the
+// server cannot be read, the bake still succeeded and note asks for the check.
+func (o *PackwizOperations) checkBakedRuntime(ctx context.Context, serverID string, deployed storage.ServerRuntime) (note string, err error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	now, err := o.store.GetServer(ctx, serverID)
+	if errors.Is(err, storage.ErrServerNotFound) {
+		return "", packwizError(http.StatusNotFound, "server not found")
+	}
+	if err != nil {
+		if o.log != nil {
+			o.log.Error("packwiz bake: failed to read server %s after the bake: %v", serverID, err)
+		}
+		return fmt.Sprintf("; the server could not be read again, so check that it still has Minecraft %s and the %s loader",
+			deployed.MCVersion, deployed.ModLoader), nil
+	}
+	if deployed.SameAs(storage.ServerRuntime{MCVersion: now.MCVersion, ModLoader: now.ModLoader}) {
+		return "", nil
+	}
+	if o.log != nil {
+		o.log.Warn("packwiz bake: server %s was changed to %q %q while a pack for %q %q was installed",
+			serverID, now.MCVersion, now.ModLoader, deployed.MCVersion, deployed.ModLoader)
+	}
+	return "", packwizError(http.StatusConflict, "the pack was installed, but the server was changed to Minecraft %s and the %s loader meanwhile, "+
+		"and the pack is for Minecraft %s and %s; deploy again to use the pack's", now.MCVersion, now.ModLoader, deployed.MCVersion, deployed.ModLoader)
 }
 
 func (o *PackwizOperations) restoreRuntime(ctx context.Context, serverID string, deployed, previous storage.ServerRuntime, bakeErr error) (note string) {

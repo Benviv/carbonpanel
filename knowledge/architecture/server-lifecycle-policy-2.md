@@ -38,8 +38,8 @@ back, and a later bake that fails restores the values it left.
 
 A deploy does not hold the lifecycle transition, which would refuse a stop or a
 backup for as long as a bake runs, so it saves no row it read earlier. A sync,
-and a bake that changes the runtime, write the Minecraft version and mod loader
-of the server row in one transaction with the type and version in the server
+and a bake unless the server then has the pack's version and loader, write both
+on the server row in one transaction with the type and version in the server
 config. A sync also sets the packwiz URL there; a bake also copies the port and
 player limit from the server row. The deploy leaves every other setting as it is
 at that point. This does not protect the deploy: a request that read the server
@@ -51,8 +51,9 @@ A bake that fails puts back the version and loader it replaced, but only if the
 server still has the ones it wrote, and copies the port and player limit again.
 It does so even if its client has left by then. If that write fails, it is not
 tried again and the store's error is logged. Unless the server is found gone, or
-is read as having another version or loader, the answer adds to the bake error
-that they could not be put back and what the deploy set them to. A later deploy
-does not repeat this. On a transport node, a bake whose client leaves during the
-downloads skips the ones that are left and does not count as failed, so it puts
-nothing back.
+is read as having another version or loader, the answer adds that they could not
+be put back and what the deploy set them to. A later deploy does not repeat
+this. On a transport node, a bake whose client leaves during the downloads skips
+the ones that are left and does not count as failed, so it puts nothing back.
+A bake that succeeds reads the server again. If another request changed the
+version or loader since, that change stays and the answer is 409.

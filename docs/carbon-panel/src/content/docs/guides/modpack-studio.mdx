@@ -191,6 +191,10 @@ Bake resolves the world folder from `level-name` in `server.properties`
 so bake reports them as client-only instead of writing them to the server; use
 sync mode or an export to deliver them.
 
+If the server's Minecraft version or mod loader is changed while a bake runs,
+the change stays and the bake reports it. The pack's files are in the server by
+then, so deploy again, or go back to a version and loader that fit them.
+
 CurseForge manifest imports retain the project and file IDs. If a server-side
 entry has no direct download URL, Bake stops before it changes the target server
 and identifies the entry by those IDs. Deploy the original pack from the

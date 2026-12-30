@@ -28,7 +28,8 @@ func (r ServerRuntime) SameAs(other ServerRuntime) bool {
 
 // SetServerRuntime stores runtime on the server and its config. With packwizURL
 // set it also stores that on the config. Without it, the config also takes the
-// server's port and player limit. If the loader changes, the pinned loader build
+// server's port and player limit, and nothing is written if the server already
+// has that version and loader. If the loader changes, the pinned loader build
 // changes to the one in runtime, which clears it when that is empty. It returns
 // the runtime it replaced, read in the same transaction, so that
 // RestoreServerRuntime can put it back.
@@ -68,6 +69,9 @@ func (s *Store) writeServerRuntime(ctx context.Context, id string, expected *Ser
 		}
 		previous = ServerRuntime{MCVersion: server.MCVersion, ModLoader: server.ModLoader, LoaderVersion: server.LoaderVersion}
 		if expected != nil && !previous.SameAs(*expected) {
+			return nil
+		}
+		if expected == nil && packwizURL == nil && previous.SameAs(next) {
 			return nil
 		}
 		columns := map[string]any{"mc_version": next.MCVersion, "mod_loader": next.ModLoader}

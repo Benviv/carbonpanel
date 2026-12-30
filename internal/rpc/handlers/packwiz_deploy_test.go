@@ -63,6 +63,7 @@ func testAdminContext(ctx context.Context) context.Context {
 
 func newDeployFixture(t *testing.T, transport bool) *deployFixture {
 	t.Helper()
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1") // for the pack's download
 	f := &deployFixture{}
 	// A database file, as in production: the requests here overlap, and an
 	// in-memory database locks differently.
@@ -409,6 +410,128 @@ func TestPackwizDeployToAServerThatAlreadyMatches(t *testing.T) {
 			require.Equal(t, wantCfg, cfg)
 		})
 	}
+}
+
+// Another request changes the version and loader after the deploy read a server
+// that already matched the pack. The bake sets the pack's again before it
+// installs anything, and a bake that fails puts the other request's back.
+func TestPackwizBakeComparesTheRuntimeWhenItWrites(t *testing.T) {
+	for _, transport := range []bool{false, true} {
+		for _, fail := range []bool{false, true} {
+			t.Run(fmt.Sprintf("transport %v, fails %v", transport, fail), func(t *testing.T) {
+				ctx := context.Background()
+				f := newDeployFixture(t, transport)
+				f.server.MCVersion, f.server.ModLoader = "1.21.1", storage.ModLoaderNeoForge
+				require.NoError(t, f.store.UpdateServer(ctx, f.server))
+				f.afterRead(t, func() {
+					server, _ := f.read(t)
+					server.MCVersion, server.ModLoader = "1.21.4", storage.ModLoaderQuilt
+					require.NoError(t, f.store.UpdateServer(ctx, server))
+				})
+				code, version, loader := http.StatusOK, "1.21.1", storage.ModLoaderNeoForge
+				if fail {
+					code, version, loader = http.StatusInternalServerError, "1.21.4", storage.ModLoaderQuilt
+					f.failDeploy(t, "bake", nil)
+				}
+
+				rec := f.deploy(t, "bake")
+				require.Equal(t, code, rec.Code, rec.Body.String())
+				got, cfg := f.read(t)
+				require.Equal(t, version, got.MCVersion)
+				require.Equal(t, loader, got.ModLoader)
+				require.Equal(t, version, *cfg.Version)
+				require.Equal(t, storage.NormalizeModLoaderForType(loader), *cfg.Type)
+			})
+		}
+	}
+}
+
+// A bake that replaced no version and loader has none to put back, so its
+// answer does not say that they could not be.
+func TestPackwizBakeThatFailsOnAServerThatMatches(t *testing.T) {
+	for _, transport := range []bool{false, true} {
+		t.Run(fmt.Sprintf("transport %v", transport), func(t *testing.T) {
+			f := newDeployFixture(t, transport)
+			f.server.MCVersion, f.server.ModLoader = "1.21.1", storage.ModLoaderNeoForge
+			require.NoError(t, f.store.UpdateServer(context.Background(), f.server))
+			locked, _ := f.refuseWrites(t)
+			// The comparison takes the write lock. After that the pack is gone,
+			// so the bake fails, and so would every later write.
+			require.NoError(t, f.store.DB().Callback().Update().After("gorm:update").Register("test:fail_later", func(tx *gorm.DB) {
+				if tx.Statement.Table == "servers" && !locked.Swap(true) {
+					require.NoError(t, f.mgr.DeletePack(f.pack.ID))
+				}
+			}))
+
+			rec := f.deploy(t, "bake")
+			require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), "failed to bake to server")
+			require.NotContains(t, rec.Body.String(), "put back")
+		})
+	}
+}
+
+// Another request changes or deletes the server while the bake installs the
+// pack. Its change is kept, and the answer says so instead of success. A server
+// that cannot be read after the bake does not make the bake a failure.
+func TestPackwizBakeReadsTheServerAgainWhenItEnds(t *testing.T) {
+	ctx := context.Background()
+	const changed = "the pack was installed, but the server was changed to Minecraft %s and the %s loader meanwhile, " +
+		"and the pack is for Minecraft 1.21.1 and neoforge; deploy again to use the pack's"
+	setRuntime := func(version, loader string) func(*testing.T, *deployFixture, *atomic.Bool) {
+		return func(t *testing.T, f *deployFixture, _ *atomic.Bool) {
+			require.NoError(t, f.store.UpdateServerFields(ctx, f.server.ID, map[string]any{"mc_version": version, "mod_loader": loader}))
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		during func(t *testing.T, f *deployFixture, unreadable *atomic.Bool)
+		code   int
+		body   string
+		logged string
+	}{
+		{"changed", setRuntime("1.21.4", "quilt"), http.StatusConflict, fmt.Sprintf(changed, "1.21.4", "quilt"),
+			`WARN: packwiz bake: server srv-deploy was changed to "1.21.4" "quilt" while a pack for "1.21.1" "neoforge" was installed`},
+		{"only the version changed", setRuntime("1.21.4", "neoforge"), http.StatusConflict, fmt.Sprintf(changed, "1.21.4", "neoforge"), "WARN: packwiz bake"},
+		{"only the loader changed", setRuntime("1.21.1", "quilt"), http.StatusConflict, fmt.Sprintf(changed, "1.21.1", "quilt"), "WARN: packwiz bake"},
+		{"deleted", func(t *testing.T, f *deployFixture, _ *atomic.Bool) {
+			require.NoError(t, f.store.DeleteServer(ctx, f.server.ID))
+		}, http.StatusNotFound, "server not found", ""},
+		{"unreadable", func(_ *testing.T, _ *deployFixture, unreadable *atomic.Bool) { unreadable.Store(true) }, http.StatusOK,
+			"; the server could not be read again, so check that it still has Minecraft 1.21.1 and the neoforge loader",
+			"ERROR: packwiz bake: failed to read server srv-deploy after the bake: disk I/O error"},
+	} {
+		for _, transport := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, transport %v", tc.name, transport), func(t *testing.T) {
+				f := newDeployFixture(t, transport)
+				_, unreadable := f.refuseWrites(t)
+				f.onDownload = func() { tc.during(t, f, unreadable) }
+
+				rec := f.deploy(t, "bake")
+				unreadable.Store(false)
+				require.Equal(t, tc.code, rec.Code, rec.Body.String())
+				require.Contains(t, rec.Body.String(), tc.body)
+				require.Contains(t, strings.Join(f.handler.log.GetRecentLogs(), "\n"), tc.logged)
+			})
+		}
+	}
+}
+
+// The server is also read again for a client that has left, so that the panel
+// log says that the server was changed.
+func TestPackwizBakeReadsTheServerAgainAfterTheClientLeaves(t *testing.T) {
+	f := newDeployFixture(t, false)
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	f.onDownload = func() {
+		require.NoError(t, f.store.UpdateServerFields(context.Background(), f.server.ID, map[string]any{"mod_loader": "quilt"}))
+		leave()
+	}
+
+	rec := f.deployWith(t, ctx, "bake")
+	require.ErrorIs(t, ctx.Err(), context.Canceled, "the mod was not downloaded")
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.Contains(t, strings.Join(f.handler.log.GetRecentLogs(), "\n"), `was changed to "1.21.1" "quilt"`)
 }
 
 func TestPackwizBakeRollsBackAfterTheClientLeaves(t *testing.T) {
