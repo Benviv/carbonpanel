@@ -1176,7 +1176,14 @@ func (o *PackwizOperations) Deploy(ctx context.Context, packID, serverID, mode s
 
 	server, err := o.store.GetServer(ctx, serverID)
 	if err != nil {
-		return DeployPackResult{}, packwizError(http.StatusNotFound, "server not found")
+		// Only a row that is gone is a server that does not exist.
+		if errors.Is(err, storage.ErrServerNotFound) {
+			return DeployPackResult{}, packwizError(http.StatusNotFound, "server not found")
+		}
+		if o.log != nil && ctx.Err() == nil {
+			o.log.Error("Failed to get server: %v", err)
+		}
+		return DeployPackResult{}, packwizError(http.StatusInternalServerError, "failed to get server")
 	}
 
 	if _, err := o.store.GetServerConfig(ctx, serverID); err != nil {

@@ -8,6 +8,7 @@ package services
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -173,6 +174,19 @@ func TestPackwizDeployPackEnforcesServerUpdateOnHTTPAndConnect(t *testing.T) {
 	httpHandler.ServeHTTP(recAllow, reqAllow)
 	if recAllow.Code != http.StatusOK {
 		t.Fatalf("modpack_deployer HTTP deploy status=%d body=%s, want 200", recAllow.Code, recAllow.Body.String())
+	}
+
+	// A read of the server that fails is not a missing server over Connect.
+	// These operations have no logger to give its cause to.
+	unlogged := handlers.NewPackwizOperations(mgr)
+	unlogged.SetStore(store)
+	unlogged.SetEnforcer(enforcer)
+	failReadsOf(t, store, "servers", errors.New("database is locked"))
+	_, err = NewPackwizService(unlogged).DeployPack(deployerCtx, connect.NewRequest(&v1.DeployPackRequest{
+		PackId: pack.ID, ServerId: "srv-target", Mode: "sync",
+	}))
+	if err == nil || err.Error() != "internal: failed to get server" {
+		t.Fatalf("DeployPack after a failed server read: %v, want internal: failed to get server", err)
 	}
 }
 
