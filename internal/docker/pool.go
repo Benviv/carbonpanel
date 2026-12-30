@@ -30,8 +30,15 @@ var ErrDaemonIdentity = errors.New("docker: daemon identity mismatch")
 var errManagedAgentEndpoint = errors.New("node requires managed agent control")
 
 func requiresManagedAgent(node *models.Node) bool {
-	// Enrollment does not replace a previously configured Docker endpoint.
-	return strings.HasPrefix(node.Host, models.NodeAgentEndpointPrefix)
+	host := strings.TrimSpace(node.Host)
+	if strings.HasPrefix(host, models.NodeAgentEndpointPrefix) {
+		return true
+	}
+	// A fresh pending reservation cannot use stale endpoint metadata. A
+	// configured Docker endpoint remains usable during re-enrollment after a claim.
+	missingEndpoint := host == "" && !node.IsLocal
+	return node.Transport == models.NodeTransportManagedAgent && node.EnrollmentState == models.NodeEnrollmentStatePending &&
+		(missingEndpoint || node.CredentialGeneration <= 0 || strings.TrimSpace(node.KeyFingerprint) == "")
 }
 
 // pingDocker and readDaemonIdentity are the live daemon calls PingNode makes.

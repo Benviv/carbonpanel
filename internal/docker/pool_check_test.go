@@ -211,8 +211,17 @@ func TestClientPoolUsesConfiguredEndpointDuringReenrollment(t *testing.T) {
 	require.Equal(t, models.NodeTransportManagedAgent, pending.Transport)
 	require.Equal(t, models.NodeEnrollmentStatePending, pending.EnrollmentState)
 	require.Equal(t, host, pending.Host)
+	require.EqualValues(t, 1, pending.CredentialGeneration)
+	require.Equal(t, "fixture-key", pending.KeyFingerprint)
 	require.NotNil(t, pending.LastHeartbeat)
 	require.True(t, previousHealth.LastHeartbeat.Equal(*pending.LastHeartbeat))
+	t.Run("blank Docker endpoint", func(t *testing.T) {
+		withoutEndpoint := *pending
+		withoutEndpoint.Host = ""
+		require.True(t, requiresManagedAgent(&withoutEndpoint))
+		withoutEndpoint.IsLocal = true
+		require.False(t, requiresManagedAgent(&withoutEndpoint))
+	})
 
 	cached, err := pool.GetClientStrictContext(ctx, node.ID)
 	require.NoError(t, err)

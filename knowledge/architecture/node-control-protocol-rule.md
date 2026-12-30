@@ -46,8 +46,8 @@ and dispatch outcomes are defined for the agent path.
 - `CreateEnrollment` normally requires an existing node. An operator can set
   `register_new_node` to atomically reserve the retained first-boot ID and
   unique label with the pending enrollment. Direct Docker excludes `agent://`
-  endpoints. Configured Docker endpoints remain usable during enrollment.
-  Settings and Docker TLS credential clears preserve enrollment state.
+  and pending managed rows without prior claim metadata. Configured Docker
+  endpoints remain usable. Settings and TLS clears preserve enrollment state.
 - Capability negotiation and an explicit supported-version range gate
   operations. Version skew is an `UPGRADE_REQUIRED` outcome, not silent
   degradation.
