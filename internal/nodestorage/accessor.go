@@ -287,11 +287,16 @@ func MapDataPath(node NodeInfo, dataRoot string, resolvers ...*Resolver) (string
 		}
 		return nodeDataRoot(node, dataRoot), nil
 	}
-	root := sharedStorageRoot(node)
-	if root == "" {
-		return "", fmt.Errorf("%w: %q", ErrUnavailable, node.Name)
+	dir, err := sharedDataDir(node, dataRoot)
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(root, filepath.Base(dataRoot)), nil
+	root, err := openVerifiedSharedStorage(node)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	return filepath.Join(root.Name(), dir), nil
 }
 
 // relUnder returns the cleaned path of p relative to dataRoot. It reports
@@ -339,23 +344,20 @@ func NodePath(node NodeInfo, dataRoot, p string) string {
 
 // EnsureDataRoot resolves the mapped data root like MapDataPath and creates
 // the server directory under it when missing, so restore can target a fresh
-// directory on shared storage. The controller-side storage root itself must
-// already exist: creating it could hide a missing mount and silently store
-// server data on the controller's local disk.
+// directory. For shared storage it creates the directory through the same
+// open mount that passed the node identity check.
 func EnsureDataRoot(node NodeInfo, dataRoot string, resolvers ...*Resolver) (string, error) {
+	if !node.IsLocal && !RequiresRemoteTransport(node) {
+		accessor, err := openSharedDataRoot(node, dataRoot, true)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = accessor.Close() }()
+		return accessor.Root(), nil
+	}
 	mapped, err := MapDataPath(node, dataRoot, resolvers...)
 	if err != nil {
 		return "", err
-	}
-	if !node.IsLocal && !RequiresRemoteTransport(node) {
-		mount := sharedStorageRoot(node)
-		if fi, serr := os.Stat(mount); serr != nil || !fi.IsDir() {
-			return "", fmt.Errorf("%w: controller storage root %q for node %q is not accessible", ErrUnavailable, mount, node.Name)
-		}
-		if err := os.MkdirAll(mapped, 0o755); err != nil {
-			return "", fmt.Errorf("create data root for node %q: %w", node.Name, err)
-		}
-		return mapped, nil
 	}
 	if node.IsLocal {
 		if err := os.MkdirAll(mapped, 0o755); err != nil {
@@ -383,11 +385,11 @@ func (r *Resolver) ForNode(ctx context.Context, node NodeInfo, dataRoot string) 
 		}
 		return t.Open(ctx, node, dataRoot)
 	}
-	mapped, err := EnsureDataRoot(node, dataRoot)
+	accessor, err := openSharedDataRoot(node, dataRoot, true)
 	if err != nil {
 		return nil, err
 	}
-	return NewLocal(mapped)
+	return accessor, nil
 }
 
 // IsUnavailable reports whether err is the typed remote-node refusal.

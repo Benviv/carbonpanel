@@ -21,6 +21,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/config"
 	"github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 )
 
@@ -418,6 +419,7 @@ func TestCollectDiskUsageMeasuresTheSharedStorageMount(t *testing.T) {
 	if err := os.MkdirAll(mappedWorld, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	testmount.Mark(t, mount, "remote-shared")
 	if err := os.WriteFile(filepath.Join(mappedWorld, "level.dat"), []byte("real"), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -17,6 +17,7 @@ import (
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	"github.com/google/uuid"
 )
@@ -32,6 +33,7 @@ func TestSnapshotRestoresTheMappedWorld(t *testing.T) {
 	if err := os.MkdirAll(mount, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	testmount.Mark(t, filepath.Dir(mount), "remote-snap")
 	if err := os.MkdirAll(controller, 0o755); err != nil {
 		t.Fatal(err)
 	}

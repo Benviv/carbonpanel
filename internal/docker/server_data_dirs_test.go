@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 )
 
 func assertWorkTemp(t *testing.T, dataDir string) {
@@ -64,8 +65,10 @@ func TestPrepareServerDataDirsCreatesWorkTempThroughControllerMount(t *testing.T
 	if err := os.MkdirAll(controllerRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	testmount.Mark(t, controllerRoot, "remote-1")
 	serverDataPath := filepath.Join(base, "panel-side", "servers", "one")
 	client := &Client{nodeStorage: nodestorage.NodeInfo{
+		ID:                    "remote-1",
 		Name:                  "remote-1",
 		StorageRoot:           nodeRoot,
 		ControllerStorageRoot: controllerRoot,
@@ -102,20 +105,21 @@ func TestPrepareServerDataDirsLeavesNodeOnlyStorageToTheMount(t *testing.T) {
 	}
 }
 
-func TestPrepareServerDataDirsSkipsAMissingControllerMount(t *testing.T) {
+func TestPrepareServerDataDirsRefusesAMissingControllerMount(t *testing.T) {
 	// A configured controller mount that is not actually mounted must not be
 	// fabricated on the panel host: EnsureDataRoot refuses the missing root.
 	base := t.TempDir()
 	controllerRoot := filepath.Join(base, "not-mounted")
 	serverDataPath := filepath.Join(base, "servers", "one")
 	client := &Client{nodeStorage: nodestorage.NodeInfo{
+		ID:                    "remote-3",
 		Name:                  "remote-3",
 		StorageRoot:           filepath.Join(base, "node-storage"),
 		ControllerStorageRoot: controllerRoot,
 	}}
 
-	if err := client.prepareServerDataDirs(serverDataPath); err != nil {
-		t.Fatalf("prepareServerDataDirs: %v", err)
+	if err := client.prepareServerDataDirs(serverDataPath); !nodestorage.IsUnavailable(err) {
+		t.Fatalf("prepareServerDataDirs = %v; want unavailable", err)
 	}
 	if _, err := os.Stat(controllerRoot); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing controller mount must not be created, stat err = %v", err)

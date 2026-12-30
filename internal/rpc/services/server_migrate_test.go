@@ -17,6 +17,8 @@ import (
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/config"
 	"github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 )
@@ -69,6 +71,8 @@ func newMigrationFixture(t *testing.T) *migrationFixture {
 	if err := store.CreateNode(ctx, node2); err != nil {
 		t.Fatalf("failed to create node-2: %v", err)
 	}
+	testmount.Mark(t, mountA, node1.ID)
+	testmount.Mark(t, mountB, node2.ID)
 
 	dataPath := filepath.Join(base, "logical", "servers", "srv-data")
 	server := &db.Server{
@@ -111,6 +115,35 @@ func (f *migrationFixture) worldFiles(t *testing.T, root string) map[string]stri
 		out[rel] = string(data)
 	}
 	return out
+}
+
+func TestMigrationWorldRootsRefusesUnverifiedTargetStorage(t *testing.T) {
+	f := newMigrationFixture(t)
+	ctx := context.Background()
+	target, err := f.store.GetNode(ctx, "node-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(f.mountB, nodestorage.SharedStorageMarker)
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := f.svc.migrationWorldRoots(ctx, f.server, target); !nodestorage.IsUnavailable(err) {
+		t.Fatalf("unverified target storage error = %v, want unavailable", err)
+	}
+	if _, err := os.Stat(f.worldB); !os.IsNotExist(err) {
+		t.Fatalf("unexpected world at the unmounted target, stat error = %v", err)
+	}
+	if got := f.worldFiles(t, f.worldA)["world/level.dat"]; got != "level-1" {
+		t.Fatalf("source world content = %q, want level-1", got)
+	}
+
+	testmount.Mark(t, f.mountB, target.ID)
+	source, destination, err := f.svc.migrationWorldRoots(ctx, f.server, target)
+	if err != nil || source != f.worldA || destination != f.worldB {
+		t.Fatalf("verified world roots = %q, %q, %v", source, destination, err)
+	}
 }
 
 func TestServerService_MigrateServer_Validation(t *testing.T) {
@@ -372,6 +405,7 @@ func TestServerService_MigrateServerSharedStorageNeedsNoCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	node2.StorageRoot = f.mountA
+	testmount.Mark(t, f.mountA, "node-1", node2.ID)
 	if err := f.store.UpdateNode(ctx, node2); err != nil {
 		t.Fatal(err)
 	}
