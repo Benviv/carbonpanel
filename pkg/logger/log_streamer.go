@@ -38,8 +38,11 @@ type ContainerLogStream struct {
 	availabilityChanged chan struct{}
 
 	// The worker owns its inclusive Docker replay cursor, including same-time multiplicity.
+	historyReady       bool
+	historyWasEmpty    bool
 	lastTimestamp      time.Time
 	lastTimestampCount int
+	lastPartial        []byte
 }
 
 // LogStreamer manages log streaming for all containers
@@ -296,6 +299,18 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 
 	inspect := inspectResult.Container
 	follow := inspect.State == nil || inspect.State.Running || inspect.State.Restarting
+	tty := inspect.Config != nil && inspect.Config.Tty
+	if !stream.historyReady {
+		if err := ls.loadLogHistory(ctx, dock, stream, tty, follow); err != nil {
+			if errors.Is(err, errDockerLogMayContinue) {
+				return true, io.EOF
+			}
+			return !errdefs.IsNotFound(err), err
+		}
+		if !follow {
+			return false, nil
+		}
+	}
 	options := client.ContainerLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
@@ -306,6 +321,8 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 	boundary, remaining := stream.lastTimestamp, stream.lastTimestampCount
 	if !boundary.IsZero() {
 		options.Since = boundary.Format(time.RFC3339Nano)
+	}
+	if !boundary.IsZero() || stream.historyWasEmpty {
 		options.Tail = "all"
 	}
 	reader, err := dock.ContainerLogs(ctx, stream.containerID, options)
@@ -315,20 +332,25 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 	defer reader.Close()
 	stream.setUnavailable(false)
 
-	var logReader io.Reader = reader
-	if !inspect.Config.Tty {
-		pr, pw := io.Pipe()
-		defer func() { _ = pr.Close() }()
-		go func() {
-			_, err := CopyDockerLogs(pw, pw, reader)
-			_ = pw.CloseWithError(err)
-		}()
-		logReader = pr
+	replayPartial := func() []byte {
+		if remaining == 1 {
+			return stream.lastPartial
+		}
+		return nil
 	}
-
-	incompleteTimestamp, err := readDockerLogRecords(logReader, follow, func(line string, timestamp time.Time, oversized bool) error {
+	incompleteTimestamp, err := streamDockerLogRecords(reader, tty, follow, replayPartial, func(record dockerLogRecord) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		stream.historyWasEmpty = false
+		timestamp := record.timestamp
+		if len(record.partial) != 0 {
+			if err := confirmStoppedLogTail(ctx, dock, stream.containerID); err != nil {
+				if stream.lastTimestamp.IsZero() && ctx.Err() == nil {
+					stream.lastTimestamp = timestamp
+				}
+				return err
+			}
 		}
 		if !timestamp.IsZero() {
 			if timestamp.Before(boundary) {
@@ -344,45 +366,13 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 			case timestamp.After(stream.lastTimestamp):
 				stream.lastTimestamp = timestamp
 				stream.lastTimestampCount = 1
+				stream.lastPartial = record.partial
 			case timestamp.Equal(stream.lastTimestamp):
 				stream.lastTimestampCount++
+				stream.lastPartial = record.partial
 			}
-		} else {
-			timestamp = time.Now()
 		}
-		if oversized {
-			return nil
-		}
-
-		// Keep the last overwrite in progress lines with carriage returns.
-		line = strings.TrimSuffix(line, "\r")
-		line = line[strings.LastIndexByte(line, '\r')+1:]
-		if line == "" || ls.shouldFilterLine(line) {
-			return nil
-		}
-
-		entry := &v1.LogEntry{
-			Timestamp: timestamppb.New(timestamp),
-			Message:   line,
-			Level:     "info",
-			Source:    "stdout",
-		}
-		stream.mu.Lock()
-		if ctx.Err() != nil {
-			stream.mu.Unlock()
-			return ctx.Err()
-		}
-		stream.logs = append(stream.logs, entry)
-		if len(stream.logs) > stream.maxEntries {
-			stream.logs = stream.logs[len(stream.logs)-stream.maxEntries:]
-		}
-		stream.mu.Unlock()
-		ls.mu.RLock()
-		if ctx.Err() == nil {
-			ls.broadcast(stream.containerID, entry)
-		}
-		ls.mu.RUnlock()
-		return nil
+		return ls.publishDockerRecord(ctx, stream, record)
 	})
 	if ctx.Err() == nil && stream.lastTimestamp.IsZero() && !incompleteTimestamp.IsZero() {
 		// Anchor a first interrupted record without counting it as consumed.
@@ -390,6 +380,9 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 		stream.lastTimestamp = incompleteTimestamp
 	}
 
+	if errors.Is(err, errDockerLogMayContinue) {
+		return true, io.EOF
+	}
 	if !errors.Is(err, io.EOF) {
 		return true, err
 	}
@@ -397,6 +390,204 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 		return true, io.EOF
 	}
 	return false, nil
+}
+
+const dockerHistorySize = 100
+
+var errDockerLogMayContinue = errors.New("container logs may still have a continuation")
+
+func confirmStoppedLogTail(ctx context.Context, dock *client.Client, containerID string) error {
+	// A start may have raced the first inspect and the finite logs request.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	inspect, err := dock.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
+	if err != nil {
+		return err
+	}
+	if state := inspect.Container.State; state == nil || state.Running || state.Restarting {
+		return errDockerLogMayContinue
+	}
+	return nil
+}
+
+type dockerLogHistory struct {
+	records    [dockerHistorySize]dockerLogRecord
+	seen       int
+	untimed    bool
+	first      time.Time
+	boundary   time.Time
+	incomplete time.Time
+	consumed   int
+	partial    []byte
+}
+
+func readDockerLogHistory(ctx context.Context, dock *client.Client, containerID string, tty, running bool, group time.Time) (*dockerLogHistory, error) {
+	options := client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Tail: "100"}
+	if !group.IsZero() {
+		options.Since = group.Format(time.RFC3339Nano)
+		options.Until = options.Since
+		options.Tail = "all"
+	}
+	reader, err := dock.ContainerLogs(ctx, containerID, options)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = reader.Close() }()
+	var history dockerLogHistory
+	// The Docker request is finite, but a running producer can still append
+	// more fragments of its last line after this snapshot reaches EOF.
+	incomplete, err := streamDockerLogRecords(reader, tty, running, func() []byte { return nil }, func(record dockerLogRecord) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Moby's lower bound stops filtering once the first qualifying
+		// record is found. Preserve subsequent records with older clocks.
+		if !group.IsZero() && (record.timestamp.After(group) || (history.consumed == 0 && !record.timestamp.Equal(group))) {
+			return nil
+		}
+		if len(record.partial) != 0 {
+			if err := confirmStoppedLogTail(ctx, dock, containerID); err != nil {
+				history.incomplete = record.timestamp
+				return err
+			}
+		}
+		history.records[history.seen%dockerHistorySize] = record
+		history.seen++
+		if record.timestamp.IsZero() {
+			history.untimed = true
+			return nil
+		}
+		if history.first.IsZero() {
+			history.first = record.timestamp
+		}
+		if record.timestamp.After(history.boundary) {
+			history.boundary = record.timestamp
+			history.consumed = 0
+		}
+		if record.timestamp.Equal(history.boundary) {
+			history.consumed++
+			history.partial = record.partial
+		}
+		return nil
+	})
+	if history.incomplete.IsZero() {
+		history.incomplete = incomplete
+	}
+	if !errors.Is(err, io.EOF) {
+		return &history, err
+	}
+	if err := ctx.Err(); err != nil {
+		return &history, err
+	}
+	return &history, nil
+}
+
+// loadLogHistory publishes one finite tail, then leaves a complete offset for
+// the live watcher. Only the first timestamp in Tail=100 can be a truncated
+// group. If it is also the final timestamp, count that group with a bounded
+// time-window query before publishing any records.
+func (ls *LogStreamer) loadLogHistory(ctx context.Context, dock *client.Client, stream *ContainerLogStream, tty, follow bool) error {
+	historyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	history, err := readDockerLogHistory(historyCtx, dock, stream.containerID, tty, follow, time.Time{})
+	if err == nil && !history.untimed && !history.first.IsZero() && history.first.Equal(history.boundary) {
+		var group *dockerLogHistory
+		group, err = readDockerLogHistory(historyCtx, dock, stream.containerID, tty, follow, history.boundary)
+		if err == nil && group.consumed < history.consumed {
+			err = errors.New("log history changed during the initial Docker replay")
+		}
+		if err == nil {
+			history = group
+		}
+	}
+	if err != nil {
+		if history != nil && ctx.Err() == nil {
+			// No snapshot has been published. Resume from the earliest known
+			// timestamp without claiming any records from the cut response.
+			stream.lastTimestamp = history.first
+			if stream.lastTimestamp.IsZero() {
+				stream.lastTimestamp = history.incomplete
+			}
+			stream.historyReady = !stream.lastTimestamp.IsZero()
+		}
+		return err
+	}
+	if history.untimed && follow {
+		// Without usable timestamps, let the original Tail=100 live request
+		// supply history once instead of publishing an unseekable snapshot.
+		stream.historyReady = true
+		return nil
+	}
+	if !follow {
+		stream.setUnavailable(false)
+	}
+	for i := max(0, history.seen-dockerHistorySize); i < history.seen; i++ {
+		if err := ls.publishDockerRecord(ctx, stream, history.records[i%dockerHistorySize]); err != nil {
+			return err
+		}
+	}
+	stream.historyReady = true
+	stream.historyWasEmpty = history.seen == 0
+	if !history.untimed {
+		stream.lastTimestamp = history.boundary
+		stream.lastTimestampCount = history.consumed
+		stream.lastPartial = history.partial
+		if stream.lastTimestamp.IsZero() {
+			stream.lastTimestamp = history.incomplete
+		}
+	}
+	return nil
+}
+
+func streamDockerLogRecords(reader io.Reader, tty, follow bool, replayPartial func() []byte, record func(dockerLogRecord) error) (time.Time, error) {
+	if tty {
+		return readDockerLogRecords(reader, follow, replayPartial, record)
+	}
+	pr, pw := io.Pipe()
+	defer func() { _ = pr.Close() }()
+	go func() {
+		_, err := CopyDockerLogs(pw, pw, reader)
+		_ = pw.CloseWithError(err)
+	}()
+	return readDockerLogRecords(pr, follow, replayPartial, record)
+}
+
+func (ls *LogStreamer) publishDockerRecord(ctx context.Context, stream *ContainerLogStream, record dockerLogRecord) error {
+	if record.oversized {
+		return nil
+	}
+	// Keep the last overwrite in progress lines with carriage returns.
+	line := strings.TrimSuffix(record.message, "\r")
+	line = line[strings.LastIndexByte(line, '\r')+1:]
+	if line == "" || ls.shouldFilterLine(line) {
+		return nil
+	}
+	timestamp := record.timestamp
+	if timestamp.IsZero() {
+		timestamp = time.Now()
+	}
+	entry := &v1.LogEntry{
+		Timestamp: timestamppb.New(timestamp),
+		Message:   line,
+		Level:     "info",
+		Source:    "stdout",
+	}
+	stream.mu.Lock()
+	if ctx.Err() != nil {
+		stream.mu.Unlock()
+		return ctx.Err()
+	}
+	stream.logs = append(stream.logs, entry)
+	if len(stream.logs) > stream.maxEntries {
+		stream.logs = stream.logs[len(stream.logs)-stream.maxEntries:]
+	}
+	stream.mu.Unlock()
+	ls.mu.RLock()
+	if ctx.Err() == nil {
+		ls.broadcast(stream.containerID, entry)
+	}
+	ls.mu.RUnlock()
+	return nil
 }
 
 // shouldFilterLine checks if a log line should be filtered

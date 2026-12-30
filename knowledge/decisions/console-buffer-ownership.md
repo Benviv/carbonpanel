@@ -26,14 +26,10 @@ sources:
 
 # Choice
 
-The console owns its viewed log buffer with two independent request sequences:
-one for RPC log listings and one for live subscription generations. Every
-producer captures the owner and a sequence before it starts and must prove both
-are still current after it resolves. Navigation and container recreation rotate
-the owner and re-register the WebSocket handlers, so a delayed full snapshot or
-listing for a previous server cannot render or persist into a newer view. A
-same-server round trip is also fenced: identity alone is insufficient because
-the earlier and later requests may carry the same server ID.
+Separate RPC listing and live subscription sequences protect the viewed buffer.
+Each producer checks its owner and sequence before writing. Navigation and
+container recreation rotate the owner and re-register WebSocket handlers.
+Even a same-server round trip invalidates older requests.
 
 Fail-closed authentication is part of the same boundary. A terminal
 `signed-out` websocket state stops fallback log polling, hides the reconnect
@@ -41,9 +37,13 @@ spinner and manual reconnect affordance, and exposes a distinct signed-out
 label rather than presenting a rejected token as a transport outage.
 
 Docker follow retries on the owning node with the same buffer and subscribers.
-The inclusive cursor counts complete records, including oversized ones.
-The first interrupted timestamp can anchor replay with zero consumed records.
-Without a usable timestamp the retry still asks for the latest 100 entries.
+Finite bootstrap retains the latest 100 records. A bounded query counts the whole
+group before publication when the first and last timestamps match. The cursor
+counts complete records. An interrupted bootstrap or first live record anchors
+replay with zero consumed records. Empty history follows from the beginning.
+Untimestamped output uses the latest 100. A finite replay can establish a retained
+unterminated record after confirming the container is still stopped.
+During inclusive replay those exact bytes can delimit the next Docker record.
 Placement lookup failures retry on the owning node. Availability is separate
 from history. Stop cancels follow. A start during finite replay requests a fresh
 inspection. Watchers wake when a stopped stream returns.

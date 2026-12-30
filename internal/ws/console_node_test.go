@@ -74,6 +74,11 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"Config":{"Tty":true}}`)
 		case strings.HasSuffix(r.URL.Path, "/containers/game/logs"):
+			if query := r.URL.Query(); query.Get("timestamps") == "1" && query.Get("follow") == "" && query.Get("tail") == "100" {
+				// The node had no console history before the live subscription.
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 			attempt := remoteStreams.Add(1)
 			if r.URL.Query().Get("timestamps") != "1" || r.URL.Query().Get("follow") != "1" {
 				http.Error(w, "expected timestamped follow", http.StatusBadRequest)

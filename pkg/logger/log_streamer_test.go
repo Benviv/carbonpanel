@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -80,7 +81,7 @@ func TestLogStreamerReplaysTruncatedDockerRecord(t *testing.T) {
 				writeTestDockerLog(t, w, tty, stamp+"first\n")
 				writeTestDockerLog(t, w, tty, stamp+"complete message\n")
 			})
-			stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 10, historyReady: true}
 			_, _ = ls.followLogs(t.Context(), stream)
 			_, _ = ls.followLogs(t.Context(), stream)
 			if want := []string{"first", "complete message"}; !slices.Equal(logMessages(stream.logs), want) {
@@ -101,9 +102,15 @@ func TestLogStreamerReplaysTruncatedFirstDockerRecord(t *testing.T) {
 			}
 			ls := testDockerLogStreamer(t, tty, nil, func(w http.ResponseWriter, r *http.Request) {
 				query := r.URL.Query()
-				if attempts.Add(1) == 1 {
+				if query.Get("follow") == "" {
 					if query.Get("tail") != "100" || query.Get("since") != "" {
-						t.Errorf("initial logs query = %s", r.URL.RawQuery)
+						t.Errorf("empty initial snapshot query = %s", r.URL.RawQuery)
+					}
+					return
+				}
+				if attempts.Add(1) == 1 {
+					if query.Get("tail") != "" || query.Get("since") != "" {
+						t.Errorf("first follow after empty history = %s", r.URL.RawQuery)
 					}
 					fragment := testDockerLogFrame(tty, stamp+logs[0]+"\n")
 					_, _ = w.Write(fragment[:len(fragment)-5])
@@ -146,6 +153,10 @@ func TestLogStreamerStartDuringFiniteReplayAttachesFollow(t *testing.T) {
 	followClosed := make(chan struct{})
 	ls := testDockerLogStreamer(t, true, &stopped, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("follow") != "1" {
+			if r.URL.Query().Get("until") != "" {
+				writeTestDockerLog(t, w, true, stamp+"history\n")
+				return
+			}
 			close(finiteOpened)
 			select {
 			case <-finishReplay:
@@ -212,7 +223,7 @@ func TestLogStreamerFiniteReplayDeliversFinalUnterminatedRecord(t *testing.T) {
 				// partial record emitted when the application's output closes.
 				writeTestDockerLog(t, w, tty, stamp+"final line from application")
 			})
-			stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 10, historyReady: true}
 			if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) {
 				t.Fatalf("first follow ended with retry=%v, error=%v", retry, err)
 			}
@@ -227,6 +238,193 @@ func TestLogStreamerFiniteReplayDeliversFinalUnterminatedRecord(t *testing.T) {
 				t.Fatalf("finite replay logs = %q", got)
 			}
 		})
+	}
+}
+
+func TestLogStreamerRestartsAfterFinalUnterminatedRecord(t *testing.T) {
+	const previous = "2026-01-01T12:00:00.123456789Z "
+	const next = "2026-01-01T12:00:01.123456789Z "
+	final := "old output contains literal " + next + "inside the line"
+	for _, tty := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tty=%t", tty), func(t *testing.T) {
+			var stopped atomic.Bool
+			stopped.Store(true)
+			ls := testDockerLogStreamer(t, tty, &stopped, func(w http.ResponseWriter, r *http.Request) {
+				writeTestDockerLog(t, w, tty, previous+final)
+				if r.URL.Query().Get("follow") == "1" {
+					writeTestDockerLog(t, w, tty, next+"new run output\n")
+				}
+			})
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+			if retry, err := ls.followLogs(t.Context(), stream); retry || err != nil {
+				t.Fatalf("finite replay ended with retry=%v, error=%v", retry, err)
+			}
+			if got := logMessages(stream.logs); !slices.Equal(got, []string{final}) {
+				t.Fatalf("replay changed the literal timestamp in %q", got)
+			}
+			stopped.Store(false)
+			_, _ = ls.followLogs(t.Context(), stream)
+			if want := []string{final, "new run output"}; !slices.Equal(logMessages(stream.logs), want) {
+				t.Fatalf("received %q, want %q", logMessages(stream.logs), want)
+			}
+		})
+	}
+}
+
+func TestLogStreamerReplaysFirstTailTimestampWithoutDuplicatingItsSuffix(t *testing.T) {
+	const stamp = "2026-01-01T12:00:00.123456789Z "
+	const next = "2026-01-01T12:00:00.123456790Z "
+	const regressed = "2026-01-01T12:00:00.123456788Z "
+	const seconds = "1767268800.123456789"
+	history := []string{"equal bytes", "omitted before tail", "equal bytes"}
+	for i := range 99 {
+		history = append(history, fmt.Sprintf("record %d", i))
+	}
+	for _, tty := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tty=%t", tty), func(t *testing.T) {
+			var follows, calibrations atomic.Int32
+			ls := testDockerLogStreamer(t, tty, nil, func(w http.ResponseWriter, r *http.Request) {
+				query := r.URL.Query()
+				var records []string
+				var upperNeighbor bool
+				switch {
+				case query.Get("follow") == "" && query.Get("tail") == "100" && query.Get("since") == "":
+					records = history[2:]
+				case query.Get("follow") == "" && query.Get("since") == seconds && query.Get("until") == seconds && query.Get("tail") == "":
+					calibrations.Add(1)
+					records = history
+				case query.Get("follow") == "1" && query.Get("since") == seconds && query.Get("tail") == "":
+					// The first follow is cut after the beginning of the
+					// inclusive group. The second returns the whole group.
+					if follows.Add(1) == 1 {
+						records = history[:2]
+					} else {
+						records = append(slices.Clone(history), "equal bytes", "other output")
+						upperNeighbor = true
+					}
+				default:
+					t.Errorf("unexpected logs query = %s", r.URL.RawQuery)
+					http.Error(w, "invalid replay cursor", http.StatusBadRequest)
+					return
+				}
+				for _, message := range records {
+					timestamp := stamp
+					if message == "record 42" {
+						timestamp = regressed
+					}
+					writeTestDockerLog(t, w, tty, timestamp+message+"\n")
+				}
+				if upperNeighbor {
+					writeTestDockerLog(t, w, tty, next+"adjacent timestamp\n")
+				}
+			})
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 110}
+			_, _ = ls.followLogs(t.Context(), stream)
+			_, _ = ls.followLogs(t.Context(), stream)
+			if calibrations.Load() != 1 || follows.Load() != 2 {
+				t.Fatalf("calibrations=%d, follows=%d", calibrations.Load(), follows.Load())
+			}
+			want := append(slices.Clone(history[2:]), "equal bytes", "other output", "adjacent timestamp")
+			if got := logMessages(stream.logs); !slices.Equal(got, want) {
+				t.Fatalf("received %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestLogStreamerHistoryWithCompleteFinalGroup(t *testing.T) {
+	var stopped atomic.Bool
+	stopped.Store(true)
+	var requests atomic.Int32
+	ls := testDockerLogStreamer(t, true, &stopped, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if query := r.URL.Query(); query.Get("tail") != "100" || query.Get("since") != "" {
+			t.Errorf("complete final group unexpectedly queried again: %s", r.URL.RawQuery)
+		}
+		writeTestDockerLog(t, w, true, "2026-01-01T12:00:00Z first\n")
+		writeTestDockerLog(t, w, true, "2026-01-01T12:00:01Z second\n")
+		writeTestDockerLog(t, w, true, "2026-01-01T12:00:01Z second\n")
+	})
+	stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+	if retry, err := ls.followLogs(t.Context(), stream); retry || err != nil {
+		t.Fatalf("finite replay ended with retry=%v, error=%v", retry, err)
+	}
+	if requests.Load() != 1 || stream.lastTimestampCount != 2 {
+		t.Fatalf("requests=%d, final group size=%d", requests.Load(), stream.lastTimestampCount)
+	}
+	if want := []string{"first", "second", "second"}; !slices.Equal(logMessages(stream.logs), want) {
+		t.Fatalf("received %q, want %q", logMessages(stream.logs), want)
+	}
+}
+
+func TestLogStreamerRunningFiniteHistoryKeepsPartialForLiveFollow(t *testing.T) {
+	const stamp = "2026-01-01T12:00:00.123456789Z "
+	firstPart := strings.Repeat("a", dockerLogFragment)
+	for _, tty := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tty=%t", tty), func(t *testing.T) {
+			ls := testDockerLogStreamer(t, tty, nil, func(w http.ResponseWriter, r *http.Request) {
+				writeTestDockerLog(t, w, tty, stamp+firstPart)
+				if r.URL.Query().Get("follow") == "1" {
+					writeTestDockerLog(t, w, tty, stamp+"continued\n")
+				}
+			})
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+			_, _ = ls.followLogs(t.Context(), stream)
+			if len(stream.logs) != 1 || stream.logs[0].Message != firstPart+"continued" {
+				t.Fatalf("received %d log records after continuing a partial line; want one complete record", len(stream.logs))
+			}
+		})
+	}
+}
+
+func TestLogStreamerRetainsFirstTimestampFromInterruptedHistory(t *testing.T) {
+	const stamp = "2026-01-01T12:00:00.123456789Z "
+	for _, tty := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tty=%t", tty), func(t *testing.T) {
+			ls := testDockerLogStreamer(t, tty, nil, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("since") == "1767268800.123456789" {
+					writeTestDockerLog(t, w, tty, stamp+"first complete message\n")
+					for i := range 101 {
+						writeTestDockerLog(t, w, tty, stamp+fmt.Sprintf("later record %d\n", i))
+					}
+					return
+				}
+				fragment := testDockerLogFrame(tty, stamp+"first complete message\n")
+				w.Header().Set("Content-Length", strconv.Itoa(len(fragment)))
+				_, _ = w.Write(fragment[:len(fragment)-5])
+			})
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 110}
+			if retry, err := ls.followLogs(t.Context(), stream); !retry || err == nil || len(stream.logs) != 0 {
+				t.Fatalf("interrupted finite history: retry=%v, error=%v, entries=%d", retry, err, len(stream.logs))
+			}
+			_, _ = ls.followLogs(t.Context(), stream)
+			if len(stream.logs) != 102 || stream.logs[0].Message != "first complete message" {
+				t.Fatalf("received %d entries, want intact first history and all later records", len(stream.logs))
+			}
+		})
+	}
+}
+
+func TestLogStreamerChecksStoppedStateAgainBeforeAttestingPartial(t *testing.T) {
+	const stamp = "2026-01-01T12:00:00.123456789Z "
+	firstPart := strings.Repeat("a", dockerLogFragment)
+	var stopped atomic.Bool
+	stopped.Store(true)
+	ls := testDockerLogStreamer(t, true, &stopped, func(w http.ResponseWriter, r *http.Request) {
+		writeTestDockerLog(t, w, true, stamp+firstPart)
+		if r.URL.Query().Get("follow") != "1" {
+			stopped.Store(false)
+			return
+		}
+		writeTestDockerLog(t, w, true, stamp+"continued\n")
+	})
+	stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+	if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) || len(stream.logs) != 0 {
+		t.Fatalf("start during finite replay: retry=%v, error=%v, entries=%d", retry, err, len(stream.logs))
+	}
+	_, _ = ls.followLogs(t.Context(), stream)
+	if len(stream.logs) != 1 || stream.logs[0].Message != firstPart+"continued" {
+		t.Fatalf("received %d log records after continuing a partial line; want one complete record", len(stream.logs))
 	}
 }
 
@@ -249,7 +447,7 @@ func TestLogStreamerDockerRecordLimitAndContinuation(t *testing.T) {
 				}
 				writeTestDockerLog(t, w, tty, stamp+"after the oversized message\n")
 			})
-			stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 10, historyReady: true}
 			if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) {
 				t.Fatalf("complete follow ended with retry=%v, error=%v", retry, err)
 			}
@@ -304,7 +502,7 @@ func testDockerLogStreamer(t *testing.T, tty bool, stopped *atomic.Bool, logs ht
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprintf(w, `{"Config":{"Tty":%t},"State":{"Running":%t}}`, tty, running)
 		case strings.HasSuffix(r.URL.Path, "/logs"):
-			if r.URL.Query().Get("timestamps") != "1" || (r.URL.Query().Get("follow") == "1") != running {
+			if r.URL.Query().Get("timestamps") != "1" || (r.URL.Query().Get("follow") == "1" && !running) {
 				http.Error(w, "unexpected logs query", http.StatusBadRequest)
 				return
 			}
