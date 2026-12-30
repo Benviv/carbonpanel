@@ -62,6 +62,8 @@ One run removes at most 100 old backups, oldest first. When more are due, for ex
 
 If a deletion is interrupted, the backup shows **deleting** in the Backups tab. Use **Retry delete** after access is restored. While deletion is pending, the entry cannot be locked or restored and does not count as a retained copy.
 
+If offsite storage accepts an upload and saving its catalog entry fails, the run keeps the local archive and reports the object key. A later backup can add the offsite copy to the existing entry after verifying its size and checksum. Verification requires read access to the original configured storage and gives up to three candidates 15 seconds per backup run. A large archive or slow storage can leave recovery pending. The reported key remains available for investigation even if normal retention later removes its backup entry.
+
 If two older catalog entries reference the same archive, Carbon Panel refuses to delete it. Create and verify a new backup before reconciling the duplicate entries against the retained archive and a copy of the panel database.
 
 ## Where backups are stored

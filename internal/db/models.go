@@ -940,6 +940,20 @@ type BackupRecord struct {
 	CreatedAt time.Time `json:"created_at" gorm:"autoCreateTime;index"`
 }
 
+// BackupUploadAttempt records an unsettled provider operation. It has no
+// cascading relationship to the backup catalog, so retention can retire a
+// backup without erasing the identity of a possibly published object.
+type BackupUploadAttempt struct {
+	BackupID      string `gorm:"primaryKey"`
+	ServerID      string `gorm:"not null;index:backup_upload_recovery"`
+	Backend       string `gorm:"not null;uniqueIndex:backup_upload_target;index:backup_upload_recovery"`
+	ObjectKey     string `gorm:"not null;uniqueIndex:backup_upload_target;index"`
+	SizeBytes     int64  `gorm:"not null"`
+	SHA256        string `gorm:"not null"`
+	CreatedAt     time.Time
+	LastCheckedAt *time.Time
+}
+
 // ExecutionStatus defines the status of a task execution
 type ExecutionStatus string
 

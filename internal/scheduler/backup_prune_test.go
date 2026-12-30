@@ -697,7 +697,8 @@ func TestBackupSettlesAcceptedOffsiteUploadAfterCallerCancellation(t *testing.T)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	requireNoErr(t, s.store.DB().Callback().Update().Before("gorm:update").Register("test:cancel-catalog-caller", func(tx *gorm.DB) {
-		if tx.Statement.Table == "backup_records" {
+		updates, _ := tx.Statement.Dest.(map[string]any)
+		if tx.Statement.Table == "backup_records" && updates["remote_key"] != nil {
 			cancel()
 		}
 	}))

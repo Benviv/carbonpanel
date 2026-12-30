@@ -191,6 +191,9 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 				return hookErr
 			}
 		}
+		// Recover older accepted uploads before quiescing the game. The same
+		// server transition also admits backup deletion and world restore.
+		recoveryNote := s.recoverBackupOffsite(ctx, server.ID)
 
 		restart := false
 		resumeSaves, consistency := s.pauseWorldSaves(ctx, server)
@@ -381,8 +384,8 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 			}
 		}
 
-		output = fmt.Sprintf("backup created: %s (%d files, %s, sha256:%s, took %s, consistency: %s)%s",
-			filepath.Base(destPath), count, formatBytes(size), sum[:12], time.Since(start).Round(time.Millisecond), consistency, remoteNote)
+		output = fmt.Sprintf("backup created: %s (%d files, %s, sha256:%s, took %s, consistency: %s)%s%s",
+			filepath.Base(destPath), count, formatBytes(size), sum[:12], time.Since(start).Round(time.Millisecond), consistency, remoteNote, recoveryNote)
 		if len(missing) > 0 {
 			output += fmt.Sprintf("; skipped missing paths: %s", strings.Join(missing, ", "))
 		}
@@ -910,14 +913,28 @@ func (s *Scheduler) uploadBackupToS3(ctx context.Context, server *storage.Server
 	if err != nil {
 		return "", err
 	}
-	key, err := up.Upload(ctx, server.ID, destPath)
-	if err != nil {
-		return "", err
+	key := up.Key(server.ID, filepath.Base(destPath))
+	attempt := storage.BackupUploadAttempt{
+		BackupID: rec.ID, ServerID: rec.ServerID, Backend: up.BackendID(),
+		ObjectKey: key, SizeBytes: rec.SizeBytes, SHA256: rec.SHA256,
 	}
-	// S3 has accepted the object. Settle the catalog even if the caller left.
+	if err := s.store.BeginBackupRemoteUpload(ctx, attempt); err != nil {
+		return "", fmt.Errorf("could not record offsite upload intent: %w", err)
+	}
+	_, err = up.Upload(ctx, server.ID, destPath)
+	// Settle the recorded intent even if the caller left.
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := s.store.CommitBackupRemote(commitCtx, rec.ID, key, cfg.DeleteLocalCopy); err != nil {
+	if err != nil {
+		if errors.Is(err, s3uploader.ErrUploadBeforeCommit) {
+			if clearErr := s.store.ClearUncommittedBackupRemoteUpload(commitCtx, attempt); clearErr != nil {
+				return "", fmt.Errorf("could not clear the uncommitted offsite upload at %s: %w", key, errors.Join(err, clearErr))
+			}
+			return "", err
+		}
+		return "", fmt.Errorf("offsite upload at %s remains pending: %w", key, err)
+	}
+	if err := s.store.ConfirmBackupRemoteUpload(commitCtx, attempt, cfg.DeleteLocalCopy); err != nil {
 		return key, fmt.Errorf("S3 object %s uploaded but its catalog update failed: %w", key, err)
 	}
 	rec.RemoteKey = key
@@ -927,6 +944,52 @@ func (s *Scheduler) uploadBackupToS3(ctx context.Context, server *storage.Server
 		rec.Path = ""
 	}
 	return key, nil
+}
+
+// recoverBackupOffsite promotes only remotely verified bytes. It leaves the
+// local archive intact and does not rewrite or delete an uncertain object.
+func (s *Scheduler) recoverBackupOffsite(ctx context.Context, serverID string) string {
+	cfg := s.appConfig.Storage.S3
+	if !s3uploader.Enabled(cfg) {
+		return ""
+	}
+	up, err := s3uploader.NewUploader(cfg)
+	if err != nil {
+		s.log.Warn("Could not prepare offsite backup recovery: %v", err)
+		return ""
+	}
+	verifyCtx, verified := context.WithTimeout(ctx, 15*time.Second)
+	defer verified()
+	attempts, err := s.store.PendingBackupRemoteUploads(verifyCtx, serverID, up.BackendID())
+	if err != nil {
+		s.log.Warn("Could not read pending offsite backups for server %s: %v", serverID, err)
+		return "; offsite recovery: catalog read failed"
+	}
+	if len(attempts) == 0 {
+		return ""
+	}
+	for _, attempt := range attempts {
+		if verifyCtx.Err() != nil {
+			break
+		}
+		if err := s.store.MarkBackupRemoteUploadChecked(verifyCtx, attempt); err != nil {
+			s.log.Warn("Could not record the offsite check for backup %s: %v", attempt.BackupID, err)
+			continue
+		}
+		if err := up.VerifyObject(verifyCtx, attempt.ObjectKey, attempt.SizeBytes, attempt.SHA256); err != nil {
+			s.log.Warn("Offsite backup %s remains pending: %v", attempt.BackupID, err)
+			continue
+		}
+		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		err := s.store.ConfirmBackupRemoteUpload(commitCtx, attempt, false)
+		cancel()
+		if err != nil {
+			s.log.Warn("Could not catalog verified offsite backup %s: %v", attempt.BackupID, err)
+			return "; offsite recovery: catalog write failed"
+		}
+		return fmt.Sprintf("; offsite recovery: verified (%s)", attempt.ObjectKey)
+	}
+	return "; offsite recovery pending"
 }
 
 // stopServerForBackup stops a running, starting or unhealthy container. A stopped
