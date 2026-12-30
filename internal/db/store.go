@@ -2013,6 +2013,22 @@ func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 	})
 }
 
+// EditNode applies edit to the current row of a node and saves it, and returns
+// the saved row. No other write of the node comes between the two, so edit must
+// not call Docker or the network.
+func (s *Store) EditNode(ctx context.Context, id string, edit func(*Node)) (*Node, error) {
+	var node *Node
+	err := s.Transaction(ctx, func(tx *Store) error {
+		var err error
+		if node, err = tx.lockNode(ctx, id); err != nil {
+			return err
+		}
+		edit(node)
+		return tx.UpdateNode(ctx, node)
+	})
+	return node, err
+}
+
 // ErrNodeCheckSuperseded is returned when a node was removed, or got another
 // endpoint or daemon, after a check of it had read its row.
 var ErrNodeCheckSuperseded = errors.New("the node was removed or changed during the check")

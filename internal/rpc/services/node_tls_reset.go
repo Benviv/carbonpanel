@@ -12,6 +12,7 @@ import (
 
 	"github.com/athNdev/carbon-panel/internal/activity"
 	"github.com/athNdev/carbon-panel/internal/auth"
+	storage "github.com/athNdev/carbon-panel/internal/db"
 )
 
 // NodeTLSClearConfirmationPhrase is the exact confirmation required by the
@@ -69,11 +70,14 @@ func (s *NodeService) ClearNodeTLSCredentials(ctx context.Context, nodeID string
 		return nil
 	}
 
-	before := node.EndpointGeneration
-	node.TLSCACert = ""
-	node.TLSCert = ""
-	node.TLSKey = ""
-	if err := s.store.UpdateNode(ctx, node); err != nil {
+	var before int64
+	node, err = s.store.EditNode(ctx, nodeID, func(node *storage.Node) {
+		before = node.EndpointGeneration
+		node.TLSCACert = ""
+		node.TLSCert = ""
+		node.TLSKey = ""
+	})
+	if err != nil {
 		return fmt.Errorf("%w: persistence failed: %v", ErrNodeTLSClearRefused, err)
 	}
 	if s.pool != nil {
