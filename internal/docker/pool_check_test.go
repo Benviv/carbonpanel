@@ -8,8 +8,15 @@ package docker
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/athNdev/carbon-panel/internal/config"
 	models "github.com/athNdev/carbon-panel/internal/db"
@@ -118,11 +125,16 @@ func TestPingNodeSavesOnlyWhatItFound(t *testing.T) {
 
 				pool.hostMemories[before.ID] = 2048
 				online, err := pool.PingNode(ctx, before.ID)
-				require.Equal(t, outcome.wantOnline, online, "%v", err)
 				if outcome.wantOnline {
-					// The memory is part of the result, and is dropped with it.
+					// A result that was dropped is an error, and leaves no client.
 					dropped := change.name == "address" || change.name == "deleted"
+					require.Equal(t, !dropped, online, "%v", err)
+					require.Equal(t, dropped, errors.Is(err, models.ErrNodeCheckSuperseded), "%v", err)
+					require.Equal(t, dropped, pool.clients[before.ID] == nil)
 					require.Equal(t, dropped, pool.hostMemories[before.ID] == 0)
+				} else {
+					require.False(t, online)
+					require.Error(t, err)
 				}
 
 				got, err := db.GetNode(ctx, before.ID)
@@ -143,5 +155,141 @@ func TestPingNodeSavesOnlyWhatItFound(t *testing.T) {
 				require.Equal(t, want, got)
 			})
 		}
+	}
+}
+
+// fakeDaemon answers as a daemon with memoryMB of memory. closed counts the
+// connections to it that were closed.
+func fakeDaemon(t *testing.T, memoryMB int64) (host string, closed *atomic.Int32) {
+	t.Helper()
+	closed = new(atomic.Int32)
+	api := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/_ping":
+			w.Header().Set("Api-Version", "1.45")
+		case strings.HasSuffix(r.URL.Path, "/info"):
+			_, _ = fmt.Fprintf(w, `{"ID":"daemon-a","MemTotal":%d}`, memoryMB<<20)
+		default:
+			_, _ = w.Write([]byte("[]"))
+		}
+	}))
+	api.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			closed.Add(1)
+		}
+	}
+	api.Start()
+	t.Cleanup(api.Close)
+	return fakeDockerHost(t, api), closed
+}
+
+// TestPingNodeDropsOnlyTheClientItUsed: a check whose result is dropped forgets
+// the client that it used, and nothing that belongs to another one.
+func TestPingNodeDropsOnlyTheClientItUsed(t *testing.T) {
+	const oldMemory, newMemory, earlier = 2048, 4096, 1024
+	type fixture struct {
+		db      *models.Store
+		pool    *ClientPool
+		node    models.Node
+		newHost string
+	}
+	ctx := context.Background()
+	move := func(t *testing.T, f *fixture) {
+		f.node.Host = f.newHost
+		require.NoError(t, f.db.UpdateNode(ctx, &f.node))
+	}
+	rebuild := func(t *testing.T, f *fixture) {
+		require.NoError(t, f.pool.RemoveNode(f.node.ID))
+		_, err := f.pool.GetClientStrict(f.node.ID)
+		require.NoError(t, err)
+	}
+	remember := func(t *testing.T, f *fixture) {
+		memory, err := f.pool.GetHostMemoryMB(ctx, f.node.ID)
+		require.NoError(t, err)
+		require.EqualValues(t, newMemory, memory)
+	}
+	replace := func(t *testing.T, f *fixture) {
+		client, err := NewClient(f.newHost, logger.New())
+		require.NoError(t, err)
+		f.pool.RegisterClient(f.node.ID, client)
+		f.pool.hostMemories[f.node.ID] = newMemory
+	}
+	otherDaemon := func(t *testing.T, f *fixture) {
+		require.NoError(t, f.db.DB().Model(&models.Node{}).Where("id = ?", f.node.ID).Update("daemon_id", "daemon-b").Error)
+	}
+	for _, tc := range []struct {
+		name string
+		id   string
+		// local marks the node, shared gives it the default client of the pool.
+		local, shared bool
+		early         func(t *testing.T, f *fixture) // after the check read the row
+		during        func(t *testing.T, f *fixture) // after the daemon answered
+		online        bool
+		wantHost      string // of the client left in the pool: "", "old" or "new"
+		wantMemory    int64
+	}{
+		{name: "nothing changed", online: true, wantHost: "old", wantMemory: oldMemory},
+		{name: "another daemon accepted", during: otherDaemon},
+		{name: "moved", during: move},
+		{name: "moved, a new client in use", during: func(t *testing.T, f *fixture) { move(t, f); rebuild(t, f) }, wantHost: "new"},
+		{name: "moved, a new client checked", during: func(t *testing.T, f *fixture) { move(t, f); rebuild(t, f); remember(t, f) }, wantHost: "new", wantMemory: newMemory},
+		{name: "moved before the check had a client", early: move, wantHost: "new"},
+		{name: "client replaced, node unchanged", online: true, wantHost: "new", wantMemory: newMemory, during: replace},
+		{name: "another daemon accepted, client replaced", during: func(t *testing.T, f *fixture) { replace(t, f); otherDaemon(t, f) }, wantHost: "new", wantMemory: newMemory},
+		{name: "shared client", shared: true, during: otherDaemon, wantHost: "old", wantMemory: earlier},
+		{name: "local node", local: true, during: otherDaemon, wantHost: "old", wantMemory: earlier},
+		{name: "default node", id: "default", during: otherDaemon, wantHost: "old", wantMemory: earlier},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oldHost, oldClosed := fakeDaemon(t, oldMemory)
+			newHost, _ := fakeDaemon(t, newMemory)
+			f := &fixture{db: newNodeDB(t), newHost: newHost, node: models.Node{ID: "remote", Name: "n", Host: oldHost, Enabled: true, IsLocal: tc.local}}
+			if tc.id != "" {
+				f.node.ID = tc.id
+			}
+			require.NoError(t, f.db.CreateNode(ctx, &f.node))
+			store := &overlappedStore{Store: f.db}
+			f.pool = NewClientPool(store, nil, logger.New())
+			t.Cleanup(func() { _ = f.pool.Close() })
+			if tc.early == nil {
+				used, err := f.pool.GetClientStrict(f.node.ID)
+				require.NoError(t, err)
+				if tc.shared {
+					f.pool.defaultClient = used
+				}
+				f.pool.hostMemories[f.node.ID] = earlier
+			} else {
+				store.meanwhile = func() { tc.early(t, f) }
+			}
+			origID := readDaemonIdentity
+			t.Cleanup(func() { readDaemonIdentity = origID })
+			readDaemonIdentity = func(ctx context.Context, cli *Client) (string, error) {
+				id, err := cli.DaemonID(ctx)
+				if tc.during != nil {
+					tc.during(t, f)
+				}
+				return id, err
+			}
+
+			online, err := f.pool.PingNode(ctx, f.node.ID)
+			require.Equal(t, tc.online, online, "%v", err)
+			require.Equal(t, !tc.online, errors.Is(err, models.ErrNodeCheckSuperseded), "%v", err)
+
+			left := f.pool.clients[f.node.ID]
+			switch tc.wantHost {
+			case "":
+				require.Nil(t, left)
+				require.NotContains(t, f.pool.nodeConfigs, f.node.ID)
+				require.Eventually(t, func() bool { return oldClosed.Load() > 0 }, 5*time.Second, 10*time.Millisecond, "the client was not closed")
+			case "old":
+				require.NotNil(t, left)
+				require.Equal(t, oldHost, left.docker.DaemonHost())
+			case "new":
+				require.NotNil(t, left)
+				require.Equal(t, newHost, left.docker.DaemonHost())
+			}
+			require.Equal(t, tc.wantMemory, f.pool.hostMemories[f.node.ID])
+		})
 	}
 }

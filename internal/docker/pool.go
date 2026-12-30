@@ -326,6 +326,10 @@ func (p *ClientPool) lookupCachedClient(ctx context.Context, nodeID string) (*Cl
 func (p *ClientPool) dropCachedClient(nodeID string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.forgetClientLocked(nodeID)
+}
+
+func (p *ClientPool) forgetClientLocked(nodeID string) {
 	cli := p.clients[nodeID]
 	delete(p.clients, nodeID)
 	delete(p.nodeConfigs, nodeID)
@@ -486,30 +490,49 @@ func (p *ClientPool) PingNode(ctx context.Context, nodeID string) (bool, error) 
 		return false, err
 	}
 
-	// Ensure network and cache host memory capacity
 	_ = cli.EnsureNetwork()
-	if mem, memErr := cli.HostMemoryMB(ctx); memErr == nil && mem > 0 {
-		p.mu.Lock()
-		p.hostMemories[nodeID] = mem
-		p.mu.Unlock()
-	}
+	mem, memErr := cli.HostMemoryMB(ctx)
 
 	now := time.Now().UTC()
 	node.LastHeartbeat = &now
 	node.Status = models.NodeStatusOnline
 	if err := p.store.RecordNodeCheck(ctx, node); err != nil {
 		if errors.Is(err, models.ErrNodeCheckSuperseded) {
-			// The memory is part of the result that was dropped.
-			p.mu.Lock()
-			delete(p.hostMemories, nodeID)
-			p.mu.Unlock()
+			p.dropCheckedClient(node, cli)
+			return false, fmt.Errorf("the result for node %s was dropped: %w", nodeID, err)
 		}
 		if p.log != nil {
 			p.log.Warn("Failed to update status for node %s: %v", nodeID, err)
 		}
 	}
 
+	// Cache the memory only now, so that a dropped result leaves none behind,
+	// and not over that of another client.
+	if memErr == nil && mem > 0 {
+		p.mu.Lock()
+		if p.clients[nodeID] == cli {
+			p.hostMemories[nodeID] = mem
+		}
+		p.mu.Unlock()
+	}
+
 	return true, nil
+}
+
+// dropCheckedClient forgets the client that a check of node used, after the
+// result of that check was dropped. It leaves the shared default client, a
+// client that replaced the checked one, and a client that was already built for
+// a newer endpoint than the one in node.
+func (p *ClientPool) dropCheckedClient(node *models.Node, checked *Client) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if node.ID == p.defaultNodeID || node.IsLocal || checked == p.defaultClient || p.clients[node.ID] != checked {
+		return
+	}
+	if built := p.nodeConfigs[node.ID]; built != nil && built.EndpointGeneration != node.EndpointGeneration {
+		return
+	}
+	p.forgetClientLocked(node.ID)
 }
 
 // GetHostMemoryMB returns the cached host memory capacity in MB for a node,

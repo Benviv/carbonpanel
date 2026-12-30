@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/config"
 	"github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"gorm.io/gorm"
@@ -435,5 +438,65 @@ func TestNodeEditsDoNotBringBackADeletedNode(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestNodeMovedDuringItsCheckIsNotReportedOnline moves a node to another
+// address while its daemon answers a check, once for the ping of an operator
+// and once for the check of a migration's target.
+func TestNodeMovedDuringItsCheckIsNotReportedOnline(t *testing.T) {
+	const wantReason = "the node was removed or changed during the check"
+	f := newMigrationFixture(t)
+	ctx := context.Background()
+	target, err := f.store.GetNode(ctx, "node-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var moves atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/_ping":
+			w.Header().Set("Api-Version", "1.45")
+		case strings.HasSuffix(r.URL.Path, "/info"):
+			if moves.CompareAndSwap(1, 0) {
+				if err := f.store.UpdateNode(ctx, target); err != nil {
+					t.Errorf("move the node: %v", err)
+				}
+			}
+			_, _ = w.Write([]byte(`{"ID":"daemon-a","MemTotal":2147483648}`))
+		default:
+			_, _ = w.Write([]byte("[]"))
+		}
+	}))
+	t.Cleanup(api.Close)
+	// Both forms of the address lead to the same daemon.
+	address := strings.TrimPrefix(api.URL, "http://")
+	target.Host = "tcp://" + address
+	if err := f.store.UpdateNode(ctx, target); err != nil {
+		t.Fatal(err)
+	}
+	pool := docker.NewClientPool(f.store, nil, logger.New())
+	t.Cleanup(func() { _ = pool.Close() })
+
+	target.Host = address
+	moves.Store(1)
+	res, err := NewNodeService(f.store, pool, logger.New()).PingNode(ctx, connect.NewRequest(&v1.PingNodeRequest{Id: target.ID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Msg.Success || res.Msg.Status == v1.NodeStatus_NODE_STATUS_ONLINE || !strings.Contains(res.Msg.Message, wantReason) {
+		t.Fatalf("ping = %+v, want a failure that says %q", res.Msg, wantReason)
+	}
+
+	target.Host = "tcp://" + address
+	moves.Store(1)
+	f.svc.pool = pool
+	_, err = f.svc.MigrateServer(ctx, connect.NewRequest(&v1.MigrateServerRequest{Id: f.server.ID, TargetNodeId: target.ID}))
+	if connect.CodeOf(err) != connect.CodeUnavailable || !strings.Contains(err.Error(), wantReason) {
+		t.Fatalf("migration = %v, want unavailable that says %q", err, wantReason)
+	}
+	if server, err := f.store.GetServer(ctx, f.server.ID); err != nil || server.NodeID != "node-1" {
+		t.Fatalf("server after the refusal = %+v, %v", server, err)
 	}
 }
