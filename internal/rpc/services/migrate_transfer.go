@@ -83,7 +83,7 @@ func (s *ServerService) acquireMigrationNodeGates(ctx context.Context, a, b stri
 // per the preserved intent, commit DB and route ownership, and only then
 // clean up the source container. A confirmed rollback may restore the source
 // identity. An uncertain result keeps the journal lock for reconciliation.
-func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Server, targetNode *storage.Node, sourceDockerCli, targetDockerCli *docker.Client, srcRoot, dstRoot string, isRunning bool, oldContainerID string, startTime time.Time) (*v1.MigrateServerResponse, error) {
+func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Server, targetNode *storage.Node, sourceDockerCli, targetDockerCli *docker.Client, srcRoot string, isRunning bool, oldContainerID string, startTime time.Time) (*v1.MigrateServerResponse, error) {
 	sourceNodeID := server.NodeID
 
 	// A migration starts a brand-new container on the target node and may have
@@ -101,6 +101,10 @@ func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Se
 	serverConfig, err := s.store.GetServerConfig(ctx, server.ID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get server configuration: %w", err)
+	}
+	dstRoot, err := nodestorage.EnsureDataRoot(targetNode.StorageInfo(), server.DataPath, s.storageResolver)
+	if err != nil {
+		return nil, fmt.Errorf("target node %q storage is not reachable from the controller: %w", targetNode.ID, err)
 	}
 
 	// Quiesce the source world. The flush is best-effort (a clean stop saves
@@ -287,6 +291,9 @@ func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Se
 // unreachable storage side is a refusal, everything else is internal. The
 // journaled operation stays visible for recovery in either case.
 func migrationResponseError(err error) error {
+	if errors.Is(err, storage.ErrServerOperationConflict) {
+		return connect.NewError(connect.CodeAlreadyExists, errors.New("request_id is already bound to a different migration intent or an older attempt"))
+	}
 	if errors.Is(err, errMigrationNeedsReconciliation) {
 		// The journal records backend causes. The RPC gives the operator the
 		// action to take without exposing Docker or database details.
@@ -319,26 +326,38 @@ func migrationResponseError(err error) error {
 	return connect.NewError(connect.CodeInternal, err)
 }
 
-// migrationWorldRoots resolves the controller-side world roots for the source
-// and target nodes of a migration (ADR 0005). Both must be reachable from the
-// controller: a migration must never claim success without transferring the
-// world it can actually read and write.
-func (s *ServerService) migrationWorldRoots(ctx context.Context, server *storage.Server, targetNode *storage.Node) (srcRoot, dstRoot string, err error) {
+// migrationPayloadDigest identifies the requested destination and force policy.
+// The journal transaction compares the source binding separately.
+func migrationPayloadDigest(targetNodeID string, force bool) string {
+	payload := fmt.Sprintf("%q:%t", targetNodeID, force)
+	return fmt.Sprintf("migrate-v1:%x", sha256.Sum256([]byte(payload)))
+}
+
+// migrationWorldRoots checks controller-side paths without creating a
+// destination directory. The accepted operation creates it before source stop.
+func (s *ServerService) migrationWorldRoots(ctx context.Context, server *storage.Server, targetNode *storage.Node) (string, string, error) {
 	srcInfo, err := storageNodeInfo(ctx, s.store, server.NodeID)
 	if err != nil {
 		return "", "", fmt.Errorf("cannot identify source storage: %w", err)
 	}
-	srcRoot, err = nodestorage.MapDataPath(srcInfo, server.DataPath, s.storageResolver)
+	srcRoot, err := nodestorage.MapDataPath(srcInfo, server.DataPath, s.storageResolver)
 	if err != nil {
 		return "", "", fmt.Errorf("source node %q storage is not reachable from the controller: %w", server.NodeID, err)
 	}
-	if _, serr := os.Stat(srcRoot); serr != nil {
-		return "", "", fmt.Errorf("source world %q is not reachable: %w", srcRoot, serr)
+	if _, err := os.Stat(srcRoot); err != nil {
+		return "", "", fmt.Errorf("source world %q is not reachable: %w", srcRoot, err)
 	}
 
-	dstRoot, err = nodestorage.EnsureDataRoot(targetNode.StorageInfo(), server.DataPath, s.storageResolver)
+	dstInfo := targetNode.StorageInfo()
+	dstRoot, err := nodestorage.MapDataPath(dstInfo, server.DataPath, s.storageResolver)
 	if err != nil {
 		return "", "", fmt.Errorf("target node %q storage is not reachable from the controller: %w", targetNode.ID, err)
+	}
+	if !dstInfo.IsLocal && !nodestorage.RequiresRemoteTransport(dstInfo) {
+		mount := filepath.Dir(dstRoot)
+		if info, err := os.Stat(mount); err != nil || !info.IsDir() {
+			return "", "", fmt.Errorf("%w: controller storage root %q for node %q is not accessible", nodestorage.ErrUnavailable, mount, targetNode.Name)
+		}
 	}
 	return srcRoot, dstRoot, nil
 }

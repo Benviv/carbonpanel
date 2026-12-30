@@ -27,6 +27,9 @@ const ServerOperationRetention = 30 * 24 * time.Hour
 // that still owns its lock. Callers must not mutate that world.
 var ErrActiveOperation = errors.New("server already has an active operation")
 
+// ErrServerOperationConflict means a request key already names different intent.
+var ErrServerOperationConflict = errors.New("idempotency key conflicts with existing operation identity or payload")
+
 // RestoreInterruptedNote is the recovery note prefix that distinguishes an
 // interrupted restore from one that can still be running.
 const RestoreInterruptedNote = "restore was interrupted; confirm the world before starting the server."
@@ -87,7 +90,7 @@ func (s *Store) BeginServerOperation(ctx context.Context, serverID, nodeID, cont
 		}
 		if lookupErr == nil {
 			if op.PayloadHash != digest || op.Kind != kind || op.NodeID != nodeID || op.ContainerID != containerID || op.EndpointGeneration != binding.generation || daemonIdentityConflicts(op.DaemonID, binding.daemonID) {
-				return errors.New("idempotency key conflicts with existing operation identity or payload")
+				return ErrServerOperationConflict
 			}
 			reused = true
 			return nil

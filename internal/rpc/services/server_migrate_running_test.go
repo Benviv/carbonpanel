@@ -30,6 +30,7 @@ import (
 
 // fakeNodeDaemon is a minimal Docker daemon for two-host migration tests.
 type fakeNodeDaemon struct {
+	daemonID           string
 	mu                 sync.Mutex
 	calls              []string
 	createFails        bool
@@ -81,6 +82,9 @@ func (f *fakeNodeDaemon) handler() http.HandlerFunc {
 			w.Header().Set("Api-Version", "1.45")
 			w.Header().Set("Ostype", "linux")
 			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/info"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ID":` + strconv.Quote(f.daemonID) + `}`))
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/images/") && strings.HasSuffix(r.URL.Path, "/json"):
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"Id":"sha256:fixture"}`))
@@ -209,8 +213,8 @@ func newRunningMigrationFixture(t *testing.T) *runningMigrationFixture {
 		t.Fatal(err)
 	}
 
-	source := &fakeNodeDaemon{}
-	target := &fakeNodeDaemon{}
+	source := &fakeNodeDaemon{daemonID: "daemon-a"}
+	target := &fakeNodeDaemon{daemonID: "daemon-b"}
 	srcSrv := httptest.NewServer(source.handler())
 	t.Cleanup(srcSrv.Close)
 	dstSrv := httptest.NewServer(target.handler())
@@ -684,5 +688,87 @@ func TestMigrateServerRouteFailureRestoresOwnershipBeforeRestart(t *testing.T) {
 				t.Errorf("confirmed rollback must release the journal: %v", err)
 			}
 		})
+	}
+}
+
+func TestMigrateServerRejectsChangedRequestIDPayload(t *testing.T) {
+	f := newRunningMigrationFixture(t)
+	ctx := context.Background()
+	third := &fakeNodeDaemon{daemonID: "daemon-c"}
+	thirdDaemon := httptest.NewServer(third.handler())
+	t.Cleanup(thirdDaemon.Close)
+	thirdMount := t.TempDir()
+	if err := f.store.CreateNode(ctx, &db.Node{
+		ID: "node-3", Name: "Node 3", Host: "tcp://" + strings.TrimPrefix(thirdDaemon.URL, "http://"),
+		Enabled: true, AdvertisedIP: "127.0.0.1", Status: db.NodeStatusOnline, StorageRoot: thirdMount,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.target.createFails = true
+	call := func(nodeID string, force bool) error {
+		_, err := f.svc.MigrateServer(ctx, connect.NewRequest(&v1.MigrateServerRequest{
+			Id: "server-1", TargetNodeId: nodeID, Force: boolPtr(force), RequestId: "migration-replay",
+		}))
+		return err
+	}
+
+	first := call("node-2", true)
+	if connect.CodeOf(first) != connect.CodeInternal || !strings.Contains(first.Error(), "failed to create container on target node") {
+		t.Fatalf("first request must reach target creation and roll back: %v", first)
+	}
+	if err := f.store.AssertNoServerOperation(ctx, "server-1"); err != nil {
+		t.Fatalf("confirmed recovery must release the active lock: %v", err)
+	}
+	if err := call("node-2", true); !errors.Is(err, operation.ErrAlreadyFailed) {
+		t.Errorf("same request must replay its recorded failure: %v", err)
+	}
+	if err := call("node-2", false); connect.CodeOf(err) != connect.CodeAlreadyExists {
+		t.Errorf("changed force must report a request conflict: %v", err)
+	}
+	if err := call("node-3", true); connect.CodeOf(err) != connect.CodeAlreadyExists {
+		t.Errorf("changed destination must report a request conflict: %v", err)
+	}
+	thirdWorld := filepath.Join(thirdMount, filepath.Base(f.worldA))
+	if _, err := os.Stat(thirdWorld); !os.IsNotExist(err) {
+		t.Errorf("conflicting destination must stay absent: %v", err)
+	}
+	if f.source.count("POST /containers/old-1/stop") != 1 || f.source.count("POST /containers/old-1/start") != 1 ||
+		f.target.count("POST /containers/create") != 1 || third.count("POST /containers/create") != 0 {
+		t.Error("replays must not dispatch a second Docker mutation")
+	}
+}
+
+func TestMigrateServerRefusesLegacyRequestWithoutComparableIntent(t *testing.T) {
+	f := newRunningMigrationFixture(t)
+	ctx := context.Background()
+	server, err := f.store.GetServer(ctx, "server-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const requestID = "migration-legacy-replay"
+	op, _, err := f.store.BeginServerOperation(ctx, server.ID, server.NodeID, server.ContainerID,
+		operation.StorageKey(requestID, "migrate"), "migrate", operation.Digest("migrate", server))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AdvanceServerOperation(ctx, op.ID, db.ServerOperationPrepared, db.ServerOperationFailed, "original recorded failure"); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = f.svc.MigrateServer(ctx, connect.NewRequest(&v1.MigrateServerRequest{
+		Id: server.ID, TargetNodeId: "node-2", Force: boolPtr(true), RequestId: requestID,
+	}))
+	if connect.CodeOf(err) != connect.CodeAlreadyExists {
+		t.Errorf("the legacy key has no comparable migration intent and must conflict: %v", err)
+	}
+	original, err := f.store.GetServerOperation(ctx, op.ID)
+	if err != nil || original.Phase != db.ServerOperationFailed || original.LastError != "original recorded failure" {
+		t.Errorf("legacy journal row changed: %+v, %v", original, err)
+	}
+	if _, err := os.Stat(f.worldB); !os.IsNotExist(err) {
+		t.Errorf("legacy request must not create a target directory: %v", err)
+	}
+	if f.source.has("POST /containers/old-1/") || f.target.has("POST /containers/") {
+		t.Error("legacy request must not dispatch any Docker mutation")
 	}
 }

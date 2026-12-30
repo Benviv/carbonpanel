@@ -5342,16 +5342,17 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 
 	// Resolve the world transfer paths before touching anything, so a world
 	// that cannot be transferred aborts with the source fully intact.
-	srcRoot, dstRoot, rootErr := s.migrationWorldRoots(ctx, server, targetNode)
+	srcRoot, _, rootErr := s.migrationWorldRoots(ctx, server, targetNode)
 	if rootErr != nil {
 		return nil, migrationResponseError(rootErr)
 	}
 
 	// The durable journal claims the world before transfer or container changes.
 	var migrateResp *v1.MigrateServerResponse
-	_, migrateErr := operation.RunJournaledOutcome(ctx, s.store, s.log, server, "migrate", requestID, "", func(opCtx context.Context) (bool, error) {
+	payload := migrationPayloadDigest(targetNodeID, force)
+	_, migrateErr := operation.RunJournaledOutcome(ctx, s.store, s.log, server, "migrate", requestID, payload, func(opCtx context.Context) (bool, error) {
 		var err error
-		migrateResp, err = s.migrateServerNow(opCtx, server, targetNode, sourceDockerCli, targetDockerCli, srcRoot, dstRoot, isRunning, oldContainerID, startTime)
+		migrateResp, err = s.migrateServerNow(opCtx, server, targetNode, sourceDockerCli, targetDockerCli, srcRoot, isRunning, oldContainerID, startTime)
 		return errors.Is(err, errMigrationNeedsReconciliation), err
 	})
 	if migrateErr != nil {
