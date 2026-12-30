@@ -22,7 +22,6 @@ import (
 	"github.com/athNdev/carbon-panel/internal/config"
 	"github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
-	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 )
@@ -190,8 +189,7 @@ func newRunningMigrationFixture(t *testing.T) *runningMigrationFixture {
 	if err := store.CreateNode(ctx, node2); err != nil {
 		t.Fatal(err)
 	}
-	testmount.Mark(t, mountA, node1.ID)
-	testmount.Mark(t, mountB, node2.ID)
+	markMigrationTestMounts(t, node1, node2)
 
 	dataPath := filepath.Join(base, "logical", "servers", "srv-data")
 	server := &db.Server{

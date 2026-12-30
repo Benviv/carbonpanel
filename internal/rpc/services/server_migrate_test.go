@@ -36,6 +36,13 @@ type migrationFixture struct {
 	worldB string
 }
 
+func markMigrationTestMounts(t *testing.T, nodes ...*db.Node) {
+	t.Helper()
+	for _, node := range nodes {
+		testmount.Mark(t, node.StorageRoot, node.ID)
+	}
+}
+
 func newMigrationFixture(t *testing.T) *migrationFixture {
 	t.Helper()
 	store := setupTestStore(t)
@@ -71,8 +78,7 @@ func newMigrationFixture(t *testing.T) *migrationFixture {
 	if err := store.CreateNode(ctx, node2); err != nil {
 		t.Fatalf("failed to create node-2: %v", err)
 	}
-	testmount.Mark(t, mountA, node1.ID)
-	testmount.Mark(t, mountB, node2.ID)
+	markMigrationTestMounts(t, node1, node2)
 
 	dataPath := filepath.Join(base, "logical", "servers", "srv-data")
 	server := &db.Server{
