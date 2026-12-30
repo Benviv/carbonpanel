@@ -683,6 +683,14 @@ func (s *BackupService) restoreBackupNow(ctx context.Context, server *storage.Se
 	}
 	defer endDataPath()
 	if wasRunning {
+		// The restore refuses an archive for its manifest only after the
+		// server is stopped. The same check, made first, costs it no stop.
+		if worldstore.HasWorldstoreManifest(archivePath) {
+			if err := worldstore.CheckArchive(archivePath); err != nil {
+				done("failed")
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to restore backup: %w", err))
+			}
+		}
 		if _, err := dockerCli.StopContainer(ctx, server.ContainerID); err != nil {
 			done("failed")
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to stop server: %w", err))

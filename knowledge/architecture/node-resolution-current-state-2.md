@@ -28,3 +28,6 @@ sources:
   not publish the host ports recorded by the lease. Bridge and named networks
   still publish that address, protocol, and port. A failed create keeps the
   requested port.
+- The regular node check saves a node as offline when its daemon does not answer
+  in time, unless a heartbeat arrived meanwhile. It leaves a managed node to its
+  agent. A health request that runs out of time changes no status.

@@ -57,6 +57,7 @@ type NodeStore interface {
 	GetNode(ctx context.Context, id string) (*models.Node, error)
 	ListNodes(ctx context.Context) ([]*models.Node, error)
 	RecordNodeCheck(ctx context.Context, checked *models.Node) error
+	RecordNodeTimeout(ctx context.Context, checked *models.Node) error
 }
 
 // PoolStats tracks telemetry for Docker client pool access (PERF-5).
@@ -479,6 +480,13 @@ func (p *ClientPool) ProbeNodes(ctx context.Context) ([]NodeProbe, error) {
 
 // PingNode tests connectivity to a specific Docker node and updates its DB status.
 func (p *ClientPool) PingNode(ctx context.Context, nodeID string) (bool, error) {
+	return p.checkNode(ctx, ctx, nodeID)
+}
+
+// checkNode is PingNode for a caller that gives the check less time than it has
+// itself. When the daemon does not answer within ctx, the node is saved as
+// offline with callerCtx.
+func (p *ClientPool) checkNode(ctx, callerCtx context.Context, nodeID string) (bool, error) {
 	if p.store == nil {
 		return false, fmt.Errorf("node store is nil")
 	}
@@ -503,8 +511,7 @@ func (p *ClientPool) PingNode(ctx context.Context, nodeID string) (bool, error) 
 	}
 
 	if err = pingDocker(ctx, cli); err != nil {
-		node.Status = models.NodeStatusOffline
-		_ = p.store.RecordNodeCheck(ctx, node)
+		p.saveNoAnswer(ctx, callerCtx, node)
 		if nodeID != p.defaultNodeID && !node.IsLocal {
 			p.mu.Lock()
 			if cached, ok := p.clients[nodeID]; ok && cached == cli {
@@ -518,8 +525,7 @@ func (p *ClientPool) PingNode(ctx context.Context, nodeID string) (bool, error) 
 
 	daemonID, idErr := readDaemonIdentity(ctx, cli)
 	if idErr != nil {
-		node.Status = models.NodeStatusOffline
-		_ = p.store.RecordNodeCheck(ctx, node)
+		p.saveNoAnswer(ctx, callerCtx, node)
 		return false, fmt.Errorf("daemon identity for node %s could not be read: %w", nodeID, idErr)
 	}
 	if err := applyDaemonIdentity(node, daemonID); err != nil {
@@ -556,6 +562,15 @@ func (p *ClientPool) PingNode(ctx context.Context, nodeID string) (bool, error) 
 	}
 
 	return true, nil
+}
+
+// saveNoAnswer saves a node as offline. A save that fails because the time for
+// the check is up is made again, as a timeout, with callerCtx.
+func (p *ClientPool) saveNoAnswer(ctx, callerCtx context.Context, node *models.Node) {
+	node.Status = models.NodeStatusOffline
+	if err := p.store.RecordNodeCheck(ctx, node); err != nil && ctx.Err() != nil {
+		_ = p.store.RecordNodeTimeout(callerCtx, node)
+	}
 }
 
 // dropCheckedClient forgets the client that a check of node used, after the
@@ -666,7 +681,7 @@ func (p *ClientPool) checkAllNodes(ctx context.Context) {
 			defer wg.Done()
 			nodeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			_, _ = p.PingNode(nodeCtx, n.ID)
+			_, _ = p.checkNode(nodeCtx, ctx, n.ID)
 		}()
 	}
 	wg.Wait()

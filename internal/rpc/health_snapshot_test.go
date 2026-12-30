@@ -220,10 +220,11 @@ func TestRuntimeHealthUsesManagedNodeReports(t *testing.T) {
 	require.Equal(t, storage.NodeStatusOnline, configured.Status)
 	require.Equal(t, "configured-daemon", configured.DaemonID)
 
-	managed, err := store.GetNode(ctx, id)
+	_, err = store.EditNode(ctx, id, func(node *storage.Node) ([]string, error) {
+		node.Enabled = false
+		return []string{"enabled"}, nil
+	})
 	require.NoError(t, err)
-	managed.Enabled = false
-	require.NoError(t, store.UpdateNodeSettings(ctx, managed))
 	input = health.Input{CheckedAt: checkedAt}
 	server.observeRuntime(ctx, &input)
 	legacy, _ := health.Compute(input).Component(health.LayerRuntime)

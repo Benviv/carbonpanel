@@ -357,11 +357,11 @@ func TestExistingNodeSettingsPreserveConcurrentEnrollmentClaim(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// Commit the real claim after the settings path read the pending
-			// node and before it writes. Neither request changes the host.
+			// Commit the claim after the initial settings read, before the edit's
+			// first UPDATE takes the writer lock and reads the current row.
 			var active *v1.ClaimEnrollmentResponse
 			err = store.DB().Callback().Update().Before("gorm:begin_transaction").Register("test:claim-before-settings-write", func(tx *gorm.DB) {
-				if tx.Statement.Context.Value(settingsEditKey{}) == nil {
+				if tx.Statement.Context.Value(settingsEditKey{}) == nil || active != nil {
 					return
 				}
 				resp, claimErr := client.ClaimEnrollment(ctx, connect.NewRequest(claim))

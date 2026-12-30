@@ -12,6 +12,7 @@ import (
 
 	"github.com/athNdev/carbon-panel/internal/activity"
 	"github.com/athNdev/carbon-panel/internal/auth"
+	storage "github.com/athNdev/carbon-panel/internal/db"
 )
 
 // NodeTLSClearConfirmationPhrase is the exact confirmation required by the
@@ -69,12 +70,29 @@ func (s *NodeService) ClearNodeTLSCredentials(ctx context.Context, nodeID string
 		return nil
 	}
 
-	before := node.EndpointGeneration
-	node.TLSCACert = ""
-	node.TLSCert = ""
-	node.TLSKey = ""
-	if err := s.store.UpdateNodeTLSCredentials(ctx, node); err != nil {
+	var before int64
+	observedCreation := node.CreatedAt
+	node, err = s.store.EditNode(ctx, nodeID, func(node *storage.Node) ([]string, error) {
+		if !node.CreatedAt.Equal(observedCreation) || node.Name != action.TargetNodeName {
+			return nil, fmt.Errorf("%w: target node changed", ErrNodeTLSClearRefused)
+		}
+		before = node.EndpointGeneration
+		if node.TLSCACert == "" && node.TLSCert == "" && node.TLSKey == "" {
+			return nil, nil
+		}
+		node.TLSCACert = ""
+		node.TLSCert = ""
+		node.TLSKey = ""
+		return []string{"tls_ca_cert", "tls_cert", "tls_key"}, nil
+	})
+	if err != nil {
+		if errors.Is(err, ErrNodeTLSClearRefused) {
+			return err
+		}
 		return fmt.Errorf("%w: persistence failed: %v", ErrNodeTLSClearRefused, err)
+	}
+	if before == node.EndpointGeneration {
+		return nil
 	}
 	if s.pool != nil {
 		_ = s.pool.RemoveNode(node.ID)

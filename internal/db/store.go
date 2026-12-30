@@ -14,11 +14,13 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/athNdev/carbon-panel/internal/config"
+	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/athNdev/carbon-panel/pkg/utils"
 	"github.com/glebarez/sqlite"
@@ -318,6 +320,39 @@ func (s *Store) UpdateServerStatusReason(ctx context.Context, id string, reason 
 // possibly stale by the time the write happens).
 func (s *Store) UpdateServerFields(ctx context.Context, id string, fields map[string]interface{}) error {
 	return s.db.WithContext(ctx).Model(&Server{}).Where("id = ?", id).Updates(fields).Error
+}
+
+// MoveServerToNode puts a server and its port leases on moved.NodeID and saves
+// the container, status and start time of moved with it. It returns the row as
+// it is then: every other column keeps what was saved since the caller read it.
+//
+// A node that was deleted meanwhile is refused with ErrNodeNotFound. The update
+// holds that condition and the delete in DeleteNode holds the opposite one, so
+// they cannot both succeed. A local alias needs no node row.
+func (s *Store) MoveServerToNode(ctx context.Context, moved *Server) (*Server, error) {
+	var current *Server
+	err := s.Transaction(ctx, func(tx *Store) error {
+		row := tx.db.Model(&Server{}).Where("id = ?", moved.ID)
+		if !nodestorage.IsLegacyLocalNodeID(moved.NodeID) {
+			row = row.Where("EXISTS (SELECT 1 FROM nodes WHERE id = ?)", moved.NodeID)
+		}
+		res := row.Select("node_id", "container_id", "status", "status_reason", "last_started").Updates(moved)
+		if res.Error != nil {
+			return res.Error
+		}
+		var err error
+		if current, err = tx.GetServer(ctx, moved.ID); err != nil {
+			return err
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("%w: %s was deleted", ErrNodeNotFound, moved.NodeID)
+		}
+		if err := tx.MovePortLeases(ctx, moved.ID, moved.NodeID); err != nil {
+			return err
+		}
+		return tx.SyncServerConfigWithServer(ctx, current)
+	})
+	return current, err
 }
 
 func (s *Store) DeleteServer(ctx context.Context, id string) error {
@@ -1951,33 +1986,57 @@ func (s *Store) ListNodes(ctx context.Context) ([]*Node, error) {
 	return nodes, err
 }
 
-// UpdateNode edits an existing node. Managed-only nodes keep control-plane
+// lockNode reads a node for a change, inside a transaction of the caller. The
+// UPDATE changes nothing but takes SQLite's writer lock, as
+// takeServerConfigWriterLock does, so the row stays as it was read until the
+// transaction ends.
+func (s *Store) lockNode(ctx context.Context, id string) (*Node, error) {
+	err := s.db.WithContext(ctx).Model(&Node{}).Where("id = ?", id).UpdateColumn("id", gorm.Expr("id")).Error
+	if err != nil {
+		return nil, err
+	}
+	return s.GetNode(ctx, id)
+}
+
+// UpdateNode saves an existing node. Managed-only nodes keep control-plane
 // state under the claim, revocation and heartbeat writers.
 func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
-	return s.updateNode(ctx, node, nil)
-}
-
-// UpdateNodeSettings saves operator settings while preserving node-control state.
-func (s *Store) UpdateNodeSettings(ctx context.Context, node *Node) error {
-	return s.updateNode(ctx, node, []string{
-		"Name", "Host", "AdvertisedIP", "TLSCACert", "TLSCert", "TLSKey", "TLSEnabled", "TLSSkipVerify",
-		"MaxMemoryMB", "MaxServers", "Enabled", "StorageRoot", "ControllerStorageRoot", "EndpointGeneration",
-	})
-}
-
-// UpdateNodeTLSCredentials saves only Docker TLS credentials and their endpoint generation.
-func (s *Store) UpdateNodeTLSCredentials(ctx context.Context, node *Node) error {
-	return s.updateNode(ctx, node, []string{"TLSCACert", "TLSCert", "TLSKey", "EndpointGeneration"})
-}
-
-func (s *Store) updateNode(ctx context.Context, node *Node, fields []string) error {
 	if node == nil || node.ID == "" {
 		return errors.New("node id is required")
 	}
-	current, err := s.GetNode(ctx, node.ID)
-	if err != nil {
-		return err
-	}
+	return s.Transaction(ctx, func(tx *Store) error {
+		current, err := tx.lockNode(ctx, node.ID)
+		if err != nil {
+			return err
+		}
+		return tx.saveNodeUpdate(ctx, current, node, nil)
+	})
+}
+
+// EditNode applies the columns changed by an operator settings edit to the
+// locked row. The callback must not call Docker or the network.
+func (s *Store) EditNode(ctx context.Context, id string, edit func(*Node) ([]string, error)) (*Node, error) {
+	var node *Node
+	err := s.Transaction(ctx, func(tx *Store) error {
+		var err error
+		if node, err = tx.lockNode(ctx, id); err != nil {
+			return err
+		}
+		current := *node
+		fields, err := edit(node)
+		if err != nil {
+			return err
+		}
+		if len(fields) == 0 {
+			return nil
+		}
+		return tx.saveNodeUpdate(ctx, &current, node, fields)
+	})
+	return node, err
+}
+
+// saveNodeUpdate uses the current node read under the transaction's writer lock.
+func (s *Store) saveNodeUpdate(ctx context.Context, current, node *Node, fields []string) error {
 	managedOnly := strings.HasPrefix(current.Host, NodeAgentEndpointPrefix)
 	if managedOnly {
 		if !node.CreatedAt.Equal(current.CreatedAt) {
@@ -1991,22 +2050,29 @@ func (s *Store) updateNode(ctx context.Context, node *Node, fields []string) err
 	}
 	if !current.SameEndpoint(node) {
 		node.EndpointGeneration = current.EndpointGeneration + 1
+		if fields != nil {
+			fields = append(slices.Clone(fields), "endpoint_generation")
+		}
 	} else {
 		node.EndpointGeneration = current.EndpointGeneration
 	}
-	// Match the endpoint observed above and update rather than upsert.
-	row := s.db.WithContext(ctx).
-		Where("id = ? AND host = ? AND COALESCE(endpoint_generation, 0) = ?", current.ID, current.Host, current.EndpointGeneration)
+	row := s.db.WithContext(ctx).Where("id = ?", current.ID)
 	if managedOnly {
-		row = row.Where("created_at = ?", node.CreatedAt)
-		fields = []string{"Name", "AdvertisedIP", "MaxMemoryMB", "MaxServers", "Enabled", "StorageRoot", "ControllerStorageRoot"}
+		settings := []string{"name", "advertised_ip", "max_memory_mb", "max_servers", "enabled", "storage_root", "controller_storage_root"}
+		if fields == nil {
+			fields = settings
+		}
+		for _, field := range fields {
+			if !slices.Contains(settings, field) {
+				return fmt.Errorf("managed node setting is read-only: %s", field)
+			}
+		}
 	}
 	var res *gorm.DB
 	if fields == nil {
 		res = row.Model(&Node{}).Select("*").Updates(node)
 	} else {
-		// Claims and reports can commit without changing the endpoint. Update
-		// only the caller's fields and return the current control-plane state.
+		// Return the current control-plane state along with the edited settings.
 		res = row.Model(node).Clauses(clause.Returning{}).Select(fields).Updates(node)
 	}
 	if res.Error != nil {
@@ -2043,7 +2109,27 @@ func (s *Store) RecordNodeCheck(ctx context.Context, checked *Node) error {
 	return res.Error
 }
 
+// RecordNodeTimeout saves a node as offline because its daemon did not answer a
+// check in time. That is weaker than an answer, so it changes nothing when the
+// node got a heartbeat or another endpoint since the check read checked. It also
+// leaves a managed node to its agent: the panel may not reach that daemon.
+func (s *Store) RecordNodeTimeout(ctx context.Context, checked *Node) error {
+	return s.db.WithContext(ctx).Model(&Node{}).
+		Where("id = ? AND COALESCE(endpoint_generation, 0) = ? AND last_heartbeat IS ? AND COALESCE(transport, '') <> ?",
+			checked.ID, checked.EndpointGeneration, checked.LastHeartbeat, NodeTransportManagedAgent).
+		Update("status", NodeStatusOffline).Error
+}
+
 func (s *Store) DeleteNode(ctx context.Context, id string) error {
+	// One statement decides, so that no server or module can arrive between the
+	// check and the delete. The reads below only say why it was refused.
+	res := s.db.WithContext(ctx).Where(`id = ? AND COALESCE(is_local, 0) = 0
+		AND NOT EXISTS (SELECT 1 FROM servers WHERE node_id = nodes.id)
+		AND NOT EXISTS (SELECT 1 FROM modules WHERE node_id = nodes.id)`, id).Delete(&Node{})
+	if res.Error != nil || res.RowsAffected > 0 {
+		return res.Error
+	}
+
 	var node Node
 	if err := s.db.WithContext(ctx).First(&node, "id = ?", id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
@@ -2071,7 +2157,7 @@ func (s *Store) DeleteNode(ctx context.Context, id string) error {
 		return fmt.Errorf("cannot delete node with %d active modules", moduleCount)
 	}
 
-	return s.db.WithContext(ctx).Delete(&node).Error
+	return errors.New("cannot delete node: it was in use a moment ago, try again")
 }
 
 // EnsureDefaultNode is retained for backwards compatibility but no longer

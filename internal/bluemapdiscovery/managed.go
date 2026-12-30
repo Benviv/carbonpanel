@@ -34,14 +34,14 @@ type ManagedWorldFacts struct {
 	Storage     string
 }
 
-// ManagedDimension is one renderable dimension discovered from the real world
-// folder. The container-side world path stays /app/world; the canonical host
-// folder is the read-only bind source.
+// ManagedDimension identifies one map within the mounted world save.
 type ManagedDimension struct {
 	MapID     string
-	WorldPath string
 	Dimension string
 }
+
+// BlueMap resolves an explicit dimension below this shared save root.
+const managedWorldRoot = "/app/world"
 
 var (
 	ErrManagedWorldMissing    = errors.New("bluemap managed install: world folder is missing")
@@ -100,16 +100,16 @@ func InspectManagedWorld(ctx context.Context, resolver *nodestorage.Resolver, no
 	// Java Edition overworld plus the standard dimensions; custom datapack
 	// dimensions are derived from dimensions/<namespace>/<value>.
 	facts.Dimensions = append(facts.Dimensions, ManagedDimension{
-		MapID: level, WorldPath: "/app/world", Dimension: "minecraft:overworld",
+		MapID: level, Dimension: "minecraft:overworld",
 	})
 	if _, err := accessor.Stat(path.Join(root, "DIM-1")); err == nil {
 		facts.Dimensions = append(facts.Dimensions, ManagedDimension{
-			MapID: level + "_nether", WorldPath: "/app/world/DIM-1", Dimension: "minecraft:the_nether",
+			MapID: level + "_nether", Dimension: "minecraft:the_nether",
 		})
 	}
 	if _, err := accessor.Stat(path.Join(root, "DIM1")); err == nil {
 		facts.Dimensions = append(facts.Dimensions, ManagedDimension{
-			MapID: level + "_end", WorldPath: "/app/world/DIM1", Dimension: "minecraft:the_end",
+			MapID: level + "_end", Dimension: "minecraft:the_end",
 		})
 	}
 	entries, _ := accessor.ReadDir(path.Join(root, "dimensions"))
@@ -128,7 +128,6 @@ func InspectManagedWorld(ctx context.Context, resolver *nodestorage.Resolver, no
 			}
 			facts.Dimensions = append(facts.Dimensions, ManagedDimension{
 				MapID:     id,
-				WorldPath: "/app/world/dimensions/" + entry.Name() + "/" + value.Name(),
 				Dimension: entry.Name() + ":" + value.Name(),
 			})
 		}
@@ -219,7 +218,7 @@ func StageManagedConfig(ctx context.Context, resolver *nodestorage.Resolver, nod
 		}
 		rel := "modules/bluemap/config/maps/" + dim.MapID + ".conf"
 		desired[rel] = []byte(fmt.Sprintf("%s\n# Level %s.\nid: %q\nname: %q\nworld: %q\ndimension: %q\nstorage: file\n",
-			managedConfigMarker, facts.Level, dim.MapID, dim.MapID, dim.WorldPath, dim.Dimension))
+			managedConfigMarker, facts.Level, dim.MapID, dim.MapID, managedWorldRoot, dim.Dimension))
 	}
 
 	accessor, err := resolver.ForNode(ctx, node, server.DataPath)
@@ -364,7 +363,7 @@ func ManagedVolumes(server *storage.Server, level string) (string, error) {
 	base := data + "/modules/bluemap"
 	vols := []docker.ModuleVolumeMount{
 		{Source: base + "/config", Target: "/app/config", CreateDir: true},
-		{Source: data + "/" + level, Target: "/app/world", ReadOnly: true},
+		{Source: data + "/" + level, Target: managedWorldRoot, ReadOnly: true},
 		{Source: base + "/data", Target: "/app/data", CreateDir: true},
 		{Source: base + "/web", Target: "/app/web", CreateDir: true},
 		// BlueMap downloads Mojang client resources into ./bluemap relative to
