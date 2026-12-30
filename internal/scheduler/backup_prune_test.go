@@ -545,6 +545,9 @@ func TestPruneKeepsTheLastOffsiteCopyUntilAnOffsiteReplacement(t *testing.T) {
 func TestBackupReportsWhenAnUploadedCopyCannotBeCataloged(t *testing.T) {
 	s, server, sender := consistencyFixture(t)
 	s.sender = sender
+	dir := filepath.Join(s.appConfig.Storage.BackupDir, filepath.Base(server.DataPath))
+	requireNoErr(t, os.MkdirAll(dir, 0o700))
+	addBackup(t, s, server.ID, dir, "nightly_old.zip", "complete", time.Now().AddDate(0, 0, -30))
 	requireNoErr(t, s.store.DB().Exec("CREATE TRIGGER refuse_offsite_catalog BEFORE UPDATE OF remote_key ON backup_records BEGIN SELECT RAISE(ABORT, 'offsite catalog unavailable'); END").Error)
 	setPruneS3Endpoint(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPut {
@@ -553,7 +556,7 @@ func TestBackupReportsWhenAnUploadedCopyCannotBeCataloged(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	s.appConfig.Storage.S3.DeleteLocalCopy = true
-	output, made, err := s.RunManualBackup(t.Context(), server, BackupTaskConfig{BackupName: "nightly", Compress: true})
+	output, made, err := s.RunManualBackup(t.Context(), server, BackupTaskConfig{BackupName: "nightly", Compress: true, MaxBackups: 1})
 	requireNoErr(t, err)
 	if made == nil {
 		t.Fatal("catalog lost the local backup")
@@ -570,5 +573,39 @@ func TestBackupReportsWhenAnUploadedCopyCannotBeCataloged(t *testing.T) {
 	}
 	if _, err := os.Stat(record.Path); err != nil {
 		t.Errorf("local backup did not survive the offsite catalog refusal: %v", err)
+	}
+	checkBackups(t, s, dir, map[string]bool{"nightly_old.zip": true})
+}
+
+func TestBackupSettlesAcceptedOffsiteUploadAfterCallerCancellation(t *testing.T) {
+	s, server, sender := consistencyFixture(t)
+	s.sender = sender
+	setPruneS3Endpoint(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			t.Errorf("unexpected offsite request: %s %s", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	s.appConfig.Storage.S3.DeleteLocalCopy = true
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	requireNoErr(t, s.store.DB().Callback().Update().Before("gorm:update").Register("test:cancel-catalog-caller", func(tx *gorm.DB) {
+		if tx.Statement.Table == "backup_records" {
+			cancel()
+		}
+	}))
+
+	output, made, err := s.RunManualBackup(ctx, server, BackupTaskConfig{BackupName: "nightly", Compress: true})
+	requireNoErr(t, err)
+	if ctx.Err() == nil {
+		t.Fatal("fixture never canceled the caller during offsite catalog settlement")
+	}
+	if made == nil || !strings.Contains(output, "offsite: S3 (") {
+		t.Fatalf("accepted upload should settle after cancellation: %+v, %s", made, output)
+	}
+	record, err := s.store.GetBackupRecord(t.Context(), made.ID)
+	requireNoErr(t, err)
+	if record.RemoteKey == "" || record.Path != "" {
+		t.Errorf("catalog did not record the accepted remote-only copy: %+v", record)
 	}
 }

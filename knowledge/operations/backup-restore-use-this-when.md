@@ -22,8 +22,8 @@ A backup, snapshot, restore or retention change is being made.
   remove them.
 - Supply S3 credentials and backup keys through configuration outside tracked source.
 - The SDK addresses the configured bucket at the service endpoint. Object keys join the optional prefix, server ID and archive filename.
-- Catalog failure leaves the verified local archive and skips offsite publication and retention.
-- Retention protects the newest complete archive and offsite copy. An unsuccessful delete keeps the catalog for retry.
+- Catalog failure leaves the verified local archive and skips retention. A failed initial insert also skips offsite upload. If S3 accepted the upload, the backup reports the object key for recovery.
+- Retention protects the newest complete archive and offsite copy. Manual deletion shares the backup transition. An unsuccessful delete keeps the catalog for retry.
 - A restore must not overwrite a live world without an explicit confirmation.
 - RestoreBackup checks World Library bindings and staged config, content and runtime work
   under the server journal lock; staging is refused while a restore holds it.

@@ -343,6 +343,7 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 
 		// Offsite failures are reported without failing the local backup.
 		remoteNote := ""
+		offsiteCatalogIncomplete := false
 		if catalogErr != nil {
 			s.log.Error("Backup: failed to record backup %s: %v", destPath, catalogErr)
 			remoteNote = "; catalog: FAILED (verified local archive kept); offsite: skipped (backup is local-only)"
@@ -352,6 +353,7 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 			case uploadErr == nil:
 				remoteNote = fmt.Sprintf("; offsite: S3 (%s)", key)
 			case key != "":
+				offsiteCatalogIncomplete = true
 				remoteNote = fmt.Sprintf("; offsite: catalog update FAILED after S3 upload (%s). Only the local copy is cataloged", key)
 			default:
 				remoteNote = fmt.Sprintf("; offsite: FAILED (%v). Backup is local-only", uploadErr)
@@ -370,7 +372,9 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 		var pruneErr error
 		if catalogErr == nil {
 			created = rec
-			pruned, pruneErr = s.pruneServerBackups(ctx, server, destDir, prefix+"_", config.RetentionDays, config.MinBackups, config.MaxBackups)
+			if !offsiteCatalogIncomplete {
+				pruned, pruneErr = s.pruneServerBackups(ctx, server, destDir, prefix+"_", config.RetentionDays, config.MinBackups, config.MaxBackups)
+			}
 		}
 
 		output = fmt.Sprintf("backup created: %s (%d files, %s, sha256:%s, took %s, consistency: %s)%s",
@@ -842,7 +846,10 @@ func (s *Scheduler) uploadBackupToS3(ctx context.Context, server *storage.Server
 	if err != nil {
 		return "", err
 	}
-	if err := s.store.CommitBackupRemote(ctx, rec.ID, key, cfg.DeleteLocalCopy); err != nil {
+	// S3 has accepted the object. Settle the catalog even if the caller left.
+	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.store.CommitBackupRemote(commitCtx, rec.ID, key, cfg.DeleteLocalCopy); err != nil {
 		return key, fmt.Errorf("S3 object %s uploaded but its catalog update failed: %w", key, err)
 	}
 	rec.RemoteKey = key

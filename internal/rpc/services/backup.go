@@ -217,12 +217,29 @@ func (s *BackupService) ListBackups(ctx context.Context, req *connect.Request[v1
 }
 
 func (s *BackupService) DeleteBackup(ctx context.Context, req *connect.Request[v1.DeleteBackupRequest]) (*connect.Response[v1.DeleteBackupResponse], error) {
-	rec, err := s.store.GetBackupRecord(ctx, req.Msg.Id)
+	id := req.Msg.GetId()
+	rec, err := s.store.GetBackupRecord(ctx, id)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("backup not found"))
+		return nil, rowReadError(ctx, s.log, err, "backup", "backup not found")
 	}
-	// Resolve the owning server BEFORE touching the archive, so a caller with
-	// no rights on that server cannot delete its backup.
+	serverID := rec.ServerID
+	if err := s.authorizeServerBackup(ctx, serverID, rbac.ActionDelete); err != nil {
+		return nil, err
+	}
+	// The retention pass holds the same server transition from backup through
+	// pruning. Keep its view of the remaining copies stable.
+	transition, err := beginServerLifecycleTransition(serverID)
+	if err != nil {
+		return nil, err
+	}
+	defer transition.Release()
+	rec, err = s.store.GetBackupRecord(ctx, id)
+	if err != nil {
+		return nil, rowReadError(ctx, s.log, err, "backup", "backup not found")
+	}
+	if rec.ServerID != serverID {
+		return nil, connect.NewError(connect.CodeAborted, errors.New("backup ownership changed; retry deletion"))
+	}
 	if err := s.authorizeServerBackup(ctx, rec.ServerID, rbac.ActionDelete); err != nil {
 		return nil, err
 	}

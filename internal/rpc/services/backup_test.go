@@ -7,18 +7,25 @@ package services
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/auth"
 	appconfig "github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/rbac"
+	"github.com/athNdev/carbon-panel/internal/scheduler"
 	"github.com/athNdev/carbon-panel/pkg/files"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"github.com/stretchr/testify/require"
 )
 
 func newBackupRecord(id, serverID, path string) *storage.BackupRecord {
@@ -397,4 +404,102 @@ func TestDeleteBackupKeepsRecordWhenRemoteDeleteFails(t *testing.T) {
 	if _, getErr := store.GetBackupRecord(ctx, rec.ID); getErr == nil {
 		t.Fatal("record still present after successful delete")
 	}
+}
+
+func TestDeleteBackupCannotRemoveTheReplacementDuringRetention(t *testing.T) {
+	svc, store, serverID, world := restoreFixture(t)
+	ctx, cancel := context.WithTimeout(restoreContext(t), 20*time.Second)
+	defer cancel()
+
+	oldDeleteStarted := make(chan struct{})
+	proceed := make(chan struct{})
+	var releaseOnce, startOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(proceed) }) }
+	defer release()
+	var replacementDeletes atomic.Int32
+	bucket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPut:
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodDelete && r.URL.Path == "/backups/old-offsite":
+			startOnce.Do(func() { close(oldDeleteStarted) })
+			select {
+			case <-proceed:
+				w.WriteHeader(http.StatusNoContent)
+			case <-r.Context().Done():
+			}
+		case r.Method == http.MethodDelete:
+			replacementDeletes.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	// The blocked DELETE must be released before the HTTP fixture closes.
+	t.Cleanup(bucket.Close)
+	cfg := appconfig.S3Config{
+		Enabled: true, Bucket: "backups", Endpoint: bucket.URL, ForcePathStyle: true,
+		AccessKey: "fixture", SecretKey: "fixture",
+	}
+	backupDir := t.TempDir()
+	dir := filepath.Join(backupDir, filepath.Base(world))
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(world, "server.properties"), []byte("motd=fixture"), 0o600))
+	old := newBackupRecord("old-catalog", serverID, filepath.Join(dir, "nightly_old.zip"))
+	old.Name = "nightly_old.zip"
+	old.RemoteKey = "old-offsite"
+	old.CreatedAt = time.Now().AddDate(0, 0, -30)
+	require.NoError(t, os.WriteFile(old.Path, []byte("older archive"), 0o600))
+	require.NoError(t, store.CreateBackupRecord(ctx, old))
+
+	svc.s3cfg = cfg
+	runner := scheduler.NewScheduler(store, nil, nil, &appconfig.Config{
+		Storage: appconfig.StorageConfig{DataDir: t.TempDir(), BackupDir: backupDir, S3: cfg},
+	}, nil, logger.New())
+	server, err := store.GetServer(ctx, serverID)
+	require.NoError(t, err)
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		defer close(done)
+		_, _, runErr = runner.RunManualBackup(ctx, server, scheduler.BackupTaskConfig{BackupName: "nightly", MaxBackups: 1})
+	}()
+	t.Cleanup(func() {
+		release()
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+	})
+	select {
+	case <-oldDeleteStarted:
+	case <-done:
+		t.Fatalf("backup ended before pruning the old offsite copy: %v", runErr)
+	case <-ctx.Done():
+		t.Fatal("retention did not reach the old offsite copy")
+	}
+	records, err := store.ListAllBackupRecords(ctx, serverID)
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+	replacement := records[0]
+	require.NotEmpty(t, replacement.RemoteKey)
+	require.NotEqual(t, old.ID, replacement.ID)
+
+	_, err = svc.DeleteBackup(ctx, connect.NewRequest(&v1.DeleteBackupRequest{Id: replacement.ID}))
+	require.Equal(t, connect.CodeAborted, connect.CodeOf(err))
+	require.Zero(t, replacementDeletes.Load())
+	_, err = store.GetBackupRecord(ctx, replacement.ID)
+	require.NoError(t, err)
+
+	release()
+	select {
+	case <-done:
+		require.NoError(t, runErr)
+	case <-ctx.Done():
+		t.Fatal("backup did not finish after retention resumed")
+	}
+	records, err = store.ListAllBackupRecords(ctx, serverID)
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	require.Equal(t, replacement.ID, records[0].ID)
 }
