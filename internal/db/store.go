@@ -1994,10 +1994,7 @@ func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		if _, err := s.GetNode(ctx, node.ID); err != nil {
-			return err
-		}
-		return ErrNodeUpdateConflict
+		return ErrNodeNotFound
 	}
 	return nil
 }
