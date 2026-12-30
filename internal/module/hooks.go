@@ -198,7 +198,8 @@ func (m *Manager) ensureModuleStarted(ctx context.Context, module *storage.Modul
 				if err != nil {
 					return err
 				}
-				if err := verifySeededBlueMapAdoption(ctx, cli, module, parent, obs.ContainerID); err != nil {
+				obs, err = verifySeededBlueMapAdoption(ctx, cli, module, parent, obs)
+				if err != nil {
 					return err
 				}
 			}

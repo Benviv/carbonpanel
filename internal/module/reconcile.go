@@ -328,7 +328,8 @@ func (m *Manager) reconcileModule(ctx context.Context, moduleID string) (Reconci
 
 	case actionAdopt:
 		if obs.ContainerID != "" && obs.ContainerID != mod.ContainerID {
-			if err := verifySeededBlueMapAdoption(ctx, cli, mod, parent, obs.ContainerID); err != nil {
+			obs, err = verifySeededBlueMapAdoption(ctx, cli, mod, parent, obs)
+			if err != nil {
 				return ReconcileSkipped, err
 			}
 			if err := m.recordObservedModuleContainer(ctx, mod, obs); err != nil {
@@ -454,7 +455,8 @@ func (m *Manager) restoreMissingModuleContainer(ctx context.Context, moduleID st
 	}
 	if obs.Exists {
 		if obs.ContainerID != "" && obs.ContainerID != mod.ContainerID {
-			if err := verifySeededBlueMapAdoption(ctx, cli, mod, parent, obs.ContainerID); err != nil {
+			obs, err = verifySeededBlueMapAdoption(ctx, cli, mod, parent, obs)
+			if err != nil {
 				return err
 			}
 			if err := m.recordObservedModuleContainer(ctx, mod, obs); err != nil {
@@ -511,21 +513,24 @@ func (m *Manager) recordObservedModuleContainer(ctx context.Context, mod *storag
 	return m.store.UpdateModuleContainerID(ctx, mod.ID, obs.ContainerID)
 }
 
-func verifySeededBlueMapAdoption(ctx context.Context, cli *docker.Client, mod *storage.Module, parent *storage.Server, observedID string) error {
+func verifySeededBlueMapAdoption(ctx context.Context, cli *docker.Client, mod *storage.Module, parent *storage.Server, obs ModuleObservation) (ModuleObservation, error) {
 	if !bluemapsetup.UsesManagedWebapp(mod) {
-		return nil
+		return obs, nil
 	}
 	if !bluemapsetup.SameRendererNode(mod.NodeID, parent.NodeID) {
-		return errors.New("the managed BlueMap renderer belongs to a previous node assignment")
+		return ModuleObservation{}, errors.New("the managed BlueMap renderer belongs to a previous node assignment")
 	}
 	id, status, err := cli.ResolveOwnedManagedBlueMap(ctx, mod.ID, bluemapsetup.ManagedWebappImage, parent.DataPath)
-	if err == nil && id != observedID {
-		return errors.New("the managed BlueMap container changed before adoption")
+	if err != nil {
+		return ModuleObservation{}, err
 	}
-	if err == nil && status == storage.StatusError {
-		return errors.New("the managed BlueMap container state is unavailable before adoption")
+	if id != obs.ContainerID {
+		return ModuleObservation{}, errors.New("the managed BlueMap container changed before adoption")
 	}
-	return err
+	if status == storage.StatusError {
+		return ModuleObservation{}, errors.New("the managed BlueMap container state is unavailable before adoption")
+	}
+	return ModuleObservation{Exists: true, ContainerID: id, Running: status == storage.StatusRunning, Alive: moduleContainerStatusAlive(status)}, nil
 }
 
 // observeModule resolves and inspects a module's container. A container that
