@@ -166,10 +166,12 @@ test('resumes ready files only while the managed renderer awaits its first conta
 	assert.equal(rpc.createCalls.length, 1);
 	mod.containerId = 'recorded-container';
 	assert.equal((await installBlueMap(rpc, 'srv-blue', consent)).outcome, 'adopted');
+	mod.metadata.bluemap_webapp = 'start-pending-v5.29-jit';
+	assert.equal((await installBlueMap(rpc, 'srv-blue', consent)).outcome, 'installed');
 	mod.containerId = '';
 	mod.metadata.bluemap_webapp = 'v5.29-jit';
 	assert.equal((await installBlueMap(rpc, 'srv-blue', consent)).outcome, 'adopted');
-	assert.equal(rpc.createCalls.length, 1);
+	assert.equal(rpc.createCalls.length, 2);
 });
 
 test('consent is non-bypassable and performs no RPC', async () => {

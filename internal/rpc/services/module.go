@@ -948,7 +948,7 @@ func (s *ModuleService) CreateModule(ctx context.Context, req *connect.Request[v
 			return nil, blueMapConfigPrecondition(commitErr)
 		}
 		if module.ManagedBlueMapWebapp == storage.BlueMapWebappPending {
-			module.ManagedBlueMapWebapp = storage.BlueMapWebappAwaitingContainer
+			module.ManagedBlueMapWebapp = storage.BlueMapWebappConfiguredPhase(msg.StartImmediately)
 		}
 	} else {
 		reservation := moduleReservation

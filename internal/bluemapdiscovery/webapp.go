@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"slices"
 
 	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
@@ -48,11 +49,44 @@ func (s *ManagedConfigStager) stageManagedWebapp(dataRoot string) error {
 	defer func() { _ = root.Close() }()
 	// Try the exact operation on the private staging filesystem before the
 	// installer reserves a row or publishes configuration or web assets.
-	err = managedWebappLink(root, s.stageDir+"/webapp/index.html", s.stageDir+"/.link-probe")
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrManagedWebappPublication, err)
+	if err := probeManagedWebappPublication(root, s.stageDir); err != nil {
+		return err
 	}
 	s.webapp = files
+	return nil
+}
+
+func probeManagedWebappPublication(root *os.Root, stageDir string) error {
+	source := stageDir + "/webapp/index.html"
+	sourceInfo, err := root.Lstat(source)
+	if err != nil {
+		return err
+	}
+	// Existing target directories can be separate mounts. Probe each one in
+	// place. A missing directory will be made under the qualified ancestor.
+	for _, dir := range []string{stageDir, bluemapsetup.ModulePath + "/config", bluemapsetup.ModulePath + "/config/maps",
+		bluemapsetup.WebPath, bluemapsetup.WebPath + "/assets", bluemapsetup.WebPath + "/lang"} {
+		info, err := root.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("%w: invalid publication directory %s", ErrManagedWebappPublication, dir)
+		}
+		probe := path.Join(dir, path.Base(stageDir)+".link-probe")
+		if err := managedWebappLink(root, source, probe); err != nil {
+			return fmt.Errorf("%w: %s: %v", ErrManagedWebappPublication, dir, err)
+		}
+		if current, err := root.Lstat(probe); err != nil || !os.SameFile(sourceInfo, current) {
+			return fmt.Errorf("managed link probe changed in %s", dir)
+		}
+		if err := root.Remove(probe); err != nil {
+			return fmt.Errorf("remove managed link probe from %s: %w", dir, err)
+		}
+	}
 	return nil
 }
 

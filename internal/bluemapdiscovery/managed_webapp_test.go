@@ -53,7 +53,7 @@ func TestFreshManagedInstallQualifiesExclusiveLinksBeforeReservation(t *testing.
 	server := &storage.Server{ID: "srv-a", DataPath: root}
 	original := managedWebappLink
 	managedWebappLink = func(_ *os.Root, source, target string) error {
-		if filepath.Base(source) != "index.html" || filepath.Base(target) != ".link-probe" {
+		if filepath.Base(source) != "index.html" || filepath.Dir(source) != filepath.Join(filepath.Dir(target), "webapp") {
 			t.Fatalf("attempted a publication outside the staged probe: %s -> %s", source, target)
 		}
 		return errors.New("fixture filesystem rejects hard links")
@@ -66,6 +66,35 @@ func TestFreshManagedInstallQualifiesExclusiveLinksBeforeReservation(t *testing.
 	entries, err := os.ReadDir(filepath.Join(root, "modules", "bluemap"))
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("failed staging left config, web assets or private files: %v, %v", entries, err)
+	}
+}
+
+func TestFreshManagedInstallRefusesUnlinkableConfigMountsBeforeReservation(t *testing.T) {
+	for _, mount := range []string{"config", "config/maps"} {
+		t.Run(mount, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "modules", "bluemap", filepath.FromSlash(mount))
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			original := managedWebappLink
+			managedWebappLink = func(root *os.Root, source, target string) error {
+				if filepath.Dir(filepath.FromSlash(target)) == filepath.Join("modules", "bluemap", filepath.FromSlash(mount)) {
+					return errors.New("fixture cross-device link")
+				}
+				return original(root, source, target)
+			}
+			defer func() { managedWebappLink = original }()
+			server := &storage.Server{ID: "srv-a", DataPath: root}
+			stager, err := StageManagedConfig(context.Background(), nodestorage.NewResolver(nil), nodestorage.LocalNode(), server, managedFactsFixture())
+			if stager != nil || !errors.Is(err, ErrManagedWebappPublication) {
+				t.Fatalf("cross-device config publication was not refused during staging: %v, %v", stager, err)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 0 {
+				t.Fatalf("probing the existing mount left files: %v, %v", entries, err)
+			}
+		})
 	}
 }
 func TestManagedWebappPreservesRetainedOperatorAssets(t *testing.T) {

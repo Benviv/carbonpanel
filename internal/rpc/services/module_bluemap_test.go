@@ -418,7 +418,8 @@ func TestBuiltinBlueMapCommitFailureRollbackAndRetry(t *testing.T) {
 func TestManagedBlueMapFirstContainerRecovery(t *testing.T) {
 	const moduleID, serverID = "managed-first-blue", "srv-first-blue"
 	const conflictID, freshID = "conflicting-renderer-id", "new-seeded-renderer-id"
-	for _, mode := range []string{"interrupted first create", "already created but unrecorded", "owned conflicting container", "foreign conflicting container"} {
+	for _, mode := range []string{"interrupted first create", "already created but unrecorded", "owned conflicting container", "foreign conflicting container",
+		"first start unrecorded", "first start recorded", "first start already running"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := auth.WithUser(context.Background(), &auth.AuthenticatedUser{ID: "admin-1", Roles: []string{"admin"}})
 			store, root := blueMapFixtureStore(t, ctx, serverID, "default", "actual_world")
@@ -458,8 +459,14 @@ func TestManagedBlueMapFirstContainerRecovery(t *testing.T) {
 			if err := stager.Commit(); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.CompleteManagedBlueMapWebapp(ctx, moduleID, serverID, "default"); err != nil {
+			startPending := strings.HasPrefix(mode, "first start ")
+			if err := store.CompleteManagedBlueMapWebapp(ctx, moduleID, serverID, "default", startPending); err != nil {
 				t.Fatal(err)
+			}
+			if startPending && mode != "first start unrecorded" {
+				if err := store.UpdateModuleContainerID(ctx, moduleID, conflictID); err != nil {
+					t.Fatal(err)
+				}
 			}
 			var conflicts atomic.Bool
 			conflicts.Store(mode != "interrupted first create")
@@ -486,12 +493,16 @@ func TestManagedBlueMapFirstContainerRecovery(t *testing.T) {
 						owner = "another-module"
 					}
 					image := "ghcr.io/bluemap-minecraft/bluemap:v5.29"
-					if mode == "already created but unrecorded" {
+					if mode == "already created but unrecorded" || startPending {
 						image = bluemapsetup.ManagedWebappImage
+					}
+					status := "created"
+					if mode == "first start already running" {
+						status = "running"
 					}
 					_ = json.NewEncoder(w).Encode(map[string]any{"Id": conflictID,
 						"Config": map[string]any{"Image": image, "Labels": map[string]string{"carbon-panel.module.id": owner}},
-						"State":  map[string]string{"Status": "created"},
+						"State":  map[string]string{"Status": status},
 						"Mounts": []map[string]any{{"Type": "bind", "Source": wantWeb, "Destination": "/app/web", "RW": true}}})
 				case strings.HasSuffix(r.URL.Path, "/containers/create"):
 					if conflicts.Load() {
@@ -529,6 +540,10 @@ func TestManagedBlueMapFirstContainerRecovery(t *testing.T) {
 						"Mounts": []map[string]any{{"Type": "bind", "Source": wantWeb, "Destination": "/app/web", "RW": true}}})
 				case strings.HasSuffix(r.URL.Path, "/start"):
 					starts.Add(1)
+					if mode == "first start already running" {
+						w.WriteHeader(http.StatusNotModified)
+						return
+					}
 					w.WriteHeader(http.StatusNoContent)
 				default:
 					http.NotFound(w, r)
@@ -547,6 +562,36 @@ func TestManagedBlueMapFirstContainerRecovery(t *testing.T) {
 			request := func(start, consent bool) *connect.Request[v1.CreateModuleRequest] {
 				return connect.NewRequest(&v1.CreateModuleRequest{Name: "BlueMap", ServerId: serverID, TemplateId: blueMapTemplateID,
 					StartImmediately: start, Metadata: map[string]string{blueMapManagedSignalKey: "true", blueMapConsentSignalKey: fmt.Sprint(consent)}})
+			}
+			if startPending {
+				if _, err := svc.CreateModule(ctx, request(true, true)); connect.CodeOf(err) != connect.CodePermissionDenied {
+					t.Fatalf("first-start retry bypassed start authorization: %v", err)
+				}
+				if _, err := svc.CreateModule(ctx, request(false, true)); err != nil || starts.Load() != 0 {
+					t.Fatalf("explicit false unexpectedly requested the pending start: %v", err)
+				}
+				svc.enforcer = fakeModuleAuthorizer{allowCreate: true, allowStart: true}
+				if _, err := svc.CreateModule(ctx, request(true, false)); connect.CodeOf(err) != connect.CodeInvalidArgument {
+					t.Fatalf("first-start retry bypassed renewed consent: %v", err)
+				}
+				if _, err := svc.CreateModule(ctx, request(true, true)); err != nil {
+					t.Fatalf("first-start retry was refused: %v", err)
+				}
+				wait, cancel := context.WithTimeout(ctx, managedBlueMapTestLimit)
+				defer cancel()
+				if err := docker.WaitForServerTransition(wait, serverID); err != nil {
+					t.Fatal(err)
+				}
+				row, err := store.GetModule(ctx, moduleID)
+				if err != nil || row.ContainerID != conflictID || row.Status != storage.ModuleStatusRunning ||
+					row.ManagedBlueMapWebapp != storage.BlueMapWebappReady || row.PendingStartContainerID != "" ||
+					creates.Load() != 0 || deletes.Load() != 0 || starts.Load() != 1 {
+					t.Fatalf("first-start intent did not settle once on the existing container: %+v, %v", row, err)
+				}
+				if _, err := svc.CreateModule(ctx, request(true, true)); err != nil || starts.Load() != 1 {
+					t.Fatalf("retry repeated a settled first start: %v", err)
+				}
+				return
 			}
 			if mode == "already created but unrecorded" {
 				response, err := svc.CreateModule(ctx, request(false, true))
@@ -1082,6 +1127,22 @@ func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 				}
 				if creates.Load() != 1 || starts.Load() != 2 {
 					t.Fatalf("expected one create and two starts, got %d creates and %d starts", creates.Load(), starts.Load())
+				}
+			}
+			if tc.startStatus == http.StatusInternalServerError {
+				if row.ManagedBlueMapWebapp != storage.BlueMapWebappAwaitingStart {
+					t.Fatalf("failed start discarded the installer retry state: %v", row.ManagedBlueMapWebapp)
+				}
+				if _, err := install(); err != nil {
+					t.Fatalf("mounted installer retry refused the pending first start: %v", err)
+				}
+				if err := docker.WaitForServerTransition(ctx, serverID); err != nil {
+					t.Fatal(err)
+				}
+				row, err = store.GetModule(ctx, moduleID)
+				if err != nil || row.Status != storage.ModuleStatusRunning || row.ManagedBlueMapWebapp != storage.BlueMapWebappReady ||
+					row.ContainerID != containerID || starts.Load() != 2 || creates.Load() != 1 {
+					t.Fatalf("mounted installer retry did not settle the first start on the existing container: %v %v", row, err)
 				}
 			}
 			if err := proxyManager.UpdateModuleRoute(row, &storage.Server{ProxyHostname: "world.test"}); err != nil {

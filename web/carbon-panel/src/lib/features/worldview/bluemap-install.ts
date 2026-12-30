@@ -6,9 +6,8 @@
  * normal modules/create + modules/start authorization and operation journal
  * apply. There is no parallel unguarded path and no public renderer URL.
  *
- * Adoption is read-only: if the exact server already has a builtin-bluemap
- * module, nothing is created, started, reconfigured or restarted; the existing
- * module's config is authoritative. Private discovery then observes it.
+ * Adoption leaves the existing container and config alone. For an unfinished
+ * managed install, the backend rechecks consent and authorization before retry.
  */
 
 import { create } from '@bufbuild/protobuf';
@@ -132,9 +131,8 @@ export interface InstallResult {
 }
 
 /**
- * Idempotent by exact server/template identity. An existing module is adopted
- * without any mutation; a new module is created with the managed signal and
- * explicit consent. The BACKEND derives the private port, read-only level bind,
+ * Idempotent by exact server/template identity. A new or unfinished install
+ * uses the managed signal and explicit consent. The backend derives the private port, read-only level bind,
  * pinned image and per-world config (including accept-download) from the real
  * world; no client-side init command or URL is trusted.
  */
@@ -155,6 +153,7 @@ export async function installBlueMap(
 	const setupState = adopted?.metadata.bluemap_webapp;
 	const unfinished =
 		setupState === 'pending-v5.29-jit' ||
+		setupState === 'start-pending-v5.29-jit' ||
 		(setupState === 'ready-v5.29-jit' && !adopted?.containerId);
 	if (adopted && !unfinished) {
 		// Never overwrite config, reconfigure, restart or duplicate. The

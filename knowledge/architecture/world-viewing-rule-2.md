@@ -29,10 +29,11 @@ supply the explicit dimension key separately. BlueMap resolves the dimension
 folder from that pair. The installer preserves retained config files.
 
 Fresh managed installs seed one checksum-verified webapp into an absent webroot
-and publish `index.html` last. The staging filesystem must support exclusive
-hard links. Server-owned phases resume verified files and first container
-creation with renewed authorization. Once recorded, clearing the container ID
-does not reopen the first-install phase. Provisioning and discovery require
+and publish `index.html` last. Staging and existing target directories must
+support exclusive hard links. Server-owned phases resume verified files and
+first container creation or start with renewed authorization. Once setup
+settles, clearing the container ID does not reopen the first-install phase.
+Provisioning and discovery require
 the paired immutable v5.29 image and effective writable web bind. Stored
 managed bind sources use controller paths and translate once for the daemon.
 Recreate can remove an unrecorded incompatible container only with verified

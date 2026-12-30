@@ -2308,22 +2308,47 @@ func (s *Store) UpdateModule(ctx context.Context, module *Module) error {
 const (
 	BlueMapWebappPending           = "pending-v5.29-jit"
 	BlueMapWebappAwaitingContainer = "ready-v5.29-jit"
+	BlueMapWebappAwaitingStart     = "start-pending-v5.29-jit"
 	BlueMapWebappReady             = "v5.29-jit"
 )
 
 func (m *Module) HasSeededBlueMapWebapp() bool {
-	return m.ManagedBlueMapWebapp == BlueMapWebappAwaitingContainer || m.ManagedBlueMapWebapp == BlueMapWebappReady
+	switch m.ManagedBlueMapWebapp {
+	case BlueMapWebappAwaitingContainer, BlueMapWebappAwaitingStart, BlueMapWebappReady:
+		return true
+	default:
+		return false
+	}
+}
+
+func BlueMapWebappConfiguredPhase(startImmediately bool) string {
+	if startImmediately {
+		return BlueMapWebappAwaitingStart
+	}
+	return BlueMapWebappAwaitingContainer
 }
 
 // CompleteManagedBlueMapWebapp advances only the empty-container row for the
 // exact server assignment held by the managed installer.
-func (s *Store) CompleteManagedBlueMapWebapp(ctx context.Context, id, serverID, nodeID string) error {
+func (s *Store) CompleteManagedBlueMapWebapp(ctx context.Context, id, serverID, nodeID string, startImmediately bool) error {
 	result := s.db.WithContext(ctx).Model(&Module{}).
 		Where("id = ? AND server_id = ? AND node_id = ? AND template_id = ? AND container_id = ? AND managed_bluemap_webapp = ?",
 			id, serverID, nodeID, "builtin-bluemap", "", BlueMapWebappPending).
-		Update("managed_bluemap_webapp", BlueMapWebappAwaitingContainer)
+		Update("managed_bluemap_webapp", BlueMapWebappConfiguredPhase(startImmediately))
 	if result.Error == nil && result.RowsAffected != 1 {
 		return fmt.Errorf("managed BlueMap install changed before webapp completion")
+	}
+	return result.Error
+}
+
+// RequestManagedBlueMapFirstStart records a newly confirmed start request
+// before the stopped-by-request install has acquired any container.
+func (s *Store) RequestManagedBlueMapFirstStart(ctx context.Context, id string) error {
+	result := s.db.WithContext(ctx).Model(&Module{}).
+		Where("id = ? AND container_id = ? AND managed_bluemap_webapp = ?", id, "", BlueMapWebappAwaitingContainer).
+		Update("managed_bluemap_webapp", BlueMapWebappAwaitingStart)
+	if result.Error == nil && result.RowsAffected != 1 {
+		return fmt.Errorf("managed BlueMap install changed before starting")
 	}
 	return result.Error
 }
@@ -2349,12 +2374,16 @@ func (s *Store) UpdateModuleStartState(ctx context.Context, module *Module) erro
 }
 
 // ClearModulePendingStart records that the start of this container is finished.
-// It writes no other column, because settings may be saved while an init
-// command runs.
+// It also consumes a seeded BlueMap install's first-start request for this
+// running container. Concurrent edits to ordinary settings stay intact.
 func (s *Store) ClearModulePendingStart(ctx context.Context, id, containerID string) error {
 	return s.db.WithContext(ctx).Model(&Module{}).
 		Where("id = ? AND pending_start_container_id = ?", id, containerID).
-		Update("pending_start_container_id", "").Error
+		Updates(map[string]any{
+			"pending_start_container_id": "",
+			"managed_bluemap_webapp": gorm.Expr("CASE WHEN managed_bluemap_webapp = ? AND container_id = ? AND status = ? THEN ? ELSE managed_bluemap_webapp END",
+				BlueMapWebappAwaitingStart, containerID, ModuleStatusRunning, BlueMapWebappReady),
+		}).Error
 }
 
 // UpdateModuleContainerID records a discovered container without changing user
@@ -2365,8 +2394,8 @@ func (s *Store) UpdateModuleContainerID(ctx context.Context, id string, containe
 	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Updates(fields).Error
 }
 
-// An ID and the fact that a seeded module had a container become durable in
-// the same write. Clearing an ID later must not reopen the first-install path.
+// For a stopped-by-request install, its first container settles the install in
+// the same write. A pending start instead waits for its start to finish.
 func recordManagedBlueMapFirstContainer(fields map[string]any, containerID string) {
 	if containerID != "" {
 		fields["managed_bluemap_webapp"] = gorm.Expr("CASE WHEN managed_bluemap_webapp = ? THEN ? ELSE managed_bluemap_webapp END",

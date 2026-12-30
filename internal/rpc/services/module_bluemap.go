@@ -164,8 +164,9 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 		return fail(connect.NewError(connect.CodeAborted, docker.ErrTransitionInFlight))
 	}
 	resumeConfig := startingID == "" && currentModule != nil && currentModule.ManagedBlueMapWebapp == storage.BlueMapWebappPending
-	resumeRuntime := startingID == "" && currentModule != nil && currentModule.ContainerID == "" &&
-		currentModule.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingContainer
+	resumeRuntime := startingID == "" && currentModule != nil &&
+		((currentModule.ContainerID == "" && currentModule.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingContainer) ||
+			(msg.StartImmediately && currentModule.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingStart))
 	resuming := resumeConfig || resumeRuntime
 	if currentModule != nil && !resuming {
 		resp, convErr := s.blueMapResponse(ctx, currentModule)
@@ -237,7 +238,7 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 	if resuming && currentModule.VolumeOverrides != volumes {
 		return fail(connect.NewError(connect.CodeFailedPrecondition, errors.New("the unfinished BlueMap install belongs to a previous world or mount assignment")))
 	}
-	if resumeRuntime {
+	if resumeRuntime && currentModule.ContainerID == "" {
 		if s.docker == nil {
 			return fail(connect.NewError(connect.CodeFailedPrecondition, errors.New("the controller Docker client is required to resume BlueMap setup")))
 		}
@@ -250,10 +251,17 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 				return fail(connect.NewError(connect.CodeInternal, fmt.Errorf("record the existing managed BlueMap container: %w", err)))
 			}
 			currentModule.ContainerID = id
-			currentModule.ManagedBlueMapWebapp = storage.BlueMapWebappReady
-			resp, err := s.blueMapResponse(ctx, currentModule)
-			release()
-			return true, resp, nil, err
+			if currentModule.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingContainer {
+				currentModule.ManagedBlueMapWebapp = storage.BlueMapWebappReady
+				resp, err := s.blueMapResponse(ctx, currentModule)
+				release()
+				return true, resp, nil, err
+			}
+		} else if msg.StartImmediately && currentModule.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingContainer {
+			if err := s.store.RequestManagedBlueMapFirstStart(ctx, currentModule.ID); err != nil {
+				return fail(connect.NewError(connect.CodeInternal, err))
+			}
+			currentModule.ManagedBlueMapWebapp = storage.BlueMapWebappAwaitingStart
 		}
 	}
 	msg.Ports = bluemapdiscovery.ManagedPorts()
@@ -333,7 +341,7 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 			if ok && commitErr == nil && seeded {
 				completionCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
-				commitErr = s.store.CompleteManagedBlueMapWebapp(completionCtx, moduleID, serverID, server.NodeID)
+				commitErr = s.store.CompleteManagedBlueMapWebapp(completionCtx, moduleID, serverID, server.NodeID, startImmediately)
 			}
 			if !ok || commitErr != nil {
 				// Rollback stays INSIDE the singleton lock so no racing caller
@@ -365,7 +373,7 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 					transition.Release()
 					s.blueMapInstallMu.Unlock()
 				}()
-				s.startManagedBlueMap(moduleID, startImmediately)
+				s.startManagedBlueMap(moduleID, startImmediately, resumeRuntime)
 			}()
 		})
 		return commitErr
@@ -377,7 +385,9 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 			}
 			return true, nil, nil, blueMapConfigPrecondition(err)
 		}
-		currentModule.ManagedBlueMapWebapp = storage.BlueMapWebappAwaitingContainer
+		if resumeConfig {
+			currentModule.ManagedBlueMapWebapp = storage.BlueMapWebappConfiguredPhase(startImmediately)
+		}
 		resp, err := s.blueMapResponse(ctx, currentModule)
 		return true, resp, nil, err
 	}
@@ -462,10 +472,18 @@ func (s *ModuleService) managedBlueMapTimeout() time.Duration {
 	return s.blueMapStartupTimeout
 }
 
-func (s *ModuleService) startManagedBlueMap(moduleID string, startImmediately bool) {
+func (s *ModuleService) startManagedBlueMap(moduleID string, startImmediately, resumeRuntime bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), s.managedBlueMapTimeout())
 	defer cancel()
-	err := s.moduleManager.CreateAndStartModule(ctx, moduleID, startImmediately)
+	var err error
+	if startImmediately && resumeRuntime {
+		// StartModule can continue a recorded container or create one when
+		// interrupted before Docker creation. It re-verifies seeded runtime
+		// facts before the start and settles that exact pending first start.
+		err = s.moduleManager.StartModule(ctx, moduleID)
+	} else {
+		err = s.moduleManager.CreateAndStartModule(ctx, moduleID, startImmediately)
+	}
 	if err == nil {
 		return
 	}

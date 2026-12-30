@@ -53,11 +53,13 @@ header bypass would remove a real security control from the whole console.
    Fresh World View managed installs preseed this package in the existing
    writable `modules/bluemap/web` bind. The installer verifies the complete
    manifest, reserves an absent webroot, links staged files into place without
-   replacement, and puts `index.html` last. Staging qualifies the exclusive
-   link before a module row is reserved. Server-owned phases let the same
+   replacement, and puts `index.html` last. Staging qualifies an exclusive
+   link in existing target directories before a module row is reserved.
+   Server-owned phases let the same
    consent-gated action finish verified partial files or create the first
-   container. The first recorded container identity ends that install retry
-   phase. BlueMap v5.29 skips stock extraction when the index exists and still
+   container. An install requested to start retains that intent through first
+   container creation until the running container's start settles. BlueMap v5.29
+   skips stock extraction when the index exists and still
    generates renderer settings and tiles. A seeded module
    records the webapp release outside caller metadata and uses the immutable v5.29 multiarch index
    `sha256:bb49bfdef996c6fd9cf68c8c6a2b79189e6711fa90ae4d43cf22d81a6811301e`.
