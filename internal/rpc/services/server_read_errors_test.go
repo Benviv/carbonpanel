@@ -384,6 +384,7 @@ func moduleReaders() []serverReader {
 					ID: "renderer-of-" + id, Name: "renderer", ServerID: id, TemplateID: blueMapTemplateID, Status: "stopped",
 					Metadata: map[string]string{blueMapManagedSignalKey: "true"},
 				}).Error)
+				require.NoError(t, f.store.DB().Create(&storage.Module{ID: "plain-of-" + id, Name: "plain", ServerID: id, TemplateID: "tpl", Status: "stopped"}).Error)
 			}
 			return call(NewModuleService(f.store, nil, nil, nil, nil, nil, nil, f.log))
 		}}
@@ -401,6 +402,7 @@ func moduleReaders() []serverReader {
 		r.missing = "renderer server not found"
 		return r
 	}
+	memory := int32(2048)
 	return []serverReader{
 		create,
 		guarded("UpdateModule", func(svc *ModuleService) func(context.Context, string) error {
@@ -414,6 +416,16 @@ func moduleReaders() []serverReader {
 		}),
 		guarded("RecreateModule", func(svc *ModuleService) func(context.Context, string) error {
 			return handler(svc.RecreateModule, func(id string) *v1.RecreateModuleRequest { return &v1.RecreateModuleRequest{Id: "renderer-of-" + id} })
+		}),
+		module("UpdateModule with ports", func(svc *ModuleService) func(context.Context, string) error {
+			return handler(svc.UpdateModule, func(id string) *v1.UpdateModuleRequest {
+				return &v1.UpdateModuleRequest{Id: "plain-of-" + id, Ports: []*v1.ModulePort{{Name: "web", ContainerPort: 8100, HostPort: 18100}}}
+			})
+		}),
+		module("UpdateModule staged", func(svc *ModuleService) func(context.Context, string) error {
+			return handler(svc.UpdateModule, func(id string) *v1.UpdateModuleRequest {
+				return &v1.UpdateModuleRequest{Id: "plain-of-" + id, Memory: &memory, Stage: true}
+			})
 		}),
 	}
 }
