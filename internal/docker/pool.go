@@ -42,7 +42,7 @@ var readDaemonIdentity = func(ctx context.Context, cli *Client) (string, error) 
 type NodeStore interface {
 	GetNode(ctx context.Context, id string) (*models.Node, error)
 	ListNodes(ctx context.Context) ([]*models.Node, error)
-	UpdateNode(ctx context.Context, node *models.Node) error
+	RecordNodeCheck(ctx context.Context, checked *models.Node) error
 }
 
 // PoolStats tracks telemetry for Docker client pool access (PERF-5).
@@ -455,13 +455,13 @@ func (p *ClientPool) PingNode(ctx context.Context, nodeID string) (bool, error) 
 	cli, err := p.GetClientStrict(nodeID)
 	if err != nil {
 		node.Status = models.NodeStatusOffline
-		_ = p.store.UpdateNode(ctx, node)
+		_ = p.store.RecordNodeCheck(ctx, node)
 		return false, fmt.Errorf("failed to get client for node %s: %w", nodeID, err)
 	}
 
 	if err = pingDocker(ctx, cli); err != nil {
 		node.Status = models.NodeStatusOffline
-		_ = p.store.UpdateNode(ctx, node)
+		_ = p.store.RecordNodeCheck(ctx, node)
 		if nodeID != p.defaultNodeID && !node.IsLocal {
 			p.mu.Lock()
 			if cached, ok := p.clients[nodeID]; ok && cached == cli {
@@ -476,13 +476,13 @@ func (p *ClientPool) PingNode(ctx context.Context, nodeID string) (bool, error) 
 	daemonID, idErr := readDaemonIdentity(ctx, cli)
 	if idErr != nil {
 		node.Status = models.NodeStatusOffline
-		_ = p.store.UpdateNode(ctx, node)
+		_ = p.store.RecordNodeCheck(ctx, node)
 		return false, fmt.Errorf("daemon identity for node %s could not be read: %w", nodeID, idErr)
 	}
 	if err := applyDaemonIdentity(node, daemonID); err != nil {
 		p.dropCachedClient(nodeID)
 		node.Status = models.NodeStatusOffline
-		_ = p.store.UpdateNode(ctx, node)
+		_ = p.store.RecordNodeCheck(ctx, node)
 		return false, err
 	}
 
@@ -497,8 +497,16 @@ func (p *ClientPool) PingNode(ctx context.Context, nodeID string) (bool, error) 
 	now := time.Now().UTC()
 	node.LastHeartbeat = &now
 	node.Status = models.NodeStatusOnline
-	if err := p.store.UpdateNode(ctx, node); err != nil && p.log != nil {
-		p.log.Warn("Failed to update status for node %s: %v", nodeID, err)
+	if err := p.store.RecordNodeCheck(ctx, node); err != nil {
+		if errors.Is(err, models.ErrNodeCheckSuperseded) {
+			// The memory is part of the result that was dropped.
+			p.mu.Lock()
+			delete(p.hostMemories, nodeID)
+			p.mu.Unlock()
+		}
+		if p.log != nil {
+			p.log.Warn("Failed to update status for node %s: %v", nodeID, err)
+		}
 	}
 
 	return true, nil

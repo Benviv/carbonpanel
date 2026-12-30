@@ -185,7 +185,7 @@ func (s *Store) RevokeNodeEnrollment(ctx context.Context, nodeID string) error {
 // refusing any silent rebind when another daemon_id is already pinned.
 func (s *Store) PinNodeDaemon(ctx context.Context, nodeID, daemonID string) error {
 	res := s.db.WithContext(ctx).Model(&Node{}).
-		Where("id = ? AND enabled = ? AND transport = ? AND enrollment_state = ? AND (daemon_id = '' OR daemon_id = ?)",
+		Where("id = ? AND enabled = ? AND transport = ? AND enrollment_state = ? AND COALESCE(daemon_id, '') IN ('', ?)",
 			nodeID, true, managedNodeTransport, "active", daemonID).
 		Update("daemon_id", daemonID)
 	if res.Error != nil {

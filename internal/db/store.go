@@ -1971,6 +1971,31 @@ func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 	return s.db.WithContext(ctx).Save(node).Error
 }
 
+// ErrNodeCheckSuperseded is returned when a node was removed, or got another
+// endpoint or daemon, after a check of it had read its row.
+var ErrNodeCheckSuperseded = errors.New("the node was removed or changed during the check")
+
+// RecordNodeCheck saves what a check of a node found: its status and, for a
+// node that is online, its daemon ID and heartbeat. checked is the row that the
+// check read, with the findings filled in. No other column is written, because
+// an operator may have changed the node since. The findings are dropped unless
+// the row is still there with the endpoint that was checked.
+func (s *Store) RecordNodeCheck(ctx context.Context, checked *Node) error {
+	row := s.db.WithContext(ctx).Model(&Node{}).
+		Where("id = ? AND COALESCE(endpoint_generation, 0) = ?", checked.ID, checked.EndpointGeneration)
+	found := map[string]any{"status": checked.Status}
+	if checked.Status == NodeStatusOnline {
+		// Another check may have accepted a daemon in the meantime.
+		row = row.Where("COALESCE(daemon_id, '') IN ('', ?)", checked.DaemonID)
+		found["daemon_id"], found["last_heartbeat"] = checked.DaemonID, checked.LastHeartbeat
+	}
+	res := row.Updates(found)
+	if res.Error == nil && res.RowsAffected == 0 {
+		return ErrNodeCheckSuperseded
+	}
+	return res.Error
+}
+
 func (s *Store) DeleteNode(ctx context.Context, id string) error {
 	var node Node
 	if err := s.db.WithContext(ctx).First(&node, "id = ?", id).Error; err != nil {
