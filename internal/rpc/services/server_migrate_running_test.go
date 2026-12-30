@@ -33,6 +33,9 @@ type fakeNodeDaemon struct {
 	createFails bool
 	startFails  bool
 	stopFails   bool
+	inspectCode int
+	noState     bool
+	unhealthy   bool
 }
 
 // record stores "METHOD /path" with the negotiated API version prefix
@@ -70,6 +73,19 @@ func (f *fakeNodeDaemon) handler() http.HandlerFunc {
 			_, _ = w.Write([]byte(`{"Id":"sha256:fixture"}`))
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/old-1/json"):
 			w.Header().Set("Content-Type", "application/json")
+			if f.inspectCode != 0 {
+				w.WriteHeader(f.inspectCode)
+				_, _ = w.Write([]byte(`{"message":"source container could not be inspected"}`))
+				return
+			}
+			if f.noState {
+				_, _ = w.Write([]byte(`{"Id":"old-1"}`))
+				return
+			}
+			if f.unhealthy {
+				_, _ = w.Write([]byte(`{"Id":"old-1","State":{"Status":"running","Running":true,"Health":{"Status":"unhealthy"}}}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"Id":"old-1","Name":"/carbon-panel-server-server-1","State":{"Status":"running","Running":true}}`))
 		case strings.HasSuffix(r.URL.Path, "/containers/old-1/stop"):
 			if f.stopFails {
@@ -112,6 +128,7 @@ type runningMigrationFixture struct {
 	source   *fakeNodeDaemon
 	target   *fakeNodeDaemon
 	worldA   string
+	worldB   string
 	listener net.Listener
 }
 
@@ -211,7 +228,7 @@ func newRunningMigrationFixture(t *testing.T) *runningMigrationFixture {
 		t.Fatal(err)
 	}
 
-	return &runningMigrationFixture{svc: svc, store: store, source: source, target: target, worldA: worldA, listener: listener}
+	return &runningMigrationFixture{svc: svc, store: store, source: source, target: target, worldA: worldA, worldB: filepath.Join(mountB, filepath.Base(dataPath)), listener: listener}
 }
 
 func (f *runningMigrationFixture) migrate(t *testing.T) error {
@@ -248,6 +265,92 @@ func TestMigrateServerRunningCutsOverAfterPlayability(t *testing.T) {
 	}
 	if err := f.store.AssertNoServerOperation(context.Background(), "server-1"); err != nil {
 		t.Errorf("migration must release the operation lock: %v", err)
+	}
+}
+
+func TestMigrateServerUnknownSourceRefusesBeforeCopy(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		inspectCode int
+		noState     bool
+	}{
+		{name: "daemon unavailable", inspectCode: http.StatusServiceUnavailable},
+		{name: "inspect has no state", noState: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRunningMigrationFixture(t)
+			f.source.inspectCode = tc.inspectCode
+			f.source.noState = tc.noState
+
+			err := f.migrate(t)
+			if connect.CodeOf(err) != connect.CodeUnavailable {
+				t.Errorf("unknown source state must return unavailable, got %v", err)
+			}
+			if !f.source.has("GET /containers/old-1/json") {
+				t.Error("migration never tried to inspect the source container")
+			}
+			if f.source.has("POST /containers/old-1/") || f.source.has("DELETE /containers/old-1") {
+				t.Error("unknown source state must not stop or remove the source container")
+			}
+			if f.target.has("POST /containers/") {
+				t.Error("unknown source state must not create or start a target container")
+			}
+			if _, err := os.Stat(f.worldB); !os.IsNotExist(err) {
+				t.Errorf("migration must leave the target world absent, stat returned %v", err)
+			}
+			contents, err := os.ReadFile(filepath.Join(f.worldA, "world", "level.dat"))
+			if err != nil || string(contents) != "level-1" {
+				t.Errorf("source world changed: %q, %v", contents, err)
+			}
+			ctx := context.Background()
+			server, err := f.store.GetServer(ctx, "server-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if server.NodeID != "node-1" || server.ContainerID != "old-1" || server.Status != db.StatusRunning {
+				t.Errorf("migration changed source ownership or status: node=%s container=%s status=%s", server.NodeID, server.ContainerID, server.Status)
+			}
+			if err := f.store.AssertNoServerOperation(ctx, "server-1"); err != nil {
+				t.Errorf("preflight refusal must not leave an operation lock: %v", err)
+			}
+		})
+	}
+}
+
+func TestMigrateServerMissingSourceCanMigrateOffline(t *testing.T) {
+	f := newRunningMigrationFixture(t)
+	f.source.inspectCode = http.StatusNotFound
+
+	ctx := context.Background()
+	server, err := f.store.GetServer(ctx, "server-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Status = db.StatusStopped
+	if err := f.store.UpdateServer(ctx, server); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.migrate(t); err != nil {
+		t.Fatal(err)
+	}
+	if f.source.has("DELETE /containers/old-1") || f.target.has("POST /containers/") {
+		t.Fatal("offline migration must not remove a missing source or start a target")
+	}
+	contents, err := os.ReadFile(filepath.Join(f.worldB, "world", "level.dat"))
+	if err != nil || string(contents) != "level-1" {
+		t.Fatalf("target world was not copied: %q, %v", contents, err)
+	}
+}
+
+func TestMigrateServerQuiescesAnUnhealthyRunningSource(t *testing.T) {
+	f := newRunningMigrationFixture(t)
+	f.source.unhealthy = true
+
+	if err := f.migrate(t); err != nil {
+		t.Fatal(err)
+	}
+	if !f.source.has("POST /containers/old-1/stop") || !f.target.has("POST /containers/new-2/start") {
+		t.Fatal("an unhealthy running source must still be stopped before starting the target")
 	}
 }
 

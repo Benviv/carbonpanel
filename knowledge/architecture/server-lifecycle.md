@@ -12,6 +12,14 @@ sources:
     resource: ../../docs/adr/0014-in-process-admission.md
 ---
 
+# Migration source state
+
+Migration takes the server transition before reading its source binding and
+observing Docker. Unavailable or unrecognized source state refuses the copy
+before the migration journal claims the world. A confirmed missing source
+container has no writer or source container to remove. A running container
+with an unhealthy health check still needs to stop before the copy.
+
 # Parts
 
 - [Server lifecycle policy — Policy](server-lifecycle-policy.md) — Start admission uses the smaller of the daemon memory and positive operator cap,

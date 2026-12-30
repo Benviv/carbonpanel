@@ -5245,6 +5245,14 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("server ID and target node ID are required"))
 	}
 
+	// Hold the transition before loading the source identity or observing its
+	// runtime so another panel lifecycle request cannot change either.
+	transition, terr := docker.TryBeginServerTransition(serverID)
+	if terr != nil {
+		return nil, connect.NewError(connect.CodeAborted, terr)
+	}
+	defer transition.Release()
+
 	server, err := s.store.GetServer(ctx, serverID)
 	if err != nil {
 		return nil, rowReadError(ctx, s.log, err, "server", fmt.Sprintf("server %s not found", serverID))
@@ -5300,23 +5308,24 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 		}
 	}
 
-	// Check if server is currently running
+	// The world may be copied only after its source runtime is known. A
+	// container confirmed missing has no writer and needs no later cleanup.
+	oldContainerID := server.ContainerID
 	var isRunning bool
-	if server.ContainerID != "" && sourceDockerCli != nil {
-		status, err := sourceDockerCli.GetContainerStatus(ctx, server.ContainerID)
-		if err == nil && (status == storage.StatusRunning || status == storage.StatusStarting) {
-			isRunning = true
+	if oldContainerID != "" && sourceDockerCli != nil {
+		status, err := sourceDockerCli.GetContainerStatus(ctx, oldContainerID)
+		switch {
+		case errdefs.IsNotFound(err):
+			oldContainerID = ""
+		case ctx.Err() != nil:
+			return nil, migrationResponseError(ctx.Err())
+		case err != nil || status == storage.StatusError:
+			s.log.Warn("Cannot determine migration source state for server %s: status=%s err=%v", serverID, status, err)
+			return nil, connect.NewError(connect.CodeUnavailable, errors.New("cannot verify the source container state; retry when the source node responds"))
+		default:
+			isRunning = status == storage.StatusRunning || status == storage.StatusStarting || status == storage.StatusUnhealthy
 		}
 	}
-
-	// One durable operation per server (OSS-229): the journal's active lock
-	// refuses concurrent lifecycle mutations of the same world, and the
-	// transition lease serializes in-process callers (OSS-230).
-	transition, terr := docker.TryBeginServerTransition(server.ID)
-	if terr != nil {
-		return nil, connect.NewError(connect.CodeAborted, terr)
-	}
-	defer transition.Release()
 
 	// Resolve the world transfer paths before touching anything, so a world
 	// that cannot be transferred aborts with the source fully intact.
@@ -5325,7 +5334,7 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 		return nil, migrationResponseError(rootErr)
 	}
 
-	oldContainerID := server.ContainerID
+	// The durable journal claims the world before transfer or container changes.
 	var migrateResp *v1.MigrateServerResponse
 	migrateErr := s.runJournaledMutation(ctx, server, "migrate", requestID, func() error {
 		var mErr error
