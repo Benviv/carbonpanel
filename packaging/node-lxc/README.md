@@ -10,11 +10,10 @@ redefines or re-implements that contract.**
 > **Qualification scope.** The upstream pins in `config/provenance.json` are
 > **real, immutable, dated Ubuntu 24.04 rootfs artifacts** verified against a
 > GPG-signed `SHA256SUMS` (see [retrieval evidence](qualification/RETRIEVAL-EVIDENCE.md)).
-> Behavioral qualification, however, is exercised only by disposable offline
-> fixtures using the explicitly synthetic `config/provenance.fixture.json`.
-> No live host was provisioned, no global host config was changed, no image was
-> imported or booted, and nothing was published. Live guest evidence requires a
-> [designated disposable Proxmox fixture](qualification/QUALIFICATION.md).
+> The v1 directory bundle has offline fixture coverage. The native AMD64 v2
+> template can be built and verified offline from the pinned upstream bytes.
+> Import, boot and managed runtime evidence require a [designated disposable
+> Proxmox fixture](qualification/QUALIFICATION.md).
 
 ## Why a separate lane
 
@@ -44,6 +43,52 @@ decision is recorded in
 | `fixtures/capability-*.json` | Supported and unsupported host capability snapshots |
 | `tests/test_node_lxc.py` | Offline and fail-closed qualification suite (including real-GPG signed-archive and read-only readiness checks) |
 | `run-fixtures.sh` | Runs the suite with no host, network, root or live daemon |
+
+## Native AMD64 Proxmox template
+
+`build-proxmox-template` uses the same offline input directory as
+`verify-signed-archive`. It verifies the pinned Canonical rootfs and matching
+LXD metadata before assembly. It copies the retained upstream tar records
+verbatim, including links, ownership, modes and PAX extensions. It omits exactly
+the eight static character devices refused by unprivileged Proxmox extraction.
+Proxmox LXC supplies `/dev` at boot. Archive inspection uses POSIX paths and
+never extracts members on the build host.
+
+Build the two Linux/AMD64 binaries with the repository-pinned Go toolchain in a
+clean checkout that emits Git build metadata. A Go build in a linked worktree
+can omit that metadata. Use a clean local clone if that occurs.
+
+```sh
+mkdir -p "$node_bin_dir"
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=true \
+  -o "$node_bin_dir/" ./cmd/carbon-node ./cmd/carbon-node-installer
+
+python3 packaging/node-lxc/node_lxc_artifact.py build-proxmox-template \
+  --signed-archive-dir "$signed_source_dir" --node-bin-dir "$node_bin_dir" \
+  --out-dir "$new_template_dir" --version "$version" \
+  --sign-key "$operator_signing_key" --public-key "$trusted_public_key"
+
+python3 packaging/node-lxc/node_lxc_artifact.py verify-proxmox-template \
+  --artifact-dir "$new_template_dir" --expect-version "$version" \
+  --public-key "$trusted_public_key"
+```
+
+The version is in the `runtime-vMAJOR.MINOR.PATCH` domain. The builder checks
+both tools' architecture, package names and matching clean Git revision in Go
+build metadata. A signed `manifest.json` binds the operator-supplied executables,
+their recorded revision, the pinned upstream digests, `rootfs.tar.gz` and the
+SBOM. Verify the signature, archive bytes and layout before using the archive in
+native `pct create` with `--unprivileged 1`. The manifest's
+binary metadata records input provenance. It does not independently reproduce
+someone else's build. The original v1 directory commands continue to read
+v1 bundles and remain the format for their current volume and upgrade flows.
+
+The template adds `carbon-node` and `carbon-node-installer` in `/usr/local/bin`.
+Operators qualify runtime prerequisites, set up the private daemon and enroll
+using the existing managed node workflow after boot. The archive adds no
+enrollment credential, enabled service or nested Docker installation.
+ARM64 native templates and publication are outside this artifact path.
+[Managed node installer](../../docs/node-installer.md)
 
 ## Verification gates
 

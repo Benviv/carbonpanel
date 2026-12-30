@@ -19,6 +19,10 @@
 - **Fail-closed profiles.** Artifact mode refuses synthetic profiles,
   placeholder digests and moving (undated) URLs; fixture mode is explicitly
   synthetic and cannot be used for artifact claims.
+- **Native AMD64 archive format.** The v2 builder verifies Canonical's input
+  signature. Offline fixtures exercise signed assembly, retained tar records,
+  the expected device omissions and operator-signature verification.
+  [Native template requirements](../README.md#native-amd64-proxmox-template)
 
 ## Disposable Proxmox readiness
 
@@ -37,7 +41,11 @@ guest management tools. The report records `BOOT_QUALIFICATION_BLOCKED` and
 cannot establish fixture ownership or authorize guest operations. The manual
 `.github/workflows/lxc-boot-qualification.yml` uploads the same JSON report.
 
-The available WSL and hosted environments lack a designated disposable
-Proxmox fixture. Milestone M5 requires a real unprivileged import, two boots,
-effective confinement, shared enrollment and nested runtime evidence from
-such a fixture. See [the mode documentation](../../../docs/node-lxc-mode.md#disposable-proxmox-qualification).
+The WSL and hosted runners supply archive evidence. Milestone M5 requires
+a separately authorized disposable Proxmox fixture. On AMD64, verify the
+v2 operator signature locally and confirm the copied archive's SHA-256 on
+the fixture before native unprivileged import. Record the guest configuration,
+UID/GID mapping, cgroup limits and effective confinement, then verify both
+packaged executables and persistence across two boots. Record enrollment and a
+workload on the private nested daemon as separate observations after checking
+the runtime prerequisites. [Mode documentation](../../../docs/node-lxc-mode.md#disposable-proxmox-qualification)

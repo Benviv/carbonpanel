@@ -9,10 +9,10 @@ mode and must not be described as equivalent.
 
 The mode's artifact lane lives in
 [`packaging/node-lxc/`](../packaging/node-lxc/README.md), and the decision is
-recorded in [ADR 0036](adr/0036-node-lxc-template.md). Upstream pins are real
-and signed (see below), but runtime behavior is qualified by **offline fixtures
-only**: no live host was provisioned, no global host configuration was changed,
-no image was imported or booted, and nothing was published.
+recorded in [ADR 0036](adr/0036-node-lxc-template.md). The v1 directory bundle
+and the native AMD64 Proxmox template have separate offline build and verification
+commands. Boot, enrollment and private-daemon behavior require separate live
+evidence for the signed managed template.
 
 ## Isolation boundary — why this is not the VM mode
 
@@ -106,6 +106,14 @@ secret material. Signing keys are supplied by the operator and are never
 committed. Versions use the reserved `runtime-vMAJOR.MINOR.PATCH` domain from
 [ADR 0033](adr/0033-release-tag-and-publication-policy.md); this lane creates no
 registry destination or publication workflow.
+
+The native AMD64 v2 template is a signed gzip-compressed tar built directly from
+the Canonical archive. It retains upstream links and metadata and omits the eight
+static character devices that an unprivileged Proxmox container gets at runtime.
+Verify the signed manifest and native archive before giving `rootfs.tar.gz` to
+`pct create --unprivileged 1`. The installed command-line tools support the
+existing first-boot, private daemon and enrollment workflow after the guest is
+provisioned. [Native template build and verification](../packaging/node-lxc/README.md#native-amd64-proxmox-template)
 
 ## Persistent volume, backup and recovery
 

@@ -421,7 +421,7 @@ class SignedArchiveFixtureTests(unittest.TestCase):
         cls._tmp.cleanup()
 
     def _make_archive(self, tag: str, *, arch: str = "amd64", version: str = "24.04",
-                      crlf: bool = False) -> tuple[Path, Path]:
+                      crlf: bool = False, proxmox: bool = False) -> tuple[Path, Path]:
         import hashlib as _hashlib
         import io
         import tarfile
@@ -440,7 +440,39 @@ class SignedArchiveFixtureTests(unittest.TestCase):
         root_name = f"ubuntu-24.04-server-cloudimg-{arch}-root.tar.xz"
         lxd_name = f"ubuntu-24.04-server-cloudimg-{arch}-lxd.tar.xz"
         root_tar = base / root_name
-        if crlf:
+        if proxmox:
+            from proxmox_template import DEVICES
+
+            (src / "usr/bin").mkdir()
+            (src / "usr/local/bin").mkdir(parents=True)
+            with tarfile.open(root_tar, "w:xz") as tf:
+                for p in sorted(src.rglob("*")):
+                    name = p.relative_to(src).as_posix()
+                    if name != "etc/os-release":
+                        tf.add(p, arcname=name, recursive=False)
+                symlink = tarfile.TarInfo("etc/os-release")
+                symlink.type = tarfile.SYMTYPE
+                symlink.linkname = "../usr/lib/os-release"
+                symlink.uid = 103
+                symlink.pax_headers = {"mtime": "123.456", "SCHILY.xattr.user.carbon": "preserve"}
+                tf.addfile(symlink)
+                bash = tarfile.TarInfo("usr/bin/bash")
+                data = self._elf()
+                bash.size = len(data)
+                bash.mode = 0o755
+                tf.addfile(bash, io.BytesIO(data))
+                hardlink = tarfile.TarInfo("usr/bin/sh-hardlink")
+                hardlink.type = tarfile.LNKTYPE
+                hardlink.linkname = "usr/bin/bash"
+                tf.addfile(hardlink)
+                tf.addfile(tarfile.TarInfo(r"usr/lib/system-systemd\x2dcryptsetup.slice"))
+                for name, (major, minor) in DEVICES.items():
+                    device = tarfile.TarInfo(name)
+                    device.type = tarfile.CHRTYPE
+                    device.devmajor, device.devminor = major, minor
+                    device.pax_headers = {"mtime": "123.456"}
+                    tf.addfile(device)
+        elif crlf:
             # OSS-402: produce a real xz tarball whose *raw compressed bytes*
             # contain a literal CRLF byte sequence. The pinned upstream digest
             # is the raw SHA-256 of these bytes, so verify-signed-archive and a
@@ -517,6 +549,96 @@ class SignedArchiveFixtureTests(unittest.TestCase):
     def _verify(self, work: Path, prov: Path, arch: str = "amd64") -> dict:
         return ok("verify-signed-archive", "--provenance", str(prov),
                   "--arch", arch, "--work-dir", str(work))
+
+    @staticmethod
+    def _elf(machine: int = 62) -> bytes:
+        header = bytearray(64)
+        header[:7] = b"\x7fELF\x02\x01\x01"
+        header[16] = 2
+        header[18] = machine
+        header[20] = 1
+        return bytes(header)
+
+    def test_proxmox_v2_signed_archive_preserves_base_records_and_validates_tools(self) -> None:
+        import gzip
+        import lzma
+        import tarfile
+        import node_lxc_artifact as tool
+        import proxmox_template as pve
+
+        work, prov = self._make_archive("proxmox-template", proxmox=True)
+        binary_dir = work / "node-binaries"
+        binary_dir.mkdir()
+        for name in pve.TOOLS:
+            (binary_dir / name).write_bytes(self._elf() + name.encode())
+        signing = work / "operator.pem"
+        public = work / "operator.pub.pem"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048",
+                        "-out", str(signing)], check=True, capture_output=True)
+        subprocess.run(["openssl", "pkey", "-in", str(signing), "-pubout", "-out", str(public)],
+                       check=True, capture_output=True)
+        out = work / "native-template"
+        build = ["build-proxmox-template", "--signed-archive-dir", str(work), "--provenance", str(prov),
+                 "--node-bin-dir", str(binary_dir), "--out-dir", str(out), "--version", V2,
+                 "--sign-key", str(signing), "--public-key", str(public)]
+        # Only Go metadata is mocked here. Canonical pins, GPG verification,
+        # the tar layout, ELF headers and operator signatures are all exercised.
+        with (mock.patch.object(tool, "managed_binary_revision", return_value="2a" * 20),
+              contextlib.redirect_stdout(io.StringIO()) as stdout):
+            self.assertEqual(tool.main(build), 0, stdout.getvalue())
+        verify = ["verify-proxmox-template", "--artifact-dir", str(out), "--public-key", str(public),
+                  "--provenance", str(prov), "--expect-version", V2]
+        result = ok(*verify)
+        self.assertEqual(result["schema"], pve.SCHEMA)
+        refused("INVALID_MANIFEST", "verify", "--artifact-dir", str(out), "--public-key", str(public))
+        archive = out / pve.ARCHIVE
+        source = work / "ubuntu-24.04-server-cloudimg-amd64-root.tar.xz"
+        raw_source = lzma.decompress(source.read_bytes())
+        raw_derived = gzip.decompress(archive.read_bytes())
+        with tarfile.open(source) as original, tarfile.open(archive) as derivative:
+            base_members = [member for member in original if not member.isdev()]
+            derived_members = derivative.getmembers()
+            self.assertEqual([member.name for member in derived_members],
+                             [member.name for member in base_members] + list(pve.TOOLS.values()))
+            for original_member, derived_member in zip(base_members, derived_members):
+                end = original_member.offset_data + ((original_member.size + 511) // 512) * 512
+                length = end - original_member.offset
+                self.assertEqual(raw_source[original_member.offset:end],
+                                 raw_derived[derived_member.offset:derived_member.offset + length])
+        refused("PROXMOX_TEMPLATE_REFUSED", *verify[:-1], V1)
+
+        signed_manifest = (out / "manifest.json").read_bytes()
+        (out / "manifest.json").write_bytes(signed_manifest + b"\n")
+        self.assertIn("operator signature", refused("PROXMOX_TEMPLATE_REFUSED", *verify)["message"])
+        (out / "manifest.json").write_bytes(signed_manifest)
+        archive.write_bytes(archive.read_bytes() + b"changed")
+        self.assertIn("archive SHA-256", refused("PROXMOX_TEMPLATE_REFUSED", *verify)["message"])
+
+        (binary_dir / "carbon-node").write_bytes(self._elf(machine=183))
+        wrong_arch = work / "wrong-architecture"
+        build[build.index(str(out))] = str(wrong_arch)
+        with (mock.patch.object(tool, "managed_binary_revision", return_value="2a" * 20),
+              contextlib.redirect_stdout(io.StringIO()) as stdout):
+            self.assertEqual(tool.main(build), 1)
+            self.assertIn("not an AMD64 ELF executable", json.loads(stdout.getvalue())["message"])
+        self.assertFalse(wrong_arch.exists())
+
+    def test_proxmox_archive_refuses_links_that_redirect_member_writes(self) -> None:
+        import tarfile
+        import proxmox_template as pve
+
+        for target, expected in (("../../outside", "leaves the guest root"),
+                                 ("/usr/bin", "beneath a non-directory")):
+            with self.subTest(target=target):
+                archive = self.work / "invalid-link.tar.xz"
+                with tarfile.open(archive, "w:xz") as output:
+                    output.addfile(tarfile.TarInfo("nested/link/file"))
+                    link = tarfile.TarInfo("nested/link")
+                    link.type = tarfile.SYMTYPE
+                    link.linkname = target
+                    output.addfile(link)
+                with self.assertRaisesRegex(ValueError, expected):
+                    pve.inspect_archive(archive, upstream=True)
 
     def _prov_copy(self, work: Path, mutate) -> Path:
         prov = json.loads((work / "provenance.json").read_text())
