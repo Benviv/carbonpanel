@@ -89,10 +89,11 @@ func blueMapFixtureStore(t *testing.T, ctx context.Context, serverID, nodeID, le
 // same truthful result for every caller. The guarantee is scoped to ONE
 // controller process (the blueMapInstallMu mutex), not across controllers.
 func TestBuiltinBlueMapConcurrentInstallIsSingleton(t *testing.T) {
+	const serverID, containerID = "srv-bluemap", "blue-singleton-fixture"
 	ctx := auth.WithUser(context.Background(), &auth.AuthenticatedUser{
 		ID: "admin-1", Username: "admin", Roles: []string{"admin"},
 	})
-	store, _ := blueMapFixtureStore(t, ctx, "srv-bluemap", "default", "actual_world")
+	store, dataRoot := blueMapFixtureStore(t, ctx, serverID, "default", "actual_world")
 	defer func() { _ = store.Close() }()
 	tpl, err := store.GetModuleTemplate(ctx, blueMapTemplateID)
 	if err != nil {
@@ -100,9 +101,63 @@ func TestBuiltinBlueMapConcurrentInstallIsSingleton(t *testing.T) {
 	}
 
 	log := logger.New()
+	createEntered, createAllowed := make(chan struct{}, 1), make(chan struct{})
+	var releaseOnce sync.Once
+	allowCreate := func() { releaseOnce.Do(func() { close(createAllowed) }) }
+	var creates, starts atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/_ping":
+			w.Header().Set("Api-Version", "1.45")
+		case strings.Contains(r.URL.Path, "/images/") && strings.HasSuffix(r.URL.Path, "/json"):
+			_, _ = w.Write([]byte(`{"Id":"sha256:fixture"}`))
+		case strings.HasSuffix(r.URL.Path, "/containers/json"):
+			_, _ = w.Write([]byte(`[]`))
+		case strings.HasSuffix(r.URL.Path, "/containers/create"):
+			var request struct{ Image string }
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Image != bluemapsetup.ManagedWebappImage {
+				t.Errorf("fixture received the wrong managed create: %+v, %v", request, err)
+			}
+			if creates.Add(1) == 1 {
+				createEntered <- struct{}{}
+			}
+			select {
+			case <-createAllowed:
+			case <-r.Context().Done():
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"Id":"` + containerID + `"}`))
+		case strings.HasSuffix(r.URL.Path, "/containers/"+containerID+"/json"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"Id": containerID,
+				"Config": map[string]string{"Image": bluemapsetup.ManagedWebappImage},
+				"State":  map[string]string{"Status": "created"},
+				"Mounts": []map[string]any{{"Type": "bind", "Source": docker.ManagedBlueMapWebSource(dataRoot), "Destination": "/app/web", "RW": true}}})
+		case strings.HasSuffix(r.URL.Path, "/containers/"+containerID+"/start"):
+			starts.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer api.Close()
+	dockerClient, err := docker.NewClient(strings.Replace(api.URL, "http://", "tcp://", 1), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dockerClient.Close() }()
+	defer func() {
+		allowCreate()
+		cleanup, cancel := context.WithTimeout(context.Background(), managedBlueMapTestLimit)
+		defer cancel()
+		if err := docker.WaitForServerTransition(cleanup, serverID); err != nil {
+			t.Errorf("wait for managed setup cleanup: %v", err)
+		}
+	}()
 	svc := &ModuleService{
 		store: store, enforcer: mustEnforcer(t, store), storageResolver: nodestorage.NewResolver(nil),
-		moduleManager: module.NewManager(store, nil, nil, &config.Config{}, nil, log), log: log,
+		docker: dockerClient, moduleManager: module.NewManager(store, dockerClient, nil, &config.Config{}, nil, log), log: log,
 	}
 
 	const callers = 12
@@ -116,7 +171,7 @@ func TestBuiltinBlueMapConcurrentInstallIsSingleton(t *testing.T) {
 			defer wg.Done()
 			<-start
 			resp, err := svc.CreateModule(ctx, connect.NewRequest(&v1.CreateModuleRequest{
-				Name: "BlueMap", ServerId: "srv-bluemap", TemplateId: blueMapTemplateID,
+				Name: "BlueMap", ServerId: serverID, TemplateId: blueMapTemplateID,
 				Metadata: map[string]string{blueMapManagedSignalKey: "true", blueMapConsentSignalKey: "true"},
 			}))
 			errs[i] = err
@@ -127,6 +182,13 @@ func TestBuiltinBlueMapConcurrentInstallIsSingleton(t *testing.T) {
 	}
 	close(start)
 	wg.Wait()
+	wait, cancel := context.WithTimeout(ctx, managedBlueMapTestLimit)
+	defer cancel()
+	select {
+	case <-createEntered:
+	case <-wait.Done():
+		t.Fatal("concurrent install did not provision the managed container")
+	}
 
 	for i, err := range errs {
 		if err != nil {
@@ -148,6 +210,12 @@ func TestBuiltinBlueMapConcurrentInstallIsSingleton(t *testing.T) {
 	if len(modules) != 1 {
 		t.Fatalf("persisted %d BlueMap modules, want exactly 1", len(modules))
 	}
+	// The concurrent callers already agreed while the first worker held
+	// its transition. Complete that worker before testing healthy adoption.
+	allowCreate()
+	if err := docker.WaitForServerTransition(wait, serverID); err != nil {
+		t.Fatalf("wait for successful managed creation: %v", err)
+	}
 	persisted, err := store.GetModule(ctx, results[0])
 	if err != nil {
 		t.Fatal(err)
@@ -157,21 +225,28 @@ func TestBuiltinBlueMapConcurrentInstallIsSingleton(t *testing.T) {
 		persisted.Metadata["bluemap_consent_at"] == "" {
 		t.Fatalf("consent actor/time were not derived server-side: %+v", persisted.Metadata)
 	}
+	if persisted.ContainerID != containerID || persisted.Status != storage.ModuleStatusStopped ||
+		persisted.ManagedBlueMapWebapp != storage.BlueMapWebappReady || creates.Load() != 1 || starts.Load() != 0 {
+		t.Fatalf("worker did not settle exactly one stopped container: %v, creates=%d starts=%d", persisted, creates.Load(), starts.Load())
+	}
 
 	// Adoption preserves the existing module and its config verbatim, even for
 	// a different operator with a spoofed consent payload.
 	spoof := auth.WithUser(context.Background(), &auth.AuthenticatedUser{ID: "attacker", Roles: []string{"admin"}})
 	spoofReq := &v1.CreateModuleRequest{
-		Name: "BlueMap", ServerId: "srv-bluemap", TemplateId: blueMapTemplateID,
+		Name: "BlueMap", ServerId: serverID, TemplateId: blueMapTemplateID,
 		Metadata: map[string]string{blueMapManagedSignalKey: "true", blueMapConsentSignalKey: "true", "bluemap_consent_by": "spoofed"},
 	}
 	handled, resp, finalize, prepErr := svc.prepareBuiltinBlueMap(spoof, spoofReq,
-		&storage.Server{ID: "srv-bluemap", NodeID: "default"}, tpl)
+		&storage.Server{ID: serverID, NodeID: "default"}, tpl)
 	if finalize != nil {
 		defer func() { _ = finalize(false, "") }()
 	}
 	if !handled || prepErr != nil || resp == nil {
 		t.Fatalf("second install should be handled as adoption: handled=%v err=%v", handled, prepErr)
+	}
+	if resp.Msg.GetModule().GetId() != persisted.ID || creates.Load() != 1 || starts.Load() != 0 {
+		t.Fatalf("healthy adoption changed the settled runtime: %v", resp)
 	}
 	if spoofReq.Metadata["bluemap_consent_by"] != "spoofed" {
 		t.Fatal("adoption must not rewrite existing consent metadata")
