@@ -440,7 +440,9 @@ func (e *Engine) Rollback(ctx context.Context, server *storage.Server, snapshotI
 			now := time.Now().UTC()
 			server.LastStarted = &now
 			if e.store != nil {
-				_ = e.store.UpdateServer(ctx, server)
+				// The caller read server before the transition was held, so its
+				// other columns can be older than the row.
+				_ = e.store.UpdateServerFields(ctx, server.ID, map[string]any{"status": server.Status, "last_started": now})
 			}
 		}
 
