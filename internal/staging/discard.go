@@ -27,6 +27,8 @@ type DiscardRecoverySummary struct {
 	Scanned     int
 	Reconciled  int
 	NeedsReview int
+	// ReviewIDs are the operations that RetryInterruptedDiscards can still finish.
+	ReviewIDs []string
 }
 
 // RecoverInterruptedDiscards finishes a journaled "discard-update-batch"
@@ -52,44 +54,95 @@ func RecoverInterruptedDiscards(ctx context.Context, store *storage.Store, log *
 			continue
 		}
 		summary.Scanned++
-		if reason, changed := operation.ReviewRecordedBinding(ctx, store, op); changed {
-			// Discard reconciliation opens the server's current node, so a
-			// moved binding must not release the lock or touch staged bytes.
+		if err := finishDiscard(ctx, store, log, op, resolver); err != nil {
 			summary.NeedsReview++
-			cause := fmt.Errorf("server %s no longer matches the recorded node binding: %s", op.ServerID, reason)
-			if noteErr := noteDiscardReview(ctx, store, op, cause); noteErr != nil && log != nil {
-				log.Error("Interrupted staged discard %s for server %s stays locked: %v", op.ID, op.ServerID, noteErr)
+			if !errors.Is(err, operation.ErrBindingMoved) {
+				summary.ReviewIDs = append(summary.ReviewIDs, op.ID)
 			}
-			continue
-		}
-		if err := reconcileDiscard(ctx, store, op, resolver); err != nil {
-			summary.NeedsReview++
 			if noteErr := noteDiscardReview(ctx, store, op, err); noteErr != nil && log != nil {
 				log.Error("Interrupted staged discard %s for server %s stays locked: %v", op.ID, op.ServerID, noteErr)
 			}
 			continue
 		}
-		detail := "staged discard reconciled; batch rows were replaced before the lock was released"
-		if err := advanceDiscardRecovery(ctx, store, op, detail); err != nil {
-			summary.NeedsReview++
-			if log != nil {
-				log.Error("Interrupted staged discard %s for server %s could not be released: %v", op.ID, op.ServerID, err)
-			}
-			continue
-		}
 		summary.Reconciled++
-		if log != nil {
-			log.Warn("Reconciled interrupted staged discard %s for server %s: %s", op.ID, op.ServerID, detail)
-		}
 	}
 	return summary, nil
 }
 
-func reconcileDiscard(ctx context.Context, store *storage.Store, op storage.ServerOperation, resolver *nodestorage.Resolver) error {
+// RetryInterruptedDiscards finishes the discards that RecoverInterruptedDiscards
+// had to leave locked, by the same rules. It runs while the panel is in use, so
+// it only ever looks at the given ids: the discard of a live request has its own.
+func RetryInterruptedDiscards(ctx context.Context, store *storage.Store, log *logger.Logger, resolver *nodestorage.Resolver, ids []string, every time.Duration) {
+	operation.RetryEvery(ctx, ids, every, func(ctx context.Context, pending []string) []string {
+		var still []string
+		for _, id := range pending {
+			if retryDiscard(ctx, store, log, resolver, id) {
+				still = append(still, id)
+			}
+		}
+		return still
+	})
+}
+
+// retryDiscard reports whether the discard has to be tried again.
+func retryDiscard(ctx context.Context, store *storage.Store, log *logger.Logger, resolver *nodestorage.Resolver, id string) bool {
+	op, err := store.GetServerOperation(ctx, id)
+	if err != nil {
+		return true
+	}
+	if op.ActiveServer == nil {
+		return false
+	}
+	err = finishDiscard(ctx, store, log, *op, resolver)
+	if !errors.Is(err, operation.ErrBindingMoved) {
+		return err != nil
+	}
+	return noteDiscardReview(ctx, store, *op, err) != nil
+}
+
+// finishDiscard repeats a recorded discard and releases its lock. Each step can
+// be repeated, so a later call finishes what an earlier one could not.
+func finishDiscard(ctx context.Context, store *storage.Store, log *logger.Logger, op storage.ServerOperation, resolver *nodestorage.Resolver) error {
+	// The staged bytes are on the recorded node, and the server's current node is
+	// opened. A moved binding must not touch the batch or release the lock.
+	if err := operation.CheckRecordedBinding(ctx, store, op); err != nil {
+		return err
+	}
 	server, err := store.GetServer(ctx, op.ServerID)
 	if err != nil {
 		return err
 	}
+	var removed []storage.StagedContentChange
+	if err := store.Transaction(ctx, func(tx *storage.Store) error {
+		// Once an operator released this lock, the batch can hold new work.
+		if err := tx.HoldServerOperation(ctx, op.ID, op.Phase); err != nil {
+			return err
+		}
+		removed, err = discardRecordedRows(ctx, tx, op, server)
+		return err
+	}); err != nil {
+		return err
+	}
+	if err := removeStagedRows(ctx, store, server, resolver, removed); err != nil {
+		return err
+	}
+	// The node can have been edited before its storage was opened.
+	if err := operation.CheckRecordedBinding(ctx, store, op); err != nil {
+		return err
+	}
+	detail := "staged discard reconciled; batch rows were replaced before the lock was released"
+	if err := advanceDiscardRecovery(ctx, store, op, detail); err != nil {
+		return err
+	}
+	if log != nil {
+		log.Warn("Reconciled interrupted staged discard %s for server %s: %s", op.ID, op.ServerID, detail)
+	}
+	return nil
+}
+
+// discardRecordedRows discards the recorded batch or item and returns the content
+// rows whose staged bytes are left to remove.
+func discardRecordedRows(ctx context.Context, store *storage.Store, op storage.ServerOperation, server *storage.Server) ([]storage.StagedContentChange, error) {
 	scope, id, ok := operation.DiscardTarget(op)
 	if !ok {
 		// A row written before the target was recorded cannot name the batch it
@@ -98,111 +151,104 @@ func reconcileDiscard(ctx context.Context, store *storage.Store, op storage.Serv
 		// locked for review instead of completing over still-staged work.
 		staged, err := serverHasStagedWork(ctx, store, server.ID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if staged {
-			return fmt.Errorf("discard journal %s has no recorded target and server %s still has staged work", op.ID, server.ID)
+			return nil, fmt.Errorf("discard journal %s has no recorded target and server %s still has staged work", op.ID, server.ID)
 		}
-		return nil
+		return nil, nil
 	}
 	switch scope {
 	case operation.DiscardTargetBatch:
 		batch, err := store.GetUpdateBatch(ctx, id)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("update batch %s for server %s no longer exists", id, server.ID)
+				return nil, fmt.Errorf("update batch %s for server %s no longer exists", id, server.ID)
 			}
-			return err
+			return nil, err
 		}
 		if batch.ServerID != server.ID {
-			return fmt.Errorf("update batch %s is not on server %s", id, server.ID)
+			return nil, fmt.Errorf("update batch %s is not on server %s", id, server.ID)
 		}
 		if reason, err := retainedBatchReason(ctx, store, batch); err != nil {
-			return err
+			return nil, err
 		} else if reason != "" {
-			return fmt.Errorf("refusing to discard retained update batch: %s", reason)
+			return nil, fmt.Errorf("refusing to discard retained update batch: %s", reason)
 		}
 		if err := store.DiscardUpdateBatchState(ctx, id); err != nil {
-			return err
+			return nil, err
 		}
-		rows, err := store.ListDiscardedBatchContent(ctx, id)
-		if err != nil {
-			return err
-		}
-		return removeStagedRows(ctx, store, server, resolver, rows)
+		return store.ListDiscardedBatchContent(ctx, id)
 	case operation.DiscardTargetItem:
 		row, contentErr := store.GetStagedContent(ctx, id)
 		if contentErr == nil {
 			if row.ServerID != server.ID {
-				return fmt.Errorf("staged content %s is not on server %s", id, server.ID)
+				return nil, fmt.Errorf("staged content %s is not on server %s", id, server.ID)
 			}
 			discarded, err := store.DiscardStagedContent(ctx, id)
 			if err != nil {
-				return err
+				return nil, err
 			}
-			if err := removeStagedRows(ctx, store, server, resolver, []storage.StagedContentChange{*discarded}); err != nil {
-				return err
-			}
-			return store.CloseUpdateBatchIfEmpty(ctx, discarded.BatchID)
+			return []storage.StagedContentChange{*discarded}, store.CloseUpdateBatchIfEmpty(ctx, discarded.BatchID)
 		}
 		if !errors.Is(contentErr, gorm.ErrRecordNotFound) {
-			return contentErr
+			return nil, contentErr
 		}
 		// A staged config change has no bytes; it is discarded in place.
 		configs, err := store.ListStagedConfigChanges(ctx, server.ID, "")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, cfg := range configs {
 			if cfg.ID != id {
 				continue
 			}
 			if cfg.Status == storage.StagedStatusDiscarded {
-				return store.CloseUpdateBatchIfEmpty(ctx, cfg.BatchID)
+				return nil, store.CloseUpdateBatchIfEmpty(ctx, cfg.BatchID)
 			}
 			if cfg.Status != storage.StagedStatusStaged {
-				return fmt.Errorf("staged config %s is %s", id, cfg.Status)
+				return nil, fmt.Errorf("staged config %s is %s", id, cfg.Status)
 			}
 			if err := store.DiscardStagedConfigChange(ctx, id); err != nil {
-				return err
+				return nil, err
 			}
-			return store.CloseUpdateBatchIfEmpty(ctx, cfg.BatchID)
+			return nil, store.CloseUpdateBatchIfEmpty(ctx, cfg.BatchID)
 		}
 		runtimes, err := store.ListStagedRuntimeChanges(ctx, server.ID, "")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, runtimeRow := range runtimes {
 			if runtimeRow.ID != id {
 				continue
 			}
 			if runtimeRow.Status == storage.StagedStatusDiscarded {
-				return store.CloseUpdateBatchIfEmpty(ctx, runtimeRow.BatchID)
+				return nil, store.CloseUpdateBatchIfEmpty(ctx, runtimeRow.BatchID)
 			}
 			if runtimeRow.Status != storage.StagedStatusStaged {
-				return fmt.Errorf("staged runtime %s is %s", id, runtimeRow.Status)
+				return nil, fmt.Errorf("staged runtime %s is %s", id, runtimeRow.Status)
 			}
 			if err := store.DiscardStagedRuntimeChange(ctx, id); err != nil {
-				return err
+				return nil, err
 			}
-			return store.CloseUpdateBatchIfEmpty(ctx, runtimeRow.BatchID)
+			return nil, store.CloseUpdateBatchIfEmpty(ctx, runtimeRow.BatchID)
 		}
 		routing, err := store.GetStagedRoutingChange(ctx, id)
 		if errors.Is(err, storage.ErrStagedItemNotFound) {
-			return fmt.Errorf("staged item %s is not in a batch for server %s: %w", id, server.ID, contentErr)
+			return nil, fmt.Errorf("staged item %s is not in a batch for server %s: %w", id, server.ID, contentErr)
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if routing.ServerID != server.ID {
-			return fmt.Errorf("staged routing %s is not on server %s", id, server.ID)
+			return nil, fmt.Errorf("staged routing %s is not on server %s", id, server.ID)
 		}
 		if routing.Status == storage.StagedStatusDiscarded {
-			return store.CloseUpdateBatchIfEmpty(ctx, routing.BatchID)
+			return nil, store.CloseUpdateBatchIfEmpty(ctx, routing.BatchID)
 		}
-		return store.DiscardStagedRoutingChange(ctx, id)
+		return nil, store.DiscardStagedRoutingChange(ctx, id)
 	default:
-		return nil
+		return nil, nil
 	}
 }
 

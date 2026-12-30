@@ -207,18 +207,27 @@ func localNodeBinding(nodeID string) bool {
 	}
 }
 
-// ReviewRecordedBinding reports whether a staged operation recorded a node
-// binding that no longer matches the server's configured node. Staged
-// publication and discard recovery run after operation recovery at startup and
-// observe through the server's current node, so they must apply this gate
-// before touching a batch. A journal with no recorded binding can only belong
-// to the controller-local daemon, so it keeps the existing container-identity
-// checks while the server's node is local; once the server is assigned to a
-// remote node the journal cannot be placed, and operation recovery already
-// holds it.
-func ReviewRecordedBinding(ctx context.Context, store any, op db.ServerOperation) (string, bool) {
+// ErrBindingMoved marks a server that is no longer bound to the node its
+// operation recorded. Trying again does not change that.
+var ErrBindingMoved = errors.New("server no longer matches the recorded node binding")
+
+// CheckRecordedBinding returns an error when a staged operation recorded a node
+// binding that is not the server's configured one, and wraps ErrBindingMoved
+// unless a row could not be read. Staged discard recovery runs after operation
+// recovery at startup and opens the server's current node, so it must apply this
+// gate before touching a batch. A journal with no recorded binding can only
+// belong to the controller-local daemon, so it passes while the server's node is
+// local; once the server is assigned to a remote node the journal cannot be
+// placed, and operation recovery already holds it.
+func CheckRecordedBinding(ctx context.Context, store any, op db.ServerOperation) error {
 	verdict := bindingReview(ctx, store, op)
-	return verdict.reason, verdict.changed
+	if !verdict.changed {
+		return nil
+	}
+	if verdict.unreadable {
+		return errors.New(verdict.reason)
+	}
+	return fmt.Errorf("%w: %s", ErrBindingMoved, verdict.reason)
 }
 
 func bindingHeldDetail(op db.ServerOperation, reason string) string {

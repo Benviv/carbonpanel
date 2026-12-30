@@ -445,6 +445,7 @@ func main() {
 		log.Error("Failed to reconcile interrupted staged discards: %v", recErr)
 	} else if summary.Scanned > 0 {
 		log.Warn("Interrupted staged discards: %d scanned, %d reconciled, %d still locked", summary.Scanned, summary.Reconciled, summary.NeedsReview)
+		go staging.RetryInterruptedDiscards(reviewCtx, store, log, storageResolver, summary.ReviewIDs, 15*time.Second)
 	}
 
 	// A byte removal that failed after the batch rows were replaced leaves a

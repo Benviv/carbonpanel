@@ -219,6 +219,22 @@ func (s *Store) CheckServerOperationBinding(ctx context.Context, id, phase strin
 	return nil
 }
 
+// HoldServerOperation returns an error unless the operation is still active in
+// phase. Called first in a transaction it is a write, so nothing else can release
+// the operation, or add work for its server, until that transaction ends.
+func (s *Store) HoldServerOperation(ctx context.Context, id, phase string) error {
+	r := s.db.WithContext(ctx).Model(&ServerOperation{}).
+		Where("id = ? AND phase = ? AND active_server IS NOT NULL", id, phase).
+		UpdateColumn("phase", phase)
+	if r.Error != nil {
+		return r.Error
+	}
+	if r.RowsAffected != 1 {
+		return fmt.Errorf("operation %s is no longer active in phase %s", id, phase)
+	}
+	return nil
+}
+
 // boundOperation selects one active operation while its server has the binding.
 func (s *Store) boundOperation(ctx context.Context, id, phase string, binding ServerBinding) *gorm.DB {
 	q := s.db.WithContext(ctx).Model(&ServerOperation{}).
