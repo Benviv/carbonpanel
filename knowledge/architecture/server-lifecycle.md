@@ -25,6 +25,7 @@ or stop a paused source before migrating so its in-memory world can be saved.
 Migration rechecks runtime state. A running source stops and disconnects
 players. The world is copied and verified before the target starts. A stopped
 server moves its world and ownership without creating a target container.
+A target daemon identity mismatch refuses migration even with force enabled.
 
 Migration request keys bind the destination and effective force setting as
 well as the journal's source identity. A changed request or an older key

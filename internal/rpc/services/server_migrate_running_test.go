@@ -772,3 +772,51 @@ func TestMigrateServerRefusesLegacyRequestWithoutComparableIntent(t *testing.T) 
 		t.Error("legacy request must not dispatch any Docker mutation")
 	}
 }
+
+func TestMigrateServerForceCannotBypassTargetDaemonIdentity(t *testing.T) {
+	f := newRunningMigrationFixture(t)
+	ctx := context.Background()
+	target, err := f.store.GetNode(ctx, "node-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The registered endpoint is reachable, but the engine has a different ID.
+	target.DaemonID = "previous-daemon-b"
+	if err := f.store.UpdateNode(ctx, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.ReplaceAdditionalPortLeases(ctx, "node-1", "server-1",
+		[]db.HostPort{{Port: 30101, Protocol: "udp"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	err = f.migrate(t)
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "identity") {
+		t.Errorf("forced migration must refuse the unrecognized target daemon: %v", err)
+	}
+	if !f.target.has("GET /info") {
+		t.Error("migration did not check the target daemon identity")
+	}
+	if _, err := os.Stat(f.worldB); !os.IsNotExist(err) {
+		t.Errorf("refused target must stay absent: %v", err)
+	}
+	if content, err := os.ReadFile(filepath.Join(f.worldA, "world", "level.dat")); err != nil || string(content) != "level-1" {
+		t.Errorf("source world changed: %q, %v", content, err)
+	}
+	if f.source.has("POST /containers/old-1/") || f.source.has("DELETE /containers/old-1") ||
+		f.target.has("POST /containers/") || f.target.has("DELETE /containers/") {
+		t.Error("daemon identity refusal must not change either Docker workload")
+	}
+	server, err := f.store.GetServer(ctx, "server-1")
+	if err != nil || server.NodeID != "node-1" || server.ContainerID != "old-1" || server.Status != db.StatusRunning {
+		t.Errorf("source binding changed: %+v, %v", server, err)
+	}
+	leases, err := f.store.ListBackendPortLeases(ctx)
+	if err != nil || len(leases) != 1 || leases[0].NodeID != "node-1" || leases[0].Port != 30101 || leases[0].Protocol != "udp" {
+		t.Errorf("source lease changed: %+v, %v", leases, err)
+	}
+	target, err = f.store.GetNode(ctx, "node-2")
+	if err != nil || target.DaemonID != "previous-daemon-b" {
+		t.Errorf("accepted target daemon identity changed: %+v, %v", target, err)
+	}
+}

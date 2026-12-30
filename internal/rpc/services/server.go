@@ -5269,6 +5269,9 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 	// Verify target node connectivity
 	if s.pool != nil {
 		online, pingErr := s.pool.PingNode(ctx, targetNodeID)
+		if errors.Is(pingErr, docker.ErrDaemonIdentity) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("target Docker daemon identity changed; reconcile the node before retrying migration"))
+		}
 		if (!online || pingErr != nil) && !force {
 			return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("target node daemon is unreachable: %v", pingErr))
 		}
