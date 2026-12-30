@@ -357,6 +357,69 @@ func TestLogStreamerHistoryWithCompleteFinalGroup(t *testing.T) {
 	}
 }
 
+func TestLogStreamerReplaysRecordsAfterAClockRegression(t *testing.T) {
+	const early = "2026-01-01T12:00:00.123456788Z "
+	const boundary = "2026-01-01T12:00:00.123456789Z "
+	const newer = "2026-01-01T12:00:00.123456790Z "
+	const afterRotation = "2026-01-01T12:00:00.123456791Z "
+	const boundarySince = "1767268800.123456789"
+	const newerSince = "1767268800.123456790"
+	base := []string{boundary + "maximum", early + "below snapshot maximum", boundary + "at maximum"}
+	firstFollow := append(slices.Clone(base), early+"equal bytes")
+	secondFollow := append(slices.Clone(firstFollow), early+"equal bytes", newer+"next maximum", early+"after next maximum")
+	thirdFollow := []string{newer + "next maximum", early + "after next maximum", early + "last new record"}
+	rotatedFollow := []string{afterRotation + "first retained after rotation", early + "after rotated maximum"}
+	for _, tty := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tty=%t", tty), func(t *testing.T) {
+			var follows atomic.Int32
+			ls := testDockerLogStreamer(t, tty, nil, func(w http.ResponseWriter, r *http.Request) {
+				query := r.URL.Query()
+				var records []string
+				var since string
+				if query.Get("follow") == "1" {
+					switch follows.Add(1) {
+					case 1:
+						records, since = firstFollow, boundarySince
+					case 2:
+						records, since = secondFollow, boundarySince
+					case 3:
+						records, since = thirdFollow, newerSince
+					case 4:
+						// The previous anchor is gone, and a strictly newer
+						// retained record starts the response.
+						records, since = rotatedFollow, newerSince
+					default:
+						t.Errorf("unexpected additional follow query: %s", r.URL.RawQuery)
+					}
+				} else {
+					records = append([]string{early + "before first maximum"}, base...)
+				}
+				if query.Get("since") != since {
+					t.Errorf("since = %q, want %q", query.Get("since"), since)
+				}
+				// As on Moby, Since applies only until the first qualifying
+				// record. Lower timestamps after it remain in source order.
+				for _, line := range records {
+					writeTestDockerLog(t, w, tty, line+"\n")
+				}
+			})
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 20}
+			for range 4 {
+				if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) {
+					t.Fatalf("follow ended with retry=%v, error=%v", retry, err)
+				}
+			}
+			want := []string{"before first maximum", "maximum", "below snapshot maximum", "at maximum", "equal bytes", "equal bytes", "next maximum", "after next maximum", "last new record", "first retained after rotation", "after rotated maximum"}
+			if got := logMessages(stream.logs); !slices.Equal(got, want) {
+				t.Fatalf("received %q, want %q", got, want)
+			}
+			if follows.Load() != 4 || stream.lastTimestampCount != 2 {
+				t.Fatalf("follows=%d, records since the new maximum=%d", follows.Load(), stream.lastTimestampCount)
+			}
+		})
+	}
+}
+
 func TestLogStreamerRunningFiniteHistoryKeepsPartialForLiveFollow(t *testing.T) {
 	const stamp = "2026-01-01T12:00:00.123456789Z "
 	firstPart := strings.Repeat("a", dockerLogFragment)

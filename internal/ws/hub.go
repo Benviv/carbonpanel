@@ -141,6 +141,9 @@ type Client struct {
 // closing an already-closed channel.
 type subscription struct {
 	ch               chan *v1.LogEntry
+	overflow         <-chan struct{}
+	tail             int
+	needsSnapshot    bool
 	containerID      string
 	containerChanged chan struct{}
 }
@@ -330,6 +333,11 @@ func (c *Client) migrateSubscription(serverID, newContainerID string) {
 
 	if sub, ok := c.subscriptions[serverID]; ok && sub.containerID != newContainerID {
 		sub.containerID = newContainerID
+		if sub.overflow != nil {
+			// The logger moves the same channel. Replace any old buffered
+			// deltas with a snapshot of the new owner's retained history.
+			sub.needsSnapshot = true
+		}
 		if sub.containerChanged != nil {
 			close(sub.containerChanged)
 			sub.containerChanged = make(chan struct{})
@@ -619,38 +627,30 @@ func (c *Client) handleSubscribe(msg *v1.SubscribeMessage) {
 		tail = maxLogTail
 	}
 
-	// If server has no container yet (just created, never started),
-	// send empty logs and confirm subscription without starting streaming.
-	// The client will re-subscribe when the server status changes.
+	c.subscriptionsMu.Lock()
+	// Explicit resubscribe replaces the forwarder before taking its requested
+	// snapshot. An earlier forwarder's recovery cannot overtake the new cut.
+	if sub := c.subscriptions[msg.ServerId]; sub != nil {
+		delete(c.subscriptions, msg.ServerId)
+		c.hub.logStreamer.Unsubscribe(sub.containerID, sub.ch)
+	}
+	// A server without a container can be subscribed again after it starts.
 	if server.ContainerID == "" {
-		c.sendLogs(msg.ServerId, nil)
-		c.sendSubscribed(msg.ServerId)
+		c.subscriptionsMu.Unlock()
+		c.sendSubscriptionStart(msg.ServerId, nil)
 		return
 	}
 
-	// Ensure log streaming is active for this container
-	if err := c.hub.logStreamer.StartStreaming(server.ContainerID); err != nil {
-		c.hub.log.Warn("Failed to start log streaming for container %s: %v", server.ContainerID, err)
+	forward, overflow, owner := c.hub.logStreamer.SubscribeWithOverflow(server.ContainerID)
+	c.subscriptions[msg.ServerId] = &subscription{ch: forward, overflow: overflow, containerID: owner, tail: tail}
+	if err := c.hub.logStreamer.StartStreaming(owner); err != nil {
+		c.hub.log.Warn("Failed to start log streaming for container %s: %v", owner, err)
 	}
-
-	var forward chan *v1.LogEntry
-	c.subscriptionsMu.Lock()
-	if sub, exists := c.subscriptions[msg.ServerId]; !exists || sub.containerID != server.ContainerID {
-		if exists {
-			c.hub.logStreamer.Unsubscribe(sub.containerID, sub.ch)
-		}
-		forward = c.hub.logStreamer.Subscribe(server.ContainerID)
-		c.subscriptions[msg.ServerId] = &subscription{ch: forward, containerID: server.ContainerID}
-	}
+	logs, _ := c.hub.logStreamer.ResyncSubscriber(owner, forward, tail)
 	c.subscriptionsMu.Unlock()
 
-	// Send initial logs
-	logs := c.hub.logStreamer.GetLogs(server.ContainerID, tail)
-	c.sendLogs(msg.ServerId, logs)
-
 	// Send any availability state after the snapshot and subscription ack.
-	c.sendSubscribed(msg.ServerId)
-	if forward != nil {
+	if c.sendSubscriptionStart(msg.ServerId, logs) {
 		go c.forwardLogs(msg.ServerId, forward)
 	}
 }
@@ -660,11 +660,13 @@ func (c *Client) handleSubscribe(msg *v1.SubscribeMessage) {
 // outlive the client when the streamer channel stays open.
 func (c *Client) forwardLogs(serverID string, ch chan *v1.LogEntry) {
 	var statusSent, previousUnavailable bool
+	var sawOverflow bool
 	var pendingLog *v1.LogEntry
-	var retryStatus *time.Timer
+	var pendingOwner <-chan struct{}
+	var retryDelivery *time.Timer
 	defer func() {
-		if retryStatus != nil {
-			retryStatus.Stop()
+		if retryDelivery != nil {
+			retryDelivery.Stop()
 		}
 	}()
 
@@ -679,6 +681,21 @@ func (c *Client) forwardLogs(serverID string, ch chan *v1.LogEntry) {
 			sub.containerChanged = make(chan struct{})
 		}
 		containerChanged := sub.containerChanged
+		overflow := sub.overflow
+		if sawOverflow {
+			sub.needsSnapshot = true
+			sawOverflow = false
+		}
+		// Prioritize a known queue gap over a line already dequeued below.
+		select {
+		case _, ok := <-overflow:
+			if !ok {
+				c.subscriptionsMu.Unlock()
+				return
+			}
+			sub.needsSnapshot = true
+		default:
+		}
 		unavailable, availabilityChanged := c.hub.logStreamer.WatchAvailability(sub.containerID)
 		if !statusSent || unavailable != previousUnavailable {
 			frame, err := proto.Marshal(&v1.WebSocketServerMessage{
@@ -699,32 +716,64 @@ func (c *Client) forwardLogs(serverID string, ch chan *v1.LogEntry) {
 			if c.trySend(frame) {
 				statusSent = true
 				previousUnavailable = unavailable
-			} else if retryStatus == nil {
-				retryStatus = time.NewTimer(100 * time.Millisecond)
+			} else if retryDelivery == nil {
+				retryDelivery = time.NewTimer(100 * time.Millisecond)
+			}
+		}
+		if sub.needsSnapshot {
+			pendingLog = nil
+			if len(c.send) < cap(c.send) {
+				if logs, ok := c.hub.logStreamer.ResyncSubscriber(sub.containerID, ch, sub.tail); ok {
+					frame, err := proto.Marshal(logsMessage(serverID, logs))
+					if err != nil {
+						c.subscriptionsMu.Unlock()
+						c.hub.log.Error("Failed to marshal recovered console snapshot: %v", err)
+						return
+					}
+					sub.needsSnapshot = !c.trySend(frame)
+				}
 			}
 		}
 		if pendingLog != nil {
-			c.sendLog(serverID, pendingLog)
+			if pendingOwner == containerChanged {
+				if overflow == nil {
+					c.sendLog(serverID, pendingLog)
+				} else {
+					sub.needsSnapshot = c.enqueueLog(serverID, pendingLog)
+				}
+			}
 			pendingLog = nil
+		}
+		logEntries := ch
+		if sub.needsSnapshot {
+			logEntries = nil
+			if retryDelivery == nil {
+				retryDelivery = time.NewTimer(100 * time.Millisecond)
+			}
 		}
 		c.subscriptionsMu.Unlock()
 
 		var retry <-chan time.Time
-		if retryStatus != nil {
-			retry = retryStatus.C
+		if retryDelivery != nil {
+			retry = retryDelivery.C
 		}
 		select {
 		case <-containerChanged:
 		case <-availabilityChanged:
 		case <-retry:
-			retryStatus = nil
+			retryDelivery = nil
 		case <-c.done:
 			return
-		case entry, ok := <-ch:
+		case _, ok := <-overflow:
 			if !ok {
 				return
 			}
-			pendingLog = entry
+			sawOverflow = true
+		case entry, ok := <-logEntries:
+			if !ok {
+				return
+			}
+			pendingLog, pendingOwner = entry, containerChanged
 		}
 	}
 }
@@ -891,18 +940,21 @@ func (c *Client) trySend(data []byte) bool {
 // command results, history batches), waiting up to controlSendTimeout for
 // buffer space instead of dropping it like log lines. A stuck socket can
 // delay the caller briefly but control traffic is tiny and rare, while a
-// dropped AUTH_OK or error would leave the console in a wrong state.
-func (c *Client) sendControl(msg *v1.WebSocketServerMessage) {
+// dropped AUTH_OK or error would leave the console in a wrong state. The
+// return value reports whether the frame was enqueued.
+func (c *Client) sendControl(msg *v1.WebSocketServerMessage) bool {
 	data, err := proto.Marshal(msg)
 	if err != nil {
 		c.hub.log.Error("Failed to marshal WebSocket message: %v", err)
-		return
+		return false
 	}
 
 	select {
 	case c.send <- data:
+		return true
 	case <-time.After(controlSendTimeout):
 		c.hub.log.Warn("Dropped control message to slow WebSocket client (buffer full for %v)", controlSendTimeout)
+		return false
 	}
 }
 
@@ -935,8 +987,8 @@ func (c *Client) sendAuthFail(errMsg string) {
 	})
 }
 
-func (c *Client) sendSubscribed(serverId string) {
-	c.sendControl(&v1.WebSocketServerMessage{
+func (c *Client) sendSubscribed(serverId string) bool {
+	return c.sendControl(&v1.WebSocketServerMessage{
 		Type: v1.WSMessageType_WS_MESSAGE_TYPE_SUBSCRIBED,
 		Payload: &v1.WebSocketServerMessage_Subscribed{
 			Subscribed: &v1.SubscribedMessage{
@@ -957,8 +1009,22 @@ func (c *Client) sendUnsubscribed(serverId string) {
 	})
 }
 
-func (c *Client) sendLogs(serverId string, logs []*v1.LogEntry) {
-	c.sendControl(&v1.WebSocketServerMessage{
+func (c *Client) sendLogs(serverId string, logs []*v1.LogEntry) bool {
+	return c.sendControl(logsMessage(serverId, logs))
+}
+
+func (c *Client) sendSubscriptionStart(serverID string, logs []*v1.LogEntry) bool {
+	if c.sendLogs(serverID, logs) && c.sendSubscribed(serverID) {
+		return true
+	}
+	// The read pump cleans up the interrupted subscription. Reconnect starts
+	// a fresh snapshot and acknowledgement before forwarding any live entries.
+	_ = c.conn.Close()
+	return false
+}
+
+func logsMessage(serverId string, logs []*v1.LogEntry) *v1.WebSocketServerMessage {
+	return &v1.WebSocketServerMessage{
 		Type: v1.WSMessageType_WS_MESSAGE_TYPE_LOGS,
 		Payload: &v1.WebSocketServerMessage_Logs{
 			Logs: &v1.LogsMessage{
@@ -966,7 +1032,7 @@ func (c *Client) sendLogs(serverId string, logs []*v1.LogEntry) {
 				Logs:     logs,
 			},
 		},
-	})
+	}
 }
 
 func (c *Client) sendLog(serverId string, log *v1.LogEntry) {
@@ -995,6 +1061,13 @@ func (c *Client) sendLog(serverId string, log *v1.LogEntry) {
 		}
 	}
 
+	if c.enqueueLog(serverId, log) {
+		c.droppedLogs.Add(1)
+	}
+}
+
+// enqueueLog reports whether an ordinary log hit a full outgoing queue.
+func (c *Client) enqueueLog(serverId string, log *v1.LogEntry) (queueFull bool) {
 	data, err := proto.Marshal(&v1.WebSocketServerMessage{
 		Type: v1.WSMessageType_WS_MESSAGE_TYPE_LOG,
 		Payload: &v1.WebSocketServerMessage_Log{
@@ -1006,12 +1079,9 @@ func (c *Client) sendLog(serverId string, log *v1.LogEntry) {
 	})
 	if err != nil {
 		c.hub.log.Error("Failed to marshal WebSocket message: %v", err)
-		return
+		return false
 	}
-
-	if !c.trySend(data) {
-		c.droppedLogs.Add(1)
-	}
+	return !c.trySend(data)
 }
 
 func (c *Client) sendCommandResult(serverId string, success bool, output, errMsg string) {

@@ -5,6 +5,10 @@ description: Socket callbacks and timers belong to one connection generation, su
 status: stable
 owners: [oss-runtime]
 code_refs:
+  - internal/ws/hub.go
+  - internal/ws/console_node_test.go
+  - pkg/logger/log_resync_test.go
+  - scripts/manual-review/e2e/websocket-browser/socket.test.ts
   - web/carbon-panel/src/lib/stores/websocket.svelte.ts
   - web/carbon-panel/src/lib/stores/websocket.test.ts
   - scripts/manual-review/e2e/websocket-reconnect-check.mjs
@@ -30,6 +34,21 @@ schedules a reconnect, and views must not render a reconnect spinner in that
 state.
 AuthStore refreshes the browser session cookie before each browser socket opens.
 An unauthenticated app opening on another port leaves the shared host cookie intact.
+
+A live console recovers from a full subscriber or socket queue using an
+authoritative snapshot on the same connection. The snapshot is bounded by the
+current owner's retained entries and the subscription's requested tail. The
+retained append and queued delivery share a lock boundary with the snapshot
+cut, so the subscriber resumes with only entries published after that cut.
+The server retries a busy socket queue against the current owner. The browser
+discards only the affected server's pending pre-snapshot log batch.
+When the container changes, a new owner's snapshot supersedes old queued
+entries. An explicit repeat subscription replaces the prior forwarder before
+sending its newly requested tail and acknowledgement.
+If the initial snapshot or acknowledgement cannot enter the outgoing queue,
+the socket closes so an authenticated reconnect can request its retained tail.
+Only displayed console text normalizes malformed UTF-8, so the same entry is
+readable both live and in a protobuf snapshot without changing Docker replay.
 
 # Consequences
 

@@ -6,12 +6,16 @@
 package ws
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -58,11 +62,15 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 	emit := make(chan struct{})
 	cut := make(chan struct{})
 	restore := make(chan struct{})
+	burst := make(chan struct{})
+	drained := make(chan struct{})
+	afterBurst := make(chan struct{})
 	resumed := make(chan string, 1)
 	resumedClosed := make(chan struct{})
 	const before = "2026-01-01T12:00:00.123456788Z node B starting"
 	const boundary = "2026-01-01T12:00:00.123456789Z repeat"
 	const after = "2026-01-01T12:00:00.123456790Z node B restored"
+	const imperfectLine = "recovered 129\uFFFD"
 	remoteAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/_ping":
@@ -115,6 +123,35 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 				_, _ = fmt.Fprintln(w, record)
 			}
 			w.(http.Flusher).Flush()
+			select {
+			case <-burst:
+			case <-r.Context().Done():
+				close(resumedClosed)
+				return
+			}
+			for i := 0; i < 130; i++ {
+				suffix := ""
+				if i == 129 {
+					suffix = "\xff"
+				}
+				_, _ = fmt.Fprintf(w, "2026-01-01T12:01:%02d.%09dZ recovered %03d%s\n", i/60, i, i, suffix)
+				if (i+1)%20 == 0 {
+					w.(http.Flusher).Flush()
+					select {
+					case <-drained:
+					case <-r.Context().Done():
+						close(resumedClosed)
+						return
+					}
+				}
+			}
+			w.(http.Flusher).Flush()
+			select {
+			case <-afterBurst:
+				_, _ = fmt.Fprintln(w, "2026-01-01T12:02:00.000000001Z live after recovery burst")
+				w.(http.Flusher).Flush()
+			case <-r.Context().Done():
+			}
 			<-r.Context().Done()
 			close(resumedClosed)
 		default:
@@ -134,7 +171,10 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 	h.logStreamer = logger.NewLogStreamer(local.GetDockerClient(), h.log, 100)
 	h.logStreamer.SetClientResolver(docker.NewContainerLogClientResolver(h.store, pool))
 	t.Cleanup(func() { h.logStreamer.StopStreaming("game") })
-	panel := httptest.NewServer(h)
+	panel := httptest.NewUnstartedServer(h)
+	listener := &consoleWriteGate{Listener: panel.Listener}
+	panel.Listener = listener
+	panel.Start()
 	t.Cleanup(panel.Close)
 
 	read := func(conn *websocket.Conn) *v1.WebSocketServerMessage {
@@ -146,13 +186,8 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 		}
 		return unmarshalServerMessage(t, data)
 	}
-	subscribe := func(tail int32) (*websocket.Conn, []*v1.LogEntry) {
+	requestSubscribe := func(conn *websocket.Conn, tail int32) {
 		t.Helper()
-		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(panel.URL, "http")+"/ws", http.Header{"Authorization": {"Bearer " + token}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = conn.Close() })
 		data := mustMarshalMsg(t, &v1.WebSocketClientMessage{
 			Type:    v1.WSMessageType_WS_MESSAGE_TYPE_SUBSCRIBE,
 			Payload: &v1.WebSocketClientMessage_Subscribe{Subscribe: &v1.SubscribeMessage{ServerId: "s1", Tail: tail}},
@@ -160,6 +195,15 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 		if err := conn.WriteMessage(websocket.BinaryMessage, data); err != nil {
 			t.Fatal(err)
 		}
+	}
+	subscribe := func(tail int32) (*websocket.Conn, []*v1.LogEntry) {
+		t.Helper()
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(panel.URL, "http")+"/ws", http.Header{"Authorization": {"Bearer " + token}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		requestSubscribe(conn, tail)
 		msg := read(conn)
 		if msg.GetLogs().GetServerId() != "s1" {
 			t.Fatalf("expected server's buffered logs, got %v", msg)
@@ -244,6 +288,167 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 	if want := []string{"node B starting", "repeat", "repeat", "repeat", "node B restored"}; !slices.Equal(buffered, want) {
 		t.Fatalf("log history after node recovery = %q, want %q", buffered, want)
 	}
+
+	// Block only the first socket's forwarder while its owning Docker daemon
+	// sends a recovery burst wider than the logger's subscriber queue.
+	findClient := func(conn *websocket.Conn) *Client {
+		t.Helper()
+		h.clientsMu.RLock()
+		defer h.clientsMu.RUnlock()
+		for client := range h.clients {
+			if client.conn.RemoteAddr().String() == conn.LocalAddr().String() {
+				return client
+			}
+		}
+		t.Fatal("expected a live socket subscriber to pause")
+		return nil
+	}
+	blocked := findClient(first)
+	blocked.subscriptionsMu.Lock()
+	unblock := sync.OnceFunc(blocked.subscriptionsMu.Unlock)
+	defer unblock()
+	fast, fastHistory := subscribe(1)
+	if len(fastHistory) != 1 || fastHistory[0].GetMessage() != "node B restored" {
+		t.Fatalf("second subscriber history = %v", fastHistory)
+	}
+	close(burst)
+	for i := 0; i < 130; i++ {
+		want := fmt.Sprintf("recovered %03d", i)
+		if i == 129 {
+			want = imperfectLine
+		}
+		if msg := read(fast); logText(msg) != want {
+			t.Fatalf("independent subscriber frame = %v, want %q", msg, want)
+		}
+		if (i+1)%20 == 0 {
+			drained <- struct{}{}
+		}
+	}
+	unblock()
+	for {
+		msg := read(first)
+		if snapshot := msg.GetLogs(); snapshot != nil {
+			if logs := snapshot.GetLogs(); snapshot.GetServerId() != "s1" || len(logs) != 2 ||
+				logs[0].GetMessage() != "recovered 128" || logs[1].GetMessage() != imperfectLine {
+				t.Fatalf("resynced tail = %v", snapshot)
+			}
+			break
+		}
+	}
+	close(afterBurst)
+	if msg := read(first); logText(msg) != "live after recovery burst" {
+		t.Fatalf("socket did not resume without duplicated buffered entries: %v", msg)
+	}
+
+	// Saturate only the outgoing socket queue. No further log arrives to
+	// carry the legacy skip notice, so the retained line must trigger resync.
+	pauseSocketQueue := func(conn *websocket.Conn, client *Client, freeSlots int) func() {
+		t.Helper()
+		pause := &consoleWritePause{remote: conn.LocalAddr().String(), entered: make(chan struct{}), release: make(chan struct{})}
+		listener.pause.Store(pause)
+		release := sync.OnceFunc(func() { close(pause.release) })
+		t.Cleanup(release)
+		ping := mustMarshalMsg(t, &v1.WebSocketClientMessage{Type: v1.WSMessageType_WS_MESSAGE_TYPE_PING})
+		if err := conn.WriteMessage(websocket.BinaryMessage, ping); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-pause.entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("socket writer did not pause")
+		}
+		pong, err := proto.Marshal(&v1.WebSocketServerMessage{Type: v1.WSMessageType_WS_MESSAGE_TYPE_PONG})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range cap(client.send) - freeSlots {
+			if !client.trySend(pong) {
+				t.Fatal("socket queue contained unexpected frames")
+			}
+		}
+		return release
+	}
+	releaseWriter := pauseSocketQueue(first, blocked, 0)
+	const lost = "last retained while the socket queue is full"
+	h.logStreamer.AddCommandEntry("game", lost, time.Now())
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		blocked.subscriptionsMu.Lock()
+		sub := blocked.subscriptions["s1"]
+		ready := sub.needsSnapshot || blocked.droppedLogs.Load() != 0
+		loggerGap := len(sub.overflow) != 0
+		blocked.subscriptionsMu.Unlock()
+		if loggerGap {
+			t.Fatal("single retained line filled the logger queue")
+		}
+		if ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("forwarder did not encounter the full socket queue")
+		}
+		runtime.Gosched()
+	}
+	releaseWriter()
+	for {
+		msg := read(first)
+		if msg.GetType() == v1.WSMessageType_WS_MESSAGE_TYPE_PONG {
+			continue
+		}
+		if logs := msg.GetLogs().GetLogs(); len(logs) != 2 || logs[0].GetMessage() != "live after recovery burst" ||
+			logs[1].GetMessage() != "\u001b[0m"+lost {
+			t.Fatalf("full socket queue recovery did not deliver its final retained line: %v", msg)
+		}
+		break
+	}
+	blocked.subscriptionsMu.Lock()
+	previous := blocked.subscriptions["s1"]
+	blocked.subscriptionsMu.Unlock()
+	requestSubscribe(first, 1)
+	if msg := read(first).GetLogs(); len(msg.GetLogs()) != 1 || msg.GetLogs()[0].GetMessage() != "\u001b[0m"+lost {
+		t.Fatalf("repeated subscribe did not replace recovery with the requested tail: %v", msg)
+	}
+	if msg := read(first).GetSubscribed(); msg.GetServerId() != "s1" {
+		t.Fatalf("repeated subscribe did not acknowledge after the snapshot: %v", msg)
+	}
+	if msg := read(first).GetLog(); msg.GetServerId() != "s1" || msg.StreamUnavailable == nil {
+		t.Fatalf("repeated subscribe sent an old log before new availability: %v", msg)
+	}
+	blocked.subscriptionsMu.Lock()
+	replacement := blocked.subscriptions["s1"]
+	blocked.subscriptionsMu.Unlock()
+	if replacement.ch == previous.ch {
+		t.Fatal("repeated subscribe left the previous recovery worker attached")
+	}
+	select {
+	case _, ok := <-previous.overflow:
+		if ok {
+			t.Fatal("previous subscriber could still signal recovery")
+		}
+	default:
+		t.Fatal("repeated subscribe leaked the previous subscriber")
+	}
+	h.logStreamer.AddCommandEntry("game", "live after repeat", time.Now())
+	if msg := read(first); logText(msg) != "\u001b[0mlive after repeat" {
+		t.Fatalf("previous worker duplicated an entry after repeated subscription: %v", msg)
+	}
+	for _, freeSlots := range []int{0, 1} {
+		// With no room for LOGS, or room for LOGS but not SUBSCRIBED, the
+		// initial exchange must end so the same tail can be requested again.
+		release := pauseSocketQueue(first, findClient(first), freeSlots)
+		requestSubscribe(first, 1)
+		_ = first.SetReadDeadline(time.Now().Add(8 * time.Second))
+		_, _, err := first.ReadMessage()
+		release()
+		var timeout net.Error
+		if err == nil || (errors.As(err, &timeout) && timeout.Timeout()) {
+			t.Fatalf("incomplete subscription with %d control slots did not close the socket: %v", freeSlots, err)
+		}
+		first, history = subscribe(1)
+		if len(history) != 1 || history[0].GetMessage() != "\u001b[0mlive after repeat" {
+			t.Fatalf("reconnected socket did not recover its requested tail: %v", history)
+		}
+	}
 	if got := localContainerRequests.Load(); got != 0 {
 		t.Fatalf("remote stream fell back to local Docker %d times", got)
 	}
@@ -253,6 +458,38 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 	case <-time.After(4 * time.Second):
 		t.Fatal("stopping the stream did not cancel its renewed Docker follow request")
 	}
+}
+
+type consoleWriteGate struct {
+	net.Listener
+	pause atomic.Pointer[consoleWritePause]
+}
+
+func (g *consoleWriteGate) Accept() (net.Conn, error) {
+	conn, err := g.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &consoleWriteConn{Conn: conn, gate: g}, nil
+}
+
+type consoleWriteConn struct {
+	net.Conn
+	gate *consoleWriteGate
+}
+
+type consoleWritePause struct {
+	remote           string
+	entered, release chan struct{}
+	once             sync.Once
+}
+
+func (conn *consoleWriteConn) Write(data []byte) (int, error) {
+	if pause := conn.gate.pause.Load(); pause != nil && pause.remote == conn.RemoteAddr().String() {
+		pause.once.Do(func() { close(pause.entered) })
+		<-pause.release
+	}
+	return conn.Conn.Write(data)
 }
 
 func TestConsoleAvailabilityOnlyFollowsTheCurrentSubscription(t *testing.T) {
@@ -326,6 +563,68 @@ func TestConsoleAvailabilityOnlyFollowsTheCurrentSubscription(t *testing.T) {
 	}
 	go c.forwardLogs(serverID, newChannel)
 	read(false)
+}
+
+func TestConsoleResyncRetriesFullSocketQueueAfterOwnerChanges(t *testing.T) {
+	h := newUnregisterTestHub()
+	c := newUnregisterTestClient(h)
+	t.Cleanup(func() { close(c.done) })
+	c.send = make(chan []byte, 1)
+	c.send <- nil // Pause the socket writer while recovery and migration occur.
+	const serverID, oldID, newID = "game", "old-container", "replacement"
+	ch, overflow, _ := h.logStreamer.SubscribeWithOverflow(oldID)
+	c.subscriptions[serverID] = &subscription{ch: ch, overflow: overflow, containerID: oldID, tail: 1}
+	for i := 0; i <= cap(ch); i++ {
+		h.logStreamer.AddCommandEntry(oldID, "old owner", time.Time{})
+	}
+	go c.forwardLogs(serverID, ch)
+	deadline := time.Now().Add(2 * time.Second)
+	for len(overflow) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("forwarder did not begin recovery while the outgoing queue was full")
+		}
+		runtime.Gosched()
+	}
+	h.logStreamer.AddCommandEntry(newID, "replacement history", time.Time{})
+	h.logStreamer.MigrateSubscribers(oldID, newID)
+	c.migrateSubscription(serverID, newID)
+	<-c.send
+	if msg := recvServerMessage(t, c.send).GetLog(); msg.GetServerId() != serverID || msg.StreamUnavailable == nil {
+		t.Fatalf("expected availability for the live subscription, got %v", msg)
+	}
+	msg := recvServerMessage(t, c.send).GetLogs()
+	if logs := msg.GetLogs(); msg.GetServerId() != serverID || len(logs) != 1 || logs[0].GetMessage() != "\u001b[0mreplacement history" {
+		t.Fatalf("snapshot retry did not follow its current owner: %v", msg)
+	}
+	h.logStreamer.AddCommandEntry(newID, "replacement live", time.Time{})
+	if msg := recvServerMessage(t, c.send); logText(msg) != "\u001b[0mreplacement live" {
+		t.Fatalf("expected the next live entry without stale buffered copies, got %v", msg)
+	}
+}
+
+func TestConsoleMigrationDiscardsBufferedOldOwnerWithoutOverflow(t *testing.T) {
+	h := newUnregisterTestHub()
+	c := newUnregisterTestClient(h)
+	t.Cleanup(func() { close(c.done) })
+	const serverID, oldID, newID = "game", "old-container", "replacement"
+	ch, overflow, _ := h.logStreamer.SubscribeWithOverflow(oldID)
+	c.subscriptions[serverID] = &subscription{ch: ch, overflow: overflow, containerID: oldID, tail: 1}
+	h.logStreamer.AddCommandEntry(oldID, "queued old line", time.Time{})
+	h.logStreamer.AddCommandEntry(newID, "replacement history", time.Time{})
+	h.logStreamer.MigrateSubscribers(oldID, newID)
+	c.migrateSubscription(serverID, newID)
+	go c.forwardLogs(serverID, ch)
+	if msg := recvServerMessage(t, c.send).GetLog(); msg.GetServerId() != serverID || msg.StreamUnavailable == nil {
+		t.Fatalf("expected availability for the replacement subscription, got %v", msg)
+	}
+	msg := recvServerMessage(t, c.send).GetLogs()
+	if logs := msg.GetLogs(); msg.GetServerId() != serverID || len(logs) != 1 || logs[0].GetMessage() != "\u001b[0mreplacement history" {
+		t.Fatalf("expected new owner's snapshot before any buffered old lines: %v", msg)
+	}
+	h.logStreamer.AddCommandEntry(newID, "replacement live", time.Time{})
+	if msg := recvServerMessage(t, c.send); logText(msg) != "\u001b[0mreplacement live" {
+		t.Fatalf("new owner received a buffered old line: %v", msg)
+	}
 }
 
 func TestConsoleAvailabilityRecoversFromFullSendQueueAndTailResubscribe(t *testing.T) {

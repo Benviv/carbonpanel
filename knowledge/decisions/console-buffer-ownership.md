@@ -37,13 +37,12 @@ spinner and manual reconnect affordance, and exposes a distinct signed-out
 label rather than presenting a rejected token as a transport outage.
 
 Docker follow retries on the owning node with the same buffer and subscribers.
-Finite bootstrap retains the latest 100 records. A bounded query counts the whole
-group before publication when the first and last timestamps match. The cursor
-counts complete records. An interrupted bootstrap or first live record anchors
-replay with zero consumed records. Empty history follows from the beginning.
-Untimestamped output uses the latest 100. A finite replay can establish a retained
-unterminated record after confirming the container is still stopped.
-During inclusive replay those exact bytes can delimit the next Docker record.
+A finite 100-record tail calibrates the offset if its first and highest times match.
+The cursor counts complete records starting at the first highest timestamp,
+including later records with older timestamps. An incomplete record can anchor
+unconsumed replay. Empty history follows from the beginning. Untimestamped
+output uses the latest 100. A stopped finite replay can attest retained bytes
+of an unterminated record, which can delimit the next Docker record on replay.
 Placement lookup failures retry on the owning node. Availability is separate
 from history. Stop cancels follow. A start during finite replay requests a fresh
 inspection. Watchers wake when a stopped stream returns.

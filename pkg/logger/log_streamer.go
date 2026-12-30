@@ -37,7 +37,8 @@ type ContainerLogStream struct {
 	unavailable         bool
 	availabilityChanged chan struct{}
 
-	// The worker owns its inclusive Docker replay cursor, including same-time multiplicity.
+	// The worker owns the highest observed timestamp and the number of
+	// complete records consumed from its first position in source order.
 	historyReady       bool
 	historyWasEmpty    bool
 	lastTimestamp      time.Time
@@ -57,6 +58,7 @@ type LogStreamer struct {
 
 	subscribers map[string]map[chan *v1.LogEntry]bool // containerID -> set of subscriber channels
 	subMu       sync.RWMutex                          // mutex for subscribers
+	overflows   map[chan *v1.LogEntry]chan struct{}   // optional coalesced loss signal per subscriber
 
 	// containerAliases maps a container ID that subscribers were originally
 	// registered under to the ID their channels were later migrated to
@@ -89,6 +91,7 @@ func NewLogStreamer(dockerClient *client.Client, log *Logger, maxEntriesPerConta
 		maxEntries:       maxEntriesPerContainer,
 		streamStarted:    make(chan struct{}),
 		subscribers:      make(map[string]map[chan *v1.LogEntry]bool),
+		overflows:        make(map[chan *v1.LogEntry]chan struct{}),
 		containerAliases: make(map[string]string),
 	}
 }
@@ -162,7 +165,7 @@ func (ls *LogStreamer) RemoveContainer(containerID string) {
 	ls.subMu.Lock()
 	if subs, exists := ls.subscribers[containerID]; exists {
 		for ch := range subs {
-			close(ch)
+			ls.closeSubscriberLocked(ch)
 		}
 		delete(ls.subscribers, containerID)
 	}
@@ -319,6 +322,7 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 		Tail:       "100",
 	}
 	boundary, remaining := stream.lastTimestamp, stream.lastTimestampCount
+	reachedBoundary := boundary.IsZero()
 	if !boundary.IsZero() {
 		options.Since = boundary.Format(time.RFC3339Nano)
 	}
@@ -352,25 +356,26 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 				return err
 			}
 		}
-		if !timestamp.IsZero() {
+		if !reachedBoundary {
 			if timestamp.Before(boundary) {
 				return nil
 			}
-			// Docker's since cursor is inclusive. Count records at the
-			// boundary rather than treating identical messages as one.
-			if timestamp.Equal(boundary) && remaining > 0 {
-				remaining--
-				return nil
-			}
-			switch {
-			case timestamp.After(stream.lastTimestamp):
-				stream.lastTimestamp = timestamp
-				stream.lastTimestampCount = 1
-				stream.lastPartial = record.partial
-			case timestamp.Equal(stream.lastTimestamp):
-				stream.lastTimestampCount++
-				stream.lastPartial = record.partial
-			}
+			reachedBoundary = true
+		}
+		// Moby stops applying Since at the first qualifying record. Its
+		// inclusive replay can then contain older timestamps in source order.
+		if remaining > 0 && !timestamp.After(boundary) {
+			remaining--
+			return nil
+		}
+		remaining = 0
+		if timestamp.After(stream.lastTimestamp) {
+			stream.lastTimestamp = timestamp
+			stream.lastTimestampCount = 0
+		}
+		if !stream.lastTimestamp.IsZero() {
+			stream.lastTimestampCount++
+			stream.lastPartial = record.partial
 		}
 		return ls.publishDockerRecord(ctx, stream, record)
 	})
@@ -464,7 +469,7 @@ func readDockerLogHistory(ctx context.Context, dock *client.Client, containerID 
 			history.boundary = record.timestamp
 			history.consumed = 0
 		}
-		if record.timestamp.Equal(history.boundary) {
+		if !history.boundary.IsZero() {
 			history.consumed++
 			history.partial = record.partial
 		}
@@ -572,21 +577,14 @@ func (ls *LogStreamer) publishDockerRecord(ctx context.Context, stream *Containe
 		Level:     "info",
 		Source:    "stdout",
 	}
+	ls.mu.RLock()
+	defer ls.mu.RUnlock()
 	stream.mu.Lock()
+	defer stream.mu.Unlock()
 	if ctx.Err() != nil {
-		stream.mu.Unlock()
 		return ctx.Err()
 	}
-	stream.logs = append(stream.logs, entry)
-	if len(stream.logs) > stream.maxEntries {
-		stream.logs = stream.logs[len(stream.logs)-stream.maxEntries:]
-	}
-	stream.mu.Unlock()
-	ls.mu.RLock()
-	if ctx.Err() == nil {
-		ls.broadcast(stream.containerID, entry)
-	}
-	ls.mu.RUnlock()
+	ls.publishLocked(stream, entry)
 	return nil
 }
 
@@ -610,13 +608,12 @@ func (ls *LogStreamer) shouldFilterLine(line string) bool {
 
 // AddCommandEntry prepends command execution with command input log
 func (ls *LogStreamer) AddCommandEntry(containerID, command string, timestamp time.Time) {
-	ls.mu.RLock()
-	stream, exists := ls.streams[containerID]
-	ls.mu.RUnlock()
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
 
-	if !exists {
+	stream := ls.streams[containerID]
+	if stream == nil {
 		// Create a new stream if it doesn't exist
-		ls.mu.Lock()
 		stream = &ContainerLogStream{
 			containerID: containerID,
 			logs:        make([]*v1.LogEntry, 0, ls.maxEntries),
@@ -624,10 +621,10 @@ func (ls *LogStreamer) AddCommandEntry(containerID, command string, timestamp ti
 			active:      false,
 		}
 		ls.streams[containerID] = stream
-		ls.mu.Unlock()
 	}
 
 	stream.mu.Lock()
+	defer stream.mu.Unlock()
 
 	// Add command entry with the provided timestamp + ANSI to prevent color bleed
 	entry := &v1.LogEntry{
@@ -639,31 +636,21 @@ func (ls *LogStreamer) AddCommandEntry(containerID, command string, timestamp ti
 		IsError:   false,
 	}
 
-	stream.logs = append(stream.logs, entry)
-
-	// Trim if exceeding max entries
-	if len(stream.logs) > stream.maxEntries {
-		stream.logs = stream.logs[len(stream.logs)-stream.maxEntries:]
-	}
-	stream.mu.Unlock()
-
-	// Broadcast to subscribers
-	ls.broadcast(containerID, entry)
+	ls.publishLocked(stream, entry)
 }
 
 // AddCommandOutput adds command output to the log stream (after execution)
 func (ls *LogStreamer) AddCommandOutput(containerID, output string, success bool, timestamp time.Time) {
 	ls.mu.RLock()
+	defer ls.mu.RUnlock()
 	stream, exists := ls.streams[containerID]
-	ls.mu.RUnlock()
 
 	if !exists {
 		return // No stream to add to
 	}
 
-	var entries []*v1.LogEntry
-
 	stream.mu.Lock()
+	defer stream.mu.Unlock()
 
 	// Add output entry if present + ANSI to prevent color bleed
 	if output != "" {
@@ -679,8 +666,7 @@ func (ls *LogStreamer) AddCommandOutput(containerID, output string, success bool
 					IsCommand: false,
 					IsError:   !success,
 				}
-				stream.logs = append(stream.logs, entry)
-				entries = append(entries, entry)
+				ls.publishLocked(stream, entry)
 			}
 		}
 	} else if !success {
@@ -693,19 +679,7 @@ func (ls *LogStreamer) AddCommandOutput(containerID, output string, success bool
 			IsCommand: false,
 			IsError:   true,
 		}
-		stream.logs = append(stream.logs, entry)
-		entries = append(entries, entry)
-	}
-
-	// Trim if exceeding max entries
-	if len(stream.logs) > stream.maxEntries {
-		stream.logs = stream.logs[len(stream.logs)-stream.maxEntries:]
-	}
-	stream.mu.Unlock()
-
-	// Broadcast all entries to subscribers
-	for _, entry := range entries {
-		ls.broadcast(containerID, entry)
+		ls.publishLocked(stream, entry)
 	}
 }
 
@@ -721,20 +695,45 @@ func (ls *LogStreamer) GetLogs(containerID string, tail int) []*v1.LogEntry {
 
 	stream.mu.RLock()
 	defer stream.mu.RUnlock()
+	return stream.snapshotLocked(tail)
+}
 
-	// Return the requested tail of logs
+func (stream *ContainerLogStream) snapshotLocked(tail int) []*v1.LogEntry {
 	if tail <= 0 || tail > len(stream.logs) {
-		// Return all logs
-		result := make([]*v1.LogEntry, len(stream.logs))
-		copy(result, stream.logs)
-		return result
+		tail = len(stream.logs)
 	}
-
-	// Return last 'tail' entries
-	start := len(stream.logs) - tail
 	result := make([]*v1.LogEntry, tail)
-	copy(result, stream.logs[start:])
+	copy(result, stream.logs[len(stream.logs)-tail:])
 	return result
+}
+
+// ResyncSubscriber returns the retained tail and discards queued copies for
+// the single reader of ch. The exact owner must still match, independent of
+// aliases used for cleanup. Publishers hold the same lock order across the
+// buffer append and broadcast, so subsequent entries can only enter the queue
+// after the snapshot cut.
+func (ls *LogStreamer) ResyncSubscriber(containerID string, ch chan *v1.LogEntry, tail int) ([]*v1.LogEntry, bool) {
+	ls.mu.RLock()
+	defer ls.mu.RUnlock()
+	stream := ls.streams[containerID]
+	if stream == nil {
+		return nil, false
+	}
+	stream.mu.RLock()
+	defer stream.mu.RUnlock()
+	ls.subMu.RLock()
+	defer ls.subMu.RUnlock()
+	if !ls.subscribers[containerID][ch] {
+		return nil, false
+	}
+	for range len(ch) {
+		<-ch
+	}
+	select {
+	case <-ls.overflows[ch]:
+	default:
+	}
+	return stream.snapshotLocked(tail), true
 }
 
 // ClearLogs clears logs for a container
@@ -752,17 +751,35 @@ func (ls *LogStreamer) ClearLogs(containerID string) {
 
 // Subscribe creates a channel that receives new log entries for a container
 func (ls *LogStreamer) Subscribe(containerID string) chan *v1.LogEntry {
+	ch, _ := ls.subscribe(containerID, nil)
+	return ch
+}
+
+// SubscribeWithOverflow signals when a full subscriber queue omits an entry.
+// It returns the channel's owner after resolving any completed migrations.
+// Both channels close when the subscription is removed.
+func (ls *LogStreamer) SubscribeWithOverflow(containerID string) (chan *v1.LogEntry, <-chan struct{}, string) {
+	overflow := make(chan struct{}, 1)
+	ch, owner := ls.subscribe(containerID, overflow)
+	return ch, overflow, owner
+}
+
+func (ls *LogStreamer) subscribe(containerID string, overflow chan struct{}) (chan *v1.LogEntry, string) {
 	ls.subMu.Lock()
 	defer ls.subMu.Unlock()
 
+	containerID = ls.resolveContainerIDLocked(containerID)
 	ch := make(chan *v1.LogEntry, 100) // Buffered channel
 
 	if ls.subscribers[containerID] == nil {
 		ls.subscribers[containerID] = make(map[chan *v1.LogEntry]bool)
 	}
 	ls.subscribers[containerID][ch] = true
+	if overflow != nil {
+		ls.overflows[ch] = overflow
+	}
 
-	return ch
+	return ch, containerID
 }
 
 // Unsubscribe removes a subscriber channel for a container.
@@ -778,12 +795,20 @@ func (ls *LogStreamer) Unsubscribe(containerID string, ch chan *v1.LogEntry) {
 	if subs, ok := ls.subscribers[target]; ok {
 		if subs[ch] {
 			delete(subs, ch)
-			close(ch)
+			ls.closeSubscriberLocked(ch)
 		}
 		if len(subs) == 0 {
 			delete(ls.subscribers, target)
 		}
 	}
+}
+
+func (ls *LogStreamer) closeSubscriberLocked(ch chan *v1.LogEntry) {
+	if overflow := ls.overflows[ch]; overflow != nil {
+		delete(ls.overflows, ch)
+		close(overflow)
+	}
+	close(ch)
 }
 
 // resolveContainerIDLocked follows the alias chain recorded by
@@ -827,7 +852,19 @@ func (ls *LogStreamer) MigrateSubscribers(oldContainerID, newContainerID string)
 	delete(ls.subscribers, oldContainerID)
 }
 
-// broadcast sends a log entry to all subscribers for a container
+// publishLocked retains and delivers each entry in one cut with resync.
+// The caller holds ls.mu and the stream's write lock.
+func (ls *LogStreamer) publishLocked(stream *ContainerLogStream, entry *v1.LogEntry) {
+	// Docker and command output may contain arbitrary bytes. Normalize only
+	// the display text so one line cannot invalidate the protobuf snapshot.
+	entry.Message = strings.ToValidUTF8(entry.Message, "\uFFFD")
+	stream.logs = append(stream.logs, entry)
+	if len(stream.logs) > stream.maxEntries {
+		stream.logs = stream.logs[len(stream.logs)-stream.maxEntries:]
+	}
+	ls.broadcast(stream.containerID, entry)
+}
+
 func (ls *LogStreamer) broadcast(containerID string, entry *v1.LogEntry) {
 	ls.subMu.RLock()
 	defer ls.subMu.RUnlock()
@@ -835,7 +872,10 @@ func (ls *LogStreamer) broadcast(containerID string, entry *v1.LogEntry) {
 		select {
 		case ch <- entry:
 		default:
-			// Channel full, skip this entry for this subscriber.
+			select {
+			case ls.overflows[ch] <- struct{}{}:
+			default:
+			}
 		}
 	}
 }
