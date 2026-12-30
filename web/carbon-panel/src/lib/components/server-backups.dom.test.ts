@@ -195,10 +195,9 @@ test('an unmarked backup-listing failure produces exactly one component toast', 
 
 test('an interrupted deletion refreshes the row and offers only a deletion retry', async () => {
 	let firstDelete = true;
+	const refresh = deferred<{ backups: unknown[] }>();
 	stubBackupClient({
-		listBackups: async () => ({
-			backups: firstDelete ? [backup] : [{ ...backup, status: 'deleting' }]
-		}),
+		listBackups: async () => (firstDelete ? { backups: [backup] } : refresh.promise),
 		deleteBackup: async () => {
 			firstDelete = false;
 			throw new Error('Deletion interrupted');
@@ -214,11 +213,24 @@ test('an interrupted deletion refreshes the row and offers only a deletion retry
 	};
 	try {
 		await flush();
-		buttonWithText(ui.target, 'Delete').click();
+		const trigger = buttonWithText(ui.target, 'Delete');
+		trigger.focus();
+		trigger.click();
 		await flush();
-		buttonWithText(document.body, 'Delete backup').click();
+		const confirm = buttonWithText(document.body, 'Delete backup');
+		confirm.focus();
+		confirm.click();
 		await flush();
-		assert.equal(buttonWithText(ui.target, 'Retry delete').disabled, false);
+		assert.equal(trigger.isConnected, true, 'the refresh keeps the original trigger mounted');
+		assert.ok(trigger.closest('[hidden]'), 'the existing loading state hides the table');
+		refresh.resolve({ backups: [{ ...backup, status: 'deleting' }] });
+		await flush();
+		const retry = buttonWithText(ui.target, 'Retry delete');
+		assert.equal(retry.disabled, false);
+		assert.ok(
+			document.activeElement === retry,
+			`focus should return to Retry delete, currently on ${document.activeElement?.tagName}`
+		);
 		assert.equal(buttonWithText(ui.target, 'Restore').disabled, true);
 		assert.equal(buttonWithText(ui.target, 'Lock').disabled, true);
 		assert.deepEqual(errorToasts, ['Failed to delete backup: Deletion interrupted']);

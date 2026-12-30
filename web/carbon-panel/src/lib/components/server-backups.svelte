@@ -244,9 +244,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					No backups yet. Back up now or create a scheduled backup task.
 				{/if}
 			</p>
-		{:else}
+		{/if}
+		<!-- Keep the confirmation's focus target alive while its refresh hides the table. -->
+		{#if backups.length > 0 && (!loading || deleteConfirmOpen)}
 			<div
 				class="overflow-x-auto"
+				hidden={loading}
 				tabindex={readOnly ? 0 : undefined}
 				role={readOnly ? 'region' : undefined}
 				aria-label={readOnly ? 'Seeded backups; scroll horizontally for every column' : undefined}
