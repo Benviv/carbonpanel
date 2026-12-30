@@ -39,6 +39,12 @@ itself.
 - A new table or column needs a test that covers a fresh database and an
   upgrade from the previous schema.
 - Do not hold a write transaction while calling Docker or the network.
+- A row that was read before a long step can be out of date when the step ends.
+  Save only the columns that the step changed, as `UpdateServerFields` and
+  `MoveServerToNode` do.
+- A server moves to a node only while the node's row is there, and a node is
+  deleted only while no server and no module is on it. Each holds its condition
+  in the statement that writes, so one of two that overlap is refused.
 
 # Read next
 

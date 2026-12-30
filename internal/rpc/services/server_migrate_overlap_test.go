@@ -13,6 +13,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -38,6 +39,12 @@ func onFirstRead(t *testing.T, store *db.Store, table string, change func()) {
 		change()
 	}))
 	t.Cleanup(func() { require.True(t, done, "nothing was changed") })
+}
+
+func deleteNode(t *testing.T, store *db.Store, id string) {
+	t.Helper()
+	_, err := NewNodeService(store, nil, logger.New()).DeleteNode(context.Background(), connect.NewRequest(&v1.DeleteNodeRequest{Id: id}))
+	require.NoError(t, err)
 }
 
 func TestMigrateServerKeepsWhatWasSavedMeanwhile(t *testing.T) {
@@ -148,6 +155,50 @@ func TestMigrateServerRefusesWhatItDidNotCheck(t *testing.T) {
 	}
 }
 
+// TestMigrateServerRefusesATargetDeletedMeanwhile deletes the target node while
+// the migration to it runs. The server stays where it was.
+func TestMigrateServerRefusesATargetDeletedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	requireStayed := func(t *testing.T, store *db.Store, want *db.Server, err error) {
+		t.Helper()
+		require.Equal(t, connect.CodeNotFound, connect.CodeOf(err), "%v", err)
+		require.ErrorContains(t, err, "node-2 was deleted")
+		got, err := store.GetServer(ctx, "server-1")
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+		leases, err := store.ListBackendPortLeases(ctx)
+		require.NoError(t, err)
+		require.Len(t, leases, 1)
+		require.Equal(t, "node-1", leases[0].NodeID)
+		require.NoError(t, store.AssertNoServerOperation(ctx, "server-1"))
+	}
+	lease := func(t *testing.T, store *db.Store) *db.Server {
+		t.Helper()
+		require.NoError(t, store.ReplaceAdditionalPortLeases(ctx, "node-1", "server-1", []db.HostPort{{Port: 30100, Protocol: "udp"}}))
+		server, err := store.GetServer(ctx, "server-1")
+		require.NoError(t, err)
+		return server
+	}
+
+	t.Run("stopped server", func(t *testing.T) {
+		f := newMigrationFixture(t)
+		want := lease(t, f.store)
+		onFirstRead(t, f.store, whileRunning, func() { deleteNode(t, f.store, "node-2") })
+		_, err := f.svc.MigrateServer(ctx, connect.NewRequest(&v1.MigrateServerRequest{Id: "server-1", TargetNodeId: "node-2", Force: boolPtr(true)}))
+		requireStayed(t, f.store, want, err)
+		require.Equal(t, "level-1", f.worldFiles(t, f.worldA)["world/level.dat"])
+	})
+	t.Run("running server", func(t *testing.T) {
+		f := newRunningMigrationFixture(t)
+		want := lease(t, f.store)
+		onFirstRead(t, f.store, whileRunning, func() { deleteNode(t, f.store, "node-2") })
+		requireStayed(t, f.store, want, f.migrate(t))
+		require.True(t, f.target.has("DELETE /containers/new-2"), "the target container was left behind")
+		require.True(t, f.source.has("POST /containers/old-1/start"), "the source container was not started again")
+		require.False(t, f.source.has("DELETE /containers/old-1"), "the source container was removed")
+	})
+}
+
 func TestMigrateServerDoesNotBringBackADeletedServer(t *testing.T) {
 	ctx := context.Background()
 	f := newRunningMigrationFixture(t)
@@ -215,5 +266,12 @@ func TestMigrateServerRouteFailure(t *testing.T) {
 		require.Equal(t, before.LastStarted, got.LastStarted)
 		require.True(t, f.target.has("DELETE /containers/new-2"))
 		require.True(t, f.source.has("POST /containers/old-1/start"))
+	})
+	t.Run("stays when the source node was deleted", func(t *testing.T) {
+		f, _ := start(t, func(f *runningMigrationFixture) { deleteNode(t, f.store, "node-1") })
+		require.ErrorContains(t, f.migrate(t), `stays on node "node-2"`)
+		requireOn(t, f, "node-2", "new-2")
+		require.False(t, f.target.has("DELETE /containers/new-2"), "the container that the row names was removed")
+		require.False(t, f.source.has("POST /containers/old-1/start"), "two copies of the world run")
 	})
 }

@@ -195,7 +195,10 @@ func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Se
 		if rerr := s.proxy.UpdateServerRoute(server); rerr != nil {
 			// Route and record ownership roll back to the source together.
 			if _, uerr := s.store.MoveServerToNode(ctx, &source); uerr != nil {
+				// The record still names the target, for example because the
+				// source node was deleted. Its container has to stay.
 				s.log.Error("Failed to restore server record after route cutover failure: %v", uerr)
+				return nil, fmt.Errorf("route cutover failed and the server could not go back, so it stays on node %q: %w", targetNode.ID, rerr)
 			}
 			rollback(newContainerID)
 			return nil, fmt.Errorf("route cutover failed; rolled back: %w", rerr)
@@ -259,8 +262,8 @@ func migrationResponseError(err error) error {
 	if errors.Is(err, storage.ErrActiveOperation) || errors.Is(err, operation.ErrInProgress) {
 		return connect.NewError(connect.CodeAborted, fmt.Errorf("migration refused while another operation owns the server: %w", err))
 	}
-	// The server was deleted while the migration ran.
-	if errors.Is(err, storage.ErrServerNotFound) {
+	// The target node or the server was deleted while the migration ran.
+	if errors.Is(err, storage.ErrNodeNotFound) || errors.Is(err, storage.ErrServerNotFound) {
 		return connect.NewError(connect.CodeNotFound, err)
 	}
 	return connect.NewError(connect.CodeInternal, err)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // newMoveStore holds a server on node-a that leases a pair of ports there, and
@@ -80,6 +81,9 @@ func TestMoveServerToNodeRefusesAsAWhole(t *testing.T) {
 		before  func(t *testing.T, store *Store)
 		wantErr error
 	}{
+		{name: "the node was deleted", wantErr: ErrNodeNotFound, before: func(t *testing.T, store *Store) {
+			require.NoError(t, store.DeleteNode(ctx, "node-b"))
+		}},
 		{name: "the node has another server on the port", wantErr: ErrPortLeaseHeld, before: func(t *testing.T, store *Store) {
 			_, _, err := store.ReserveBackendPortPair(ctx, "node-b", "other", nil)
 			require.NoError(t, err)
@@ -126,4 +130,76 @@ func TestMoveServerToNodeRefusesAsAWhole(t *testing.T) {
 		_, err = store.GetServer(ctx, server.ID)
 		require.ErrorIs(t, err, ErrServerNotFound, "the move brought the server back")
 	})
+}
+
+// An installation from before nodes existed names its own daemon by an alias
+// and can have no row for it. A migration from there has to be able to go back.
+func TestMoveServerToNodeAcceptsALocalAliasWithoutARow(t *testing.T) {
+	ctx := context.Background()
+	store, server := newMoveStore(t)
+	server.NodeID = "default"
+	got, err := store.MoveServerToNode(ctx, server)
+	require.NoError(t, err)
+	require.Equal(t, "default", got.NodeID)
+	requireLeasesOn(t, store, "default")
+}
+
+// TestDeleteNodeRefusesWhatArrivesLate puts a server or a module on a node in
+// the last moment before its row is deleted.
+func TestDeleteNodeRefusesWhatArrivesLate(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name    string
+		arrive  func(store *Store, server *Server) error
+		leave   func(store *Store) error
+		wantErr string
+	}{
+		{name: "server", wantErr: "cannot delete node with 1 active servers", arrive: func(store *Store, server *Server) error {
+			return store.UpdateServerFields(ctx, server.ID, map[string]any{"node_id": "node-b"})
+		}},
+		{name: "module", wantErr: "cannot delete node with 1 active modules", arrive: func(store *Store, server *Server) error {
+			return store.DB().Create(&Module{ID: "mod", Name: "map", ServerID: server.ID, TemplateID: "tpl", NodeID: "node-b"}).Error
+		}},
+		{name: "server that leaves again", wantErr: "try again", arrive: func(store *Store, server *Server) error {
+			return store.UpdateServerFields(ctx, server.ID, map[string]any{"node_id": "node-b"})
+		}, leave: func(store *Store) error {
+			return store.UpdateServerFields(ctx, "srv", map[string]any{"node_id": "node-a"})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, server := newMoveStore(t)
+			deletes := store.DB().Callback().Delete()
+			require.NoError(t, deletes.Before("gorm:begin_transaction").Register("test:arrive", func(tx *gorm.DB) {
+				if tx.Statement.Table == "nodes" {
+					require.NoError(t, tc.arrive(store, server))
+				}
+			}))
+			require.NoError(t, deletes.After("gorm:commit_or_rollback_transaction").Register("test:leave", func(tx *gorm.DB) {
+				if tc.leave != nil && tx.Statement.Table == "nodes" {
+					require.NoError(t, tc.leave(store))
+				}
+			}))
+			require.ErrorContains(t, store.DeleteNode(ctx, "node-b"), tc.wantErr)
+			_, err := store.GetNode(ctx, "node-b")
+			require.NoError(t, err, "the node is gone")
+		})
+	}
+}
+
+// A row from a release without the is_local column holds NULL there.
+func TestDeleteNodeAcceptsAnOlderRow(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newMoveStore(t)
+	require.NoError(t, store.DB().Exec("UPDATE nodes SET is_local = NULL WHERE id = 'node-b'").Error)
+	require.NoError(t, store.DeleteNode(ctx, "node-b"))
+	_, err := store.GetNode(ctx, "node-b")
+	require.ErrorIs(t, err, ErrNodeNotFound)
+}
+
+func TestDeleteNodeReportsAFailedDelete(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newMoveStore(t)
+	require.NoError(t, store.DB().Exec(`CREATE TRIGGER fail_delete BEFORE DELETE ON nodes
+		BEGIN SELECT RAISE(ABORT, 'injected failure'); END`).Error)
+	require.ErrorContains(t, store.DeleteNode(ctx, "node-b"), "injected failure")
 }
