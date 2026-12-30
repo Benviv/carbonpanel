@@ -1948,18 +1948,13 @@ func (s *Store) ListNodes(ctx context.Context) ([]*Node, error) {
 	return nodes, err
 }
 
+// UpdateNode saves every column of a node that exists. It does not create one:
+// a node that was deleted since the caller read it stays deleted.
 func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 	if node == nil || node.ID == "" {
 		return errors.New("node id is required")
 	}
-	var current Node
-	err := s.db.WithContext(ctx).Where("id = ?", node.ID).First(&current).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		if node.EndpointGeneration == 0 {
-			node.EndpointGeneration = 1
-		}
-		return s.db.WithContext(ctx).Save(node).Error
-	}
+	current, err := s.GetNode(ctx, node.ID)
 	if err != nil {
 		return err
 	}
@@ -1968,7 +1963,12 @@ func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 	} else {
 		node.EndpointGeneration = current.EndpointGeneration
 	}
-	return s.db.WithContext(ctx).Save(node).Error
+	// Without a Select, Save inserts the row when the update matches none.
+	res := s.db.WithContext(ctx).Select("*").Save(node)
+	if res.Error == nil && res.RowsAffected == 0 {
+		return ErrNodeNotFound
+	}
+	return res.Error
 }
 
 // ErrNodeCheckSuperseded is returned when a node was removed, or got another

@@ -7,8 +7,10 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -16,6 +18,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"gorm.io/gorm"
 )
 
 func setupTestStore(t *testing.T) *db.Store {
@@ -378,6 +381,59 @@ func TestIsLocalDockerHost(t *testing.T) {
 	for _, host := range []string{"tcp://10.0.0.5:2375", "http://node2.lan:2375", "", "not a host"} {
 		if isLocalDockerHost(host) {
 			t.Errorf("isLocalDockerHost(%q) = true, want false", host)
+		}
+	}
+}
+
+// TestNodeEditsDoNotBringBackADeletedNode deletes a node while an edit of it
+// runs: before the edit reads the stored row to save it, and after that read.
+func TestNodeEditsDoNotBringBackADeletedNode(t *testing.T) {
+	edits := map[string]func(ctx context.Context, svc *NodeService, node *v1.Node) error{
+		"settings": func(ctx context.Context, svc *NodeService, node *v1.Node) error {
+			_, err := svc.UpdateNode(ctx, connect.NewRequest(&v1.UpdateNodeRequest{Id: node.Id, MaxServers: int32Ptr(7)}))
+			if code := connect.CodeOf(err); code != connect.CodeNotFound {
+				t.Errorf("edit of a deleted node = %v, want not_found", err)
+			}
+			return err
+		},
+		"TLS clear": func(ctx context.Context, svc *NodeService, node *v1.Node) error {
+			err := svc.ClearNodeTLSCredentials(ctx, node.Id, NodeTLSClearAction{
+				OperatorID: "op", OperatorCanUpdateNode: true, TargetNodeName: node.Name,
+				ConfirmationPhrase: NodeTLSClearConfirmationPhrase,
+			})
+			if !errors.Is(err, ErrNodeTLSClearRefused) {
+				t.Errorf("TLS clear of a deleted node = %v, want a refusal", err)
+			}
+			return err
+		},
+	}
+	for name, edit := range edits {
+		for _, afterRead := range []int32{1, 2} {
+			t.Run(fmt.Sprintf("%s, after read %d", name, afterRead), func(t *testing.T) {
+				ctx := context.Background()
+				store := setupTestStore(t)
+				svc := NewNodeService(store, nil, logger.New())
+				node := createTLSNodeFixture(t, svc)
+				var reads atomic.Int32
+				if err := store.DB().Callback().Query().After("gorm:query").Register("test:delete_node", func(tx *gorm.DB) {
+					if tx.Statement.Table == "nodes" && reads.Add(1) == afterRead {
+						if err := store.DB().Exec("DELETE FROM nodes WHERE id = ?", node.Id).Error; err != nil {
+							t.Errorf("delete the node: %v", err)
+						}
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if err := edit(ctx, svc, node); err == nil {
+					t.Error("the edit reported success")
+				}
+				if got := reads.Load(); got != 2 {
+					t.Fatalf("the edit read the node %d times, want 2", got)
+				}
+				if got, err := store.GetNode(ctx, node.Id); !errors.Is(err, db.ErrNodeNotFound) {
+					t.Fatalf("the edit brought the node back: %+v, %v", got, err)
+				}
+			})
 		}
 	}
 }
