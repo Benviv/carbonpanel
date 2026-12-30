@@ -403,11 +403,11 @@ func (s *ServerService) transferWorld(server *storage.Server, targetNodeID, srcR
 		return fmt.Errorf("target world recovery: %w", err)
 	}
 
-	archivePath, err := tempWorldArchive("carbon-world-transfer-*.zip")
+	archivePath, verifyPath, cleanup, err := newMigrationArchivePaths()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(archivePath) }()
+	defer cleanup()
 
 	if _, err := src.BackupTo(src.Identity(), archivePath, nil); err != nil {
 		return fmt.Errorf("archive source world: %w", err)
@@ -419,12 +419,6 @@ func (s *ServerService) transferWorld(server *storage.Server, targetNodeID, srcR
 	}
 
 	// Content equality: re-archive the restored target and compare digests.
-	verifyPath, err := tempWorldArchive("carbon-world-verify-*.zip")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(verifyPath) }()
-
 	if _, err := dst.BackupTo(dst.Identity(), verifyPath, nil); err != nil {
 		return fmt.Errorf("verify target world: %w", err)
 	}
@@ -443,14 +437,21 @@ func (s *ServerService) transferWorld(server *storage.Server, targetNodeID, srcR
 	return nil
 }
 
-func tempWorldArchive(pattern string) (string, error) {
-	f, err := os.CreateTemp("", pattern)
+func newMigrationArchivePaths() (string, string, func(), error) {
+	// Worldstore publishes by renaming a closed .partial to the final path.
+	// Reserve a private directory so publishing never replaces a placeholder.
+	dir, err := os.MkdirTemp("", "carbon-world-transfer-*")
 	if err != nil {
-		return "", fmt.Errorf("create world archive: %w", err)
+		return "", "", nil, fmt.Errorf("create world archive workspace: %w", err)
 	}
-	path := f.Name()
-	_ = f.Close()
-	return path, nil
+	archivePath := filepath.Join(dir, "source.zip")
+	verifyPath := filepath.Join(dir, "verify.zip")
+	return archivePath, verifyPath, func() {
+		_ = os.Remove(archivePath)
+		_ = os.Remove(verifyPath)
+		// A failed publication can leave a .partial for recovery.
+		_ = os.Remove(dir)
+	}, nil
 }
 
 func fileSHA256(path string) (string, error) {
