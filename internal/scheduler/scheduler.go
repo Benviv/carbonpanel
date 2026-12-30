@@ -1484,6 +1484,13 @@ func (s *Scheduler) refuseActiveOperation(ctx context.Context, serverID string) 
 }
 
 func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Server, _ *storage.ScheduledTask) (string, error) {
+	return s.restartServer(ctx, server, nil)
+}
+
+// restartServer stops and starts a server. With owedSince it goes by the server's
+// row as it is once the restart holds the server, and does nothing when the
+// restart is no longer owed.
+func (s *Scheduler) restartServer(ctx context.Context, server *storage.Server, owedSince *time.Time) (string, error) {
 	transition, err := docker.TryBeginServerTransition(server.ID)
 	if err != nil {
 		return "", err
@@ -1491,6 +1498,14 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	defer transition.Release()
 	if err := s.refuseActiveOperation(ctx, server.ID); err != nil {
 		return "", err
+	}
+	if owedSince != nil {
+		if server, err = s.store.GetServer(ctx, server.ID); err != nil {
+			return "", err
+		}
+		if !restartOwed(server, *owedSince) {
+			return "not made, because the server was stopped or started meanwhile", nil
+		}
 	}
 
 	if server.ContainerID == "" {
@@ -2670,7 +2685,8 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		// Sync files into the world on the node's storage (excluding internal
 		// directories). The copy holds the lifecycle transition and releases it
 		// before a restart, which claims that transition itself.
-		if out, syncErr := s.syncModpackFiles(ctx, server, srcDir, worldRoot); syncErr != nil {
+		out, copied, syncErr := s.syncModpackFiles(ctx, server, srcDir, worldRoot)
+		if syncErr != nil {
 			if cfg.AutoRollbackOnFailure && createdSnapshot != nil && s.snapshotEngine != nil {
 				_ = s.snapshotEngine.Rollback(ctx, server, createdSnapshot.ID)
 			}
@@ -2743,7 +2759,7 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			return fmt.Sprintf("%s\n%s", updateSummary, restartOut), nil
 		} else {
 			// A later run of the task makes this restart, inside its maintenance window.
-			if err := s.store.SetTaskRestartOwedSince(ctx, task.ID, time.Now()); err != nil {
+			if err := s.store.SetTaskRestartOwedSince(ctx, task.ID, copied); err != nil {
 				s.log.Warn("ModpackTask %s: no later run will make the restart that was put off: %v", task.Name, err)
 			}
 			return fmt.Sprintf("%s\nModpack synced successfully (server restart deferred to scheduled maintenance)", updateSummary), nil
@@ -2771,7 +2787,7 @@ func (s *Scheduler) makeOwedModpackRestart(ctx context.Context, server *storage.
 		return true
 	})
 	current, err := s.store.GetServer(ctx, server.ID)
-	if leave || err == nil && (current.Status != storage.StatusRunning || current.LastStarted != nil && current.LastStarted.After(*task.RestartOwedSince)) {
+	if leave || err == nil && !restartOwed(current, *task.RestartOwedSince) {
 		return "", nil
 	}
 	var tasks []*storage.ScheduledTask
@@ -2794,12 +2810,12 @@ func (s *Scheduler) makeOwedModpackRestart(ctx context.Context, server *storage.
 	if countdown <= 0 && cfg.GracefulRestart {
 		countdown = 10
 	}
-	var out string
 	if countdown > 0 {
-		out, err = s.executeGracefulRestart(ctx, current, task, countdown)
-	} else {
-		out, err = s.executeRestartTask(ctx, current, task)
+		if err := s.warnBeforeRestart(ctx, current, countdown); err != nil {
+			return "", fmt.Errorf("the restart that an earlier run put off: %w", err)
+		}
 	}
+	out, err := s.restartServer(ctx, current, task.RestartOwedSince)
 	switch {
 	case errors.Is(err, docker.ErrTransitionInFlight), errors.Is(err, storage.ErrServerOperationActive):
 		return "\nThe restart that was put off stays owed: " + err.Error(), nil
@@ -2807,6 +2823,12 @@ func (s *Scheduler) makeOwedModpackRestart(ctx context.Context, server *storage.
 		return "", fmt.Errorf("the restart that an earlier run put off: %w", err)
 	}
 	return "\nThe restart that was put off: " + out, nil
+}
+
+// restartOwed reports whether a server runs and has not started since the end of
+// a copy whose restart was put off.
+func restartOwed(server *storage.Server, since time.Time) bool {
+	return server.Status == storage.StatusRunning && (server.LastStarted == nil || !server.LastStarted.After(since))
 }
 
 // serverWorldRoot is the controller-side directory for a server's files.
@@ -2832,10 +2854,11 @@ func (s *Scheduler) serverWorldRoot(ctx context.Context, server *storage.Server)
 // syncModpackFiles copies a modpack tree into the world root on the node's
 // storage. It holds the lifecycle transition for the copy and releases it
 // before returning, so a following restart can claim that transition itself.
-func (s *Scheduler) syncModpackFiles(ctx context.Context, server *storage.Server, srcDir, destRoot string) (string, error) {
+// It returns when the copy ended, taken while no start of the server can begin.
+func (s *Scheduler) syncModpackFiles(ctx context.Context, server *storage.Server, srcDir, destRoot string) (string, time.Time, error) {
 	transition, err := docker.TryBeginServerTransition(server.ID)
 	if err != nil {
-		return "", fmt.Errorf("modpack sync refused while another lifecycle operation owns the server: %w", err)
+		return "", time.Time{}, fmt.Errorf("modpack sync refused while another lifecycle operation owns the server: %w", err)
 	}
 	defer transition.Release()
 
@@ -2853,11 +2876,11 @@ func (s *Scheduler) syncModpackFiles(ctx context.Context, server *storage.Server
 		if cpOut, cpErr := cmdCp.CombinedOutput(); cpErr != nil {
 			excludes := []string{".git", ".carbon-panel_modpack_git", ".carbon-panel_modpack_staged", ".carbon-panel_snapshots"}
 			if goErr := copyDirExcluding(srcDir, destRoot, excludes); goErr != nil {
-				return string(out) + "\n" + string(cpOut), fmt.Errorf("failed to copy modpack files: %w", goErr)
+				return string(out) + "\n" + string(cpOut), time.Time{}, fmt.Errorf("failed to copy modpack files: %w", goErr)
 			}
 		}
 	}
-	return "", nil
+	return "", time.Now(), nil
 }
 
 // isWithinMaintenanceWindow checks if the given time falls within a 30-minute window of the cron schedule
@@ -2873,6 +2896,15 @@ func (s *Scheduler) isWithinMaintenanceWindow(cronExpr string, now time.Time) bo
 
 // executeGracefulRestart notifies in-game players, saves world data, and restarts the server
 func (s *Scheduler) executeGracefulRestart(ctx context.Context, server *storage.Server, task *storage.ScheduledTask, countdownSeconds int) (string, error) {
+	if err := s.warnBeforeRestart(ctx, server, countdownSeconds); err != nil {
+		return "", err
+	}
+	return s.executeRestartTask(ctx, server, task)
+}
+
+// warnBeforeRestart counts down to a restart for the players and saves the world.
+// It holds nothing, so the server can be stopped or started meanwhile.
+func (s *Scheduler) warnBeforeRestart(ctx context.Context, server *storage.Server, countdownSeconds int) error {
 	if countdownSeconds < 1 {
 		countdownSeconds = 1
 	}
@@ -2890,14 +2922,13 @@ func (s *Scheduler) executeGracefulRestart(ctx context.Context, server *storage.
 			}
 			select {
 			case <-ctx.Done():
-				return "", ctx.Err()
+				return ctx.Err()
 			case <-time.After(1 * time.Second):
 				remaining--
 			}
 		}
 	}
-
-	return s.executeRestartTask(ctx, server, task)
+	return nil
 }
 
 // ChunkyPregenTaskConfig represents configuration for Chunky radius pre-generation tasks

@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -249,7 +251,11 @@ func TestModpackRunMakesTheRestartThatAnEarlierRunPutOff(t *testing.T) {
 	task := f.owing("git-modpack-window")
 	require.NotNil(t, task.RestartOwedSince)
 	require.False(t, task.RestartOwedSince.Before(before.Truncate(time.Second)))
-	require.False(t, task.RestartOwedSince.After(time.Now()))
+	// It is the time at which the copy ended. The run records the commit after it has
+	// let go of the server, and a restart from then on settles the owed one.
+	recorded, err := os.Stat(filepath.Join(f.cacheDir, ".git", filepath.FromSlash(deliveredModpackRef(task.ID))))
+	require.NoError(t, err)
+	require.True(t, task.RestartOwedSince.Before(recorded.ModTime()))
 
 	// While the window is shut the restart stays owed.
 	f.upToDate(task)
@@ -300,6 +306,58 @@ func TestOwedModpackRestartThatEndsDuringTheWarning(t *testing.T) {
 
 	f.sender.onSend = nil
 	f.restarted(f.inWindow(task, ModpackUpdateTaskConfig{}))
+}
+
+// The warning to the players holds nothing, so the server can be stopped or
+// started while it runs. The restart is then not made: it would start a server
+// that an operator stopped, or restart one that has the new files.
+func TestOwedModpackRestartAfterAStopOrStartDuringTheWarning(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		during func(*owedRestartFixture, *storage.ScheduledTask) map[string]any
+		want   string
+		asked  []string
+		owed   bool
+	}{
+		"stopped": {func(*owedRestartFixture, *storage.ScheduledTask) map[string]any {
+			return map[string]any{"status": storage.StatusStopped}
+		}, "not made, because the server was stopped or started meanwhile", []string{}, true},
+		"started": {func(_ *owedRestartFixture, task *storage.ScheduledTask) map[string]any {
+			return map[string]any{"last_started": task.RestartOwedSince.Add(time.Millisecond)}
+		}, "not made, because the server was stopped or started meanwhile", []string{}, false},
+		// The container is the one of the row as it is after the warning.
+		"given another container": {func(f *owedRestartFixture, _ *storage.ScheduledTask) map[string]any {
+			require.NoError(f.t, f.store.UpdateServerFields(ctx, f.server.ID, map[string]any{"container_id": "container"}))
+			return nil
+		}, "server restarted successfully", []string{"stop", "start"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newOwedRestartFixture(t)
+			task := f.inWindow(f.owing("git-modpack-window"), ModpackUpdateTaskConfig{GracefulCountdownSeconds: 1})
+			if name == "given another container" {
+				require.NoError(t, f.store.UpdateServerFields(ctx, f.server.ID, map[string]any{"container_id": "replaced"}))
+			}
+			var once sync.Once
+			f.sender.onSend = func() {
+				once.Do(func() {
+					if fields := tc.during(f, task); fields != nil {
+						require.NoError(t, f.store.UpdateServerFields(ctx, f.server.ID, fields))
+					}
+				})
+			}
+			execution := f.run(task, storage.ExecutionStatusCompleted, []string{})
+			require.Regexp(t, `\(no updates\)\nThe restart that was put off: `+tc.want+`$`, execution.Output)
+			require.Equal(t, tc.asked, f.docker.asked())
+
+			f.runs()
+			f.sender.onSend = nil
+			if tc.owed {
+				f.restarted(task)
+			} else {
+				f.upToDate(task)
+			}
+		})
+	}
 }
 
 // A server that has an enabled restart task is left to that task: the two never

@@ -54,9 +54,8 @@ func TestSetTaskRestartOwedSinceWritesOnlyThatTime(t *testing.T) {
 	require.Nil(t, got.RestartOwedSince)
 }
 
-// An edit of a task saves the whole row. A row loaded after the time was
-// written keeps it. A row loaded before loses it, and then no run makes the
-// restart, as before the column.
+// An edit of a task saves the row that it loaded. The time that a run wrote stays,
+// whether the row was loaded before that or after.
 func TestTaskSaveOfTheWholeRowAndRestartOwedSince(t *testing.T) {
 	ctx := context.Background()
 	store := newTestStore(t)
@@ -81,7 +80,20 @@ func TestTaskSaveOfTheWholeRowAndRestartOwedSince(t *testing.T) {
 	require.NoError(t, store.UpdateScheduledTask(ctx, before))
 	got, err = store.GetScheduledTask(ctx, task.ID)
 	require.NoError(t, err)
-	require.Nil(t, got.RestartOwedSince)
+	require.Equal(t, "loaded-before", got.Name)
+	require.NotNil(t, got.RestartOwedSince)
+	require.True(t, got.RestartOwedSince.Equal(at))
+
+	// A change to or from a mod update policy is saved by a method of its own.
+	policy := *before
+	policy.TaskType, policy.RestartOwedSince = TaskTypeModUpdate, nil
+	saved, err := store.UpdateModUpdatePolicy(ctx, got, &policy, true)
+	require.NoError(t, err)
+	require.True(t, saved)
+	got, err = store.GetScheduledTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, TaskTypeModUpdate, got.TaskType)
+	require.NotNil(t, got.RestartOwedSince)
 }
 
 // A database from before the column gets it at the next start. Its tasks hold
