@@ -156,7 +156,10 @@ instance archive instead.
 ## Deploy to a server
 
 **Deploy to Server** targets an existing Carbon Panel server in one of two
-modes.
+modes. Both set the server's Minecraft version and mod loader to the pack's. If
+that changes the mod loader, a loader build pinned on the server is cleared,
+because it belongs to the old loader. Pin a build for the new loader in the
+server's settings if you need one.
 
 ### Mode A: live sync
 

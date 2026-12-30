@@ -15,12 +15,23 @@ import (
 type ServerRuntime struct {
 	MCVersion string
 	ModLoader ModLoader
+	// LoaderVersion is the loader build pinned for ModLoader. It is written only
+	// together with another loader, and it does not count when two runtimes are
+	// compared.
+	LoaderVersion string
+}
+
+// SameAs reports whether both have the same Minecraft version and mod loader.
+func (r ServerRuntime) SameAs(other ServerRuntime) bool {
+	return r.MCVersion == other.MCVersion && r.ModLoader == other.ModLoader
 }
 
 // SetServerRuntime stores runtime on the server and its config. With packwizURL
 // set it also stores that on the config. Without it, the config also takes the
-// server's port and player limit. It returns the runtime it replaced, read in
-// the same transaction, so that RestoreServerRuntime can put it back.
+// server's port and player limit. If the loader changes, the pinned loader build
+// changes to the one in runtime, which clears it when that is empty. It returns
+// the runtime it replaced, read in the same transaction, so that
+// RestoreServerRuntime can put it back.
 func (s *Store) SetServerRuntime(ctx context.Context, id string, runtime ServerRuntime, packwizURL *string) (ServerRuntime, error) {
 	previous, _, err := s.writeServerRuntime(ctx, id, nil, runtime, packwizURL)
 	return previous, err
@@ -28,9 +39,10 @@ func (s *Store) SetServerRuntime(ctx context.Context, id string, runtime ServerR
 
 // RestoreServerRuntime puts previous back if the server still has the runtime
 // in current. Like SetServerRuntime without a packwizURL, it then also copies
-// the server's port and player limit to the config. It reports false, and
-// writes nothing, when the server has another runtime. It cannot tell a later
-// write of the same version and loader apart.
+// the server's port and player limit to the config. A loader build pinned since
+// then is replaced only if the loader changes. It reports false, and writes
+// nothing, when the server has another runtime. It cannot tell a later write of
+// the same version and loader apart.
 func (s *Store) RestoreServerRuntime(ctx context.Context, id string, current, previous ServerRuntime) (bool, error) {
 	_, restored, err := s.writeServerRuntime(ctx, id, &current, previous, nil)
 	return restored, err
@@ -54,14 +66,15 @@ func (s *Store) writeServerRuntime(ctx context.Context, id string, expected *Ser
 		if err := tx.First(&server, "id = ?", id).Error; err != nil {
 			return err
 		}
-		previous = ServerRuntime{MCVersion: server.MCVersion, ModLoader: server.ModLoader}
-		if expected != nil && previous != *expected {
+		previous = ServerRuntime{MCVersion: server.MCVersion, ModLoader: server.ModLoader, LoaderVersion: server.LoaderVersion}
+		if expected != nil && !previous.SameAs(*expected) {
 			return nil
 		}
-		if err := tx.Model(&Server{}).Where("id = ?", id).Updates(map[string]any{
-			"mc_version": next.MCVersion,
-			"mod_loader": next.ModLoader,
-		}).Error; err != nil {
+		columns := map[string]any{"mc_version": next.MCVersion, "mod_loader": next.ModLoader}
+		if next.ModLoader != previous.ModLoader {
+			columns["loader_version"] = next.LoaderVersion
+		}
+		if err := tx.Model(&Server{}).Where("id = ?", id).Updates(columns).Error; err != nil {
 			return err
 		}
 		fields := map[string]any{

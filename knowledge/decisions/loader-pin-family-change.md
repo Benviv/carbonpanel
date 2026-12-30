@@ -7,8 +7,9 @@ owners: [oss-runtime]
 code_refs:
   - internal/db/loader_version.go
   - internal/db/staged_runtime.go
+  - internal/db/server_runtime.go
   - internal/rpc/services/server.go
-  - internal/rpc/handlers/packwiz.go
+  - internal/rpc/handlers/packwiz_ops.go
   - proto/carbonpanel/v1/server.proto
 sources:
   - title: OSS-524
@@ -53,8 +54,7 @@ or a deliberate replacement.
 
 # Scope and follow-up
 
-This covers the pin-aware immediate and staged edit paths. Modpack attachment
-(`internal/rpc/services/server.go:2572`, `:2582`) and a packwiz apply
-(`internal/rpc/handlers/packwiz.go:863`) still assign `ModLoader` directly and
-can leave a stale pin. They are recorded as OSS-524 follow-up, not widened into
-this change.
+This covers the immediate and staged edit paths and a packwiz deploy, which
+clears the pin with the loader; a failed bake puts both back. The loader build
+of the pack is not applied. Modpack attachment (`UpdateServer`) still assigns
+`ModLoader` directly and can leave a stale pin: OSS-524 follow-up.

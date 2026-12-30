@@ -430,6 +430,82 @@ func TestPackwizBakeRollsBackAfterTheClientLeaves(t *testing.T) {
 	require.Equal(t, "FABRIC", *cfg.Type)
 }
 
+// A pinned loader build belongs to the loader. A deploy that changes the loader
+// clears it, one that keeps the loader keeps it, and a rollback puts it back
+// together with the loader.
+func TestPackwizDeployAndThePinnedLoaderBuild(t *testing.T) {
+	const pin = "0.16.10"
+	pinNow := func(t *testing.T, f *deployFixture, build string) {
+		require.NoError(t, f.store.UpdateServerFields(context.Background(), f.server.ID, map[string]any{"loader_version": build}))
+	}
+	for _, tc := range []struct {
+		name   string
+		loader string // the pack's
+		fail   bool   // the bake fails, and the server is on fabric again
+		during string // another build pinned before the rollback
+		want   string
+	}{
+		{name: "another loader", loader: "neoforge", want: ""},
+		{name: "same loader", loader: "fabric", want: pin},
+		{name: "another loader, rolled back", loader: "neoforge", fail: true, want: pin},
+		{name: "another loader, build pinned for it, rolled back", loader: "neoforge", fail: true, during: "21.1.84", want: pin},
+		{name: "same loader, newer build pinned, rolled back", loader: "fabric", fail: true, during: "0.17.2", want: "0.17.2"},
+	} {
+		for _, kind := range []string{"sync", "bake", "transport bake"} {
+			if tc.fail && kind == "sync" {
+				continue // a failed sync has written nothing
+			}
+			t.Run(tc.name+", "+kind, func(t *testing.T) {
+				f := newDeployFixture(t, kind == "transport bake")
+				f.pack.ModLoader = tc.loader
+				require.NoError(t, f.mgr.UpdatePack(f.pack))
+				pinNow(t, f, pin)
+				mode, code := strings.TrimPrefix(kind, "transport "), http.StatusOK
+				if tc.fail {
+					code = http.StatusInternalServerError
+					f.failDeploy(t, mode, func() {
+						if tc.during != "" {
+							pinNow(t, f, tc.during)
+						}
+					})
+				}
+
+				rec := f.deploy(t, mode)
+				require.Equal(t, code, rec.Code, rec.Body.String())
+				got, _ := f.read(t)
+				require.Equal(t, tc.want, got.LoaderVersion)
+				if tc.fail {
+					require.Equal(t, storage.ModLoaderFabric, got.ModLoader)
+				}
+			})
+		}
+	}
+}
+
+// A rollback that fails says which pinned loader build the deploy cleared.
+func TestPackwizBakeReportsAPinItCouldNotPutBack(t *testing.T) {
+	const pin = "0.16.10"
+	for _, tc := range []struct{ loader, note string }{
+		{"neoforge", notPutBack + `, and it cleared the pinned loader build "0.16.10"`},
+		{"fabric", strings.Replace(notPutBack, "neoforge", "fabric", 1)},
+	} {
+		t.Run(tc.loader, func(t *testing.T) {
+			f := newDeployFixture(t, false)
+			f.pack.ModLoader = tc.loader
+			require.NoError(t, f.mgr.UpdatePack(f.pack))
+			require.NoError(t, f.store.UpdateServerFields(context.Background(), f.server.ID, map[string]any{"loader_version": pin}))
+			locked, _ := f.refuseWrites(t)
+			f.failDeploy(t, "bake", func() { locked.Store(true) })
+
+			rec := f.deploy(t, "bake")
+			locked.Store(false)
+			require.Equal(t, http.StatusInternalServerError, rec.Code)
+			require.True(t, strings.HasSuffix(rec.Body.String(), tc.note+"\n"), rec.Body.String())
+			require.Contains(t, strings.Join(f.handler.log.GetRecentLogs(), "\n"), `back to "1.20.1" "fabric", loader build "0.16.10"`)
+		})
+	}
+}
+
 // notPutBack is what the answer for a failed bake adds when its rollback failed.
 const notPutBack = `; the server's Minecraft version and mod loader could not be put back: ` +
 	`this deploy set them to "1.21.1" and "neoforge", so they may no longer match the server's files`

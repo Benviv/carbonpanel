@@ -1402,8 +1402,8 @@ func (o *PackwizOperations) restoreRuntime(ctx context.Context, serverID string,
 	restored, err := o.store.RestoreServerRuntime(ctx, serverID, deployed, previous)
 	if err != nil {
 		if o.log != nil {
-			o.log.Error("packwiz bake rollback failed after bake error: %v (original: %v); server %s, from %q %q back to %q %q",
-				err, bakeErr, serverID, deployed.MCVersion, deployed.ModLoader, previous.MCVersion, previous.ModLoader)
+			o.log.Error("packwiz bake rollback failed after bake error: %v (original: %v); server %s, from %q %q back to %q %q, loader build %q",
+				err, bakeErr, serverID, deployed.MCVersion, deployed.ModLoader, previous.MCVersion, previous.ModLoader, previous.LoaderVersion)
 		}
 		now, readErr := o.store.GetServer(ctx, serverID)
 		gone := errors.Is(err, storage.ErrServerNotFound) || errors.Is(readErr, storage.ErrServerNotFound)
@@ -1411,6 +1411,9 @@ func (o *PackwizOperations) restoreRuntime(ctx context.Context, serverID string,
 		if !gone && !changed {
 			note = fmt.Sprintf("; the server's Minecraft version and mod loader could not be put back: "+
 				"this deploy set them to %q and %q, so they may no longer match the server's files", deployed.MCVersion, deployed.ModLoader)
+			if previous.LoaderVersion != "" && previous.ModLoader != deployed.ModLoader {
+				note += fmt.Sprintf(", and it cleared the pinned loader build %q", previous.LoaderVersion)
+			}
 		}
 	} else if !restored && o.log != nil {
 		o.log.Warn("packwiz bake rollback skipped: server %s has a newer version or loader (original: %v)", serverID, bakeErr)
