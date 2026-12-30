@@ -293,3 +293,83 @@ func TestPingNodeDropsOnlyTheClientItUsed(t *testing.T) {
 		})
 	}
 }
+
+// TestNodeCheckThatRunsOutOfTime: the daemon does not answer until the time for
+// the check is up. The regular check saves that, unless something newer or
+// better is known about the node. A health request has less time and an operator
+// can leave, so neither says anything about the node.
+func TestNodeCheckThatRunsOutOfTime(t *testing.T) {
+	regular := func(ctx context.Context, pool *ClientPool) { pool.checkAllNodes(ctx) }
+	for _, tc := range []struct {
+		name      string
+		check     func(ctx context.Context, pool *ClientPool)
+		answers   bool // the ping is answered, and the daemon ID is not
+		managed   bool
+		unseen    bool // no heartbeat yet
+		meanwhile func(t *testing.T, db *models.Store, node *models.Node)
+		want      models.NodeStatus
+	}{
+		{name: "regular check", check: regular, want: models.NodeStatusOffline},
+		{name: "regular check, no daemon ID", check: regular, answers: true, want: models.NodeStatusOffline},
+		{name: "regular check, no heartbeat yet", check: regular, unseen: true, want: models.NodeStatusOffline},
+		{name: "regular check, found online meanwhile", check: regular, want: models.NodeStatusOnline,
+			meanwhile: func(t *testing.T, db *models.Store, node *models.Node) {
+				now := time.Now().UTC()
+				node.Status, node.LastHeartbeat = models.NodeStatusOnline, &now
+				require.NoError(t, db.RecordNodeCheck(context.Background(), node))
+			}},
+		{name: "regular check, moved meanwhile", check: regular, want: models.NodeStatusOnline,
+			meanwhile: func(t *testing.T, db *models.Store, node *models.Node) {
+				node.Host += "0"
+				require.NoError(t, db.UpdateNode(context.Background(), node))
+			}},
+		{name: "regular check, managed node", check: regular, managed: true, want: models.NodeStatusOnline},
+		{name: "health request", check: func(ctx context.Context, pool *ClientPool) { _, _ = pool.ProbeNodes(ctx) }, want: models.NodeStatusOnline},
+		{name: "operator left", check: func(ctx context.Context, pool *ClientPool) {
+			ctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+			defer cancel()
+			_, _ = pool.PingNode(ctx, "remote")
+		}, want: models.NodeStatusOnline},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			db := newNodeDB(t)
+			node := &models.Node{ID: "remote", Name: "n", Host: "tcp://10.0.0.2:2375", Enabled: true}
+			if tc.managed {
+				node.Transport, node.EnrollmentState = models.NodeTransportManagedAgent, models.NodeEnrollmentStateActive
+			}
+			require.NoError(t, db.CreateNode(ctx, node))
+			// An earlier check found the node online.
+			earlier := time.Now().UTC().Add(-time.Minute)
+			node.Status, node.DaemonID, node.LastHeartbeat = models.NodeStatusOnline, "daemon-a", &earlier
+			if tc.unseen {
+				node.LastHeartbeat = nil
+			}
+			require.NoError(t, db.RecordNodeCheck(ctx, node))
+
+			origPing, origID := pingDocker, readDaemonIdentity
+			t.Cleanup(func() { pingDocker, readDaemonIdentity = origPing, origID })
+			noAnswer := func(ctx context.Context) error {
+				if tc.meanwhile != nil {
+					tc.meanwhile(t, db, node)
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			pingDocker = func(ctx context.Context, _ *Client) error {
+				if tc.answers {
+					return nil
+				}
+				return noAnswer(ctx)
+			}
+			readDaemonIdentity = func(ctx context.Context, _ *Client) (string, error) { return "", noAnswer(ctx) }
+			pool := NewClientPool(db, nil, logger.New())
+			t.Cleanup(func() { _ = pool.Close() })
+			pool.RegisterClient("remote", &Client{log: logger.New()})
+			tc.check(ctx, pool)
+			got, err := db.GetNode(ctx, "remote")
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got.Status)
+		})
+	}
+}

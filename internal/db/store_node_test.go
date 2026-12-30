@@ -380,3 +380,48 @@ func TestUpdateNodeGivesEachEndpointItsOwnGeneration(t *testing.T) {
 		t.Fatalf("read after the update = %v, want ErrNodeNotFound", err)
 	}
 }
+
+// TestRecordNodeTimeout: one node timed out, and another is next to it. A row
+// from an older version has no generation and no transport.
+func TestRecordNodeTimeout(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, meanwhile string
+		want            NodeStatus
+	}{
+		{"same node", "SELECT 1", NodeStatusOffline},
+		{"row of an older version", "UPDATE nodes SET endpoint_generation = NULL, transport = NULL", NodeStatusOffline},
+		{"deleted", "DELETE FROM nodes WHERE id = 'n'", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newTestStore(t)
+			defer func() { _ = store.Close() }()
+			for _, id := range []string{"m", "n", "o"} {
+				if err := store.CreateNode(ctx, &Node{ID: id, Name: id, Host: "tcp://10.0.0.1:2375", Status: NodeStatusOnline}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := store.DB().Exec(tc.meanwhile).Error; err != nil {
+				t.Fatal(err)
+			}
+			checked, err := store.GetNode(ctx, "n")
+			if err != nil {
+				checked = &Node{ID: "n", EndpointGeneration: 1}
+			}
+			if err := store.RecordNodeTimeout(ctx, checked); err != nil {
+				t.Fatal(err)
+			}
+			nodes, err := store.ListNodes(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]NodeStatus{}
+			for _, node := range nodes {
+				got[node.ID] = node.Status
+			}
+			if got["n"] != tc.want || got["m"] != NodeStatusOnline || got["o"] != NodeStatusOnline {
+				t.Fatalf("status after the timeout = %v, want %q for n and online for the others", got, tc.want)
+			}
+		})
+	}
+}

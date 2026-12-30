@@ -2054,6 +2054,17 @@ func (s *Store) RecordNodeCheck(ctx context.Context, checked *Node) error {
 	return res.Error
 }
 
+// RecordNodeTimeout saves a node as offline because its daemon did not answer a
+// check in time. That is weaker than an answer, so it changes nothing when the
+// node got a heartbeat or another endpoint since the check read checked. It also
+// leaves a managed node to its agent: the panel may not reach that daemon.
+func (s *Store) RecordNodeTimeout(ctx context.Context, checked *Node) error {
+	return s.db.WithContext(ctx).Model(&Node{}).
+		Where("id = ? AND COALESCE(endpoint_generation, 0) = ? AND last_heartbeat IS ? AND COALESCE(transport, '') <> ?",
+			checked.ID, checked.EndpointGeneration, checked.LastHeartbeat, NodeTransportManagedAgent).
+		Update("status", NodeStatusOffline).Error
+}
+
 func (s *Store) DeleteNode(ctx context.Context, id string) error {
 	// One statement decides, so that no server or module can arrive between the
 	// check and the delete. The reads below only say why it was refused.
