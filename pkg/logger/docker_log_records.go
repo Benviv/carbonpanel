@@ -32,7 +32,7 @@ type dockerLogRecord struct {
 // oversized lines still reach the cursor, which must advance beyond them.
 // A clean finite response establishes the exact bytes of its last partial
 // record. On replay those bytes can precede a new timestamp without a newline.
-func readDockerLogRecords(src io.Reader, follow bool, replayPartial func() []byte, record func(dockerLogRecord) error) (time.Time, error) {
+func readDockerLogRecords(src io.Reader, acceptPartialAtEOF func([]byte) bool, replayPartial func() []byte, record func(dockerLogRecord) error) (time.Time, error) {
 	reader := bufio.NewReader(src)
 	var line []byte
 	oversized := false
@@ -80,9 +80,8 @@ func readDockerLogRecords(src io.Reader, follow bool, replayPartial func() []byt
 		if err == bufio.ErrBufferFull {
 			continue
 		}
-		// A finite, clean replay may have a last line without a newline.
-		// A follow or an interrupted response leaves it for inclusive replay.
-		if terminated || (err == io.EOF && !follow && len(line) > 0) {
+		// Only the caller can attest an unterminated line at clean EOF.
+		if terminated || (err == io.EOF && len(line) > 0 && acceptPartialAtEOF(line)) {
 			if err := emit(line, oversized || len(line) > maxLogRecord, !terminated); err != nil {
 				return time.Time{}, err
 			}

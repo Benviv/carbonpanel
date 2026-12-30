@@ -42,8 +42,8 @@ keeps the latest 100 decoded records and counts a prefix from the first highest
 timestamp, including later records with older clocks. The numeric tail can
 omit an earlier record that opens Docker's inclusive `Since` gate.
 An incomplete record can anchor unconsumed replay. Empty history follows from
-the beginning. Untimed output uses the latest 100. A stopped finite replay can
-attest an unterminated record. Its retained predecessors align it on bootstrap.
+the beginning. Untimed output uses the latest 100. Bootstrap retries keep one
+attested stopped partial and fingerprints of its retained predecessors.
 Placement lookup failures retry on the owning node. Availability is separate
 from history. Stop cancels follow. A start during finite replay requests a fresh
 inspection. Watchers wake when a stopped stream returns.

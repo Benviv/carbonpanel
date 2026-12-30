@@ -319,6 +319,151 @@ func TestLogStreamerKeepsStoppedBoundaryAcrossHistorySnapshots(t *testing.T) {
 	}
 }
 
+func TestLogStreamerRetriesStoppedHistoryWithoutLosingBoundary(t *testing.T) {
+	const first = "2026-01-01T12:00:00Z "
+	const previous = "2026-01-01T12:00:01Z "
+	const next = "2026-01-01T12:00:02Z "
+	const partial = "prior partial"
+	const literal = partial + next + "appears inside earlier app output"
+	const newRun = "new process output"
+	const firstSince = "1767268800.000000000"
+	const nextSince = "1767268802.000000000"
+	for _, tty := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tty=%t", tty), func(t *testing.T) {
+			var stopped atomic.Bool
+			stopped.Store(true)
+			var probes, calibrations, follows atomic.Int32
+			before := slices.Concat(testDockerLogFrame(tty, first+"prior complete\n"),
+				testDockerLogFrame(tty, previous+literal+"\n"), testDockerLogFrame(tty, previous+partial))
+			newRecord := testDockerLogFrame(tty, next+newRun+"\n")
+			after := slices.Concat(before, newRecord)
+			ls := testDockerLogStreamer(t, tty, &stopped, func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				if q.Get("follow") == "1" {
+					follows.Add(1)
+					var overlap []byte
+					switch q.Get("since") {
+					case firstSince:
+						overlap = after
+					case nextSince:
+						overlap = newRecord
+					default:
+						t.Errorf("unexpected follow query: %s", r.URL.RawQuery)
+						http.Error(w, "invalid follow cursor", http.StatusBadRequest)
+						return
+					}
+					_, _ = w.Write(overlap)
+					writeTestDockerLog(t, w, tty, next+"additional live output\n")
+					return
+				}
+				switch {
+				case q.Get("tail") == "100" && q.Get("since") == "":
+					probes.Add(1)
+					_, _ = w.Write(before)
+				case q.Get("tail") == "" && q.Get("since") == firstSince:
+					switch calibrations.Add(1) {
+					case 1:
+						http.Error(w, "transient Docker failure", http.StatusServiceUnavailable)
+						return
+					case 2:
+						// The decoder has enough data to use the witness, but
+						// the incomplete HTTP body cannot commit its results.
+						w.Header().Set("Content-Length", strconv.Itoa(len(after)+1))
+					}
+					_, _ = w.Write(after)
+				default:
+					t.Errorf("unexpected finite query: %s", r.URL.RawQuery)
+					http.Error(w, "invalid history query", http.StatusBadRequest)
+				}
+			})
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+			if retry, err := ls.followLogs(t.Context(), stream); !retry || err == nil || len(stream.logs) != 0 {
+				t.Fatalf("failed calibration: retry=%v, error=%v, published=%q", retry, err, logMessages(stream.logs))
+			}
+			stopped.Store(false)
+			if retry, err := ls.followLogs(t.Context(), stream); !retry || err == nil || errors.Is(err, io.EOF) || len(stream.logs) != 0 {
+				t.Fatalf("interrupted calibration after restart: retry=%v, error=%v, published=%q", retry, err, logMessages(stream.logs))
+			}
+			if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) {
+				t.Fatalf("recovered history and follow: retry=%v, error=%v", retry, err)
+			}
+			want := []string{"prior complete", literal, partial, newRun, "additional live output"}
+			if got := logMessages(stream.logs); !slices.Equal(got, want) {
+				t.Fatalf("received %q, want %q", got, want)
+			}
+			if probes.Load() != 1 || calibrations.Load() != 3 || follows.Load() != 1 {
+				t.Fatalf("probes=%d, calibrations=%d, follows=%d", probes.Load(), calibrations.Load(), follows.Load())
+			}
+			if stream.stoppedHistory != nil {
+				t.Fatal("published history retained the pending probe")
+			}
+		})
+	}
+}
+
+func TestLogStreamerSettlesPendingStoppedHistory(t *testing.T) {
+	const first = "2026-01-01T12:00:00Z "
+	const previous = "2026-01-01T12:00:01Z "
+	const next = "2026-01-01T12:00:02Z "
+	for _, rotated := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rotated=%t", rotated), func(t *testing.T) {
+			var stopped, failed atomic.Bool
+			stopped.Store(true)
+			ls := testDockerLogStreamer(t, true, &stopped, func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				if q.Get("follow") == "1" {
+					wantSince := "1767268801.000000000"
+					if rotated {
+						wantSince = "1767268800.000000000"
+					} else {
+						writeTestDockerLog(t, w, true, previous+"closed prior line")
+					}
+					if since := q.Get("since"); since != wantSince {
+						t.Errorf("live replay since = %q, want %q", since, wantSince)
+					}
+					writeTestDockerLog(t, w, true, next+"first live line\n")
+					return
+				}
+				if q.Get("since") != "" {
+					if !failed.Swap(true) {
+						http.Error(w, "temporary failure", http.StatusServiceUnavailable)
+						return
+					}
+					if rotated {
+						writeTestDockerLog(t, w, true, next+"first live line\n")
+						return
+					}
+				}
+				writeTestDockerLog(t, w, true, first+"prior complete\n")
+				writeTestDockerLog(t, w, true, previous+"closed prior line")
+			})
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+			if retry, err := ls.followLogs(t.Context(), stream); !retry || err == nil || len(stream.logs) != 0 {
+				t.Fatalf("failed calibration: retry=%v, error=%v, published=%q", retry, err, logMessages(stream.logs))
+			}
+			stopped.Store(false)
+			if rotated {
+				if retry, err := ls.followLogs(t.Context(), stream); !retry || err == nil || len(stream.logs) != 0 {
+					t.Fatalf("shorter retained history: retry=%v, error=%v, published=%q", retry, err, logMessages(stream.logs))
+				}
+			}
+			if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) {
+				t.Fatalf("live follow: retry=%v, error=%v", retry, err)
+			}
+			want := []string{"prior complete", "closed prior line", "first live line"}
+			if rotated {
+				want = want[2:]
+			}
+			if got := logMessages(stream.logs); !slices.Equal(got, want) {
+				t.Fatalf("received %q, want %q", got, want)
+			}
+			if stream.stoppedHistory != nil {
+				t.Fatal("settled history retained the pending probe")
+			}
+		})
+	}
+}
+
 func TestLogStreamerReplaysFirstTailTimestampWithoutDuplicatingItsSuffix(t *testing.T) {
 	const stamp = "2026-01-01T12:00:00.123456789Z "
 	const next = "2026-01-01T12:00:00.123456790Z "
