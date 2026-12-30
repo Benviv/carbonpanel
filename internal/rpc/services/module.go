@@ -18,6 +18,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/alias"
 	"github.com/athNdev/carbon-panel/internal/auth"
+	"github.com/athNdev/carbon-panel/internal/bluemapdiscovery"
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
@@ -869,7 +870,7 @@ func (s *ModuleService) CreateModule(ctx context.Context, req *connect.Request[v
 		HealthCheckTimeout:    int(msg.HealthCheckTimeout),
 		HealthCheckRetries:    int(msg.HealthCheckRetries),
 		EventHooks:            msg.EventHooks,
-		Metadata:              blueMapModuleMetadata(msg.Metadata, finalizeBlueMap != nil),
+		Metadata:              blueMapModuleMetadata(msg.Metadata, finalizeBlueMap != nil, msg.Metadata[bluemapdiscovery.ManagedWebappMetadataKey]),
 		CmdOverride:           msg.CmdOverride,
 		AccessUrls:            msg.AccessUrls,
 		UID:                   msg.Uid,
@@ -1103,7 +1104,7 @@ func (s *ModuleService) UpdateModule(ctx context.Context, req *connect.Request[v
 		module.EventHooks = msg.EventHooks
 	}
 	if len(msg.Metadata) > 0 {
-		module.Metadata = blueMapModuleMetadata(msg.Metadata, isManagedBlueMapModule(module))
+		module.Metadata = blueMapModuleMetadata(msg.Metadata, isManagedBlueMapModule(module), module.Metadata[bluemapdiscovery.ManagedWebappMetadataKey])
 	}
 	if msg.CmdOverride != nil {
 		if *msg.CmdOverride != module.CmdOverride {

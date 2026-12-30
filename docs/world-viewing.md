@@ -184,17 +184,31 @@ exact `.gz` sibling — with a bounded JSON textures document for every
 configured map. A visible iframe or canvas is never used as evidence that a
 map loaded.
 
-The panel CSP is unchanged: no `unsafe-eval`, no new `unsafe-inline` and no
-capture-only bypass. Compatibility comes from a pinned rebuild of upstream
+The panel CSP stays the same for the console and map. Compatibility comes from a pinned rebuild of upstream
 BlueMap `v5.29` source commit `a61e143fe1e069c536159e0bc79410d5b6da3885` with
 `__INTLIFY_JIT_COMPILATION__: true` added to `common/webapp/vite.config.js`
 `define`. The verified JIT bundle `index-BA9KJ4pi.js` has SHA-256
 `ba940f930de0642acfd2ca8b0eda6aa0914ce02fcf673cee18262b3dd5217da3` and no
 `new Function` / `compileToFunction` occurrences; the pristine bundle contains
 both. See [ADR 0048](adr/0048-bluemap-asset-routing-and-csp.md) for provenance
-and evidence limits. The review stack applies this rebuild before opening the
-map. Managed install currently starts the upstream image with its stock webapp,
-which can fail to render under the panel CSP.
+and evidence limits.
+
+For fresh managed installs, Carbon Panel verifies and seeds the bundled webapp
+into `modules/bluemap/web` before creating the renderer. The seed writes the
+entry page last. The renderer is pinned to the v5.29 multiarchitecture image
+index `sha256:bb49bfdef996c6fd9cf68c8c6a2b79189e6711fa90ae4d43cf22d81a6811301e`.
+The normal BlueMap command preserves those web files while generating the map
+settings and terrain. The same seed persists across module restarts and container
+recreation. If the webapp is incomplete or edited, the Panel refuses to start
+or recreate the seeded renderer. Restore the exact bundled files from that Panel
+release before retrying. The installed `THIRD-PARTY-NOTICES.txt` names the source
+and licenses.
+
+Existing modules, retained configs and retained webroots keep their installation
+behavior. An existing upstream stock webapp can still encounter the CSP issue in
+ADR 0048. On Panel downgrade, a controller that predates digest-pinned managed
+BlueMap discovery can refuse an already-created seeded container. Keep its
+configuration and webroot when returning to a controller that supports it.
 
 For disposable review stacks, prefer BlueMap's own webserver and verify with
 `curl -H 'Accept-Encoding: gzip' .../maps/world/textures.json` from the panel's

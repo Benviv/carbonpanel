@@ -50,6 +50,17 @@ header bypass would remove a real security control from the whole console.
    minified output is byte-identical across toolchains; the build recipe
    verifies the digest before use and fails closed on drift.
 
+   Fresh World View managed installs preseed this package in the existing
+   writable `modules/bluemap/web` bind. The installer verifies the complete
+   manifest, reserves an absent webroot, creates files exclusively, and puts
+   `index.html` last. BlueMap v5.29 skips stock extraction when the index
+   exists and still generates renderer settings and tiles. A seeded module
+   records the webapp release and uses the immutable v5.29 multiarch index
+   `sha256:bb49bfdef996c6fd9cf68c8c6a2b79189e6711fa90ae4d43cf22d81a6811301e`.
+   Existing modules, retained-config reuse and generic module creation keep
+   the prior image policy. The review stack and managed install use one
+   source at `third_party/bluemapweb` with its redistribution notices.
+
 3. **Prefer BlueMap's own webserver** in disposable stacks. Where a plain
    static web root must be used, the renderer proxy reproduces BlueMap's exact
    gzip routing inside the existing session/auth/scope gates:
@@ -113,3 +124,8 @@ header bypass would remove a real security control from the whole console.
 - Minified bundle names and digests are toolchain-bound; re-verification with a
   different Node/npm version must update this record deliberately, not
   silently.
+- A changed or incomplete seeded bundle fails verification before Panel-managed
+  start or recreation. Recover the exact assets without changing the map data.
+  Controllers that predate the digest-aware discovery rule may refuse seeded
+  containers after downgrade. Existing tag-based modules retain their prior
+  behavior.

@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/athNdev/carbon-panel/internal/bluemapdiscovery"
 	"github.com/athNdev/carbon-panel/internal/command"
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
@@ -355,6 +356,16 @@ func (m *Manager) createAndStartModule(ctx context.Context, moduleID string, sta
 		return fmt.Errorf("failed to get server: %w", err)
 	}
 
+	if bluemapdiscovery.UsesManagedWebapp(module) {
+		if err := m.verifyManagedBlueMapWebapp(ctx, module, server); err != nil {
+			module.Status = storage.ModuleStatusError
+			return errors.Join(err, m.store.UpdateModuleStartState(ctx, module))
+		}
+		effectiveTemplate := *template
+		effectiveTemplate.DockerImage = bluemapdiscovery.ManagedWebappImage
+		template = &effectiveTemplate
+	}
+
 	// Update status to creating
 	module.Status = storage.ModuleStatusCreating
 	if err := m.store.UpdateModuleStartState(ctx, module); err != nil {
@@ -443,6 +454,9 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 	if module.ContainerID == "" {
 		return m.createAndStartModule(ctx, moduleID, true)
 	}
+	if err := m.verifyManagedBlueMapWebapp(ctx, module, nil); err != nil {
+		return err
+	}
 
 	// Resolve before inspecting: an unresolvable node must not be mistaken for a
 	// missing container and recreated against the local daemon.
@@ -506,6 +520,26 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 	}
 
 	return m.finishModuleStart(ctx, module, server)
+}
+
+func (m *Manager) verifyManagedBlueMapWebapp(ctx context.Context, module *storage.Module, server *storage.Server) error {
+	if !bluemapdiscovery.UsesManagedWebapp(module) {
+		return nil
+	}
+	if server == nil {
+		var err error
+		server, err = m.store.GetServer(ctx, module.ServerID)
+		if err != nil {
+			return fmt.Errorf("failed to get the managed BlueMap server: %w", err)
+		}
+	}
+	if !bluemapdiscovery.SameRendererNode(module.NodeID, server.NodeID) {
+		return errors.New("the managed renderer belongs to a previous node assignment")
+	}
+	if _, err := bluemapdiscovery.PrivateRendererNode(ctx, m.store, server.NodeID); err != nil {
+		return err
+	}
+	return bluemapdiscovery.VerifyManagedWebapp(server.DataPath)
 }
 
 // routeServer returns the server whose hostname the module's proxy route uses,
@@ -996,6 +1030,9 @@ func (m *Manager) RestartModule(ctx context.Context, moduleID string) error {
 		return err
 	}
 	defer transition.Release()
+	if err := m.verifyManagedBlueMapWebapp(ctx, module, nil); err != nil {
+		return err
+	}
 	stopErr := m.stopModule(ctx, moduleID)
 	if stopErr != nil {
 		stopErr = fmt.Errorf("failed to stop module: %w", stopErr)
@@ -1076,6 +1113,9 @@ func (m *Manager) recreateModule(ctx context.Context, moduleID string) error {
 		auditHostExtensionDenial(m.store, denial, m.logger)
 		m.recordHostExtensionProvisioningDenied(ctx, module)
 		return fmt.Errorf("%w: %w", ErrModuleRecreatePreMutation, denial)
+	}
+	if err := m.verifyManagedBlueMapWebapp(ctx, module, nil); err != nil {
+		return fmt.Errorf("%w: %w", ErrModuleRecreatePreMutation, err)
 	}
 
 	dockerCli, err := m.resolveDocker(module.NodeID)

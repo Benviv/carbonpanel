@@ -4,7 +4,7 @@ title: "Map viewing — Rule (part 2)"
 description: "Managed BlueMap install and private discovery share one node eligibility"
 status: stable
 owners: [oss-runtime]
-code_refs: [proto/carbonpanel/v1/worldview.proto, internal/worldview, internal/bluemapdiscovery, internal/rpc/services/module_bluemap.go, web/carbon-panel/src/routes/worlds, web/carbon-panel/src/lib/components/worldview]
+code_refs: [proto/carbonpanel/v1/worldview.proto, internal/worldview, internal/bluemapdiscovery, internal/rpc/services/module_bluemap.go, third_party/bluemapweb, web/carbon-panel/src/routes/worlds, web/carbon-panel/src/lib/components/worldview]
 sources:
   - title: Parent concept
     resource: world-viewing.md
@@ -27,3 +27,9 @@ container ID and stopped state so a later Start can reuse it.
 Fresh managed BlueMap maps point to the mounted save root `/app/world` and
 supply the explicit dimension key separately. BlueMap resolves the dimension
 folder from that pair. The installer preserves retained config files.
+
+Fresh managed installs seed one checksum-verified webapp into an absent webroot
+and create `index.html` last. A server-owned marker selects the paired immutable
+v5.29 image for provisioning and discovery. Start and recreation refuse altered
+or incomplete seeded assets. Retained configs, retained webroots and adopted
+modules keep their previous behavior. See [ADR 0048](../../docs/adr/0048-bluemap-asset-routing-and-csp.md).

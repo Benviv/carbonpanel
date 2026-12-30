@@ -312,6 +312,7 @@ func TestBuiltinBlueMapManagedActionIsolatedFromGenericCreate(t *testing.T) {
 	// Generic create (Modules page) keeps working without the managed signal.
 	resp, err := svc.CreateModule(ctx, connect.NewRequest(&v1.CreateModuleRequest{
 		Name: "BlueMap (manual)", ServerId: "srv-parity", TemplateId: blueMapTemplateID,
+		Metadata: map[string]string{"bluemap_webapp": "v5.29-jit"},
 	}))
 	if err != nil || resp.Msg.Module == nil {
 		t.Fatalf("generic module creation must not be broken by managed consent: %v", err)
@@ -322,6 +323,9 @@ func TestBuiltinBlueMapManagedActionIsolatedFromGenericCreate(t *testing.T) {
 	}
 	if _, ok := modules[0].Metadata[blueMapManagedSignalKey]; ok {
 		t.Fatal("generic module must not be marked managed")
+	}
+	if _, ok := modules[0].Metadata["bluemap_webapp"]; ok {
+		t.Fatal("generic create accepted a forged managed webapp marker")
 	}
 
 	if err := store.CreateModuleTemplate(ctx, &storage.ModuleTemplate{
@@ -659,7 +663,7 @@ func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const serverID = "srv-managed-lease"
 			const containerID = "abcdef0123456789"
-			store, _ := blueMapFixtureStore(t, context.Background(), serverID, "default", "actual_world")
+			store, dataRoot := blueMapFixtureStore(t, context.Background(), serverID, "default", "actual_world")
 			t.Cleanup(func() { _ = store.Close() })
 			if err := store.UpdateServerFields(context.Background(), serverID, map[string]any{"proxy_hostname": "world.test"}); err != nil {
 				t.Fatal(err)
@@ -682,6 +686,14 @@ func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 				case strings.Contains(r.URL.Path, "/images/") && strings.HasSuffix(r.URL.Path, "/json"):
 					_, _ = w.Write([]byte(`{"Id":"sha256:fixture"}`))
 				case strings.HasSuffix(r.URL.Path, "/containers/create"):
+					var request struct{ Image string }
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						t.Errorf("decode container create: %v", err)
+					}
+					const wantImage = "ghcr.io/bluemap-minecraft/bluemap@sha256:bb49bfdef996c6fd9cf68c8c6a2b79189e6711fa90ae4d43cf22d81a6811301e"
+					if request.Image != wantImage {
+						t.Errorf("fresh managed container was created with %q, want %q", request.Image, wantImage)
+					}
 					switch creates.Add(1) {
 					case 1:
 						creating <- struct{}{}
@@ -876,9 +888,17 @@ func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 				if err != nil || updated.Status != storage.ModuleStatusRunning || updated.Memory != 768 || creates.Load() != 2 {
 					t.Fatalf("update did not recreate the managed renderer: %v %v; creates=%d", updated, err, creates.Load())
 				}
+				index := filepath.Join(dataRoot, "modules", "bluemap", "web", "index.html")
+				if err := os.Remove(index); err != nil {
+					t.Fatal(err)
+				}
+				before := starts.Load()
+				if err := start(); err == nil || !strings.Contains(err.Error(), "index.html") || starts.Load() != before {
+					t.Fatalf("manual start must refuse the incomplete webapp before calling Docker: %v", err)
+				}
 			}
 			for _, supplied := range []map[string]string{
-				{"operator-note": "kept"}, {"operator-note": "kept", blueMapManagedSignalKey: "false"},
+				{"operator-note": "kept"}, {"operator-note": "kept", blueMapManagedSignalKey: "false", "bluemap_webapp": "operator override"},
 			} {
 				updated, err := client.UpdateModule(ctx, connect.NewRequest(&v1.UpdateModuleRequest{
 					Id: moduleID, Metadata: supplied,
@@ -887,7 +907,7 @@ func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 					t.Fatal(err)
 				}
 				meta := updated.Msg.Module.GetMetadata()
-				if meta[blueMapManagedSignalKey] != "true" || meta["operator-note"] != "kept" {
+				if meta[blueMapManagedSignalKey] != "true" || meta["operator-note"] != "kept" || meta["bluemap_webapp"] != "v5.29-jit" {
 					t.Fatalf("metadata replacement changed the managed identity: %v", meta)
 				}
 			}

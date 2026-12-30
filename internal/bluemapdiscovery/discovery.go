@@ -255,6 +255,9 @@ func lifecycleFromState(state string) worldview.ModuleLifecycle {
 // server, node and template labels plus the pinned, unprivileged image.
 func identityMatchesRuntime(module *storage.Module, serverID, nodeID string, runtime *docker.ModuleRuntimeIdentity) bool {
 	imageOK := runtime.Image == bluemapImageTag || runtime.Image == bluemapLegacyImageTag
+	if UsesManagedWebapp(module) {
+		imageOK = runtime.Image == ManagedWebappImage
+	}
 	return imageOK &&
 		runtime.ModuleID == module.ID &&
 		runtime.ServerID == serverID &&

@@ -22,6 +22,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/hostmount"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"github.com/athNdev/carbon-panel/third_party/bluemapweb"
 )
 
 // ManagedWorldFacts are the actual, readable world facts used by the managed
@@ -194,10 +195,15 @@ var (
 // caller commits. Cleanup rolls back both staged and already-committed files.
 type ManagedConfigStager struct {
 	accessor  managedAccessor
+	dataRoot  string
 	stageDir  string
 	staged    map[string]string // target rel -> staged rel
 	committed []string
+	webapp    []bluemapweb.File
 }
+
+// SeedsWebapp reports whether this fresh install will use the verified webapp.
+func (s *ManagedConfigStager) SeedsWebapp() bool { return len(s.webapp) != 0 }
 
 // StageManagedConfig computes the desired consent + per-dimension map config
 // and stages it without touching any live config path. An existing config that
@@ -225,7 +231,7 @@ func StageManagedConfig(ctx context.Context, resolver *nodestorage.Resolver, nod
 	if err != nil {
 		return nil, fmt.Errorf("open server data: %w", err)
 	}
-	stager := &ManagedConfigStager{accessor: accessor, staged: make(map[string]string)}
+	stager := &ManagedConfigStager{accessor: accessor, dataRoot: server.DataPath, staged: make(map[string]string)}
 	ok := false
 	defer func() {
 		if !ok {
@@ -263,6 +269,10 @@ func StageManagedConfig(ctx context.Context, resolver *nodestorage.Resolver, nod
 		}
 		stager.staged[rel] = stagedRel
 	}
+	if err := stager.stageManagedWebapp(server.DataPath); err != nil {
+		stager.Cleanup()
+		return nil, fmt.Errorf("prepare managed BlueMap webapp: %w", err)
+	}
 	ok = true
 	return stager, nil
 }
@@ -280,6 +290,16 @@ func (s *ManagedConfigStager) Commit() error {
 		err := ManagedConfigCommitHook()
 		s.Cleanup()
 		return fmt.Errorf("injected managed config commit failure: %w", err)
+	}
+	if s.SeedsWebapp() {
+		fresh, err := managedWebappTargetFresh(s.dataRoot)
+		if err != nil || !fresh {
+			s.Cleanup()
+			if err != nil {
+				return fmt.Errorf("recheck managed BlueMap webapp target: %w", err)
+			}
+			return fmt.Errorf("%w: BlueMap config or webroot appeared before commit", ErrManagedConfigExists)
+		}
 	}
 	if err := s.accessor.MkdirAll("modules/bluemap/config/maps"); err != nil {
 		s.Cleanup()
@@ -302,6 +322,12 @@ func (s *ManagedConfigStager) Commit() error {
 			return fmt.Errorf("commit BlueMap config %s: %w", rel, err)
 		}
 		s.committed = append(s.committed, rel)
+	}
+	if s.SeedsWebapp() {
+		if err := placeManagedWebapp(s.dataRoot, s.webapp); err != nil {
+			s.Cleanup()
+			return fmt.Errorf("commit managed BlueMap webapp: %w", err)
+		}
 	}
 	// Success: remove only the staging dir. Do NOT call Cleanup here — it
 	// rolls back committed files and would delete the config we just published.

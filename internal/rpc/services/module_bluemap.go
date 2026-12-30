@@ -33,7 +33,7 @@ const (
 	// blueMapManagedSignalKey isolates the World View managed action. Existing
 	// operators creating a module from the Modules page do not need the new
 	// consent metadata and keep the legacy generic path; they are not broken.
-	blueMapManagedSignalKey = "bluemap_managed"
+	blueMapManagedSignalKey = bluemapdiscovery.ManagedInstallMetadataKey
 
 	// The lease covers the entire worker, including a cold image pull.
 	defaultBlueMapStartupTimeout = 2 * time.Minute
@@ -258,6 +258,10 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 	if msg.Metadata == nil {
 		msg.Metadata = make(map[string]string)
 	}
+	delete(msg.Metadata, bluemapdiscovery.ManagedWebappMetadataKey)
+	if stager != nil && stager.SeedsWebapp() {
+		msg.Metadata[bluemapdiscovery.ManagedWebappMetadataKey] = bluemapdiscovery.ManagedWebappRelease
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	msg.Metadata["bluemap_consent"] = "accepted"
 	msg.Metadata["bluemap_consent_by"] = user.ID
@@ -323,15 +327,19 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 
 // The request marker only selects the guarded installer. Persist it from
 // the server's decision, and retain that decision across metadata replacements.
-func blueMapModuleMetadata(requested map[string]string, managed bool) map[string]string {
+func blueMapModuleMetadata(requested map[string]string, managed bool, webapp string) map[string]string {
 	metadata := maps.Clone(requested)
 	delete(metadata, blueMapManagedSignalKey)
 	delete(metadata, blueMapReuseSignalKey)
+	delete(metadata, bluemapdiscovery.ManagedWebappMetadataKey)
 	if managed {
 		if metadata == nil {
 			metadata = make(map[string]string)
 		}
 		metadata[blueMapManagedSignalKey] = "true"
+		if webapp == bluemapdiscovery.ManagedWebappRelease {
+			metadata[bluemapdiscovery.ManagedWebappMetadataKey] = webapp
+		}
 	}
 	return metadata
 }

@@ -340,6 +340,15 @@ func TestRuntimeGatesFixture(t *testing.T) {
 	if !identityMatchesRuntime(module, "srv-blue", "default", base()) {
 		t.Fatal("exact runtime identity must pass")
 	}
+	seeded := &storage.Module{ID: module.ID, ServerID: module.ServerID, NodeID: module.NodeID, TemplateID: module.TemplateID,
+		Metadata: map[string]string{"bluemap_managed": "true", "bluemap_webapp": "v5.29-jit"}}
+	pinned := base()
+	pinned.Image = "ghcr.io/bluemap-minecraft/bluemap@sha256:bb49bfdef996c6fd9cf68c8c6a2b79189e6711fa90ae4d43cf22d81a6811301e"
+	if !identityMatchesRuntime(seeded, "srv-blue", "default", pinned) ||
+		identityMatchesRuntime(seeded, "srv-blue", "default", base()) ||
+		identityMatchesRuntime(module, "srv-blue", "default", pinned) {
+		t.Fatal("the immutable image is required for seeded installs and cannot substitute for the legacy image")
+	}
 	for _, tc := range []struct {
 		name   string
 		mutate func(*docker.ModuleRuntimeIdentity)
