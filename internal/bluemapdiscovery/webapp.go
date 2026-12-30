@@ -6,95 +6,37 @@
 package bluemapdiscovery
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 
-	storage "github.com/athNdev/carbon-panel/internal/db"
-	"github.com/athNdev/carbon-panel/internal/worldview"
+	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	"github.com/athNdev/carbon-panel/third_party/bluemapweb"
 )
-
-const (
-	ManagedInstallMetadataKey = "bluemap_managed"
-	ManagedWebappMetadataKey  = "bluemap_webapp"
-	ManagedWebappRelease      = "v5.29-jit"
-	// Multiarchitecture v5.29 index for upstream source a61e143fe1e069c536159e0bc79410d5b6da3885.
-	ManagedWebappImage = "ghcr.io/bluemap-minecraft/bluemap@sha256:bb49bfdef996c6fd9cf68c8c6a2b79189e6711fa90ae4d43cf22d81a6811301e"
-
-	managedModulePath = "modules/bluemap"
-	managedWebPath    = managedModulePath + "/web"
-)
-
-func UsesManagedWebapp(module *storage.Module) bool {
-	return module.TemplateID == worldview.BuiltinBlueMapTemplateID && module.ServerID != "" &&
-		module.Metadata[ManagedInstallMetadataKey] == "true" &&
-		module.Metadata[ManagedWebappMetadataKey] == ManagedWebappRelease
-}
-
-// VerifyManagedWebapp refuses an incomplete or edited bundle before new
-// managed provisioning. Existing unmarked installs keep their own web assets.
-func VerifyManagedWebapp(dataRoot string) error {
-	files, err := bluemapweb.Files()
-	if err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(dataRoot)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-	web, err := root.OpenRoot(managedWebPath)
-	if err != nil {
-		return fmt.Errorf("open managed BlueMap webroot: %w", err)
-	}
-	defer func() { _ = web.Close() }()
-	for _, asset := range files {
-		if err := verifyManagedAsset(web, asset); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func verifyManagedAsset(web *os.Root, asset bluemapweb.File) error {
-	info, err := web.Lstat(asset.Name)
-	if err != nil {
-		return fmt.Errorf("read managed BlueMap webapp %s: %w", asset.Name, err)
-	}
-	if !info.Mode().IsRegular() || info.Size() != int64(len(asset.Data)) {
-		return fmt.Errorf("managed BlueMap webapp file differs from the pinned bundle: %s", asset.Name)
-	}
-	file, err := web.Open(asset.Name)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = file.Close() }()
-	data, err := io.ReadAll(io.LimitReader(file, int64(len(asset.Data))+1))
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(data, asset.Data) {
-		return fmt.Errorf("managed BlueMap webapp file differs from the pinned bundle: %s", asset.Name)
-	}
-	return nil
-}
 
 // stageManagedWebapp checks freshness in the same server root used for the
 // config transaction. An operator's existing config layout or webroot remains
 // eligible for the previous install behavior and is never overlaid.
 func (s *ManagedConfigStager) stageManagedWebapp(dataRoot string) error {
-	fresh, err := managedWebappTargetFresh(dataRoot)
-	if err != nil || !fresh {
+	if !s.resume {
+		fresh, err := managedWebappTargetFresh(dataRoot)
+		if err != nil || !fresh {
+			return err
+		}
+	}
+	files, err := bluemapweb.Files()
+	if err != nil {
 		return err
 	}
-	s.webapp, err = bluemapweb.Files()
-	return err
+	for _, asset := range files {
+		if err := s.accessor.WriteFile(s.stageDir+"/webapp/"+asset.Name, asset.Data); err != nil {
+			return err
+		}
+	}
+	s.webapp = files
+	return nil
 }
 
 func managedWebappTargetFresh(dataRoot string) (bool, error) {
@@ -103,10 +45,10 @@ func managedWebappTargetFresh(dataRoot string) (bool, error) {
 		return false, err
 	}
 	defer func() { _ = root.Close() }()
-	if _, err := root.Lstat(managedWebPath); !errors.Is(err, os.ErrNotExist) {
+	if _, err := root.Lstat(bluemapsetup.WebPath); !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
-	const config = managedModulePath + "/config"
+	const config = bluemapsetup.ModulePath + "/config"
 	info, err := root.Lstat(config)
 	if errors.Is(err, os.ErrNotExist) {
 		return true, nil
@@ -126,68 +68,89 @@ func managedWebappTargetFresh(dataRoot string) (bool, error) {
 	return len(maps) == 0 && err == nil, err
 }
 
-// placeManagedWebapp exclusively creates a fresh webroot. Each output file
-// uses exclusive creation as well, so a concurrent writer always keeps its
-// file. If an operation fails, remove only files still owned by this attempt.
-func placeManagedWebapp(dataRoot string, files []bluemapweb.File) (err error) {
-	root, err := os.OpenRoot(dataRoot)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-	module, err := root.OpenRoot(managedModulePath)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = module.Close() }()
-	if err := module.Mkdir("web", 0o755); err != nil {
-		return err
-	}
-	web, err := module.OpenRoot("web")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = web.Close() }()
-
-	made := make([]createdAsset, 0, len(files)+2)
-	defer func() {
-		if err == nil {
-			return
-		}
-		for _, entry := range slices.Backward(made) {
-			removeOwnedAsset(web, entry)
-		}
-		if info, statErr := web.Stat("."); statErr == nil {
-			removeOwnedAsset(module, createdAsset{name: "web", info: info})
-		}
-	}()
-	for _, dir := range []string{"assets", "lang"} {
-		if err := web.Mkdir(dir, 0o755); err != nil {
+// placeManagedWebapp publishes staged files as exclusive links. A process
+// interruption can leave complete files, never a partially written final
+// asset. The pending install may reuse verified files and add missing ones.
+func placeManagedWebapp(root *os.Root, staged string, files []bluemapweb.File, resume bool) (err error) {
+	if resume {
+		if err := checkWebappResume(root, files); err != nil {
 			return err
 		}
-		info, err := web.Lstat(dir)
+	}
+	made := make([]createdAsset, 0, len(files)+3)
+	defer func() {
+		if err != nil {
+			for _, entry := range slices.Backward(made) {
+				removeOwnedAsset(root, entry)
+			}
+		}
+	}()
+	for _, dir := range []string{bluemapsetup.WebPath, bluemapsetup.WebPath + "/assets", bluemapsetup.WebPath + "/lang"} {
+		if err := root.Mkdir(dir, 0o755); err != nil {
+			if !errors.Is(err, os.ErrExist) {
+				return err
+			}
+			if info, statErr := root.Lstat(dir); !resume || statErr != nil || !info.IsDir() {
+				return fmt.Errorf("%w: %s", ErrManagedConfigExists, dir)
+			}
+			continue
+		}
+		info, err := root.Lstat(dir)
 		if err != nil {
 			return err
 		}
 		made = append(made, createdAsset{name: dir, info: info})
 	}
 	for _, asset := range files {
-		file, err := web.OpenFile(filepath.FromSlash(asset.Name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		source := staged + "/" + asset.Name
+		target := bluemapsetup.WebPath + "/" + asset.Name
+		info, err := root.Lstat(source)
 		if err != nil {
 			return err
 		}
-		info, err := file.Stat()
-		if err != nil {
-			_ = file.Close()
-			return err
+		asset.Name = target
+		if err := root.Link(source, target); err != nil {
+			if !errors.Is(err, os.ErrExist) {
+				return err
+			}
+			if !resume || bluemapsetup.VerifyFile(root, asset) != nil {
+				return fmt.Errorf("%w: %s", ErrManagedConfigExists, target)
+			}
+			continue
 		}
-		written, writeErr := file.Write(asset.Data)
-		made = append(made, createdAsset{name: asset.Name, info: info, content: asset.Data[:written]})
-		if err := errors.Join(writeErr, file.Close()); err != nil {
+		made = append(made, createdAsset{name: target, info: info, content: asset.Data})
+		if err := bluemapsetup.VerifyFile(root, asset); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Before changing a pending webroot, verify every path left by its prior
+// attempt. An operator file or changed asset is a conflict, never seed input.
+func checkWebappResume(root *os.Root, files []bluemapweb.File) error {
+	if _, err := root.Lstat(bluemapsetup.WebPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	expected := make(map[string]bluemapweb.File, len(files))
+	for _, asset := range files {
+		asset.Name = bluemapsetup.WebPath + "/" + asset.Name
+		expected[asset.Name] = asset
+	}
+	return fs.WalkDir(root.FS(), bluemapsetup.WebPath, func(rel string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() && (rel == bluemapsetup.WebPath || rel == bluemapsetup.WebPath+"/assets" || rel == bluemapsetup.WebPath+"/lang") {
+			return nil
+		}
+		if asset, ok := expected[rel]; ok && bluemapsetup.VerifyFile(root, asset) == nil {
+			return nil
+		}
+		return fmt.Errorf("%w: %s", ErrManagedConfigExists, rel)
+	})
 }
 
 type createdAsset struct {
@@ -201,7 +164,7 @@ func removeOwnedAsset(root *os.Root, entry createdAsset) {
 	if err != nil || !os.SameFile(info, entry.info) {
 		return
 	}
-	if info.Mode().IsRegular() && verifyManagedAsset(root, bluemapweb.File{Name: entry.name, Data: entry.content}) != nil {
+	if info.Mode().IsRegular() && bluemapsetup.VerifyFile(root, bluemapweb.File{Name: entry.name, Data: entry.content}) != nil {
 		return
 	}
 	_ = root.Remove(entry.name)

@@ -12,13 +12,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/alias"
 	"github.com/athNdev/carbon-panel/internal/auth"
-	"github.com/athNdev/carbon-panel/internal/bluemapdiscovery"
+	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
@@ -381,6 +382,13 @@ func dbModuleToProto(m *storage.Module, serverName, templateName, serverProxyHos
 
 	if m.LastStarted != nil {
 		protoModule.LastStarted = timestamppb.New(*m.LastStarted)
+	}
+	if m.ManagedBlueMapWebapp != "" {
+		protoModule.Metadata = maps.Clone(m.Metadata)
+		if protoModule.Metadata == nil {
+			protoModule.Metadata = make(map[string]string)
+		}
+		protoModule.Metadata[bluemapsetup.ManagedWebappMetadataKey] = m.ManagedBlueMapWebapp
 	}
 
 	return protoModule
@@ -870,7 +878,7 @@ func (s *ModuleService) CreateModule(ctx context.Context, req *connect.Request[v
 		HealthCheckTimeout:    int(msg.HealthCheckTimeout),
 		HealthCheckRetries:    int(msg.HealthCheckRetries),
 		EventHooks:            msg.EventHooks,
-		Metadata:              blueMapModuleMetadata(msg.Metadata, finalizeBlueMap != nil, msg.Metadata[bluemapdiscovery.ManagedWebappMetadataKey]),
+		Metadata:              blueMapModuleMetadata(msg.Metadata, finalizeBlueMap != nil),
 		CmdOverride:           msg.CmdOverride,
 		AccessUrls:            msg.AccessUrls,
 		UID:                   msg.Uid,
@@ -924,14 +932,20 @@ func (s *ModuleService) CreateModule(ctx context.Context, req *connect.Request[v
 		module.RestartAfterInit = template.DefaultRestartAfterInit
 	}
 
+	if finalizeBlueMap != nil && msg.Metadata[bluemapsetup.ManagedWebappMetadataKey] == storage.BlueMapWebappReady {
+		module.ManagedBlueMapWebapp = storage.BlueMapWebappPending
+	}
 	if err := s.store.CreateModule(ctx, module); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create module: %w", err))
 	}
 	if finalizeBlueMap != nil {
 		if commitErr := finalizeBlueMap(true, module.ID); commitErr != nil {
-			// finalize performed staged-file cleanup AND deleted the module row
-			// while still holding the singleton lock with a bounded context.
+			// A seeded install stays pending for a guarded retry. The previous
+			// managed path rolls back the just-created row.
 			return nil, blueMapConfigPrecondition(commitErr)
+		}
+		if module.ManagedBlueMapWebapp == storage.BlueMapWebappPending {
+			module.ManagedBlueMapWebapp = storage.BlueMapWebappReady
 		}
 	} else {
 		reservation := moduleReservation
@@ -1037,6 +1051,15 @@ func (s *ModuleService) UpdateModule(ctx context.Context, req *connect.Request[v
 		}
 	}
 	if msg.VolumeOverrides != nil {
+		if bluemapsetup.UsesManagedWebapp(module) {
+			server, err := s.store.GetServer(ctx, module.ServerID)
+			if err != nil {
+				return nil, rowReadError(ctx, s.log, err, "server", "renderer server not found")
+			}
+			if err := docker.ValidateManagedBlueMapWebOverride(*msg.VolumeOverrides, server.DataPath); err != nil {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+			}
+		}
 		if *msg.VolumeOverrides != module.VolumeOverrides {
 			module.VolumeOverrides = *msg.VolumeOverrides
 			needsRecreate = true
@@ -1104,7 +1127,7 @@ func (s *ModuleService) UpdateModule(ctx context.Context, req *connect.Request[v
 		module.EventHooks = msg.EventHooks
 	}
 	if len(msg.Metadata) > 0 {
-		module.Metadata = blueMapModuleMetadata(msg.Metadata, isManagedBlueMapModule(module), module.Metadata[bluemapdiscovery.ManagedWebappMetadataKey])
+		module.Metadata = blueMapModuleMetadata(msg.Metadata, isManagedBlueMapModule(module))
 	}
 	if msg.CmdOverride != nil {
 		if *msg.CmdOverride != module.CmdOverride {

@@ -191,6 +191,15 @@ func (c *Client) CreateModuleContainer(ctx context.Context, module *models.Modul
 	}
 
 	mounts := c.moduleVolumesToMounts(vols, server.DataPath, mountRoots...)
+	if module.ManagedBlueMapWebapp == models.BlueMapWebappReady {
+		actual := make([]ModuleRuntimeMount, 0, len(mounts))
+		for _, entry := range mounts {
+			actual = append(actual, ModuleRuntimeMount{Type: string(entry.Type), Source: entry.Source, Target: entry.Target, ReadOnly: entry.ReadOnly})
+		}
+		if !ManagedBlueMapWebMountMatches(actual, ManagedBlueMapWebSource(server.DataPath)) {
+			return "", ErrManagedBlueMapWebMount
+		}
+	}
 
 	config := &container.Config{
 		Image:        imageName,

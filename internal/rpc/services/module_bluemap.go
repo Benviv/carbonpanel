@@ -18,6 +18,7 @@ import (
 
 	"github.com/athNdev/carbon-panel/internal/auth"
 	"github.com/athNdev/carbon-panel/internal/bluemapdiscovery"
+	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/rbac"
@@ -33,7 +34,7 @@ const (
 	// blueMapManagedSignalKey isolates the World View managed action. Existing
 	// operators creating a module from the Modules page do not need the new
 	// consent metadata and keep the legacy generic path; they are not broken.
-	blueMapManagedSignalKey = bluemapdiscovery.ManagedInstallMetadataKey
+	blueMapManagedSignalKey = bluemapsetup.ManagedInstallMetadataKey
 
 	// The lease covers the entire worker, including a cold image pull.
 	defaultBlueMapStartupTimeout = 2 * time.Minute
@@ -129,7 +130,7 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 		return fail(rowReadError(ctx, s.log, err, "server", "the server no longer exists"))
 	}
 	*server = *current
-	node, nodeErr := bluemapdiscovery.PrivateRendererNode(ctx, s.store, server.NodeID)
+	node, nodeErr := bluemapsetup.PrivateRendererNode(ctx, s.store, server.NodeID)
 	if nodeErr != nil {
 		return fail(connect.NewError(connect.CodeFailedPrecondition, nodeErr))
 	}
@@ -149,7 +150,7 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 		if module == nil || module.ServerID != server.ID {
 			continue
 		}
-		if !bluemapdiscovery.SameRendererNode(module.NodeID, server.NodeID) {
+		if !bluemapsetup.SameRendererNode(module.NodeID, server.NodeID) {
 			previousAssignment = true
 			continue
 		}
@@ -160,7 +161,8 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 	if startingID != "" && (currentModule == nil || currentModule.ID != startingID) {
 		return fail(connect.NewError(connect.CodeAborted, docker.ErrTransitionInFlight))
 	}
-	if currentModule != nil {
+	resuming := currentModule != nil && currentModule.ManagedBlueMapWebapp == storage.BlueMapWebappPending
+	if currentModule != nil && !resuming {
 		resp, convErr := s.blueMapResponse(ctx, currentModule)
 		release()
 		return true, resp, nil, convErr
@@ -227,6 +229,9 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 	if volErr != nil {
 		return fail(connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("derive read-only world mount: %w", volErr)))
 	}
+	if resuming && currentModule.VolumeOverrides != volumes {
+		return fail(connect.NewError(connect.CodeFailedPrecondition, errors.New("the pending BlueMap install belongs to a previous world or mount assignment")))
+	}
 	msg.Ports = bluemapdiscovery.ManagedPorts()
 	msg.VolumeOverrides = volumes
 	msg.CmdOverride = "-r -u -w"
@@ -243,7 +248,16 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 	// It is STAGED now and committed only after the module row persists; an
 	// existing operator config is preserved, never overwritten.
 	var stager *bluemapdiscovery.ManagedConfigStager
-	if msg.Metadata[blueMapReuseSignalKey] == "true" {
+	if resuming {
+		var stageErr error
+		stager, stageErr = bluemapdiscovery.ResumeManagedConfig(ctx, s.storageResolver, node, server, world)
+		if stageErr != nil {
+			if errors.Is(stageErr, bluemapdiscovery.ErrManagedConfigExists) {
+				return fail(connect.NewError(connect.CodeFailedPrecondition, stageErr))
+			}
+			return fail(blueMapConfigPrecondition(stageErr))
+		}
+	} else if msg.Metadata[blueMapReuseSignalKey] == "true" {
 		if err := bluemapdiscovery.CheckRetainedConfig(ctx, s.storageResolver, node, server); err != nil {
 			return fail(blueMapConfigPrecondition(err))
 		}
@@ -258,9 +272,9 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 	if msg.Metadata == nil {
 		msg.Metadata = make(map[string]string)
 	}
-	delete(msg.Metadata, bluemapdiscovery.ManagedWebappMetadataKey)
+	delete(msg.Metadata, bluemapsetup.ManagedWebappMetadataKey)
 	if stager != nil && stager.SeedsWebapp() {
-		msg.Metadata[bluemapdiscovery.ManagedWebappMetadataKey] = bluemapdiscovery.ManagedWebappRelease
+		msg.Metadata[bluemapsetup.ManagedWebappMetadataKey] = bluemapsetup.ManagedWebappRelease
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	msg.Metadata["bluemap_consent"] = "accepted"
@@ -282,10 +296,16 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 	var once sync.Once
 	var commitErr error
 	serverID, startImmediately := server.ID, msg.StartImmediately
+	seeded := stager != nil && stager.SeedsWebapp()
 	fin := func(ok bool, moduleID string) error {
 		once.Do(func() {
 			if ok && stager != nil {
 				commitErr = stager.Commit()
+			}
+			if ok && commitErr == nil && seeded {
+				completionCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				commitErr = s.store.CompleteManagedBlueMapWebapp(completionCtx, moduleID, serverID, server.NodeID)
 			}
 			if !ok || commitErr != nil {
 				// Rollback stays INSIDE the singleton lock so no racing caller
@@ -294,7 +314,7 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 				stager.Cleanup()
 				cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
-				if ok && commitErr != nil && moduleID != "" {
+				if ok && commitErr != nil && moduleID != "" && !seeded {
 					if deleteErr := s.store.DeleteModule(cleanupCtx, moduleID); deleteErr != nil && s.log != nil {
 						s.log.Error("managed BlueMap: rollback of module %s failed: %v", moduleID, deleteErr)
 					}
@@ -322,24 +342,32 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 		})
 		return commitErr
 	}
+	if resuming {
+		if err := fin(true, currentModule.ID); err != nil {
+			if errors.Is(err, bluemapdiscovery.ErrManagedConfigExists) {
+				return true, nil, nil, connect.NewError(connect.CodeFailedPrecondition, err)
+			}
+			return true, nil, nil, blueMapConfigPrecondition(err)
+		}
+		currentModule.ManagedBlueMapWebapp = storage.BlueMapWebappReady
+		resp, err := s.blueMapResponse(ctx, currentModule)
+		return true, resp, nil, err
+	}
 	return false, nil, fin, nil
 }
 
 // The request marker only selects the guarded installer. Persist it from
 // the server's decision, and retain that decision across metadata replacements.
-func blueMapModuleMetadata(requested map[string]string, managed bool, webapp string) map[string]string {
+func blueMapModuleMetadata(requested map[string]string, managed bool) map[string]string {
 	metadata := maps.Clone(requested)
 	delete(metadata, blueMapManagedSignalKey)
 	delete(metadata, blueMapReuseSignalKey)
-	delete(metadata, bluemapdiscovery.ManagedWebappMetadataKey)
+	delete(metadata, bluemapsetup.ManagedWebappMetadataKey)
 	if managed {
 		if metadata == nil {
 			metadata = make(map[string]string)
 		}
 		metadata[blueMapManagedSignalKey] = "true"
-		if webapp == bluemapdiscovery.ManagedWebappRelease {
-			metadata[bluemapdiscovery.ManagedWebappMetadataKey] = webapp
-		}
 	}
 	return metadata
 }
@@ -378,11 +406,14 @@ func (s *ModuleService) beginManagedBlueMapStart(ctx context.Context, module *st
 		transition.Release()
 		return nil, nil, rowReadError(ctx, s.log, err, "server", "renderer server not found")
 	}
-	if !bluemapdiscovery.SameRendererNode(current.NodeID, server.NodeID) {
+	if !bluemapsetup.SameRendererNode(current.NodeID, server.NodeID) {
 		return fail(connect.CodeFailedPrecondition, errors.New("the managed renderer belongs to a previous node assignment"))
 	}
-	if _, err := bluemapdiscovery.PrivateRendererNode(ctx, s.store, server.NodeID); err != nil {
+	if _, err := bluemapsetup.PrivateRendererNode(ctx, s.store, server.NodeID); err != nil {
 		return fail(connect.CodeFailedPrecondition, err)
+	}
+	if current.ManagedBlueMapWebapp == storage.BlueMapWebappPending {
+		return fail(connect.CodeFailedPrecondition, bluemapsetup.ErrManagedWebappPending)
 	}
 	return current, transition, nil
 }

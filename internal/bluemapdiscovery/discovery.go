@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/hostmount"
@@ -48,7 +49,7 @@ const (
 // Store is the narrow persisted-data seam used by discovery. *storage.Store
 // satisfies it; no new global state is introduced.
 type Store interface {
-	nodeStore
+	bluemapsetup.NodeStore
 	ListModulesByTemplate(ctx context.Context, templateID string) ([]*storage.Module, error)
 	GetServer(ctx context.Context, id string) (*storage.Server, error)
 	GetServerConfig(ctx context.Context, id string) (*storage.ServerConfig, error)
@@ -91,14 +92,14 @@ func (d *Discovery) FindRenderer(ctx context.Context, nodeID, serverID string) (
 	if d == nil || d.store == nil || d.pool == nil || d.resolver == nil || serverID == "" {
 		return nil, nil
 	}
-	nodeID = canonicalNode(nodeID)
+	nodeID = bluemapsetup.CanonicalNode(nodeID)
 	modules, err := d.store.ListModulesByTemplate(ctx, worldview.BuiltinBlueMapTemplateID)
 	if err != nil {
 		return nil, fmt.Errorf("list bluemap modules: %w", err)
 	}
 	var chosen *storage.Module
 	for _, m := range modules {
-		if m == nil || m.ServerID != serverID || !SameRendererNode(m.NodeID, nodeID) {
+		if m == nil || m.ServerID != serverID || !bluemapsetup.SameRendererNode(m.NodeID, nodeID) {
 			continue
 		}
 		// Idempotent installs mean one module per server; if an operator has
@@ -107,7 +108,7 @@ func (d *Discovery) FindRenderer(ctx context.Context, nodeID, serverID string) (
 			chosen = m
 		}
 	}
-	if chosen == nil {
+	if chosen == nil || chosen.ManagedBlueMapWebapp == storage.BlueMapWebappPending {
 		return nil, nil
 	}
 
@@ -115,10 +116,10 @@ func (d *Discovery) FindRenderer(ctx context.Context, nodeID, serverID string) (
 	if err != nil || server == nil || server.DataPath == "" {
 		return nil, fmt.Errorf("renderer server has no data path: %w", err)
 	}
-	if !SameRendererNode(server.NodeID, nodeID) {
+	if !bluemapsetup.SameRendererNode(server.NodeID, nodeID) {
 		return nil, nil
 	}
-	node, err := PrivateRendererNode(ctx, d.store, server.NodeID)
+	node, err := bluemapsetup.PrivateRendererNode(ctx, d.store, server.NodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -172,6 +173,9 @@ func (d *Discovery) FindRenderer(ctx context.Context, nodeID, serverID string) (
 		facts.ReadOnlyWorldMount = mount.ReadOnly
 		facts.MountVerified = mountMatches(identity, expectedWorldSource)
 	}
+	if bluemapsetup.UsesManagedWebapp(chosen) {
+		facts.MountVerified = facts.MountVerified && docker.ManagedBlueMapWebMountMatches(identity.Mounts, docker.ManagedBlueMapWebSource(server.DataPath))
+	}
 
 	if !facts.IdentityVerified || !facts.NetworkVerified || !facts.MountVerified || !hasWorldMount || facts.Lifecycle != worldview.ModuleRunning {
 		// Deliberately no webUp() and no config reads here: a failed/stopped or
@@ -224,20 +228,6 @@ func rendererBaseURL(identity *docker.ModuleRuntimeIdentity) string {
 	return "http://" + net.JoinHostPort(ip.String(), strconv.Itoa(bluemapWebPort))
 }
 
-// SameRendererNode compares recorded renderer owners. The legacy aliases
-// designate the same default controller daemon.
-func SameRendererNode(a, b string) bool {
-	a, b = canonicalNode(a), canonicalNode(b)
-	return a == b || (nodestorage.IsLegacyLocalNodeID(a) && nodestorage.IsLegacyLocalNodeID(b))
-}
-
-func canonicalNode(nodeID string) string {
-	if strings.TrimSpace(nodeID) == "" {
-		return "default"
-	}
-	return nodeID
-}
-
 func lifecycleFromState(state string) worldview.ModuleLifecycle {
 	switch strings.ToLower(state) {
 	case "running":
@@ -254,14 +244,17 @@ func lifecycleFromState(state string) worldview.ModuleLifecycle {
 // identityMatchesRuntime binds panel state to the exact container: module,
 // server, node and template labels plus the pinned, unprivileged image.
 func identityMatchesRuntime(module *storage.Module, serverID, nodeID string, runtime *docker.ModuleRuntimeIdentity) bool {
+	if bluemapsetup.ManagedWebappProvisionError(module) != nil {
+		return false
+	}
 	imageOK := runtime.Image == bluemapImageTag || runtime.Image == bluemapLegacyImageTag
-	if UsesManagedWebapp(module) {
-		imageOK = runtime.Image == ManagedWebappImage
+	if bluemapsetup.UsesManagedWebapp(module) {
+		imageOK = runtime.Image == bluemapsetup.ManagedWebappImage
 	}
 	return imageOK &&
 		runtime.ModuleID == module.ID &&
 		runtime.ServerID == serverID &&
-		SameRendererNode(runtime.NodeID, nodeID) &&
+		bluemapsetup.SameRendererNode(runtime.NodeID, nodeID) &&
 		runtime.TemplateID == worldview.BuiltinBlueMapTemplateID &&
 		!runtime.Privileged
 }

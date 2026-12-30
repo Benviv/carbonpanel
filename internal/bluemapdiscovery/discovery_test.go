@@ -341,7 +341,8 @@ func TestRuntimeGatesFixture(t *testing.T) {
 		t.Fatal("exact runtime identity must pass")
 	}
 	seeded := &storage.Module{ID: module.ID, ServerID: module.ServerID, NodeID: module.NodeID, TemplateID: module.TemplateID,
-		Metadata: map[string]string{"bluemap_managed": "true", "bluemap_webapp": "v5.29-jit"}}
+		ManagedBlueMapWebapp: storage.BlueMapWebappReady}
+	module.Metadata = map[string]string{"bluemap_managed": "true", "bluemap_webapp": "v5.29-jit"}
 	pinned := base()
 	pinned.Image = "ghcr.io/bluemap-minecraft/bluemap@sha256:bb49bfdef996c6fd9cf68c8c6a2b79189e6711fa90ae4d43cf22d81a6811301e"
 	if !identityMatchesRuntime(seeded, "srv-blue", "default", pinned) ||

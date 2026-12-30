@@ -2299,11 +2299,28 @@ func (s *Store) ListModulesByTemplate(ctx context.Context, templateID string) ([
 	return modules, err
 }
 
-// UpdateModule saves every column except PendingStartContainerID. Callers
-// outside the module lifecycle gate save rows they read earlier, which could
-// otherwise undo what a start recorded in between.
+// UpdateModule preserves the lifecycle fields that have dedicated writers.
+// A settings edit may save a row read before a start or seeded install completed.
 func (s *Store) UpdateModule(ctx context.Context, module *Module) error {
-	return s.db.WithContext(ctx).Omit("PendingStartContainerID").Save(module).Error
+	return s.db.WithContext(ctx).Omit("PendingStartContainerID", "ManagedBlueMapWebapp").Save(module).Error
+}
+
+const (
+	BlueMapWebappPending = "pending-v5.29-jit"
+	BlueMapWebappReady   = "v5.29-jit"
+)
+
+// CompleteManagedBlueMapWebapp advances only the empty-container row for the
+// exact server assignment held by the managed installer.
+func (s *Store) CompleteManagedBlueMapWebapp(ctx context.Context, id, serverID, nodeID string) error {
+	result := s.db.WithContext(ctx).Model(&Module{}).
+		Where("id = ? AND server_id = ? AND node_id = ? AND template_id = ? AND container_id = ? AND managed_bluemap_webapp = ?",
+			id, serverID, nodeID, "builtin-bluemap", "", BlueMapWebappPending).
+		Update("managed_bluemap_webapp", BlueMapWebappReady)
+	if result.Error == nil && result.RowsAffected != 1 {
+		return fmt.Errorf("managed BlueMap install changed before webapp completion")
+	}
+	return result.Error
 }
 
 // UpdateModuleStartState saves only what a lifecycle action decides, so it keeps

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 )
@@ -114,7 +115,69 @@ func TestManagedWebappRefusesConcurrentWebrootAndCanRetry(t *testing.T) {
 	if err := retry.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyManagedWebapp(root); err != nil {
+	if err := bluemapsetup.VerifyManagedWebapp(root); err != nil {
 		t.Fatal(err)
+	}
+}
+func TestInterruptedManagedWebappResumesExactStagedFiles(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	resolver := nodestorage.NewResolver(nil)
+	node := nodestorage.LocalNode()
+	server := &storage.Server{ID: "srv-a", DataPath: root}
+	initial, err := StageManagedConfig(ctx, resolver, node, server, managedFactsFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := initial.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	_ = initial.Close()
+
+	// Model an interruption after some web assets were published but before
+	// the entry page and the last locale reached their destinations.
+	web := filepath.Join(root, "modules", "bluemap", "web")
+	index := filepath.Join(web, "index.html")
+	untouched := filepath.Join(web, "assets", "index-BA9KJ4pi.js")
+	before, err := os.Stat(untouched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, missing := range []string{index, filepath.Join(web, "lang", "en.conf")} {
+		if err := os.Remove(missing); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unknown := filepath.Join(web, "custom.html")
+	writeFixture(t, unknown, "operator page")
+	finish := func() error {
+		t.Helper()
+		resumed, err := ResumeManagedConfig(ctx, resolver, node, server, managedFactsFixture())
+		if err != nil {
+			return err
+		}
+		defer func() { _ = resumed.Close() }()
+		return resumed.Commit()
+	}
+	if err := finish(); !errors.Is(err, ErrManagedConfigExists) {
+		t.Fatalf("resume accepted an operator file: %v", err)
+	}
+	if raw, err := os.ReadFile(unknown); err != nil || string(raw) != "operator page" {
+		t.Fatalf("operator file changed: %q, %v", raw, err)
+	}
+	if _, err := os.Stat(index); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed resume published index.html: %v", err)
+	}
+	if err := os.Remove(unknown); err != nil {
+		t.Fatal(err)
+	}
+	if err := finish(); err != nil {
+		t.Fatal(err)
+	}
+	if err := bluemapsetup.VerifyManagedWebapp(root); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.Stat(untouched); err != nil || !os.SameFile(before, after) {
+		t.Fatalf("resume replaced an already-verified asset: %v", err)
 	}
 }

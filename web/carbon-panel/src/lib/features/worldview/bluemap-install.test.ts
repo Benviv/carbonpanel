@@ -137,6 +137,22 @@ test('new install records consent and uses existing ModuleService create flow', 
 	assert.equal(req?.restartAfterInit, false);
 });
 
+test('retries setup with renewed consent when the managed renderer is still pending', async () => {
+	const rpc = new FakeRpc();
+	rpc.modules = [
+		create(ModuleSchema, {
+			id: 'pending-mod',
+			serverId: 'srv-blue',
+			templateId: BLUEMAP_TEMPLATE_ID,
+			metadata: { bluemap_webapp: 'pending-v5.29-jit' }
+		})
+	];
+	const result = await installBlueMap(rpc, 'srv-blue', consent);
+	assert.equal(result.outcome, 'installed');
+	assert.equal(rpc.createCalls.length, 1);
+	assert.equal(rpc.createCalls[0]?.metadata.bluemap_consent_accepted, 'true');
+});
+
 test('consent is non-bypassable and performs no RPC', async () => {
 	const rpc = new FakeRpc();
 	let threw = false;

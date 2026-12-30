@@ -18,7 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/athNdev/carbon-panel/internal/bluemapdiscovery"
+	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	"github.com/athNdev/carbon-panel/internal/command"
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
@@ -339,6 +339,9 @@ func (m *Manager) createAndStartModule(ctx context.Context, moduleID string, sta
 	if err != nil {
 		return fmt.Errorf("failed to get module: %w", err)
 	}
+	if err := bluemapsetup.ManagedWebappProvisionError(module); err != nil {
+		return err
+	}
 
 	template, err := m.store.GetModuleTemplate(ctx, module.TemplateID)
 	if err != nil {
@@ -356,13 +359,13 @@ func (m *Manager) createAndStartModule(ctx context.Context, moduleID string, sta
 		return fmt.Errorf("failed to get server: %w", err)
 	}
 
-	if bluemapdiscovery.UsesManagedWebapp(module) {
+	if bluemapsetup.UsesManagedWebapp(module) {
 		if err := m.verifyManagedBlueMapWebapp(ctx, module, server); err != nil {
 			module.Status = storage.ModuleStatusError
 			return errors.Join(err, m.store.UpdateModuleStartState(ctx, module))
 		}
 		effectiveTemplate := *template
-		effectiveTemplate.DockerImage = bluemapdiscovery.ManagedWebappImage
+		effectiveTemplate.DockerImage = bluemapsetup.ManagedWebappImage
 		template = &effectiveTemplate
 	}
 
@@ -523,7 +526,10 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 }
 
 func (m *Manager) verifyManagedBlueMapWebapp(ctx context.Context, module *storage.Module, server *storage.Server) error {
-	if !bluemapdiscovery.UsesManagedWebapp(module) {
+	if err := bluemapsetup.ManagedWebappProvisionError(module); err != nil {
+		return err
+	}
+	if !bluemapsetup.UsesManagedWebapp(module) {
 		return nil
 	}
 	if server == nil {
@@ -533,13 +539,16 @@ func (m *Manager) verifyManagedBlueMapWebapp(ctx context.Context, module *storag
 			return fmt.Errorf("failed to get the managed BlueMap server: %w", err)
 		}
 	}
-	if !bluemapdiscovery.SameRendererNode(module.NodeID, server.NodeID) {
+	if !bluemapsetup.SameRendererNode(module.NodeID, server.NodeID) {
 		return errors.New("the managed renderer belongs to a previous node assignment")
 	}
-	if _, err := bluemapdiscovery.PrivateRendererNode(ctx, m.store, server.NodeID); err != nil {
+	if _, err := bluemapsetup.PrivateRendererNode(ctx, m.store, server.NodeID); err != nil {
 		return err
 	}
-	return bluemapdiscovery.VerifyManagedWebapp(server.DataPath)
+	if err := docker.ValidateManagedBlueMapWebOverride(module.VolumeOverrides, server.DataPath); err != nil {
+		return err
+	}
+	return bluemapsetup.VerifyManagedWebapp(server.DataPath)
 }
 
 // routeServer returns the server whose hostname the module's proxy route uses,

@@ -50,32 +50,6 @@ var (
 	ErrManagedUnsupported     = errors.New("bluemap managed install: unsupported world storage or dimension")
 )
 
-type nodeStore interface {
-	GetNode(ctx context.Context, id string) (*storage.Node, error)
-}
-
-// PrivateRendererNode resolves the controller-local storage identity shared by
-// managed installation and private discovery. Registered nodes use the same
-// persisted locality marker as node-owned storage. A host or IP alone is not
-// evidence of ownership.
-func PrivateRendererNode(ctx context.Context, store nodeStore, nodeID string) (nodestorage.NodeInfo, error) {
-	if nodestorage.IsLegacyLocalNodeID(nodeID) {
-		return nodestorage.LocalNode(), nil
-	}
-	node, err := store.GetNode(ctx, nodeID)
-	if err != nil || node == nil {
-		return nodestorage.NodeInfo{}, errors.New("the renderer's Docker node ownership could not be verified")
-	}
-	info := node.StorageInfo()
-	if !info.IsLocal {
-		return nodestorage.NodeInfo{}, errors.New("private BlueMap discovery is unavailable on a remote node; configure an explicit node-local world_view endpoint instead")
-	}
-	if !node.Enabled {
-		return nodestorage.NodeInfo{}, errors.New("the renderer's local Docker node is disabled")
-	}
-	return info, nil
-}
-
 // InspectManagedWorld reads the ACTUAL world folder for the server's canonical
 // level name and derives deterministic per-dimension map facts. Only the data
 // root of this server is accessible; all reads are bounded by the accessor.
@@ -198,8 +172,10 @@ type ManagedConfigStager struct {
 	dataRoot  string
 	stageDir  string
 	staged    map[string]string // target rel -> staged rel
+	desired   map[string][]byte
 	committed []string
 	webapp    []bluemapweb.File
+	resume    bool
 }
 
 // SeedsWebapp reports whether this fresh install will use the verified webapp.
@@ -210,6 +186,16 @@ func (s *ManagedConfigStager) SeedsWebapp() bool { return len(s.webapp) != 0 }
 // is not an identical managed file is refused and preserved. Idempotent retries
 // of the same managed config are a no-op.
 func StageManagedConfig(ctx context.Context, resolver *nodestorage.Resolver, node nodestorage.NodeInfo, server *storage.Server, facts ManagedWorldFacts) (*ManagedConfigStager, error) {
+	return stageManagedConfig(ctx, resolver, node, server, facts, false)
+}
+
+// ResumeManagedConfig completes a pending server-owned install. Files that
+// survived the interrupted attempt are reused only when they match exactly.
+func ResumeManagedConfig(ctx context.Context, resolver *nodestorage.Resolver, node nodestorage.NodeInfo, server *storage.Server, facts ManagedWorldFacts) (*ManagedConfigStager, error) {
+	return stageManagedConfig(ctx, resolver, node, server, facts, true)
+}
+
+func stageManagedConfig(ctx context.Context, resolver *nodestorage.Resolver, node nodestorage.NodeInfo, server *storage.Server, facts ManagedWorldFacts, resume bool) (*ManagedConfigStager, error) {
 	if resolver == nil || !node.IsLocal || server == nil || facts.Level == "" || len(facts.Dimensions) == 0 {
 		return nil, ErrManagedUnsupported
 	}
@@ -231,13 +217,18 @@ func StageManagedConfig(ctx context.Context, resolver *nodestorage.Resolver, nod
 	if err != nil {
 		return nil, fmt.Errorf("open server data: %w", err)
 	}
-	stager := &ManagedConfigStager{accessor: accessor, dataRoot: server.DataPath, staged: make(map[string]string)}
+	stager := &ManagedConfigStager{accessor: accessor, dataRoot: server.DataPath, staged: make(map[string]string), desired: desired, resume: resume}
 	ok := false
 	defer func() {
 		if !ok {
 			_ = accessor.Close()
 		}
 	}()
+	if resume {
+		if err := checkConfigResume(accessor, desired); err != nil {
+			return nil, err
+		}
+	}
 
 	stageDir := "modules/bluemap/.managed-stage-" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	if !plainComponent(path.Base(stageDir)) {
@@ -277,6 +268,29 @@ func StageManagedConfig(ctx context.Context, resolver *nodestorage.Resolver, nod
 	return stager, nil
 }
 
+func checkConfigResume(accessor managedAccessor, desired map[string][]byte) error {
+	const config = "modules/bluemap/config"
+	for _, dir := range []string{config, config + "/maps"} {
+		entries, err := accessor.ReadDir(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			rel := dir + "/" + entry.Name()
+			if entry.IsDir() && rel == config+"/maps" {
+				continue
+			}
+			if _, ok := desired[rel]; !ok || !entry.Type().IsRegular() {
+				return fmt.Errorf("%w: %s", ErrManagedConfigExists, rel)
+			}
+		}
+	}
+	return nil
+}
+
 // Commit moves staged files into their live paths. On any failure it removes
 // every file it created so no partial config remains.
 func (s *ManagedConfigStager) Commit() error {
@@ -291,7 +305,7 @@ func (s *ManagedConfigStager) Commit() error {
 		s.Cleanup()
 		return fmt.Errorf("injected managed config commit failure: %w", err)
 	}
-	if s.SeedsWebapp() {
+	if s.SeedsWebapp() && !s.resume {
 		fresh, err := managedWebappTargetFresh(s.dataRoot)
 		if err != nil || !fresh {
 			s.Cleanup()
@@ -305,26 +319,51 @@ func (s *ManagedConfigStager) Commit() error {
 		s.Cleanup()
 		return fmt.Errorf("create BlueMap config dirs: %w", err)
 	}
+	var seedRoot *os.Root
+	if s.SeedsWebapp() {
+		var err error
+		seedRoot, err = os.OpenRoot(s.dataRoot)
+		if err != nil {
+			s.Cleanup()
+			return err
+		}
+		defer func() { _ = seedRoot.Close() }()
+	}
 	for rel, staged := range s.staged {
 		// No-clobber promotion: a config created after staging (by an operator
 		// or another writer) is preserved instead of being replaced.
 		if _, statErr := s.accessor.Stat(rel); statErr == nil {
 			existing, readErr := s.accessor.ReadFile(rel)
-			if readErr != nil || !bytes.Contains(existing, []byte(managedConfigMarker)) {
+			if readErr != nil || !bytes.Equal(existing, s.desired[rel]) {
 				s.Cleanup()
 				return fmt.Errorf("%w: target appeared before commit: %s", ErrManagedConfigExists, rel)
 			}
 			// Identical managed file: leave it in place, nothing to promote.
 			continue
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			s.Cleanup()
+			return fmt.Errorf("inspect BlueMap config target %s: %w", rel, statErr)
 		}
-		if err := s.accessor.Rename(staged, rel); err != nil {
+		var err error
+		if seedRoot != nil {
+			err = seedRoot.Link(staged, rel)
+		} else {
+			err = s.accessor.Rename(staged, rel)
+		}
+		if err != nil {
 			s.Cleanup()
 			return fmt.Errorf("commit BlueMap config %s: %w", rel, err)
 		}
 		s.committed = append(s.committed, rel)
+		if seedRoot != nil {
+			if data, err := s.accessor.ReadFile(rel); err != nil || !bytes.Equal(data, s.desired[rel]) {
+				s.Cleanup()
+				return fmt.Errorf("managed BlueMap config changed during commit: %s", rel)
+			}
+		}
 	}
 	if s.SeedsWebapp() {
-		if err := placeManagedWebapp(s.dataRoot, s.webapp); err != nil {
+		if err := placeManagedWebapp(seedRoot, s.stageDir+"/webapp", s.webapp, s.resume); err != nil {
 			s.Cleanup()
 			return fmt.Errorf("commit managed BlueMap webapp: %w", err)
 		}
@@ -345,13 +384,25 @@ func (s *ManagedConfigStager) Cleanup() {
 	if s == nil || s.accessor == nil {
 		return
 	}
-	if s.stageDir != "" {
-		_ = s.accessor.RemoveAll(s.stageDir)
-	}
 	for _, rel := range s.committed {
-		if data, err := s.accessor.ReadFile(rel); err == nil && bytes.Contains(data, []byte(managedConfigMarker)) {
+		data, err := s.accessor.ReadFile(rel)
+		if err != nil {
+			continue
+		}
+		if s.SeedsWebapp() {
+			staged := s.staged[rel]
+			current, currentErr := s.accessor.Stat(rel)
+			original, originalErr := s.accessor.Stat(staged)
+			if currentErr != nil || originalErr != nil || !os.SameFile(current, original) || !bytes.Equal(data, s.desired[rel]) {
+				continue
+			}
+		}
+		if bytes.Contains(data, []byte(managedConfigMarker)) {
 			_ = s.accessor.Remove(rel)
 		}
+	}
+	if s.stageDir != "" {
+		_ = s.accessor.RemoveAll(s.stageDir)
 	}
 	s.committed = nil
 	s.staged = nil
@@ -391,7 +442,7 @@ func ManagedVolumes(server *storage.Server, level string) (string, error) {
 		{Source: base + "/config", Target: "/app/config", CreateDir: true},
 		{Source: data + "/" + level, Target: managedWorldRoot, ReadOnly: true},
 		{Source: base + "/data", Target: "/app/data", CreateDir: true},
-		{Source: base + "/web", Target: "/app/web", CreateDir: true},
+		{Source: docker.ManagedBlueMapWebSource(server.DataPath), Target: "/app/web", CreateDir: true},
 		// BlueMap downloads Mojang client resources into ./bluemap relative to
 		// its working directory. The module root filesystem is deliberately
 		// read-only, so without a panel-owned writable mount the renderer exits

@@ -23,6 +23,7 @@ import (
 
 	"github.com/athNdev/carbon-panel/internal/auth"
 	"github.com/athNdev/carbon-panel/internal/bluemapdiscovery"
+	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
@@ -345,9 +346,8 @@ func TestBuiltinBlueMapManagedActionIsolatedFromGenericCreate(t *testing.T) {
 	}
 }
 
-// An injected config-commit failure must delete the just-persisted module row
-// while the singleton lock is still held, so no racing caller can adopt a
-// half-installed module. A later retry succeeds cleanly with exactly one row.
+// A failed seeded install keeps its server-owned reservation. A regular start
+// cannot use it until the same managed request completes the files.
 func TestBuiltinBlueMapCommitFailureRollbackAndRetry(t *testing.T) {
 	ctx := auth.WithUser(context.Background(), &auth.AuthenticatedUser{ID: "admin-1", Roles: []string{"admin"}})
 	store, dataRoot := blueMapFixtureStore(t, ctx, "srv-retry", "default", "actual_world")
@@ -372,8 +372,12 @@ func TestBuiltinBlueMapCommitFailureRollbackAndRetry(t *testing.T) {
 		t.Fatalf("commit failure should surface as internal error, got %v", err)
 	}
 	modules, _ := store.ListModulesByTemplate(ctx, blueMapTemplateID)
-	if len(modules) != 0 {
-		t.Fatalf("failed install left %d adoptable module rows", len(modules))
+	if len(modules) != 1 || modules[0].ManagedBlueMapWebapp != storage.BlueMapWebappPending || modules[0].ContainerID != "" {
+		t.Fatalf("failed install did not retain exactly one pending reservation: %v", modules)
+	}
+	reservedID := modules[0].ID
+	if _, err := svc.StartModule(ctx, connect.NewRequest(&v1.StartModuleRequest{Id: reservedID})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("pending install must refuse a normal start: %v", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(dataRoot, "modules", "bluemap", "config", "core.conf")); !os.IsNotExist(statErr) {
 		t.Fatalf("failed install left committed config behind: %v", statErr)
@@ -384,11 +388,14 @@ func TestBuiltinBlueMapCommitFailureRollbackAndRetry(t *testing.T) {
 		t.Fatalf("retry after rollback should succeed: %v", err)
 	}
 	modules, _ = store.ListModulesByTemplate(ctx, blueMapTemplateID)
-	if len(modules) != 1 {
-		t.Fatalf("retry persisted %d modules, want 1", len(modules))
+	if len(modules) != 1 || modules[0].ID != reservedID || modules[0].ManagedBlueMapWebapp != storage.BlueMapWebappReady {
+		t.Fatalf("retry did not finish the original pending reservation: %v", modules)
 	}
 	if _, err := os.Stat(filepath.Join(dataRoot, "modules", "bluemap", "config", "core.conf")); err != nil {
 		t.Fatalf("retry did not write config: %v", err)
+	}
+	if err := bluemapsetup.VerifyManagedWebapp(dataRoot); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -872,6 +879,12 @@ func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 				return err
 			}
 			if tc.wantModuleStatus == storage.ModuleStatusRunning {
+				for _, mounted := range []string{"[]", `[{"source":"/tmp/elsewhere","target":"/app/web"}]`} {
+					_, err := client.UpdateModule(ctx, connect.NewRequest(&v1.UpdateModuleRequest{Id: moduleID, VolumeOverrides: &mounted}))
+					if connect.CodeOf(err) != connect.CodeFailedPrecondition || creates.Load() != 1 {
+						t.Fatalf("unsafe seeded webroot change reached reconciliation: %v", err)
+					}
+				}
 				if err := updateMemory(768); err != nil {
 					t.Fatal(err)
 				}

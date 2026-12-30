@@ -195,7 +195,11 @@ and evidence limits.
 
 For fresh managed installs, Carbon Panel verifies and seeds the bundled webapp
 into `modules/bluemap/web` before creating the renderer. The seed writes the
-entry page last. The renderer is pinned to the v5.29 multiarchitecture image
+entry page last using same-filesystem links from the verified staging files.
+An interrupted setup stays pending. Repeat Install BlueMap from World View to
+complete the same authorized setup. The installer verifies files that survived
+and fills missing files. A conflicting operator file must be retained. The
+renderer is pinned to the v5.29 multiarchitecture image
 index `sha256:bb49bfdef996c6fd9cf68c8c6a2b79189e6711fa90ae4d43cf22d81a6811301e`.
 The normal BlueMap command preserves those web files while generating the map
 settings and terrain. The same seed persists across module restarts and container
