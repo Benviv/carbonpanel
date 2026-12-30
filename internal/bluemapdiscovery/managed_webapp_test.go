@@ -12,11 +12,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/third_party/bluemapweb"
 )
 
 func TestFreshManagedInstallSeedsVerifiedWebapp(t *testing.T) {
@@ -93,6 +95,103 @@ func TestFreshManagedInstallRefusesUnlinkableConfigMountsBeforeReservation(t *te
 			entries, err := os.ReadDir(dir)
 			if err != nil || len(entries) != 0 {
 				t.Fatalf("probing the existing mount left files: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestManagedWebappRecoversInterruptedTargetLinkProbes(t *testing.T) {
+	for _, tc := range []struct {
+		dir   string
+		stage func(context.Context, *nodestorage.Resolver, nodestorage.NodeInfo, *storage.Server, ManagedWorldFacts) (*ManagedConfigStager, error)
+	}{
+		{"config/maps", StageManagedConfig},
+		{"web/assets", ResumeManagedConfig},
+	} {
+		t.Run(tc.dir, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join("modules", "bluemap", filepath.FromSlash(tc.dir))
+			if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			original := managedWebappProbeRemove
+			var probe string
+			managedWebappProbeRemove = func(root *os.Root, name string) error {
+				if filepath.Dir(filepath.FromSlash(name)) == dir {
+					probe = name
+					return errors.New("injected unlink failure after creating target hard link")
+				}
+				return original(root, name)
+			}
+			defer func() { managedWebappProbeRemove = original }()
+			ctx, node, resolver := context.Background(), nodestorage.LocalNode(), nodestorage.NewResolver(nil)
+			server := &storage.Server{ID: "srv-a", DataPath: root}
+			stager, err := tc.stage(ctx, resolver, node, server, managedFactsFixture())
+			if stager != nil || err == nil || probe == "" {
+				t.Fatalf("target probe unlink failure was not retained: %v, %v, %q", stager, err, probe)
+			}
+			stage := strings.TrimSuffix(filepath.Base(probe), managedWebappProbeSuffix)
+			source := filepath.Join(root, "modules", "bluemap", stage, "webapp", "index.html")
+			originalInfo, sourceErr := os.Lstat(source)
+			probeInfo, probeErr := os.Lstat(filepath.Join(root, filepath.FromSlash(probe)))
+			if sourceErr != nil || probeErr != nil || !os.SameFile(originalInfo, probeInfo) {
+				t.Fatalf("failure discarded the ownership proof: %v, %v", sourceErr, probeErr)
+			}
+			managedWebappProbeRemove = original
+			stager, err = tc.stage(ctx, resolver, node, server, managedFactsFixture())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = stager.Close() }()
+			if !stager.SeedsWebapp() {
+				t.Fatal("the repaired target was mistaken for retained operator configuration")
+			}
+			if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(probe))); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("owned target probe survived retry: %v", err)
+			}
+			if err := stager.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			if err := bluemapsetup.VerifyManagedWebapp(root); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestManagedWebappProbeRecoveryPreservesOperatorLookalikes(t *testing.T) {
+	files, err := bluemapweb.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, contents string
+		shareInode     bool
+	}{
+		{"pinned bytes on a different inode", string(files[len(files)-1].Data), false},
+		{"same inode with altered source bytes", "operator data", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			stage := managedStagePrefix + strings.Repeat("a", 32)
+			source := filepath.Join(root, "modules", "bluemap", stage, "webapp", "index.html")
+			target := filepath.Join(root, "modules", "bluemap", "config", "maps", stage+managedWebappProbeSuffix)
+			writeFixture(t, source, tc.contents)
+			if tc.shareInode {
+				if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Link(source, target); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeFixture(t, target, tc.contents)
+			}
+			if err := recoverManagedWebappProbes(root); err != nil {
+				t.Fatal(err)
+			}
+			if raw, err := os.ReadFile(target); err != nil || string(raw) != tc.contents {
+				t.Fatalf("operator lookalike changed: %v", err)
 			}
 		})
 	}

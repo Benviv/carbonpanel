@@ -246,6 +246,12 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 		if err != nil {
 			return fail(connect.NewError(connect.CodeFailedPrecondition, err))
 		}
+		if msg.StartImmediately && currentModule.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingContainer {
+			if err := s.store.RequestManagedBlueMapFirstStart(ctx, currentModule.ID); err != nil {
+				return fail(connect.NewError(connect.CodeInternal, err))
+			}
+			currentModule.ManagedBlueMapWebapp = storage.BlueMapWebappAwaitingStart
+		}
 		if id != "" {
 			if err := s.store.UpdateModuleContainerID(ctx, currentModule.ID, id); err != nil {
 				return fail(connect.NewError(connect.CodeInternal, fmt.Errorf("record the existing managed BlueMap container: %w", err)))
@@ -257,11 +263,6 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 				release()
 				return true, resp, nil, err
 			}
-		} else if msg.StartImmediately && currentModule.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingContainer {
-			if err := s.store.RequestManagedBlueMapFirstStart(ctx, currentModule.ID); err != nil {
-				return fail(connect.NewError(connect.CodeInternal, err))
-			}
-			currentModule.ManagedBlueMapWebapp = storage.BlueMapWebappAwaitingStart
 		}
 	}
 	msg.Ports = bluemapdiscovery.ManagedPorts()

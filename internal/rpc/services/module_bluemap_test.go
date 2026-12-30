@@ -419,7 +419,7 @@ func TestManagedBlueMapFirstContainerRecovery(t *testing.T) {
 	const moduleID, serverID = "managed-first-blue", "srv-first-blue"
 	const conflictID, freshID = "conflicting-renderer-id", "new-seeded-renderer-id"
 	for _, mode := range []string{"interrupted first create", "already created but unrecorded", "owned conflicting container", "foreign conflicting container",
-		"first start unrecorded", "first start recorded", "first start already running"} {
+		"first start unrecorded", "first start recorded", "first start already running", "first start newly authorized"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := auth.WithUser(context.Background(), &auth.AuthenticatedUser{ID: "admin-1", Roles: []string{"admin"}})
 			store, root := blueMapFixtureStore(t, ctx, serverID, "default", "actual_world")
@@ -460,10 +460,11 @@ func TestManagedBlueMapFirstContainerRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			startPending := strings.HasPrefix(mode, "first start ")
-			if err := store.CompleteManagedBlueMapWebapp(ctx, moduleID, serverID, "default", startPending); err != nil {
+			initiallyRequestedStart := startPending && mode != "first start newly authorized"
+			if err := store.CompleteManagedBlueMapWebapp(ctx, moduleID, serverID, "default", initiallyRequestedStart); err != nil {
 				t.Fatal(err)
 			}
-			if startPending && mode != "first start unrecorded" {
+			if initiallyRequestedStart && mode != "first start unrecorded" {
 				if err := store.UpdateModuleContainerID(ctx, moduleID, conflictID); err != nil {
 					t.Fatal(err)
 				}
@@ -567,8 +568,10 @@ func TestManagedBlueMapFirstContainerRecovery(t *testing.T) {
 				if _, err := svc.CreateModule(ctx, request(true, true)); connect.CodeOf(err) != connect.CodePermissionDenied {
 					t.Fatalf("first-start retry bypassed start authorization: %v", err)
 				}
-				if _, err := svc.CreateModule(ctx, request(false, true)); err != nil || starts.Load() != 0 {
-					t.Fatalf("explicit false unexpectedly requested the pending start: %v", err)
+				if initiallyRequestedStart {
+					if _, err := svc.CreateModule(ctx, request(false, true)); err != nil || starts.Load() != 0 {
+						t.Fatalf("explicit false unexpectedly requested the pending start: %v", err)
+					}
 				}
 				svc.enforcer = fakeModuleAuthorizer{allowCreate: true, allowStart: true}
 				if _, err := svc.CreateModule(ctx, request(true, false)); connect.CodeOf(err) != connect.CodeInvalidArgument {

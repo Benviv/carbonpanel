@@ -30,8 +30,9 @@ folder from that pair. The installer preserves retained config files.
 
 Fresh managed installs seed one checksum-verified webapp into an absent webroot
 and publish `index.html` last. Staging and existing target directories must
-support exclusive hard links. Server-owned phases resume verified files and
-first container creation or start with renewed authorization. Once setup
+support exclusive hard links. Interrupted link probes are removed only with
+matching staged inode and pinned index bytes. Server-owned phases resume
+verified files and first container creation or start with renewed authorization. Once setup
 settles, clearing the container ID does not reopen the first-install phase.
 World View offers recovery from the scoped ModuleService projection. A created
 first container without a lifecycle transition is stopped, so a crash does not

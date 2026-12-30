@@ -11,7 +11,9 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	"github.com/athNdev/carbon-panel/third_party/bluemapweb"
@@ -22,6 +24,16 @@ var ErrManagedWebappPublication = errors.New("fresh managed BlueMap requires a s
 // This seam lets a regression test exercise an unsupported filesystem without
 // mounting test-owned filesystems in the production process.
 var managedWebappLink = (*os.Root).Link
+var managedWebappProbeRemove = (*os.Root).Remove
+
+const managedWebappProbeSuffix = ".link-probe"
+
+var managedWebappProbeName = regexp.MustCompile(`^` + regexp.QuoteMeta(managedStagePrefix) + `[a-f0-9]{32}` + regexp.QuoteMeta(managedWebappProbeSuffix) + `$`)
+
+var managedWebappPublicationTargets = []string{
+	bluemapsetup.ModulePath + "/config", bluemapsetup.ModulePath + "/config/maps",
+	bluemapsetup.WebPath, bluemapsetup.WebPath + "/assets", bluemapsetup.WebPath + "/lang",
+}
 
 // stageManagedWebapp checks freshness in the same server root used for the
 // config transaction. An operator's existing config layout or webroot remains
@@ -49,23 +61,22 @@ func (s *ManagedConfigStager) stageManagedWebapp(dataRoot string) error {
 	defer func() { _ = root.Close() }()
 	// Try the exact operation on the private staging filesystem before the
 	// installer reserves a row or publishes configuration or web assets.
-	if err := probeManagedWebappPublication(root, s.stageDir); err != nil {
+	if err := s.probeManagedWebappPublication(root); err != nil {
 		return err
 	}
 	s.webapp = files
 	return nil
 }
 
-func probeManagedWebappPublication(root *os.Root, stageDir string) error {
-	source := stageDir + "/webapp/index.html"
+func (s *ManagedConfigStager) probeManagedWebappPublication(root *os.Root) error {
+	source := s.stageDir + "/webapp/index.html"
 	sourceInfo, err := root.Lstat(source)
 	if err != nil {
 		return err
 	}
 	// Existing target directories can be separate mounts. Probe each one in
 	// place. A missing directory will be made under the qualified ancestor.
-	for _, dir := range []string{stageDir, bluemapsetup.ModulePath + "/config", bluemapsetup.ModulePath + "/config/maps",
-		bluemapsetup.WebPath, bluemapsetup.WebPath + "/assets", bluemapsetup.WebPath + "/lang"} {
+	for _, dir := range append([]string{s.stageDir}, managedWebappPublicationTargets...) {
 		info, err := root.Lstat(dir)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -76,16 +87,113 @@ func probeManagedWebappPublication(root *os.Root, stageDir string) error {
 		if !info.IsDir() {
 			return fmt.Errorf("%w: invalid publication directory %s", ErrManagedWebappPublication, dir)
 		}
-		probe := path.Join(dir, path.Base(stageDir)+".link-probe")
+		probe := path.Join(dir, path.Base(s.stageDir)+managedWebappProbeSuffix)
 		if err := managedWebappLink(root, source, probe); err != nil {
 			return fmt.Errorf("%w: %s: %v", ErrManagedWebappPublication, dir, err)
 		}
+		// Retain the source inode if reporting failure after publishing a
+		// probe. A later retry needs it to distinguish our file from an
+		// unrelated file at the same name in a target directory.
+		s.keepProbeSource = true
 		if current, err := root.Lstat(probe); err != nil || !os.SameFile(sourceInfo, current) {
 			return fmt.Errorf("managed link probe changed in %s", dir)
 		}
-		if err := root.Remove(probe); err != nil {
+		if err := managedWebappProbeRemove(root, probe); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("remove managed link probe from %s: %w", dir, err)
 		}
+		s.keepProbeSource = false
+	}
+	return nil
+}
+
+// recoverManagedWebappProbes runs before either freshness check. A probe is
+// owned only if its generated name references an existing confined staging
+// directory, its source index matches the pinned bytes, and it shares that
+// exact inode. Operator lookalikes stay where they were found.
+func recoverManagedWebappProbes(dataRoot string) error {
+	root, err := os.OpenRoot(dataRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	for _, dir := range managedWebappPublicationTargets {
+		parent, err := root.Lstat(path.Dir(dir))
+		if errors.Is(err, os.ErrNotExist) || (err == nil && !parent.IsDir()) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		info, err := root.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			continue
+		}
+		entries, err := fs.ReadDir(root.FS(), dir)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if entry.Type().IsRegular() && managedWebappProbeName.MatchString(entry.Name()) {
+				if err := removeOwnedWebappProbe(root, dir, entry.Name()); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func removeOwnedWebappProbe(root *os.Root, dir, name string) error {
+	stage := path.Join(bluemapsetup.ModulePath, strings.TrimSuffix(name, managedWebappProbeSuffix))
+	webapp := stage + "/webapp"
+	for _, ancestor := range []string{stage, webapp} {
+		info, err := root.Lstat(ancestor)
+		if errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	probe := path.Join(dir, name)
+	linkInfo, err := root.Lstat(probe)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	source := webapp + "/index.html"
+	sourceInfo, err := root.Lstat(source)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !linkInfo.Mode().IsRegular() || !sourceInfo.Mode().IsRegular() || !os.SameFile(linkInfo, sourceInfo) {
+		return nil
+	}
+	files, err := bluemapweb.Files()
+	if err != nil {
+		return err
+	}
+	index := files[len(files)-1]
+	index.Name = source
+	if bluemapsetup.VerifyFile(root, index) != nil {
+		return nil
+	}
+	if current, err := root.Lstat(probe); err != nil || !os.SameFile(sourceInfo, current) {
+		return nil
+	}
+	if err := managedWebappProbeRemove(root, probe); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }

@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
@@ -110,6 +111,7 @@ func InspectManagedWorld(ctx context.Context, resolver *nodestorage.Resolver, no
 }
 
 const managedConfigMarker = "# Managed by Carbon Panel (OSS-388)."
+const managedStagePrefix = ".managed-stage-"
 
 // ErrManagedConfigExists means a pre-existing/operator config was found. It is
 // preserved verbatim; the managed installer never overwrites it.
@@ -167,14 +169,15 @@ var (
 // ManagedConfigStager holds staged files inside the server data root until the
 // caller commits. Cleanup rolls back both staged and already-committed files.
 type ManagedConfigStager struct {
-	accessor  managedAccessor
-	dataRoot  string
-	stageDir  string
-	staged    map[string]string // target rel -> staged rel
-	desired   map[string][]byte
-	committed []string
-	webapp    []bluemapweb.File
-	resume    bool
+	accessor        managedAccessor
+	dataRoot        string
+	stageDir        string
+	staged          map[string]string // target rel -> staged rel
+	desired         map[string][]byte
+	committed       []string
+	webapp          []bluemapweb.File
+	resume          bool
+	keepProbeSource bool
 }
 
 // SeedsWebapp reports whether this fresh install will use the verified webapp.
@@ -223,13 +226,16 @@ func stageManagedConfig(ctx context.Context, resolver *nodestorage.Resolver, nod
 			_ = accessor.Close()
 		}
 	}()
+	if err := recoverManagedWebappProbes(server.DataPath); err != nil {
+		return nil, fmt.Errorf("recover interrupted managed BlueMap link probe: %w", err)
+	}
 	if resume {
 		if err := checkConfigResume(accessor, desired); err != nil {
 			return nil, err
 		}
 	}
 
-	stageDir := "modules/bluemap/.managed-stage-" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	stageDir := bluemapsetup.ModulePath + "/" + managedStagePrefix + strings.ReplaceAll(uuid.NewString(), "-", "")
 	if !plainComponent(path.Base(stageDir)) {
 		return nil, ErrManagedUnsupported
 	}
@@ -400,7 +406,7 @@ func (s *ManagedConfigStager) Cleanup() {
 			_ = s.accessor.Remove(rel)
 		}
 	}
-	if s.stageDir != "" {
+	if s.stageDir != "" && !s.keepProbeSource {
 		_ = s.accessor.RemoveAll(s.stageDir)
 	}
 	s.committed = nil
