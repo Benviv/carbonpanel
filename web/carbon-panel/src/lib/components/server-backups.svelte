@@ -296,7 +296,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										</button>
 										<button
 											type="button"
-											class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
+											class="h-7 rounded-none bg-secondary px-3 whitespace-nowrap text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
 											disabled={acting !== null || backup.locked}
 											onclick={() => promptDelete(backup)}
 										>
