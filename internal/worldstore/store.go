@@ -24,10 +24,11 @@ import (
 )
 
 const (
-	maxArchiveBytes = 512 << 20
-	maxFileBytes    = 128 << 20
-	maxWorldBytes   = 2 << 30
-	maxEntries      = 100_000
+	maxArchiveBytes  = 512 << 20
+	maxFileBytes     = 128 << 20
+	maxWorldBytes    = 2 << 30
+	maxEntries       = 100_000
+	maxManifestBytes = maxEntries * manifestEntryBytes
 )
 
 var (
