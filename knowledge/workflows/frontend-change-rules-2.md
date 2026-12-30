@@ -53,8 +53,8 @@ sources:
   panel may raise the tab strip's floor for that pane (`max-sm:min-h`) and let
   the page scroll; the working list keeps its own bounded scroll region. The
   mods tab does this so a full preview reason stays visible at 390 px.
-- Give each `CarbonTabs` item a reciprocal panel ID. Use
-  `CarbonInactiveTabPanels` for empty, hidden targets so lazy content mounts
-  only when selected; make the active panel the next Tab stop. Only the
-  selected tab is a page tab stop, and arrow/Home/End stays on the tabs so the
-  homepage build has no warning. Packaged Chromium covers server detail and Modpacks.
+- Give `CarbonTabs` reciprocal panel IDs and lazy hidden targets via
+  `CarbonInactiveTabPanels`. Keep the selected tab and its panel as Tab stops;
+  arrow/Home/End moves within the strip. The single-row underline slides on
+  pointer selection and snaps for keyboard and programmatic selection. Keep the
+  shared reduced-motion override. Packaged Chromium covers server detail and Modpacks.
