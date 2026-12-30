@@ -153,7 +153,7 @@ func TestLogStreamerStartDuringFiniteReplayAttachesFollow(t *testing.T) {
 	followClosed := make(chan struct{})
 	ls := testDockerLogStreamer(t, true, &stopped, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("follow") != "1" {
-			if r.URL.Query().Get("until") != "" {
+			if r.URL.Query().Get("since") != "" {
 				writeTestDockerLog(t, w, true, stamp+"history\n")
 				return
 			}
@@ -290,7 +290,7 @@ func TestLogStreamerReplaysFirstTailTimestampWithoutDuplicatingItsSuffix(t *test
 				switch {
 				case query.Get("follow") == "" && query.Get("tail") == "100" && query.Get("since") == "":
 					records = history[2:]
-				case query.Get("follow") == "" && query.Get("since") == seconds && query.Get("until") == seconds && query.Get("tail") == "":
+				case query.Get("follow") == "" && query.Get("since") == seconds && query.Get("until") == "" && query.Get("tail") == "":
 					calibrations.Add(1)
 					records = history
 				case query.Get("follow") == "1" && query.Get("since") == seconds && query.Get("tail") == "":
@@ -332,28 +332,114 @@ func TestLogStreamerReplaysFirstTailTimestampWithoutDuplicatingItsSuffix(t *test
 	}
 }
 
-func TestLogStreamerHistoryWithCompleteFinalGroup(t *testing.T) {
+func TestLogStreamerBootstrapsAnIncreasingStoppedTail(t *testing.T) {
 	var stopped atomic.Bool
 	stopped.Store(true)
 	var requests atomic.Int32
+	first := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	ls := testDockerLogStreamer(t, true, &stopped, func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		if query := r.URL.Query(); query.Get("tail") != "100" || query.Get("since") != "" {
-			t.Errorf("complete final group unexpectedly queried again: %s", r.URL.RawQuery)
+		query := r.URL.Query()
+		switch requests.Add(1) {
+		case 1:
+			if query.Get("tail") != "100" || query.Get("since") != "" {
+				t.Errorf("unexpected initial tail query: %s", r.URL.RawQuery)
+			}
+		case 2:
+			if query.Get("tail") != "" || query.Get("since") != fmt.Sprintf("%d.000000000", first.Unix()) || query.Get("until") != "" {
+				t.Errorf("finite snapshot must start at the beginning of the requested tail: %s", r.URL.RawQuery)
+			}
+		default:
+			t.Errorf("unexpected logs query: %s", r.URL.RawQuery)
 		}
-		writeTestDockerLog(t, w, true, "2026-01-01T12:00:00Z first\n")
-		writeTestDockerLog(t, w, true, "2026-01-01T12:00:01Z second\n")
-		writeTestDockerLog(t, w, true, "2026-01-01T12:00:01Z second\n")
+		for i := range 100 {
+			stamp := first.Add(time.Duration(i) * time.Second).Format(time.RFC3339Nano)
+			writeTestDockerLog(t, w, true, stamp+fmt.Sprintf(" record %d\n", i))
+		}
 	})
-	stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+	stream := &ContainerLogStream{containerID: "game", maxEntries: 100}
 	if retry, err := ls.followLogs(t.Context(), stream); retry || err != nil {
 		t.Fatalf("finite replay ended with retry=%v, error=%v", retry, err)
 	}
-	if requests.Load() != 1 || stream.lastTimestampCount != 2 {
+	if requests.Load() != 2 || stream.lastTimestampCount != 1 || !stream.lastTimestamp.Equal(first.Add(99*time.Second)) {
 		t.Fatalf("requests=%d, final group size=%d", requests.Load(), stream.lastTimestampCount)
 	}
-	if want := []string{"first", "second", "second"}; !slices.Equal(logMessages(stream.logs), want) {
-		t.Fatalf("received %q, want %q", logMessages(stream.logs), want)
+	if got := logMessages(stream.logs); len(got) != 100 || got[0] != "record 0" || got[99] != "record 99" {
+		t.Fatalf("initial display received %q, want the entire increasing tail", got)
+	}
+}
+
+func TestLogStreamerBootstrapsTailWithExcludedHigherTimestamp(t *testing.T) {
+	const first = "2026-01-01T12:00:01Z "
+	const middle = "2026-01-01T12:00:02Z "
+	const maximum = "2026-01-01T12:00:03Z "
+	const excluded = "2026-01-01T12:00:04Z "
+	const newer = "2026-01-01T12:00:05Z "
+	const earlier = "2026-01-01T12:00:00Z "
+	const equal = "equal bytes"
+	snapshot := []string{excluded + "old high record outside tail", earlier + "other old record outside tail", first + "first displayed record"}
+	for i := range 97 {
+		snapshot = append(snapshot, middle+fmt.Sprintf("displayed record %d", i))
+	}
+	snapshot = append(snapshot, maximum+equal, maximum+equal)
+	for _, tty := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tty=%t", tty), func(t *testing.T) {
+			var follows atomic.Int32
+			ls := testDockerLogStreamer(t, tty, nil, func(w http.ResponseWriter, r *http.Request) {
+				query := r.URL.Query()
+				records := snapshot
+				if query.Get("follow") == "1" && follows.Add(1) == 2 {
+					records = append(slices.Clone(snapshot), maximum+equal, earlier+"late old record", newer+"new maximum", earlier+"after new maximum")
+				}
+				if query.Get("tail") == "100" {
+					records = records[max(0, len(records)-100):]
+				}
+				since := query.Get("since")
+				var sinceSeconds int64
+				if since != "" {
+					seconds, fraction, _ := strings.Cut(since, ".")
+					var err error
+					sinceSeconds, err = strconv.ParseInt(seconds, 10, 64)
+					if err != nil || fraction != "000000000" {
+						t.Errorf("unexpected fixture log timestamp: %q", since)
+						return
+					}
+				}
+				// Docker applies the inclusive lower bound only until the first
+				// qualifying record, then returns the remaining source order.
+				for _, line := range records {
+					if since != "" {
+						stamp, err := time.Parse(time.RFC3339, line[:len(first)-1])
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						if stamp.Unix() < sinceSeconds {
+							continue
+						}
+						since = ""
+					}
+					writeTestDockerLog(t, w, tty, line+"\n")
+				}
+			})
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 220}
+			want := make([]string, 0, 104)
+			for _, line := range snapshot[2:] {
+				want = append(want, line[len(first):])
+			}
+			if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) {
+				t.Fatalf("first follow ended with retry=%v, error=%v", retry, err)
+			}
+			if got := logMessages(stream.logs); !slices.Equal(got, want) {
+				t.Fatalf("initial display contains %d records, want exactly the %d requested history records", len(got), len(want))
+			}
+			if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) {
+				t.Fatalf("recovery follow ended with retry=%v, error=%v", retry, err)
+			}
+			want = append(want, equal, "late old record", "new maximum", "after new maximum")
+			if got := logMessages(stream.logs); !slices.Equal(got, want) {
+				t.Fatalf("last records after replay = %q (total %d), want %q (total %d)", got[len(got)-min(len(got), 6):], len(got), want[len(want)-6:], len(want))
+			}
+		})
 	}
 }
 
@@ -393,6 +479,9 @@ func TestLogStreamerReplaysRecordsAfterAClockRegression(t *testing.T) {
 					}
 				} else {
 					records = append([]string{early + "before first maximum"}, base...)
+					if query.Get("tail") == "" {
+						since = "1767268800.123456788"
+					}
 				}
 				if query.Get("since") != since {
 					t.Errorf("since = %q, want %q", query.Get("since"), since)

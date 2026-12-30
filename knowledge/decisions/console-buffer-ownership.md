@@ -37,12 +37,13 @@ spinner and manual reconnect affordance, and exposes a distinct signed-out
 label rather than presenting a rejected token as a transport outage.
 
 Docker follow retries on the owning node with the same buffer and subscribers.
-A finite 100-record tail calibrates the offset if its first and highest times match.
-The cursor counts complete records starting at the first highest timestamp,
-including later records with older timestamps. An incomplete record can anchor
-unconsumed replay. Empty history follows from the beginning. Untimestamped
-output uses the latest 100. A stopped finite replay can attest retained bytes
-of an unterminated record, which can delimit the next Docker record on replay.
+The numeric tail's first timestamp seeds a bounded finite `Since` read. It
+keeps the latest 100 decoded records and counts a prefix from the first highest
+timestamp, including later records with older clocks. The numeric tail can
+omit an earlier record that opens Docker's inclusive `Since` gate.
+An incomplete record can anchor unconsumed replay. Empty history follows from
+the beginning. Untimed output uses the latest 100. A stopped finite replay can
+attest retained bytes of an unterminated record to delimit it on replay.
 Placement lookup failures retry on the owning node. Availability is separate
 from history. Stop cancels follow. A start during finite replay requests a fresh
 inspection. Watchers wake when a stopped stream returns.

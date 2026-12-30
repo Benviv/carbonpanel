@@ -426,11 +426,10 @@ type dockerLogHistory struct {
 	partial    []byte
 }
 
-func readDockerLogHistory(ctx context.Context, dock *client.Client, containerID string, tty, running bool, group time.Time) (*dockerLogHistory, error) {
+func readDockerLogHistory(ctx context.Context, dock *client.Client, containerID string, tty, running bool, since time.Time) (*dockerLogHistory, error) {
 	options := client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Tail: "100"}
-	if !group.IsZero() {
-		options.Since = group.Format(time.RFC3339Nano)
-		options.Until = options.Since
+	if !since.IsZero() {
+		options.Since = since.Format(time.RFC3339Nano)
 		options.Tail = "all"
 	}
 	reader, err := dock.ContainerLogs(ctx, containerID, options)
@@ -444,11 +443,6 @@ func readDockerLogHistory(ctx context.Context, dock *client.Client, containerID 
 	incomplete, err := streamDockerLogRecords(reader, tty, running, func() []byte { return nil }, func(record dockerLogRecord) error {
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-		// Moby's lower bound stops filtering once the first qualifying
-		// record is found. Preserve subsequent records with older clocks.
-		if !group.IsZero() && (record.timestamp.After(group) || (history.consumed == 0 && !record.timestamp.Equal(group))) {
-			return nil
 		}
 		if len(record.partial) != 0 {
 			if err := confirmStoppedLogTail(ctx, dock, containerID); err != nil {
@@ -487,33 +481,34 @@ func readDockerLogHistory(ctx context.Context, dock *client.Client, containerID 
 	return &history, nil
 }
 
-// loadLogHistory publishes one finite tail, then leaves a complete offset for
-// the live watcher. Only the first timestamp in Tail=100 can be a truncated
-// group. If it is also the final timestamp, count that group with a bounded
-// time-window query before publishing any records.
+// loadLogHistory uses the numeric tail as a timestamp hint. An older record in
+// source order may have a higher timestamp and open the inclusive Since gate
+// ahead of that tail. Measure the offset on a finite Since snapshot before
+// publishing its last 100 records or beginning the live follow.
 func (ls *LogStreamer) loadLogHistory(ctx context.Context, dock *client.Client, stream *ContainerLogStream, tty, follow bool) error {
 	historyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	history, err := readDockerLogHistory(historyCtx, dock, stream.containerID, tty, follow, time.Time{})
-	if err == nil && !history.untimed && !history.first.IsZero() && history.first.Equal(history.boundary) {
-		var group *dockerLogHistory
-		group, err = readDockerLogHistory(historyCtx, dock, stream.containerID, tty, follow, history.boundary)
-		if err == nil && group.consumed < history.consumed {
-			err = errors.New("log history changed during the initial Docker replay")
+	var resume time.Time
+	if history != nil {
+		resume = history.first
+		if resume.IsZero() {
+			resume = history.incomplete
 		}
-		if err == nil {
-			history = group
+	}
+	if err == nil && !history.untimed && !history.first.IsZero() {
+		probeCount := history.seen
+		history, err = readDockerLogHistory(historyCtx, dock, stream.containerID, tty, follow, history.first)
+		if err == nil && history.seen < probeCount {
+			err = errors.New("log history changed during the initial Docker replay")
 		}
 	}
 	if err != nil {
-		if history != nil && ctx.Err() == nil {
+		if ctx.Err() == nil && !resume.IsZero() {
 			// No snapshot has been published. Resume from the earliest known
 			// timestamp without claiming any records from the cut response.
-			stream.lastTimestamp = history.first
-			if stream.lastTimestamp.IsZero() {
-				stream.lastTimestamp = history.incomplete
-			}
-			stream.historyReady = !stream.lastTimestamp.IsZero()
+			stream.lastTimestamp = resume
+			stream.historyReady = true
 		}
 		return err
 	}

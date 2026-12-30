@@ -602,6 +602,93 @@ func TestConsoleResyncRetriesFullSocketQueueAfterOwnerChanges(t *testing.T) {
 	}
 }
 
+func TestConsoleResyncWaitsForSocketQueueToDrain(t *testing.T) {
+	h := newUnregisterTestHub()
+	slow := newUnregisterTestClient(h)
+	fast := newUnregisterTestClient(h)
+	slow.send = make(chan []byte, 4)
+	const serverID, containerID = "game", "container"
+	h.logStreamer.AddCommandEntry(containerID, "seed", time.Time{})
+	for _, client := range []*Client{slow, fast} {
+		t.Cleanup(func() { close(client.done) })
+		ch, overflow, owner := h.logStreamer.SubscribeWithOverflow(containerID)
+		client.subscriptions[serverID] = &subscription{ch: ch, overflow: overflow, containerID: owner, tail: 1}
+		go client.forwardLogs(serverID, ch)
+		if msg := recvServerMessage(t, client.send).GetLog(); msg.GetServerId() != serverID || msg.StreamUnavailable == nil {
+			t.Fatalf("expected initial stream availability, got %v", msg)
+		}
+	}
+	pong, err := proto.Marshal(&v1.WebSocketServerMessage{Type: v1.WSMessageType_WS_MESSAGE_TYPE_PONG})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range cap(slow.send) {
+		slow.send <- pong
+	}
+	publish := func(line string) {
+		t.Helper()
+		h.logStreamer.AddCommandEntry(containerID, line, time.Time{})
+		if msg := recvServerMessage(t, fast.send); logText(msg) != "\u001b[0m"+line {
+			t.Fatalf("healthy subscriber missed %q: %v", line, msg)
+		}
+	}
+	waitForRecovery := func() {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			slow.subscriptionsMu.Lock()
+			pending := slow.subscriptions[serverID].needsSnapshot
+			slow.subscriptionsMu.Unlock()
+			if pending {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the blocked forwarder did not enter recovery")
+			}
+			runtime.Gosched()
+		}
+	}
+	publish("first queue gap")
+	waitForRecovery()
+
+	var last string
+	for drain := range 3 {
+		if msg := recvServerMessage(t, slow.send); msg.GetType() != v1.WSMessageType_WS_MESSAGE_TYPE_PONG {
+			t.Fatalf("the writer did not dequeue an original control frame: %v", msg)
+		}
+		// Keep the queue nonempty across multiple retries after making room
+		// for one frame, then give the forwarders another live burst.
+		time.Sleep(250 * time.Millisecond)
+		for record := range 102 {
+			last = fmt.Sprintf("paced recovery %d/%d", drain, record)
+			publish(last)
+		}
+		waitForRecovery()
+		slow.trySend(pong)
+	}
+
+	var queuedSnapshots int
+	for range len(slow.send) {
+		msg := recvServerMessage(t, slow.send)
+		if msg.GetLogs() != nil {
+			queuedSnapshots++
+		} else if msg.GetType() != v1.WSMessageType_WS_MESSAGE_TYPE_PONG {
+			t.Fatalf("unexpected traffic queued before recovery: %v", msg)
+		}
+	}
+	if queuedSnapshots != 0 {
+		t.Fatalf("paced one-slot drain queued %d overlapping recovery snapshots", queuedSnapshots)
+	}
+	msg := recvServerMessage(t, slow.send).GetLogs()
+	if logs := msg.GetLogs(); msg.GetServerId() != serverID || len(logs) != 1 || logs[0].GetMessage() != "\u001b[0m"+last {
+		t.Fatalf("drained socket did not recover its latest requested tail: %v", msg)
+	}
+	publish("next live line")
+	if msg := recvServerMessage(t, slow.send); logText(msg) != "\u001b[0mnext live line" {
+		t.Fatalf("existing socket did not resume with the next live entry: %v", msg)
+	}
+}
+
 func TestConsoleMigrationDiscardsBufferedOldOwnerWithoutOverflow(t *testing.T) {
 	h := newUnregisterTestHub()
 	c := newUnregisterTestClient(h)

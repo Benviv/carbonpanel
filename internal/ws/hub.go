@@ -722,7 +722,9 @@ func (c *Client) forwardLogs(serverID string, ch chan *v1.LogEntry) {
 		}
 		if sub.needsSnapshot {
 			pendingLog = nil
-			if len(c.send) < cap(c.send) {
+			// A slot opening in a slow writer's backlog must not queue another
+			// overlapping snapshot. Only take a new cut after the queue drains.
+			if len(c.send) == 0 {
 				if logs, ok := c.hub.logStreamer.ResyncSubscriber(sub.containerID, ch, sub.tail); ok {
 					frame, err := proto.Marshal(logsMessage(serverID, logs))
 					if err != nil {

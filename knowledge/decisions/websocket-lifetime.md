@@ -40,8 +40,9 @@ authoritative snapshot on the same connection. The snapshot is bounded by the
 current owner's retained entries and the subscription's requested tail. The
 retained append and queued delivery share a lock boundary with the snapshot
 cut, so the subscriber resumes with only entries published after that cut.
-The server retries a busy socket queue against the current owner. The browser
-discards only the affected server's pending pre-snapshot log batch.
+The server retries against the current owner after queued socket traffic drains.
+At most one automatic recovery snapshot waits in the queue while another is being written.
+The browser discards only the affected server's pending pre-snapshot log batch.
 When the container changes, a new owner's snapshot supersedes old queued
 entries. An explicit repeat subscription replaces the prior forwarder before
 sending its newly requested tail and acknowledgement.
