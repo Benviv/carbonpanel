@@ -28,7 +28,8 @@ sources:
 - `GetClientStrictContext` carries operation cancellation through node lookup,
   cached endpoint validation and eager API-version negotiation. Canceled cold
   construction closes its client instead of caching it or starting network
-  setup. Legacy wrappers keep their bounded background lifetime.
+  setup. Node connectivity checks use the caller's context for that lookup.
+  Legacy wrappers keep their bounded background lifetime.
   Missing-network create/start retries use the same operation context and
   retain both the original daemon failure and a failed network repair.
   Locator client/executor resolution forwards that context and preserves

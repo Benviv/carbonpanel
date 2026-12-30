@@ -456,7 +456,7 @@ func (p *ClientPool) PingNode(ctx context.Context, nodeID string) (bool, error) 
 		return false, fmt.Errorf("failed to get node %s: %w", nodeID, err)
 	}
 
-	cli, err := p.GetClientStrict(nodeID)
+	cli, err := p.GetClientStrictContext(ctx, nodeID)
 	if err != nil {
 		node.Status = models.NodeStatusOffline
 		_ = p.store.RecordNodeCheck(ctx, node)

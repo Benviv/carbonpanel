@@ -72,8 +72,8 @@ func TestContainerNetworkRepairUsesOperationContext(t *testing.T) {
 }
 
 func TestColdNodeResolutionCancelsDuringVersionNegotiation(t *testing.T) {
-	for _, throughStorage := range []bool{false, true} {
-		t.Run(map[bool]string{false: "pool", true: "storage transport"}[throughStorage], func(t *testing.T) {
+	for _, path := range []string{"pool", "storage transport", "node ping"} {
+		t.Run(path, func(t *testing.T) {
 			entered := make(chan struct{})
 			var once sync.Once
 			var otherCalls atomic.Int32
@@ -96,9 +96,12 @@ func TestColdNodeResolutionCancelsDuringVersionNegotiation(t *testing.T) {
 			dataRoot := t.TempDir()
 			go func() {
 				var err error
-				if throughStorage {
+				switch path {
+				case "storage transport":
 					_, err = NewStorageTransport(pool, logger.New(), "fixture-worker").Open(ctx, nodestorage.NodeInfo{ID: "remote", Name: "Remote", StorageRoot: "/remote-world"}, dataRoot)
-				} else {
+				case "node ping":
+					_, err = pool.PingNode(ctx, "remote")
+				default:
 					_, err = pool.GetClientStrictContext(ctx, "remote")
 				}
 				done <- err
