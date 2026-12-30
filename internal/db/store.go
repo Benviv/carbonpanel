@@ -1948,18 +1948,13 @@ func (s *Store) ListNodes(ctx context.Context) ([]*Node, error) {
 	return nodes, err
 }
 
+// UpdateNode saves every column of a node that exists. It does not create one:
+// a node that was deleted since the caller read it stays deleted.
 func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 	if node == nil || node.ID == "" {
 		return errors.New("node id is required")
 	}
-	var current Node
-	err := s.db.WithContext(ctx).Where("id = ?", node.ID).First(&current).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		if node.EndpointGeneration == 0 {
-			node.EndpointGeneration = 1
-		}
-		return s.db.WithContext(ctx).Save(node).Error
-	}
+	current, err := s.GetNode(ctx, node.ID)
 	if err != nil {
 		return err
 	}
@@ -1968,7 +1963,37 @@ func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 	} else {
 		node.EndpointGeneration = current.EndpointGeneration
 	}
-	return s.db.WithContext(ctx).Save(node).Error
+	// Without a Select, Save inserts the row when the update matches none.
+	res := s.db.WithContext(ctx).Select("*").Save(node)
+	if res.Error == nil && res.RowsAffected == 0 {
+		return ErrNodeNotFound
+	}
+	return res.Error
+}
+
+// ErrNodeCheckSuperseded is returned when a node was removed, or got another
+// endpoint or daemon, after a check of it had read its row.
+var ErrNodeCheckSuperseded = errors.New("the node was removed or changed during the check")
+
+// RecordNodeCheck saves what a check of a node found: its status and, for a
+// node that is online, its daemon ID and heartbeat. checked is the row that the
+// check read, with the findings filled in. No other column is written, because
+// an operator may have changed the node since. The findings are dropped unless
+// the row is still there with the endpoint that was checked.
+func (s *Store) RecordNodeCheck(ctx context.Context, checked *Node) error {
+	row := s.db.WithContext(ctx).Model(&Node{}).
+		Where("id = ? AND COALESCE(endpoint_generation, 0) = ?", checked.ID, checked.EndpointGeneration)
+	found := map[string]any{"status": checked.Status}
+	if checked.Status == NodeStatusOnline {
+		// Another check may have accepted a daemon in the meantime.
+		row = row.Where("COALESCE(daemon_id, '') IN ('', ?)", checked.DaemonID)
+		found["daemon_id"], found["last_heartbeat"] = checked.DaemonID, checked.LastHeartbeat
+	}
+	res := row.Updates(found)
+	if res.Error == nil && res.RowsAffected == 0 {
+		return ErrNodeCheckSuperseded
+	}
+	return res.Error
 }
 
 func (s *Store) DeleteNode(ctx context.Context, id string) error {

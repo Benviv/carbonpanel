@@ -7,8 +7,11 @@ package db
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
+	"time"
 
 	"github.com/athNdev/carbon-panel/internal/config"
 )
@@ -219,5 +222,98 @@ func TestStore_NodeCRUD(t *testing.T) {
 	_, err = store.GetNode(ctx, "node-remote-1")
 	if err == nil {
 		t.Fatalf("expected error getting deleted node, got nil")
+	}
+}
+
+// TestRecordNodeCheckMatchesTheRowThatWasChecked covers what a check of a node
+// may find in the row by the time it saves its result.
+func TestRecordNodeCheckMatchesTheRowThatWasChecked(t *testing.T) {
+	heartbeat := time.Now().UTC().Truncate(time.Second)
+	for _, tc := range []struct {
+		name    string
+		found   Node           // what the check adds to the row it read
+		stored  map[string]any // what the row holds before the check
+		between map[string]any // what changes while the check runs
+		dropped bool
+	}{
+		{name: "first daemon", found: Node{Status: NodeStatusOnline, DaemonID: "a"}},
+		{name: "older row without a generation or daemon", found: Node{Status: NodeStatusOnline, DaemonID: "a"},
+			stored: map[string]any{"endpoint_generation": nil, "daemon_id": nil}},
+		{name: "same daemon accepted meanwhile", found: Node{Status: NodeStatusOnline, DaemonID: "a"}, between: map[string]any{"daemon_id": "a"}},
+		{name: "another daemon accepted meanwhile", found: Node{Status: NodeStatusOnline, DaemonID: "a"}, between: map[string]any{"daemon_id": "b"}, dropped: true},
+		{name: "offline, daemon accepted meanwhile", found: Node{Status: NodeStatusOffline}, between: map[string]any{"daemon_id": "b"}},
+		{name: "another endpoint", found: Node{Status: NodeStatusOffline}, between: map[string]any{"endpoint_generation": 2}, dropped: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store := newTestStore(t)
+			defer func() { _ = store.Close() }()
+			if err := store.CreateNode(ctx, &Node{ID: "n", Name: "n", Host: "tcp://10.0.0.2:2375", Status: NodeStatusError}); err != nil {
+				t.Fatal(err)
+			}
+			change := func(columns map[string]any) {
+				if columns == nil {
+					return
+				}
+				if err := store.DB().Model(&Node{}).Where("id = ?", "n").Updates(columns).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			change(tc.stored)
+			checked, err := store.GetNode(ctx, "n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			change(tc.between)
+			before, err := store.GetNode(ctx, "n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			checked.Status, checked.DaemonID, checked.LastHeartbeat = tc.found.Status, tc.found.DaemonID, &heartbeat
+			err = store.RecordNodeCheck(ctx, checked)
+			if tc.dropped != errors.Is(err, ErrNodeCheckSuperseded) || !tc.dropped && err != nil {
+				t.Fatalf("RecordNodeCheck = %v, want dropped %v", err, tc.dropped)
+			}
+			want := *before
+			if !tc.dropped {
+				want.Status = tc.found.Status
+				if tc.found.Status == NodeStatusOnline {
+					want.DaemonID, want.LastHeartbeat = tc.found.DaemonID, &heartbeat
+				}
+			}
+			got, err := store.GetNode(ctx, "n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want.UpdatedAt = got.UpdatedAt
+			if !reflect.DeepEqual(want, *got) {
+				t.Fatalf("node = %+v, want %+v", *got, want)
+			}
+		})
+	}
+}
+
+// TestPinNodeDaemonAcceptsAnOlderRow: a row from a release without the daemon
+// column holds NULL there, and a check that fails does not fill it in.
+func TestPinNodeDaemonAcceptsAnOlderRow(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	defer func() { _ = store.Close() }()
+	node := &Node{ID: "n", Name: "n", Host: "tcp://10.0.0.2:2375", Enabled: true,
+		Transport: NodeTransportManagedAgent, EnrollmentState: NodeEnrollmentStateActive, Status: NodeStatusOffline}
+	if err := store.CreateNode(ctx, node); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB().Model(&Node{}).Where("id = ?", "n").Update("daemon_id", nil).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordNodeCheck(ctx, node); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PinNodeDaemon(ctx, "n", "a"); err != nil {
+		t.Fatalf("first daemon: %v", err)
+	}
+	if err := store.PinNodeDaemon(ctx, "n", "b"); !errors.Is(err, ErrNodeDaemonMismatch) {
+		t.Fatalf("another daemon = %v, want ErrNodeDaemonMismatch", err)
 	}
 }

@@ -62,7 +62,7 @@ func (m *mockNodeStore) ListNodes(ctx context.Context) ([]*models.Node, error) {
 	return list, nil
 }
 
-func (m *mockNodeStore) UpdateNode(ctx context.Context, node *models.Node) error {
+func (m *mockNodeStore) RecordNodeCheck(ctx context.Context, node *models.Node) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cp := *node

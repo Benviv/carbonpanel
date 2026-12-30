@@ -324,6 +324,9 @@ func (s *NodeService) UpdateNode(ctx context.Context, req *connect.Request[v1.Up
 	}
 
 	if err := s.store.UpdateNode(ctx, node); err != nil {
+		if errors.Is(err, storage.ErrNodeNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("node not found"))
+		}
 		s.log.Error("Failed to update node: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update node: %w", err))
 	}
