@@ -9,15 +9,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	appconfig "github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/pkg/files"
 	"gorm.io/gorm"
 )
 
@@ -159,8 +164,8 @@ func TestPruneGoesOnAfterAFailedDelete(t *testing.T) {
 }
 
 // TestPruneEndsWithTheTimeOfTheRun: no further record is deleted after the
-// deadline of the run, whether or not its caller is still there. The archives on
-// disk are still cleaned up.
+// deadline of the run, whether or not its caller is still there. The disk pass
+// removes unrecorded archives and keeps the archives of unstarted deletions.
 func TestPruneEndsWithTheTimeOfTheRun(t *testing.T) {
 	for _, callerLeft := range []bool{false, true} {
 		t.Run(fmt.Sprintf("caller left %v", callerLeft), func(t *testing.T) {
@@ -182,7 +187,19 @@ func TestPruneEndsWithTheTimeOfTheRun(t *testing.T) {
 			if pruned != 1 || *deletes != 1 || !errors.Is(err, context.DeadlineExceeded) {
 				t.Errorf("pruned %d with %d deletes, %v; want 1 with 1, and the deadline", pruned, *deletes, err)
 			}
-			checkLeft(t, s, server.ID, dir, 5, "srv_locked.zip", "srv_new.zip")
+			remaining, err := s.store.ListAllBackupRecords(context.Background(), server.ID)
+			requireNoErr(t, err)
+			if len(remaining) != 5 {
+				t.Errorf("records remaining = %d, want 5", len(remaining))
+			}
+			for _, record := range remaining {
+				if _, err := os.Stat(record.Path); err != nil {
+					t.Errorf("unstarted deletion lost archive %s: %v", record.Name, err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(dir, "srv_unrecorded.zip")); !os.IsNotExist(err) {
+				t.Errorf("unrecorded archive stat = %v, want absent", err)
+			}
 		})
 	}
 }
@@ -339,44 +356,45 @@ func failBackupRecordInserts(t *testing.T, s *Scheduler) {
 	}))
 }
 
-// TestBackupKeepsEarlierArchivesWhenItsRecordIsNotStored: a backup succeeds
-// when its record cannot be stored. Its archive then has no record and is the
-// newest on disk. The earlier backups that retention keeps must keep their
-// archives. This is an on-demand backup with the settings the panel gives one.
+// A failed catalog insert leaves a verified local archive with no usable
+// catalog identity. Publication and retention wait for a recorded backup.
 func TestBackupKeepsEarlierArchivesWhenItsRecordIsNotStored(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		newest string // status of the newest earlier backup
-		kept   map[string]bool
-	}{
-		{"the last backup is complete", "complete",
-			map[string]bool{"nightly_3.zip": true, "nightly_2.zip": false, "nightly_1.zip": false}},
-		{"a restore of the last backup failed", "failed",
-			map[string]bool{"nightly_3.zip": true, "nightly_2.zip": true, "nightly_1.zip": false}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s, server, sender := consistencyFixture(t)
-			s.sender = sender
-			dir := filepath.Join(s.appConfig.Storage.BackupDir, filepath.Base(server.DataPath))
-			requireNoErr(t, os.MkdirAll(dir, 0o700))
-			addBackup(t, s, server.ID, dir, "nightly_1.zip", "complete", time.Now().AddDate(0, 0, -30))
-			addBackup(t, s, server.ID, dir, "nightly_2.zip", "complete", time.Now().AddDate(0, 0, -20))
-			addBackup(t, s, server.ID, dir, "nightly_3.zip", tc.newest, time.Now().AddDate(0, 0, -10))
-			failBackupRecordInserts(t, s)
+	s, server, sender := consistencyFixture(t)
+	s.sender = sender
+	dir := filepath.Join(s.appConfig.Storage.BackupDir, filepath.Base(server.DataPath))
+	requireNoErr(t, os.MkdirAll(dir, 0o700))
+	addBackup(t, s, server.ID, dir, "nightly_old.zip", "complete", time.Now().AddDate(0, 0, -30))
+	failBackupRecordInserts(t, s)
+	var uploads atomic.Int32
+	setPruneS3Endpoint(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		uploads.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	s.appConfig.Storage.S3.DeleteLocalCopy = true
 
-			_, made, err := s.RunManualBackup(context.Background(), server, BackupTaskConfig{
-				BackupName: "nightly", Compress: true, RetentionDays: 7, MinBackups: 1,
-			})
-			requireNoErr(t, err)
-			if _, err := s.store.GetBackupRecord(context.Background(), made.ID); err == nil {
-				t.Fatal("the new backup has a record; want the insert to have failed")
-			}
-			if _, err := os.Stat(made.Path); err != nil {
-				t.Errorf("the new archive: %v", err)
-			}
-			checkBackups(t, s, dir, tc.kept)
-		})
+	output, made, err := s.RunManualBackup(t.Context(), server, BackupTaskConfig{
+		BackupName: "nightly", Compress: true, RetentionDays: 7, MinBackups: 1,
+	})
+	requireNoErr(t, err)
+	if made != nil || !strings.Contains(output, "catalog: FAILED") || !strings.Contains(output, "offsite: skipped") {
+		t.Errorf("want a local archive with no catalog identity and a clear report, got %+v, %s", made, output)
 	}
+	if got := uploads.Load(); got != 0 {
+		t.Errorf("attempted %d offsite requests without a record", got)
+	}
+	archives, err := filepath.Glob(filepath.Join(dir, "nightly_*-*.zip"))
+	requireNoErr(t, err)
+	if len(archives) != 1 {
+		t.Fatalf("expected the new local archive, got %v", archives)
+	}
+	digest, err := sha256File(archives[0])
+	requireNoErr(t, err)
+	sidecar, err := os.ReadFile(archives[0] + ".sha256")
+	requireNoErr(t, err)
+	if !strings.HasPrefix(string(sidecar), digest+"  ") {
+		t.Errorf("the local archive does not match its checksum sidecar")
+	}
+	checkBackups(t, s, dir, map[string]bool{"nightly_old.zip": true})
 }
 
 // TestBackupKeepsItsArchiveBehindAFailedRecordDatedLater: the clock was set
@@ -443,5 +461,259 @@ func TestBackupKeepsEarlierArchivesBesideOneLeftByAFailedRun(t *testing.T) {
 	}
 	if _, err := os.Stat(leftover); err != nil {
 		t.Errorf("the archive left by the failed run is the second newest, inside the cap of three: %v", err)
+	}
+}
+
+func setPruneS3Endpoint(t *testing.T, s *Scheduler, handler http.Handler) {
+	t.Helper()
+	bucket := httptest.NewServer(handler)
+	t.Cleanup(bucket.Close)
+	s.appConfig.Storage.S3 = appconfig.S3Config{
+		Enabled: true, Bucket: "backups", Endpoint: bucket.URL, ForcePathStyle: true,
+		AccessKey: "fixture", SecretKey: "fixture",
+	}
+}
+
+func TestPruneRetainsAnArchiveWhenItsOffsiteDeleteCannotRun(t *testing.T) {
+	s, server, dir := pruneFixture(t)
+	ctx := t.Context()
+	requireNoErr(t, s.store.CommitBackupRemote(ctx, "srv_old.zip", "remote-old", false))
+	requireNoErr(t, s.store.CommitBackupRemote(ctx, "srv_new.zip", "remote-new", false))
+	_, err := s.pruneServerBackups(ctx, server, dir, "srv_", 1, 1, 1)
+	if err == nil || !strings.Contains(err.Error(), "offsite storage is not configured") {
+		t.Fatalf("unconfigured offsite deletion should be reported: %v", err)
+	}
+	want := map[string]bool{"srv_locked.zip": true, "srv_old.zip": true, "srv_new.zip": true}
+	checkBackups(t, s, dir, want)
+
+	var reject atomic.Bool
+	reject.Store(true)
+	setPruneS3Endpoint(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead && r.URL.Path == "/backups/remote-new" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.Method != http.MethodDelete || r.URL.Path != "/backups/remote-old" {
+			t.Errorf("unexpected offsite request: %s %s", r.Method, r.URL.Path)
+		}
+		if reject.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	if _, err = s.pruneServerBackups(ctx, server, dir, "srv_", 1, 1, 1); err == nil || !strings.Contains(err.Error(), "failed to delete remote backup") {
+		t.Fatalf("the remote deletion refusal should be reported: %v", err)
+	}
+	checkBackups(t, s, dir, want)
+
+	reject.Store(false)
+	pruned, err := s.pruneServerBackups(ctx, server, dir, "srv_", 1, 1, 1)
+	requireNoErr(t, err)
+	if pruned != 1 {
+		t.Errorf("pruned %d after retry, want 1", pruned)
+	}
+	want["srv_old.zip"] = false
+	checkBackups(t, s, dir, want)
+}
+
+func TestPruneKeepsTheLastOffsiteCopyUntilAnOffsiteReplacement(t *testing.T) {
+	s, server, dir := pruneFixture(t)
+	ctx := t.Context()
+	requireNoErr(t, s.store.CommitBackupRemote(ctx, "srv_old.zip", "remote-old", false))
+	var deletes atomic.Int32
+	setPruneS3Endpoint(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead && r.URL.Path == "/backups/remote-new" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.Method != http.MethodDelete || r.URL.Path != "/backups/remote-old" {
+			t.Errorf("unexpected offsite request: %s %s", r.Method, r.URL.Path)
+		}
+		deletes.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	pruned, err := s.pruneServerBackups(ctx, server, dir, "srv_", 1, 1, 1)
+	requireNoErr(t, err)
+	if pruned != 0 || deletes.Load() != 0 {
+		t.Errorf("removed %d backup records and tried %d offsite deletions with no replacement", pruned, deletes.Load())
+	}
+	want := map[string]bool{"srv_locked.zip": true, "srv_old.zip": true, "srv_new.zip": true}
+	checkBackups(t, s, dir, want)
+
+	requireNoErr(t, s.store.CommitBackupRemote(ctx, "srv_new.zip", "remote-new", false))
+	pruned, err = s.pruneServerBackups(ctx, server, dir, "srv_", 1, 1, 1)
+	requireNoErr(t, err)
+	if pruned != 1 || deletes.Load() != 1 {
+		t.Errorf("removed %d backup records and tried %d offsite deletions, want one of each", pruned, deletes.Load())
+	}
+	want["srv_old.zip"] = false
+	checkBackups(t, s, dir, want)
+}
+
+func TestPruneDoesNotTrustAStaleCompleteOffsiteRecord(t *testing.T) {
+	s, server, dir := pruneFixture(t)
+	ctx := t.Context()
+	requireNoErr(t, s.store.CommitBackupRemote(ctx, "srv_old.zip", "remote-old", false))
+	requireNoErr(t, s.store.CommitBackupRemote(ctx, "srv_new.zip", "remote-new", false))
+	requireNoErr(t, s.store.DB().Model(&storage.BackupRecord{}).Where("id = ?", "srv_new.zip").Update("size_bytes", 32).Error)
+	var responseCode atomic.Int32
+	var witnessSize atomic.Int64
+	var oldExists atomic.Bool
+	oldExists.Store(true)
+	setPruneS3Endpoint(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodHead && r.URL.Path == "/backups/remote-new":
+			w.Header().Set("Content-Length", fmt.Sprint(witnessSize.Load()))
+			w.WriteHeader(int(responseCode.Load()))
+		case r.Method == http.MethodDelete && r.URL.Path == "/backups/remote-old":
+			oldExists.Store(false)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected S3 request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden, http.StatusOK} {
+		responseCode.Store(int32(status))
+		witnessSize.Store(31)
+		pruned, err := s.pruneServerBackups(ctx, server, dir, "srv_", 0, 1, 1)
+		if pruned != 0 || err == nil || !strings.Contains(err.Error(), "the protected copy could not be verified") {
+			t.Fatalf("witness response %d: pruned %d, %v; expected refusal", status, pruned, err)
+		}
+		if !oldExists.Load() {
+			t.Fatalf("witness response %d: previous known offsite object was removed", status)
+		}
+		checkBackups(t, s, dir, map[string]bool{"srv_old.zip": true, "srv_new.zip": true})
+	}
+
+	witnessSize.Store(32)
+	pruned, err := s.pruneServerBackups(ctx, server, dir, "srv_", 0, 1, 1)
+	requireNoErr(t, err)
+	if pruned != 1 || oldExists.Load() {
+		t.Fatalf("verified witness must permit retirement: pruned %d, previous object exists = %t", pruned, oldExists.Load())
+	}
+	checkBackups(t, s, dir, map[string]bool{"srv_old.zip": false, "srv_new.zip": true})
+}
+
+func TestBackupLongNameKeepsLegacyRetentionScope(t *testing.T) {
+	s, server, sender := consistencyFixture(t)
+	s.sender = sender
+	name := strings.Repeat("nightly", 28) + "🌏west"
+	legacyPrefix := files.SanitizePathName(name)
+	dir := filepath.Join(s.appConfig.Storage.BackupDir, filepath.Base(server.DataPath))
+	requireNoErr(t, os.MkdirAll(dir, 0o700))
+	old, orphan, other := legacyPrefix+"_old.zip", legacyPrefix+"_orphan.zip", legacyPrefix+"-different_old.zip"
+	then := time.Now().AddDate(0, 0, -20)
+	addBackup(t, s, server.ID, dir, old, "complete", then)
+	addBackup(t, s, server.ID, dir, other, "complete", then)
+	orphanPath := filepath.Join(dir, orphan)
+	requireNoErr(t, os.WriteFile(orphanPath, []byte("legacy archive"), 0o600))
+	requireNoErr(t, os.Chtimes(orphanPath, then, then))
+	config := BackupTaskConfig{BackupName: name, MaxBackups: 1}
+	_, first, err := s.RunManualBackup(t.Context(), server, config)
+	requireNoErr(t, err)
+	if first == nil || len(first.Name+".partial") > 255 || !strings.Contains(first.Name, "_"+first.ID+".zip") {
+		t.Fatalf("first archive does not fit with staging or carry its ID: %+v", first)
+	}
+	if _, err := os.Stat(orphanPath); !os.IsNotExist(err) {
+		t.Fatalf("legacy orphan still exists: %v", err)
+	}
+	checkBackups(t, s, dir, map[string]bool{old: false, other: true})
+	if _, err := os.Stat(first.Path); err != nil {
+		t.Fatalf("first new archive was not retained: %v", err)
+	}
+	_, second, err := s.RunManualBackup(t.Context(), server, config)
+	requireNoErr(t, err)
+	if second == nil || second.Name == first.Name || !strings.Contains(second.Name, "_"+second.ID+".zip") {
+		t.Fatalf("expected independent archive identity; first %+v, second %+v", first, second)
+	}
+	checkBackups(t, s, dir, map[string]bool{other: true})
+	if _, err := os.Stat(first.Path); !os.IsNotExist(err) {
+		t.Fatalf("first new archive still exists: %v", err)
+	}
+	if _, err := s.store.GetBackupRecord(t.Context(), first.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("first new archive is still in the catalog: %v", err)
+	}
+	if _, err := os.Stat(second.Path); err != nil {
+		t.Fatalf("second new archive was not retained: %v", err)
+	}
+	config.BackupName += "-sibling"
+	_, sibling, err := s.RunManualBackup(t.Context(), server, config)
+	requireNoErr(t, err)
+	if sibling == nil || sibling.Name == second.Name {
+		t.Fatalf("a distinct long task should create a separate archive: %+v", sibling)
+	}
+	if _, err := os.Stat(second.Path); err != nil {
+		t.Fatalf("a neighboring long task pruned another task's archive: %v", err)
+	}
+}
+
+func TestBackupReportsWhenAnUploadedCopyCannotBeCataloged(t *testing.T) {
+	s, server, sender := consistencyFixture(t)
+	s.sender = sender
+	dir := filepath.Join(s.appConfig.Storage.BackupDir, filepath.Base(server.DataPath))
+	requireNoErr(t, os.MkdirAll(dir, 0o700))
+	addBackup(t, s, server.ID, dir, "nightly_old.zip", "complete", time.Now().AddDate(0, 0, -30))
+	requireNoErr(t, s.store.DB().Exec("CREATE TRIGGER refuse_offsite_catalog BEFORE UPDATE OF remote_key ON backup_records BEGIN SELECT RAISE(ABORT, 'offsite catalog unavailable'); END").Error)
+	setPruneS3Endpoint(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			t.Errorf("unexpected offsite request: %s %s", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	s.appConfig.Storage.S3.DeleteLocalCopy = true
+	output, made, err := s.RunManualBackup(t.Context(), server, BackupTaskConfig{BackupName: "nightly", Compress: true, MaxBackups: 1})
+	requireNoErr(t, err)
+	if made == nil {
+		t.Fatal("catalog lost the local backup")
+	}
+	key := server.ID + "/" + made.Name
+	if !strings.Contains(output, "catalog update FAILED after S3 upload ("+key+")") ||
+		!strings.Contains(output, "Only the local copy is cataloged") || strings.Contains(output, "offsite: FAILED (") {
+		t.Errorf("backup output must separate upload and catalog results: %s", output)
+	}
+	record, err := s.store.GetBackupRecord(t.Context(), made.ID)
+	requireNoErr(t, err)
+	if made.RemoteKey != "" || record.RemoteKey != "" || record.Path == "" {
+		t.Errorf("backup and catalog should still point only to the local archive: %+v, %+v", made, record)
+	}
+	if _, err := os.Stat(record.Path); err != nil {
+		t.Errorf("local backup did not survive the offsite catalog refusal: %v", err)
+	}
+	checkBackups(t, s, dir, map[string]bool{"nightly_old.zip": true})
+}
+
+func TestBackupSettlesAcceptedOffsiteUploadAfterCallerCancellation(t *testing.T) {
+	s, server, sender := consistencyFixture(t)
+	s.sender = sender
+	setPruneS3Endpoint(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			t.Errorf("unexpected offsite request: %s %s", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	s.appConfig.Storage.S3.DeleteLocalCopy = true
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	requireNoErr(t, s.store.DB().Callback().Update().Before("gorm:update").Register("test:cancel-catalog-caller", func(tx *gorm.DB) {
+		updates, _ := tx.Statement.Dest.(map[string]any)
+		if tx.Statement.Table == "backup_records" && updates["remote_key"] != nil {
+			cancel()
+		}
+	}))
+
+	output, made, err := s.RunManualBackup(ctx, server, BackupTaskConfig{BackupName: "nightly", Compress: true})
+	requireNoErr(t, err)
+	if ctx.Err() == nil {
+		t.Fatal("fixture never canceled the caller during offsite catalog settlement")
+	}
+	if made == nil || !strings.Contains(output, "offsite: S3 (") {
+		t.Fatalf("accepted upload should settle after cancellation: %+v, %s", made, output)
+	}
+	record, err := s.store.GetBackupRecord(t.Context(), made.ID)
+	requireNoErr(t, err)
+	if record.RemoteKey == "" || record.Path != "" {
+		t.Errorf("catalog did not record the accepted remote-only copy: %+v", record)
 	}
 }

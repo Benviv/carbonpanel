@@ -22,7 +22,8 @@ A backup, snapshot, restore or retention change is being made.
   remove them.
 - Supply S3 credentials and backup keys through configuration outside tracked source.
 - The SDK addresses the configured bucket at the service endpoint. Object keys join the optional prefix, server ID and archive filename.
-- Retention must not delete the only surviving copy of a world.
+- Failure creating the backup row or recording an accepted PUT leaves the verified local archive and skips retention. A separate upload attempt binds the backup ID, backend, key and checksum before PUT. A later backup can verify those bytes and settle an existing catalog row. Retention can retire the local archive while preserving the attempt. An unsettled key is unavailable to remote restore and deletion.
+- Retention protects the newest complete archive and checks its offsite witness with S3 before removing older remote copies. Manual deletion shares the backup transition and marks the row before removing any copy. Pending deletion permits retry and refuses lock or restore. Archive names include the backup ID, and deletion refuses artifacts shared by catalog rows.
 - A restore must not overwrite a live world without an explicit confirmation.
 - RestoreBackup checks World Library bindings and staged config, content and runtime work
   under the server journal lock; staging is refused while a restore holds it.
@@ -33,7 +34,6 @@ A backup, snapshot, restore or retention change is being made.
   commit temporaries require deliberate recovery; retries never erase them.
 
 # Known gap
-
 Scheduled backup archives, snapshot create/restore, and scheduled modpack
 sync use the mapped world root, or the injected resolver's accessor when the node is
 transport-only. Mod installation and packwiz bake write the mods folder on
