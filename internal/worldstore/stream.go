@@ -187,6 +187,17 @@ func openZipArchive(path string) (*zipArchive, error) {
 
 func (sx *zipArchive) Close() error { return sx.zr.Close() }
 
+// CheckArchive reports what a restore would refuse the archive at path for
+// before it writes anything: its names, modes, sizes, counts and manifest. It
+// reads the ZIP directory and the manifest, not the files.
+func CheckArchive(path string) error {
+	sx, err := openZipArchive(path)
+	if err != nil {
+		return err
+	}
+	return sx.Close()
+}
+
 // extract streams every entry into the stage tree under root, verifying each
 // file's size and SHA-256 against the manifest as it writes.
 func (sx *zipArchive) extract(root *os.Root, stage string) error {
