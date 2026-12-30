@@ -15,7 +15,7 @@ an older worker returns an explicit upgrade error for bulk operations.
 | Open stream handles | 16 per worker session |
 | Explicit stream write limit | Caller-supplied, at most 64 GiB |
 | Worldstore backup / restore | 4 GiB per file, 64 GiB expanded total |
-| Worldstore metadata | 500,000 files and a 1 MiB serialized manifest; both apply |
+| Worldstore metadata | 500,000 files and a 128 MB serialized manifest, which is 256 bytes for each of those files; both apply |
 | Generic ZIP extraction | 20 GiB expanded total |
 | On-node ZIP creation | 64 GiB output |
 | Staged batch file publication / undo | 64 GiB each, 500,000 files, 8 MiB undo manifest |
