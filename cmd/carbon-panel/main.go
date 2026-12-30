@@ -465,6 +465,7 @@ func main() {
 		log.Error("Failed to resume saves after an interrupted backup: %v", recErr)
 	} else if summary.Scanned > 0 {
 		log.Warn("Interrupted backups: %d scanned, %d recovered after save-on, %d still locked", summary.Scanned, summary.Recovered, summary.NeedsReview)
+		go operation.RetryInterruptedBackups(reviewCtx, store, nodeObserver, commandSaver{sender}, log, summary.ReviewIDs, 15*time.Second)
 	}
 
 	// Initialize the central event bus

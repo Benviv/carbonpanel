@@ -17,13 +17,13 @@ sources:
   crash leaves the row active until startup recovery observes the server.
   Recovery of that backup says the archive was not finalized and that the
   backup can be run again. A stopped container is released without a command,
-  and the server is not started. A container that is still running stays
-  locked until save-on succeeds; a failed save-on keeps the lock and says to
-  run save-on or restart the server. Recovery of a restore, a
-  delete, or a migration records the next action and keeps the lock: confirm
-  the world, confirm the container and the world, or confirm which node holds
-  the world. Container state does not release those three locks. An operator
-  resolves one with `-operations resolve` after that check.
+  and the server is not started. A running container stays locked until save-on
+  succeeds. What startup could not settle is tried again every 15 seconds, or later after a slow try, but
+  not while the server is frozen, in a transition or worked on by a task. Recovery of
+  a restore, a delete, or a migration records the next action and keeps the lock:
+  confirm the world, the container and the world, or which node holds the world.
+  Container state does not release those three locks. An operator resolves one
+  with `-operations resolve` after that check.
 - Deleting a server persists a delete intent before modules, the container,
   the panel row, or the world are removed. A server with no container still
   takes that lock. An active backup, restore, or migration row refuses the

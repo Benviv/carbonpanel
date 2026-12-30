@@ -26,8 +26,11 @@ type Store interface {
 
 // Observed is the container state recovery sees for an interrupted operation.
 type Observed struct {
-	Exists      bool
-	Running     bool
+	Exists  bool
+	Running bool
+	// Paused is a frozen container. Its JVM still has the state it was frozen
+	// with, and it cannot take a command.
+	Paused      bool
 	ContainerID string
 	// NodeID and EndpointGeneration identify the remote node endpoint that
 	// answered. They are empty when the controller's own daemon or a node
@@ -79,12 +82,13 @@ func RecoverInterrupted(ctx context.Context, store Store, observer Observer, log
 			// operation the old one may still have accepted.
 			summary.NeedsReview++
 			noteHeldWorld(ctx, store, log, op, bindingHeldDetail(op, verdict.reason))
-			if verdict.unreadable && !stagedKind(op.Kind) {
+			if verdict.unreadable && !stagedKind(op.Kind) && op.Kind != "backup" {
 				// A store read failed, so the binding is not disproved.
 				// Keep the lock but let RetryReview decide once it is
 				// readable instead of holding until restart. Staged
 				// kinds are re-checked by internal/staging, which owns
-				// their batch reconciliation.
+				// their batch reconciliation, and a backup by
+				// ResumeInterruptedBackups.
 				summary.ReviewIDs = append(summary.ReviewIDs, op.ID)
 			}
 			continue
@@ -140,7 +144,9 @@ func RecoverInterrupted(ctx context.Context, store Store, observer Observer, log
 		}
 		if err := store.AdvanceServerOperation(ctx, op.ID, op.Phase, db.ServerOperationRecovered, detail); err != nil {
 			summary.NeedsReview++
-			summary.ReviewIDs = append(summary.ReviewIDs, op.ID)
+			if op.Kind != "backup" {
+				summary.ReviewIDs = append(summary.ReviewIDs, op.ID)
+			}
 			log.Error("Interrupted %s operation %s for server %s requires manual recovery: %v", op.Kind, op.ID, op.ServerID, err)
 			continue
 		}
@@ -163,7 +169,8 @@ type SaveResumer interface {
 // container is still running, then releases that lock. A failed save-on leaves
 // the lock in place. A stopped container is released without a command,
 // because the next boot starts with saves enabled and this pass must not
-// start the server.
+// start the server. The summary's ReviewIDs are the backups that
+// RetryInterruptedBackups can still finish.
 func ResumeInterruptedBackups(ctx context.Context, store Store, observer Observer, saves SaveResumer, log *logger.Logger) (Summary, error) {
 	ops, err := store.ListActiveServerOperations(ctx)
 	if err != nil {
@@ -179,11 +186,15 @@ func ResumeInterruptedBackups(ctx context.Context, store Store, observer Observe
 		if verdict := bindingReview(ctx, store, op); verdict.changed {
 			summary.NeedsReview++
 			noteHeldWorld(ctx, store, log, op, bindingHeldDetail(op, verdict.reason))
+			if verdict.unreadable {
+				summary.ReviewIDs = append(summary.ReviewIDs, op.ID)
+			}
 			continue
 		}
 		observed, observeErr := observer.Observe(ctx, op.ServerID, op.ContainerID)
 		if observeErr != nil {
 			summary.NeedsReview++
+			summary.ReviewIDs = append(summary.ReviewIDs, op.ID)
 			noteHeldWorld(ctx, store, log, op, nextAction("backup")+" Container state could not be read, so save-on was not sent.")
 			continue
 		}
@@ -195,6 +206,7 @@ func ResumeInterruptedBackups(ctx context.Context, store Store, observer Observe
 			}
 			if saveErr := saves.ResumeWorldSaves(ctx, op.ServerID); saveErr != nil {
 				summary.NeedsReview++
+				summary.ReviewIDs = append(summary.ReviewIDs, op.ID)
 				noteHeldWorld(ctx, store, log, op, "world saves may still be off; run save-on or restart the server. "+saveErr.Error())
 				continue
 			}
@@ -202,6 +214,7 @@ func ResumeInterruptedBackups(ctx context.Context, store Store, observer Observe
 		detail := recoveryDetail(op.Kind, observed)
 		if err := store.AdvanceServerOperation(ctx, op.ID, op.Phase, db.ServerOperationRecovered, detail); err != nil {
 			summary.NeedsReview++
+			summary.ReviewIDs = append(summary.ReviewIDs, op.ID)
 			if log != nil {
 				log.Error("Interrupted backup %s for server %s requires manual recovery: %v", op.ID, op.ServerID, err)
 			}

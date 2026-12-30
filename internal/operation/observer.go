@@ -61,6 +61,7 @@ func (d *dockerObserver) Observe(ctx context.Context, serverID, containerID stri
 	if err == nil {
 		observed.Exists = true
 		observed.Running = summary.State == "running"
+		observed.Paused = summary.State == "paused"
 		observed.ContainerID = summary.ID
 	}
 	return observed, nil

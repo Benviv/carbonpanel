@@ -25,6 +25,14 @@ type ReviewStore interface {
 // Operations that are not in the list are left alone, so an in-flight
 // mutation is never finalized by this loop.
 func RetryReview(ctx context.Context, store ReviewStore, observer Observer, log *logger.Logger, ids []string, every time.Duration) {
+	RetryEvery(ctx, ids, every, func(ctx context.Context, pending []string) []string {
+		return retryOnce(ctx, store, observer, log, pending)
+	})
+}
+
+// RetryEvery calls pass with the ids that are left until it returns none or ctx
+// is cancelled. The first call is one interval from now.
+func RetryEvery(ctx context.Context, ids []string, every time.Duration, pass func(ctx context.Context, pending []string) []string) {
 	if len(ids) == 0 {
 		return
 	}
@@ -39,7 +47,7 @@ func RetryReview(ctx context.Context, store ReviewStore, observer Observer, log 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			pending = retryOnce(ctx, store, observer, log, pending)
+			pending = pass(ctx, pending)
 		}
 	}
 }

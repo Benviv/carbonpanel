@@ -40,12 +40,12 @@ streamed through the WebSocket hub.
   to that run. A crash leaves the row active until startup recovery observes
   the server. Recovery says the archive was not finalized and that the backup
   can be run again. When that container is still running, save-on is sent
-  before the lock is released, and a failed save-on keeps the lock. A stopped
-  container is not started. The backup does not start when that server already
+  before the lock is released; a failed one keeps the lock and is sent again
+  later. A stopped container is not started. The backup does not start when that server already
   has an active journal row.
 - A task execution left in the running state across a panel restart is marked
   failed. The recorded reason says to run the task again after the server is idle.
-- While a backup restore replaces a server's data, a command, script, modpack or pre-generation attempt is refused. If the server was running, that includes its stop and restart. It counts as a failed attempt: a configured retry may still succeed, and a command is not retried.
+- While a backup restore replaces a server's data, a command, script, modpack or pre-generation attempt is refused. If the server was running, that includes its stop and restart. The same holds while save-on is sent again for an interrupted backup. A refusal counts as a failed attempt: a configured retry may still succeed, and a command is not retried.
 - Boot auto-start and a scheduled start, stop, or restart refuse while a
   delete, restore, or migration journal row still owns that server.
 - A scheduled stop and a live modpack file sync take that same transition.

@@ -12,14 +12,15 @@ import (
 
 var (
 	// ErrDataBeingReplaced refuses work on a server whose data a backup restore
-	// is replacing.
-	ErrDataBeingReplaced = errors.New("a backup restore is replacing the server's data")
-	// ErrDataInUse refuses a replacement while a task works on the server.
+	// is replacing, or whose saves an interrupted backup is turning on again.
+	ErrDataBeingReplaced = errors.New("a backup restore is replacing the server's data, or an interrupted backup is being finished")
+	// ErrDataInUse refuses either of them while a task works on the server.
 	ErrDataInUse = errors.New("a task is working on the server")
 )
 
 // serverData counts the task attempts at work on each server. dataReplaced in
-// place of a count means that a restore is replacing the data.
+// place of a count means that a restore is replacing the data, or that an
+// interrupted backup is being finished.
 var serverData = struct {
 	sync.Mutex
 	work map[string]int
