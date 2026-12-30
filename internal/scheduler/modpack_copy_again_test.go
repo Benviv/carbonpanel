@@ -109,31 +109,35 @@ var clearedRecord = strings.Repeat("0", 40)
 // is refused or fails, the next run of the task still has to find that commit
 // due. The clone stays where the run left it.
 func TestModpackUpdate_CopyThatDidNotHappenIsTriedAgain(t *testing.T) {
-	for _, clone := range []string{"at the commit before", "made by this run", "of a tag", "of an earlier version"} {
+	for _, clone := range []string{"at the commit before", "made by this run", "of a tag", "of an annotated tag", "of an earlier version"} {
 		for _, copy := range []string{"refused", "refused, with a rollback", "failed"} {
 			t.Run(clone+", "+copy, func(t *testing.T) {
 				f := newModpackStageFixture(t)
 				if copy == "refused, with a rollback" {
 					f.s.SetSnapshotEngine(snapshot.NewEngine(f.store, nil, nil, logger.New(), snapshot.Config{BackupDir: t.TempDir()}))
 				}
-				ref := "main"
-				if clone == "of a tag" {
+				ref, tag := "main", []string{"tag", "-f", "v1"}
+				if clone == "of an annotated tag" {
+					// The tag is an object of its own, and the record holds the commit.
+					tag = []string{"tag", "-f", "-a", "-m", "a release", "v1"}
+				}
+				if strings.HasSuffix(clone, "tag") {
 					ref = "v1"
-					f.git(f.remoteRepo, "tag", ref)
+					f.git(f.remoteRepo, tag...)
 				}
 				task := f.copyTask("git-modpack-copy", ref, copy == "refused, with a rollback")
 				want := `{"version": "1.0.0"}`
 				switch clone {
 				case "of an earlier version":
 					f.oldClone()
-				case "at the commit before", "of a tag":
+				case "at the commit before", "of a tag", "of an annotated tag":
 					f.run(task, storage.ExecutionStatusCompleted, []string{})
 					require.Equal(t, want, f.version(f.server.DataPath))
 				}
 				if clone != "made by this run" {
 					want = `{"version": "1.1.0"}`
 					f.push(want)
-					f.git(f.remoteRepo, "tag", "-f", "v1")
+					f.git(f.remoteRepo, tag...)
 				}
 
 				if copy == "failed" {
