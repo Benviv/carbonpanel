@@ -175,11 +175,7 @@ func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Se
 	// Commit ownership before any source cleanup (OSS-234 acceptance): a DB
 	// or route failure must stay reversible and must never leave the world
 	// without its recoverable source.
-	prevNodeID, prevContainerID, prevStatus := server.NodeID, server.ContainerID, server.Status
-	if err := s.store.MovePortLeases(ctx, server.ID, targetNode.ID); err != nil {
-		rollback(newContainerID)
-		return nil, fmt.Errorf("target node already holds a port this server needs: %w", err)
-	}
+	source := *server
 	server.NodeID = targetNode.ID
 	server.ContainerID = newContainerID
 	if isRunning {
@@ -187,24 +183,22 @@ func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Se
 		server.Status = storage.StatusRunning
 		server.LastStarted = &now
 	}
-	if derr := s.store.UpdateServer(ctx, server); derr != nil {
-		server.NodeID, server.ContainerID, server.Status = prevNodeID, prevContainerID, prevStatus
-		if merr := s.store.MovePortLeases(ctx, server.ID, prevNodeID); merr != nil {
-			s.log.Error("Failed to restore port leases after ownership commit failed: %v", merr)
-		}
+	// From here server is the row as committed, with any setting that was saved
+	// during the transfer.
+	server, err = s.store.MoveServerToNode(ctx, server)
+	if err != nil {
 		rollback(newContainerID)
-		return nil, fmt.Errorf("world transferred but ownership commit failed; rolled back: %w", derr)
+		return nil, fmt.Errorf("world transferred but ownership commit failed; rolled back: %w", err)
 	}
 
 	if s.proxy != nil && server.ProxyHostname != "" {
 		if rerr := s.proxy.UpdateServerRoute(server); rerr != nil {
 			// Route and record ownership roll back to the source together.
-			server.NodeID, server.ContainerID, server.Status = prevNodeID, prevContainerID, prevStatus
-			if merr := s.store.MovePortLeases(ctx, server.ID, prevNodeID); merr != nil {
-				s.log.Error("Failed to restore port leases after route cutover failure: %v", merr)
-			}
-			if uerr := s.store.UpdateServer(ctx, server); uerr != nil {
+			if _, uerr := s.store.MoveServerToNode(ctx, &source); uerr != nil {
+				// The record still names the target, for example because the
+				// source node was deleted. Its container has to stay.
 				s.log.Error("Failed to restore server record after route cutover failure: %v", uerr)
+				return nil, fmt.Errorf("route cutover failed and the server could not go back, so it stays on node %q: %w", targetNode.ID, rerr)
 			}
 			rollback(newContainerID)
 			return nil, fmt.Errorf("route cutover failed; rolled back: %w", rerr)
@@ -267,6 +261,10 @@ func migrationResponseError(err error) error {
 	}
 	if errors.Is(err, storage.ErrActiveOperation) || errors.Is(err, operation.ErrInProgress) {
 		return connect.NewError(connect.CodeAborted, fmt.Errorf("migration refused while another operation owns the server: %w", err))
+	}
+	// The target node or the server was deleted while the migration ran.
+	if errors.Is(err, storage.ErrNodeNotFound) || errors.Is(err, storage.ErrServerNotFound) {
+		return connect.NewError(connect.CodeNotFound, err)
 	}
 	return connect.NewError(connect.CodeInternal, err)
 }

@@ -5300,15 +5300,6 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 		}
 	}
 
-	// Check if server is currently running
-	var isRunning bool
-	if server.ContainerID != "" && sourceDockerCli != nil {
-		status, err := sourceDockerCli.GetContainerStatus(ctx, server.ContainerID)
-		if err == nil && (status == storage.StatusRunning || status == storage.StatusStarting) {
-			isRunning = true
-		}
-	}
-
 	// One durable operation per server (OSS-229): the journal's active lock
 	// refuses concurrent lifecycle mutations of the same world, and the
 	// transition lease serializes in-process callers (OSS-230).
@@ -5317,6 +5308,25 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 		return nil, connect.NewError(connect.CodeAborted, terr)
 	}
 	defer transition.Release()
+
+	// The checks above can take a while. Now that no other lifecycle operation
+	// can change the server, read it again and work with that.
+	checkedMemory := server.Memory
+	if server, err = s.store.GetServer(ctx, serverID); err != nil {
+		return nil, rowReadError(ctx, s.log, err, "server", fmt.Sprintf("server %s not found", serverID))
+	}
+	if server.NodeID != sourceNodeID || server.Memory != checkedMemory {
+		return nil, connect.NewError(connect.CodeAborted, errors.New("the server's node or memory changed while the migration was being checked; try again"))
+	}
+
+	// Check if server is currently running
+	var isRunning bool
+	if server.ContainerID != "" && sourceDockerCli != nil {
+		status, err := sourceDockerCli.GetContainerStatus(ctx, server.ContainerID)
+		if err == nil && (status == storage.StatusRunning || status == storage.StatusStarting) {
+			isRunning = true
+		}
+	}
 
 	// Resolve the world transfer paths before touching anything, so a world
 	// that cannot be transferred aborts with the source fully intact.

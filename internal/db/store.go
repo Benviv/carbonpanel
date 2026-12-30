@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/athNdev/carbon-panel/internal/config"
+	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/athNdev/carbon-panel/pkg/utils"
 	"github.com/glebarez/sqlite"
@@ -318,6 +319,39 @@ func (s *Store) UpdateServerStatusReason(ctx context.Context, id string, reason 
 // possibly stale by the time the write happens).
 func (s *Store) UpdateServerFields(ctx context.Context, id string, fields map[string]interface{}) error {
 	return s.db.WithContext(ctx).Model(&Server{}).Where("id = ?", id).Updates(fields).Error
+}
+
+// MoveServerToNode puts a server and its port leases on moved.NodeID and saves
+// the container, status and start time of moved with it. It returns the row as
+// it is then: every other column keeps what was saved since the caller read it.
+//
+// A node that was deleted meanwhile is refused with ErrNodeNotFound. The update
+// holds that condition and the delete in DeleteNode holds the opposite one, so
+// they cannot both succeed. A local alias needs no node row.
+func (s *Store) MoveServerToNode(ctx context.Context, moved *Server) (*Server, error) {
+	var current *Server
+	err := s.Transaction(ctx, func(tx *Store) error {
+		row := tx.db.Model(&Server{}).Where("id = ?", moved.ID)
+		if !nodestorage.IsLegacyLocalNodeID(moved.NodeID) {
+			row = row.Where("EXISTS (SELECT 1 FROM nodes WHERE id = ?)", moved.NodeID)
+		}
+		res := row.Select("node_id", "container_id", "status", "status_reason", "last_started").Updates(moved)
+		if res.Error != nil {
+			return res.Error
+		}
+		var err error
+		if current, err = tx.GetServer(ctx, moved.ID); err != nil {
+			return err
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("%w: %s was deleted", ErrNodeNotFound, moved.NodeID)
+		}
+		if err := tx.MovePortLeases(ctx, moved.ID, moved.NodeID); err != nil {
+			return err
+		}
+		return tx.SyncServerConfigWithServer(ctx, current)
+	})
+	return current, err
 }
 
 func (s *Store) DeleteServer(ctx context.Context, id string) error {
@@ -1997,6 +2031,15 @@ func (s *Store) RecordNodeCheck(ctx context.Context, checked *Node) error {
 }
 
 func (s *Store) DeleteNode(ctx context.Context, id string) error {
+	// One statement decides, so that no server or module can arrive between the
+	// check and the delete. The reads below only say why it was refused.
+	res := s.db.WithContext(ctx).Where(`id = ? AND COALESCE(is_local, 0) = 0
+		AND NOT EXISTS (SELECT 1 FROM servers WHERE node_id = nodes.id)
+		AND NOT EXISTS (SELECT 1 FROM modules WHERE node_id = nodes.id)`, id).Delete(&Node{})
+	if res.Error != nil || res.RowsAffected > 0 {
+		return res.Error
+	}
+
 	var node Node
 	if err := s.db.WithContext(ctx).First(&node, "id = ?", id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
@@ -2024,7 +2067,7 @@ func (s *Store) DeleteNode(ctx context.Context, id string) error {
 		return fmt.Errorf("cannot delete node with %d active modules", moduleCount)
 	}
 
-	return s.db.WithContext(ctx).Delete(&node).Error
+	return errors.New("cannot delete node: it was in use a moment ago, try again")
 }
 
 // EnsureDefaultNode is retained for backwards compatibility but no longer
