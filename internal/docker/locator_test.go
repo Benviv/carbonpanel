@@ -29,8 +29,8 @@ func (s *locatorStore) GetNode(_ context.Context, id string) (*models.Node, erro
 	return node, nil
 }
 
-func (s *locatorStore) ListNodes(context.Context) ([]*models.Node, error) { return nil, nil }
-func (s *locatorStore) UpdateNode(context.Context, *models.Node) error    { return nil }
+func (s *locatorStore) ListNodes(context.Context) ([]*models.Node, error)   { return nil, nil }
+func (s *locatorStore) RecordNodeCheck(context.Context, *models.Node) error { return nil }
 
 type locatorExecutor struct{ calls int }
 

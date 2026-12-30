@@ -2451,6 +2451,10 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 	}
 
 	cacheDir := filepath.Join(worldRoot, ".carbon-panel_modpack_git")
+	// A run whose target_subfolder is wrong ends before it makes or moves the
+	// clone. One that went on left the clone at a commit that it did not
+	// deliver, and the next run found nothing new.
+	_, srcErr := resolveModpackSourceDir(cacheDir, cfg.TargetSubfolder)
 	gitURL := cfg.GitURL
 	if cfg.AuthToken != "" && strings.HasPrefix(gitURL, "https://") {
 		// Embed auth token into clone URL
@@ -2471,8 +2475,12 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 	var currentHash string
 	var remoteHash string
 	var changedFiles []string
+	var copyOwed bool
 
 	if _, err := os.Stat(filepath.Join(cacheDir, ".git")); os.IsNotExist(err) {
+		if srcErr != nil {
+			return "", srcErr
+		}
 		// Initial clone
 		_ = os.MkdirAll(cacheDir, 0755)
 		s.log.Info("ModpackTask %s: Performing initial clone from %s (branch: %s)", task.Name, cfg.GitURL, branch)
@@ -2508,7 +2516,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			}
 		}
 
-		cmdRemote := exec.CommandContext(ctx, "git", "-C", cacheDir, "rev-parse", "FETCH_HEAD")
+		// For an annotated tag FETCH_HEAD names the tag object, and the clone is at
+		// the commit that the tag points to. The two are compared as commits.
+		cmdRemote := exec.CommandContext(ctx, "git", "-C", cacheDir, "rev-parse", "FETCH_HEAD^{commit}")
 		remoteOut, _ := cmdRemote.Output()
 		remoteHash = strings.TrimSpace(string(remoteOut))
 
@@ -2519,10 +2529,26 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 				if delivered, err = deliveredModpackCommit(ctx, cacheDir, task.ID); err != nil {
 					return "", err
 				}
+			} else if refused, readErr := refusedModpackCommit(cacheDir, task.ID); readErr != nil || refused == currentHash {
+				// A run of this task moved the clone here and its copy did not happen,
+				// or the record cannot be read and may say so. Neither counts when a
+				// copy of the commit was recorded since.
+				var err error
+				if delivered, err = deliveredModpackCommit(ctx, cacheDir, task.ID); err != nil {
+					return "", err
+				}
+				if readErr != nil && delivered != currentHash {
+					return "", readErr
+				}
+				copyOwed = true
 			}
 			if delivered == currentHash {
 				return fmt.Sprintf("Modpack is up to date at commit %s (no updates)", currentHash[:min(8, len(currentHash))]), nil
 			}
+		}
+
+		if srcErr != nil {
+			return "", srcErr
 		}
 
 		// Inspect changed files between current commit and new FETCH_HEAD
@@ -2551,6 +2577,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		if currentHash == remoteHash {
 			updateSummary = fmt.Sprintf("Modpack commit %s was fetched earlier, with no record that this task staged it", remoteHash[:min(8, len(remoteHash))])
 		}
+		if copyOwed {
+			updateSummary = fmt.Sprintf("Modpack commit %s was fetched earlier, and its copy did not happen", remoteHash[:min(8, len(remoteHash))])
+		}
 	}
 
 	if hasUpdates {
@@ -2574,7 +2603,21 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			if err := recordDeliveredModpack(ctx, cacheDir, task.ID, remoteHash); err != nil {
 				s.log.Warn("ModpackTask %s: the next run will stage this commit again: %v", task.Name, err)
 			}
+			// The commit of an earlier copy that did not happen is in the batch now.
+			if err := clearRefusedModpack(cacheDir, task.ID); err != nil {
+				s.log.Warn("ModpackTask %s: %v", task.Name, err)
+			}
 			return updateSummary + "; staged into the open batch", nil
+		}
+
+		// The record of a copy that did not happen ends before the next copy starts,
+		// and a copy that fails writes it again. One that stayed would have every
+		// later run copy the commit again, so a copy that it asks for is not made.
+		if err := clearRefusedModpack(cacheDir, task.ID); err != nil {
+			if copyOwed {
+				return updateSummary, err
+			}
+			s.log.Warn("ModpackTask %s: %v", task.Name, err)
 		}
 
 		var createdSnapshot *storage.ServerSnapshot
@@ -2590,8 +2633,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			}
 		}
 
-		// Stage configuration updates if requested
-		if cfg.StageConfigUpdates {
+		// Stage configuration updates if requested. The run that fetched the commit
+		// wrote the manifest, and this one has no commit before it to compare with.
+		if cfg.StageConfigUpdates && !copyOwed {
 			stagedDir := filepath.Join(worldRoot, ".carbon-panel_modpack_staged")
 			_ = os.MkdirAll(stagedDir, 0755)
 			manifest := map[string]any{
@@ -2628,9 +2672,15 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			if cfg.AutoRollbackOnFailure && createdSnapshot != nil && s.snapshotEngine != nil {
 				_ = s.snapshotEngine.Rollback(ctx, server, createdSnapshot.ID)
 			}
+			// The clone is at the commit that was not copied, which the next run
+			// would take for up to date. After a rollback there is no clone.
+			if err := writeRefusedModpack(cacheDir, task.ID, remoteHash); err != nil && !errors.Is(err, os.ErrNotExist) {
+				s.log.Warn("ModpackTask %s: the commit that was not copied may read as up to date: %v", task.Name, err)
+			}
 			return out, syncErr
 		}
-		// Only a run that stages reads this, after the task is switched to that.
+		// A run that stages reads this, after the task is switched to that, and a
+		// run that finds an old record of a copy that did not happen.
 		if err := recordDeliveredModpack(ctx, cacheDir, task.ID, remoteHash); err != nil {
 			s.log.Warn("ModpackTask %s: this commit will be staged again if the task is switched to staging: %v", task.Name, err)
 		}

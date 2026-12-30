@@ -126,7 +126,7 @@ func (s *ModuleService) prepareBuiltinBlueMap(
 	}
 	current, err := s.store.GetServer(ctx, server.ID)
 	if err != nil {
-		return fail(connect.NewError(connect.CodeNotFound, errors.New("the server no longer exists")))
+		return fail(rowReadError(ctx, s.log, err, "server", "the server no longer exists"))
 	}
 	*server = *current
 	node, nodeErr := bluemapdiscovery.PrivateRendererNode(ctx, s.store, server.NodeID)
@@ -367,7 +367,8 @@ func (s *ModuleService) beginManagedBlueMapStart(ctx context.Context, module *st
 	}
 	server, err := s.store.GetServer(ctx, current.ServerID)
 	if err != nil {
-		return fail(connect.CodeNotFound, errors.New("renderer server not found"))
+		transition.Release()
+		return nil, nil, rowReadError(ctx, s.log, err, "server", "renderer server not found")
 	}
 	if !bluemapdiscovery.SameRendererNode(current.NodeID, server.NodeID) {
 		return fail(connect.CodeFailedPrecondition, errors.New("the managed renderer belongs to a previous node assignment"))

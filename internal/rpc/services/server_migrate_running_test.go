@@ -37,11 +37,13 @@ type fakeNodeDaemon struct {
 	stopFails          bool
 	inspectCode        int
 	noState            bool
+	paused             bool
 	unhealthy          bool
 	targetStopFails    bool
 	targetRemoveFails  bool
 	sourceRestartFails bool
 	onTargetStart      func()
+	onTargetStop       func()
 }
 
 // record stores "METHOD /path" with the negotiated API version prefix
@@ -56,14 +58,19 @@ func (f *fakeNodeDaemon) record(method, path string) {
 }
 
 func (f *fakeNodeDaemon) has(call string) bool {
+	return f.count(call) > 0
+}
+
+func (f *fakeNodeDaemon) count(call string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	matches := 0
 	for _, c := range f.calls {
 		if strings.Contains(c, call) {
-			return true
+			matches++
 		}
 	}
-	return false
+	return matches
 }
 
 func (f *fakeNodeDaemon) handler() http.HandlerFunc {
@@ -86,6 +93,10 @@ func (f *fakeNodeDaemon) handler() http.HandlerFunc {
 			}
 			if f.noState {
 				_, _ = w.Write([]byte(`{"Id":"old-1"}`))
+				return
+			}
+			if f.paused {
+				_, _ = w.Write([]byte(`{"Id":"old-1","State":{"Status":"paused","Paused":true,"Running":true}}`))
 				return
 			}
 			if f.unhealthy {
@@ -111,6 +122,9 @@ func (f *fakeNodeDaemon) handler() http.HandlerFunc {
 			_, _ = w.Write([]byte(`{"Id":"new-2","Warnings":[]}`))
 		case r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/containers/new-2/stop") ||
 			strings.HasSuffix(r.URL.Path, "/containers/new-2/kill")):
+			if f.onTargetStop != nil {
+				f.onTargetStop()
+			}
 			if f.targetStopFails {
 				http.Error(w, `{"message":"target daemon unavailable"}`, http.StatusServiceUnavailable)
 				return
@@ -296,32 +310,36 @@ func TestMigrateServerRunningCutsOverAfterPlayability(t *testing.T) {
 	}
 }
 
-func TestMigrateServerUnknownSourceRefusesBeforeCopy(t *testing.T) {
+func TestMigrateServerRefusesUnsafeSourceBeforeCopy(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		inspectCode int
 		noState     bool
+		paused      bool
+		want        connect.Code
 	}{
-		{name: "daemon unavailable", inspectCode: http.StatusServiceUnavailable},
-		{name: "inspect has no state", noState: true},
+		{name: "daemon unavailable", inspectCode: http.StatusServiceUnavailable, want: connect.CodeUnavailable},
+		{name: "inspect has no state", noState: true, want: connect.CodeUnavailable},
+		{name: "paused source", paused: true, want: connect.CodeFailedPrecondition},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRunningMigrationFixture(t)
 			f.source.inspectCode = tc.inspectCode
 			f.source.noState = tc.noState
+			f.source.paused = tc.paused
 
 			err := f.migrate(t)
-			if connect.CodeOf(err) != connect.CodeUnavailable {
-				t.Errorf("unknown source state must return unavailable, got %v", err)
+			if connect.CodeOf(err) != tc.want {
+				t.Errorf("source must be refused with %s, got %v", tc.want, err)
 			}
 			if !f.source.has("GET /containers/old-1/json") {
 				t.Error("migration never tried to inspect the source container")
 			}
 			if f.source.has("POST /containers/old-1/") || f.source.has("DELETE /containers/old-1") {
-				t.Error("unknown source state must not stop or remove the source container")
+				t.Error("a source refused in preflight must not be stopped or removed")
 			}
 			if f.target.has("POST /containers/") {
-				t.Error("unknown source state must not create or start a target container")
+				t.Error("a source refused in preflight must not create or start a target container")
 			}
 			if _, err := os.Stat(f.worldB); !os.IsNotExist(err) {
 				t.Errorf("migration must leave the target world absent, stat returned %v", err)
@@ -389,6 +407,9 @@ func TestMigrateServerStopFailureAbortsBeforeTransfer(t *testing.T) {
 	assertMigrationNeedsReconciliation(t, f, f.migrate(t))
 	if f.target.has("POST /containers/create") {
 		t.Fatal("no target container may be created while the source is not quiesced")
+	}
+	if _, err := os.Stat(filepath.Join(f.worldB, "world", "level.dat")); !os.IsNotExist(err) {
+		t.Fatalf("no world may be copied while the source stop is unconfirmed, stat returned %v", err)
 	}
 	updated, err := f.store.GetServer(context.Background(), "server-1")
 	if err != nil {
@@ -633,18 +654,21 @@ func TestMigrateServerRouteFailureRestoresOwnershipBeforeRestart(t *testing.T) {
 
 			err = f.migrateContext(migrationCtx)
 			server, leaseNode := readOwnership()
-			if !f.target.has("DELETE /containers/new-2") {
-				t.Fatal("rollback must remove the known stopped target")
-			}
 			if tc.rejectWrite {
 				assertMigrationNeedsReconciliation(t, f, err)
 				if server.NodeID != "node-2" || leaseNode != "node-2" {
 					t.Fatalf("failed restoration must leave row and lease together: row=%s lease=%s", server.NodeID, leaseNode)
 				}
+				if !f.target.has("POST /containers/new-2/stop") || f.target.has("DELETE /containers/new-2") {
+					t.Fatal("retain the quiesced target while recorded ownership is still there")
+				}
 				if f.source.has("POST /containers/old-1/start") {
 					t.Fatal("rollback must not restart the source with target ownership recorded")
 				}
 				return
+			}
+			if !f.target.has("DELETE /containers/new-2") {
+				t.Fatal("rollback must remove the stopped target after restoring ownership")
 			}
 			if err == nil || !strings.Contains(err.Error(), "fixture route cutover failed") {
 				t.Fatalf("migration should report the route failure: %v", err)

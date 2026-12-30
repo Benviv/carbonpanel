@@ -5245,14 +5245,6 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("server ID and target node ID are required"))
 	}
 
-	// Hold the transition before loading the source identity or observing its
-	// runtime so another panel lifecycle request cannot change either.
-	transition, terr := docker.TryBeginServerTransition(serverID)
-	if terr != nil {
-		return nil, connect.NewError(connect.CodeAborted, terr)
-	}
-	defer transition.Release()
-
 	server, err := s.store.GetServer(ctx, serverID)
 	if err != nil {
 		return nil, rowReadError(ctx, s.log, err, "server", fmt.Sprintf("server %s not found", serverID))
@@ -5308,6 +5300,25 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 		}
 	}
 
+	// One durable operation per server (OSS-229): the journal's active lock
+	// refuses concurrent lifecycle mutations of the same world, and the
+	// transition lease serializes in-process callers (OSS-230).
+	transition, terr := docker.TryBeginServerTransition(server.ID)
+	if terr != nil {
+		return nil, connect.NewError(connect.CodeAborted, terr)
+	}
+	defer transition.Release()
+
+	// The checks above can take a while. Now that no other lifecycle operation
+	// can change the server, read it again and work with that.
+	checkedMemory := server.Memory
+	if server, err = s.store.GetServer(ctx, serverID); err != nil {
+		return nil, rowReadError(ctx, s.log, err, "server", fmt.Sprintf("server %s not found", serverID))
+	}
+	if server.NodeID != sourceNodeID || server.Memory != checkedMemory {
+		return nil, connect.NewError(connect.CodeAborted, errors.New("the server's node or memory changed while the migration was being checked; try again"))
+	}
+
 	// The world may be copied only after its source runtime is known. A
 	// container confirmed missing has no writer and needs no later cleanup.
 	oldContainerID := server.ContainerID
@@ -5322,6 +5333,8 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 		case err != nil || status == storage.StatusError:
 			s.log.Warn("Cannot determine migration source state for server %s: status=%s err=%v", serverID, status, err)
 			return nil, connect.NewError(connect.CodeUnavailable, errors.New("cannot verify the source container state; retry when the source node responds"))
+		case status == storage.StatusPaused:
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("resume or stop the paused source server before migrating"))
 		default:
 			isRunning = status == storage.StatusRunning || status == storage.StatusStarting || status == storage.StatusUnhealthy
 		}

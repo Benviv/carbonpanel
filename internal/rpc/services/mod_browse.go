@@ -14,6 +14,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/auth"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/rpc/handlers"
+	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 )
 
@@ -25,17 +26,19 @@ import (
 type ModBrowseService struct {
 	store   *storage.Store
 	manager *handlers.ModOnlineManager
+	log     *logger.Logger
 }
 
 // NewModBrowseService creates the generated mod browse service. The manager may
 // be built with handlers.NewModOnlineManager; tests inject fixture transports.
-func NewModBrowseService(store *storage.Store, manager *handlers.ModOnlineManager) *ModBrowseService {
-	return &ModBrowseService{store: store, manager: manager}
+func NewModBrowseService(store *storage.Store, manager *handlers.ModOnlineManager, log *logger.Logger) *ModBrowseService {
+	return &ModBrowseService{store: store, manager: manager, log: log}
 }
 
 // resolveServer mirrors the legacy adapter: "none" and "" are the explicit
 // Studio browse mode and intentionally resolve to no server, while an unknown
-// id fails with the same "server not found" response.
+// id fails with the same "server not found" response. A read that failed is
+// not an unknown id, and is not answered as one.
 func (s *ModBrowseService) resolveServer(ctx context.Context, id string) (*storage.Server, error) {
 	if id == "" || id == "none" {
 		return nil, nil
@@ -45,7 +48,7 @@ func (s *ModBrowseService) resolveServer(ctx context.Context, id string) (*stora
 	}
 	server, err := s.store.GetServer(ctx, id)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 	return server, nil
 }

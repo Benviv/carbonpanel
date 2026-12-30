@@ -125,6 +125,40 @@ test('selecting a late tab scrolls its whole width into the client area', async 
 	}
 });
 
+test('the selection underline animates only for a pointer click', async () => {
+	installLayoutShim();
+	const ui = await mountTabs('tab-0');
+	try {
+		const buttons = Array.from(ui.container.querySelectorAll<HTMLButtonElement>('[data-tab]'));
+		for (const [index, button] of buttons.entries()) {
+			Object.defineProperties(button, {
+				offsetLeft: { value: index * tabWidth },
+				offsetWidth: { value: tabWidth }
+			});
+		}
+
+		buttons[1].dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+		await flush();
+		const indicator = ui.container.querySelector(':scope > div');
+		assert.ok(indicator, 'the measured underline renders');
+		assert.ok(indicator.classList.contains('transition-transform'), 'pointer selection slides');
+
+		buttons[1].dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }));
+		await flush();
+		assert.equal(buttons[2].getAttribute('aria-selected'), 'true');
+		assert.equal(document.activeElement, buttons[2]);
+		assert.ok(indicator.classList.contains('transition-none'), 'arrow selection snaps');
+
+		buttons[3].click();
+		await flush();
+		assert.equal(buttons[3].getAttribute('aria-selected'), 'true');
+		assert.ok(indicator.classList.contains('transition-none'), 'a click without a pointer snaps');
+	} finally {
+		ui.unmount();
+		restoreLayoutShim();
+	}
+});
+
 test('a late font swap re-measures and keeps the selected tab visible', async () => {
 	installLayoutShim();
 	const previousResizeObserver = globalThis.ResizeObserver;

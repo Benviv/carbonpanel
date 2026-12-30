@@ -22,13 +22,21 @@ import (
 // Streaming variants keep memory flat for large worlds while preserving the
 // same manifest format and safety rules as the in-memory API. Their limits are
 // higher because they protect real world backups (region files are large) and
-// every extracted byte is still verified against the manifest.
+// every extracted byte is still verified against the manifest. The listing,
+// the manifest and the ZIP directory are held whole, so memory does grow with
+// the number of files, to about 1 GiB at streamMaxEntries.
 const (
-	streamMaxFileBytes     = 4 << 30
-	streamMaxWorldBytes    = 64 << 30
-	streamMaxEntries       = 500_000
-	streamMaxManifestBytes = 1 << 20
+	streamMaxFileBytes  = 4 << 30
+	streamMaxWorldBytes = 64 << 30
+	streamMaxEntries    = 500_000
+	// The manifest names every file, so its limit follows from the entry limit.
+	// An entry takes up to 106 bytes besides its path, so a tree of
+	// streamMaxEntries files fits while its paths average under 150 bytes.
+	manifestEntryBytes     = 256
+	streamMaxManifestBytes = streamMaxEntries * manifestEntryBytes
 )
+
+var errManifestLimit = errors.New("worldstore: manifest exceeds streaming limit")
 
 const manifestName = ".worldstore-manifest.json"
 
@@ -136,6 +144,11 @@ func openZipArchive(path string) (*zipArchive, error) {
 	}
 	if manifest.Version != 1 {
 		return fail(fmt.Errorf("worldstore: unsupported manifest version %d", manifest.Version))
+	}
+	// A manifest of the largest size can name far more files than an archive
+	// may hold. Nothing is built from such a manifest.
+	if len(manifest.Files) > streamMaxEntries {
+		return fail(errors.New("worldstore: manifest entry count outside limits"))
 	}
 	sx.manifest = make(map[string]Entry, len(manifest.Files))
 	var total int64

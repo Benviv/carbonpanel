@@ -52,7 +52,7 @@ sources:
   errors, a lifecycle transition in flight (where a restore that overlaps
   another restore of the server ends), or a restore that fails. An audit write
   that fails does not change the restore result.
-- total limits, plus 500,000 entries and a 1 MiB manifest. Backup refuses a
+- total limits, plus 500,000 entries and a 128 MB manifest. Backup refuses a
 - manifest restore would reject. Existing restore stage/old trees and failed
 - [ADR 0007](../../docs/adr/0007-panel-sqlite-snapshots.md) and
 - Host data directories stay in place. Restore with

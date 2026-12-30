@@ -14,22 +14,27 @@ sources:
 
 # Migration source state
 
-Migration takes the server transition before reading its source binding and
-observing Docker. Unavailable or unrecognized source state refuses the copy
-before the migration journal claims the world. A confirmed missing source
-container has no writer or source container to remove. A running container
-with an unhealthy health check still needs to stop before the copy.
+Migration takes the server transition before refreshing the source binding
+and observing Docker. If the node or configured memory changed during
+admission, retry the migration. Unavailable or unrecognized source state
+refuses the copy before the journal claims the world. A confirmed missing
+source container has no writer or container to remove. A running container
+with an unhealthy health check still needs to stop before the copy. Resume
+or stop a paused source before migrating so its in-memory world can be saved.
 
 Migration rechecks runtime state. A running source stops and disconnects
 players. The world is copied and verified before the target starts. A stopped
 server moves its world and ownership without creating a target container.
 
-Migration writes the server's runtime ownership and port leases in one
-transaction. Rollback uses a bounded recovery context after a caller cancels.
-It restarts the source after confirming target cleanup and restoring any
-ownership write, including the original start timestamp. An unconfirmed stop,
-cleanup, ownership restoration or restart keeps the migration journal locked
-for an operator to reconcile the world location.
+Migration updates runtime ownership and port leases in one transaction and
+preserves changes to other settings. Rollback uses a bounded recovery context
+after a caller cancels. It quiesces the target before transferring ownership
+back, and retains its container until the row no longer names it. If the
+source was deleted after cutover, the committed target remains. A target
+quiesced during that race restarts only if its ownership is confirmed.
+A confirmed rollback restores the original start timestamp and restarts the
+source after target cleanup. An unconfirmed stop, cleanup, ownership
+restoration or restart keeps the journal locked for operator reconciliation.
 
 # Parts
 

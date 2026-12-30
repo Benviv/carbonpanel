@@ -190,14 +190,14 @@ func decodeArchive(data []byte) ([]restoreFile, error) {
 			if !zf.Mode().IsRegular() || zf.Mode()&os.ModeSymlink != 0 {
 				return nil, errors.New("worldstore: invalid manifest entry")
 			}
-			if zf.UncompressedSize64 > 1<<20 {
+			if zf.UncompressedSize64 > maxManifestBytes {
 				return nil, errors.New("worldstore: manifest too large")
 			}
 			f, e := zf.Open()
 			if e != nil {
 				return nil, e
 			}
-			manifestBytes, e = io.ReadAll(io.LimitReader(f, 1<<20+1))
+			manifestBytes, e = io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
 			ce := f.Close()
 			if e != nil {
 				return nil, e
@@ -205,7 +205,7 @@ func decodeArchive(data []byte) ([]restoreFile, error) {
 			if ce != nil {
 				return nil, ce
 			}
-			if len(manifestBytes) > 1<<20 {
+			if len(manifestBytes) > maxManifestBytes {
 				return nil, errors.New("worldstore: manifest too large")
 			}
 			continue

@@ -118,35 +118,12 @@ func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Se
 		}
 	}
 
-	// Together the row and its port leases identify which node can own the
-	// world. Refresh unrelated settings inside the same transaction.
-	recordOwnership := func(writeCtx context.Context) error {
-		var saved *storage.Server
-		err := s.store.Transaction(writeCtx, func(store *storage.Store) error {
-			current, err := store.GetServer(writeCtx, server.ID)
-			if err != nil {
-				return err
-			}
-			if err := store.MovePortLeases(writeCtx, server.ID, server.NodeID); err != nil {
-				return fmt.Errorf("move port leases to node %q: %w", server.NodeID, err)
-			}
-			current.NodeID = server.NodeID
-			current.ContainerID = server.ContainerID
-			current.Status = server.Status
-			current.LastStarted = server.LastStarted
-			if err := store.UpdateServer(writeCtx, current); err != nil {
-				return err
-			}
-			saved = current
-			return nil
-		})
-		if err == nil {
-			*server = *saved
-		}
-		return err
-	}
-	originalContainer, originalStatus, originalLastStarted := server.ContainerID, server.Status, server.LastStarted
+	source := *server
 	ownershipAttempted := false
+	ownershipCommitted := false
+	stayOnTarget := func(cause error) error {
+		return fmt.Errorf("route cutover failed and the server could not go back, so it stays on node %q: %w", targetNode.ID, cause)
+	}
 
 	// Once the source has stopped, recovery cannot depend on the caller's
 	// connection. Restart it after target cleanup and ownership restoration.
@@ -154,30 +131,65 @@ func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Se
 		recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), docker.DefaultStopWindow+30*time.Second)
 		defer cancel()
 
+		if ownershipCommitted && !nodestorage.IsLegacyLocalNodeID(sourceNodeID) {
+			if _, err := s.store.GetNode(recoveryCtx, sourceNodeID); errors.Is(err, storage.ErrNodeNotFound) {
+				// The row, leases and running container remain on the target.
+				return stayOnTarget(cause)
+			} else if err != nil {
+				return errors.Join(cause, errMigrationNeedsReconciliation, fmt.Errorf("could not verify the original source node: %w", err))
+			}
+		}
+
+		var targetFound bool
 		if targetContainerID != "" {
-			found, err := targetDockerCli.StopContainer(recoveryCtx, targetContainerID)
+			var err error
+			targetFound, err = targetDockerCli.StopContainer(recoveryCtx, targetContainerID)
 			if err != nil {
 				return errors.Join(cause, errMigrationNeedsReconciliation, fmt.Errorf("could not confirm that the target stopped: %w", err))
 			}
-			if found {
-				if err := targetDockerCli.RemoveContainer(recoveryCtx, targetContainerID); err != nil && !errdefs.IsNotFound(err) {
-					return errors.Join(cause, errMigrationNeedsReconciliation, fmt.Errorf("could not remove the stopped target: %w", err))
-				}
-			}
 		}
+		restartSource := isRunning && oldContainerID != "" && sourceDockerCli != nil
 		if ownershipAttempted {
-			server.NodeID = sourceNodeID
-			server.ContainerID = originalContainer
-			server.Status = originalStatus
-			server.LastStarted = originalLastStarted
-			if err := recordOwnership(recoveryCtx); err != nil {
-				return errors.Join(cause, errMigrationNeedsReconciliation, fmt.Errorf("could not restore source ownership: %w", err))
+			current, err := s.store.GetServer(recoveryCtx, source.ID)
+			switch {
+			case errors.Is(err, storage.ErrServerNotFound):
+				restartSource = false
+			case err != nil:
+				return errors.Join(cause, errMigrationNeedsReconciliation, fmt.Errorf("could not read current ownership: %w", err))
+			case current.NodeID == targetNode.ID && current.ContainerID == targetContainerID:
+				// Keep the target container until its ownership and port leases
+				// have moved back. The row may still name it if the write fails.
+				if retained, err := s.store.MoveServerToNode(recoveryCtx, &source); err != nil {
+					if !errors.Is(err, storage.ErrNodeNotFound) || retained == nil ||
+						retained.NodeID != targetNode.ID || retained.ContainerID != targetContainerID ||
+						(targetContainerID != "" && !targetFound) {
+						return errors.Join(cause, errMigrationNeedsReconciliation, fmt.Errorf("could not restore source ownership: %w", err))
+					}
+					// The source disappeared while the target was stopping.
+					// The refused transaction confirms target ownership.
+					if targetFound {
+						if err := targetDockerCli.StartContainer(recoveryCtx, targetContainerID); err != nil {
+							return errors.Join(cause, errMigrationNeedsReconciliation, fmt.Errorf("could not confirm that the retained target restarted: %w", err))
+						}
+					}
+					return stayOnTarget(cause)
+				}
+			case current.NodeID != sourceNodeID || current.ContainerID != source.ContainerID:
+				return errors.Join(cause, errMigrationNeedsReconciliation, errors.New("could not confirm original or target ownership"))
 			}
 		}
-		if isRunning && oldContainerID != "" && sourceDockerCli != nil {
+		if targetFound {
+			if err := targetDockerCli.RemoveContainer(recoveryCtx, targetContainerID); err != nil && !errdefs.IsNotFound(err) {
+				return errors.Join(cause, errMigrationNeedsReconciliation, fmt.Errorf("could not remove the stopped target: %w", err))
+			}
+		}
+		if restartSource {
 			if err := sourceDockerCli.StartContainer(recoveryCtx, oldContainerID); err != nil {
 				return errors.Join(cause, errMigrationNeedsReconciliation, fmt.Errorf("could not confirm that the source restarted: %w", err))
 			}
+		}
+		if ownershipCommitted {
+			return fmt.Errorf("route cutover failed; rolled back: %w", cause)
 		}
 		return cause
 	}
@@ -226,12 +238,15 @@ func (s *ServerService) migrateServerNow(ctx context.Context, server *storage.Se
 		server.LastStarted = &now
 	}
 	ownershipAttempted = true
-	if err := recordOwnership(ctx); err != nil {
+	committed, err := s.store.MoveServerToNode(ctx, server)
+	if err != nil {
 		return nil, rollback(newContainerID, fmt.Errorf("commit target ownership: %w", err))
 	}
+	ownershipCommitted = true
+	server = committed
 	if s.proxy != nil && server.ProxyHostname != "" {
 		if err := s.proxy.UpdateServerRoute(server); err != nil {
-			return nil, rollback(newContainerID, fmt.Errorf("route cutover failed: %w", err))
+			return nil, rollback(newContainerID, err)
 		}
 	}
 
@@ -296,6 +311,10 @@ func migrationResponseError(err error) error {
 	}
 	if errors.Is(err, storage.ErrActiveOperation) || errors.Is(err, operation.ErrInProgress) {
 		return connect.NewError(connect.CodeAborted, fmt.Errorf("migration refused while another operation owns the server: %w", err))
+	}
+	// The target node or the server was deleted while the migration ran.
+	if errors.Is(err, storage.ErrNodeNotFound) || errors.Is(err, storage.ErrServerNotFound) {
+		return connect.NewError(connect.CodeNotFound, err)
 	}
 	return connect.NewError(connect.CodeInternal, err)
 }

@@ -28,7 +28,7 @@ A backup, snapshot, restore or retention change is being made.
   under the server journal lock; staging is refused while a restore holds it.
   Unbind, or clear the batch, then retry. A task already running also refuses it, and so does a command, script, modpack or pre-generation attempt still at work when the archive is ready. A panel file write, a staging step or a staged update that holds the server's data path then refuses it too; from then until the data is replaced, and a server that ran is started again, the restore holds that path, and a file write or staging step that asks for it is refused. A claim kept for a failed publication does not refuse the restore.
 - Streaming local/shared/worker backups enforce the same 4 GiB/file and 64 GiB
-  total limits, plus 500,000 entries and a 1 MiB manifest. Backup refuses a
+  total limits, plus 500,000 entries and a 128 MB manifest. Backup refuses a
   manifest restore would reject. Existing restore stage/old trees and failed
   commit temporaries require deliberate recovery; retries never erase them.
 
@@ -37,7 +37,7 @@ A backup, snapshot, restore or retention change is being made.
 Scheduled backup archives, snapshot create/restore, and scheduled modpack
 sync use the mapped world root, or the injected resolver's accessor when the node is
 transport-only. Mod installation and packwiz bake write the mods folder on
-that same root. Deleting a server still removes the stored data path.
+that same root. Deleting a server still removes the stored data path. A backup of the whole data folder leaves out the top-level `.carbon-panel_modpack_git` clone; a backup of named paths archives what it names, the clone too. After a restore of a folder backup, the next run of each modpack task clones again and copies or stages the pack once more. A copy can overwrite restored files that the pack also provides, and the pre-update snapshot before it is best effort.
 
 Panel database snapshots and the offline restore command are specified in
 [ADR 0007](../../docs/adr/0007-panel-sqlite-snapshots.md) and

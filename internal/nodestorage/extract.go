@@ -102,7 +102,7 @@ func ExtractZipReader(ctx context.Context, acc Accessor, source io.ReaderAt, siz
 			}
 			continue
 		}
-		if err := extractZipFile(ctx, acc, f, rel, &total); err != nil {
+		if err := extractZipFile(ctx, acc, f, rel, &total, maxExtractedBytes); err != nil {
 			return extracted, err
 		}
 		extracted++
@@ -204,7 +204,7 @@ func SwapAccessorTree(acc Accessor, stageRel, oldRel string) error {
 	return nil
 }
 
-func extractZipFile(ctx context.Context, acc Accessor, f *zip.File, rel string, total *int64) error {
+func extractZipFile(ctx context.Context, acc Accessor, f *zip.File, rel string, total *int64, maxBytes int64) error {
 	if parent := path.Dir(filepath.ToSlash(rel)); parent != "." && parent != "" {
 		if err := acc.MkdirAll(parent); err != nil {
 			return err
@@ -216,11 +216,18 @@ func extractZipFile(ctx context.Context, acc Accessor, f *zip.File, rel string, 
 	}
 	defer func() { _ = rc.Close() }()
 
-	remaining := maxExtractedBytes - *total
+	remaining := maxBytes - *total
 	if remaining <= 0 {
-		return fmt.Errorf("archive exceeds maximum extracted size of %d bytes", maxExtractedBytes)
+		// The budget is used up, so only an empty entry still fits. This read
+		// finds a byte in the entry, or an error in reading it, before a
+		// writer is opened.
+		var first [1]byte
+		if _, rerr := io.ReadFull(rc, first[:]); rerr != io.EOF {
+			return fmt.Errorf("archive exceeds maximum extracted size of %d bytes", maxBytes)
+		}
 	}
-	w, err := acc.BeginWrite(ctx, rel, remaining)
+	// BeginWrite takes no limit below one byte. An empty entry writes none.
+	w, err := acc.BeginWrite(ctx, rel, max(remaining, 1))
 	if err != nil {
 		return err
 	}
@@ -230,7 +237,7 @@ func extractZipFile(ctx context.Context, acc Accessor, f *zip.File, rel string, 
 		return fmt.Errorf("failed to extract %s: %w", f.Name, err)
 	}
 	if n > remaining {
-		return fmt.Errorf("archive exceeds maximum extracted size of %d bytes", maxExtractedBytes)
+		return fmt.Errorf("archive exceeds maximum extracted size of %d bytes", maxBytes)
 	}
 	*total += n
 	return w.Commit()
