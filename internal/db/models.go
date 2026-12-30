@@ -866,6 +866,10 @@ type ScheduledTask struct {
 	TimeOffsetSecs    int     `json:"time_offset_secs" gorm:"default:0;column:time_offset_secs"`
 	ContinueOnFailure bool    `json:"continue_on_failure" gorm:"default:false;column:continue_on_failure"`
 
+	// RestartOwedSince is when a modpack run of this task copied a pack and put
+	// the restart off. The restart is owed while the server has not started since.
+	RestartOwedSince *time.Time `json:"restart_owed_since" gorm:"column:restart_owed_since"`
+
 	CreatedAt time.Time `json:"created_at" gorm:"autoCreateTime"`
 	UpdatedAt time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 

@@ -139,6 +139,7 @@ type Scheduler struct {
 	// Held while the commit of a legacy modpack clone is kept.
 	legacyModpackLocks sync.Map // clone directory -> *sync.Mutex
 	modpackCloneTurns  sync.Map // clone directory -> chan struct{}, full while a run has its turn
+	copyRestarts       sync.Map // modpack task ID -> server ID, from the end of a run's copy to the end of the run
 
 	// Cron parser
 	cronParser cron.Parser
@@ -2543,7 +2544,8 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 				copyOwed = true
 			}
 			if delivered == currentHash {
-				return fmt.Sprintf("Modpack is up to date at commit %s (no updates)", currentHash[:min(8, len(currentHash))]), nil
+				restart, err := s.makeOwedModpackRestart(ctx, server, task, cfg)
+				return fmt.Sprintf("Modpack is up to date at commit %s (no updates)%s", currentHash[:min(8, len(currentHash))], restart), err
 			}
 		}
 
@@ -2686,6 +2688,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		}
 		// A restart does not use the clone, and its countdown can be long. A rollback
 		// after it still replaces the data folder, clone included, outside any turn.
+		// A run of another task that owes a restart leaves it to this run from here on.
+		s.copyRestarts.Store(task.ID, server.ID)
+		defer s.copyRestarts.Delete(task.ID)
 		endTurn()
 
 		// Check if maintenance window or immediate restart is triggered
@@ -2737,11 +2742,71 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			}
 			return fmt.Sprintf("%s\n%s", updateSummary, restartOut), nil
 		} else {
+			// A later run of the task makes this restart, inside its maintenance window.
+			if err := s.store.SetTaskRestartOwedSince(ctx, task.ID, time.Now()); err != nil {
+				s.log.Warn("ModpackTask %s: no later run will make the restart that was put off: %v", task.Name, err)
+			}
 			return fmt.Sprintf("%s\nModpack synced successfully (server restart deferred to scheduled maintenance)", updateSummary), nil
 		}
 	}
 
 	return "No updates found", nil
+}
+
+// makeOwedModpackRestart makes the restart that an earlier run of the task put
+// off: inside the task's maintenance window, for a server that runs and has not
+// started since. A server that has an enabled restart task with a run to come is
+// left to that task, and so is one that a run of another modpack task is about to
+// restart. The run keeps its turn on the clone, so no other modpack task of the
+// server copies or makes the same restart meanwhile. It returns what to add to
+// the run's output.
+func (s *Scheduler) makeOwedModpackRestart(ctx context.Context, server *storage.Server, task *storage.ScheduledTask, cfg ModpackUpdateTaskConfig) (string, error) {
+	if task.RestartOwedSince == nil || cfg.StageIntoBatch || cfg.RestartImmediately || cfg.MaintenanceWindowCron == "" ||
+		!s.isWithinMaintenanceWindow(cfg.MaintenanceWindowCron, time.Now()) {
+		return "", nil
+	}
+	leave := false
+	s.copyRestarts.Range(func(_, serverID any) bool {
+		leave = leave || serverID == server.ID
+		return true
+	})
+	current, err := s.store.GetServer(ctx, server.ID)
+	if leave || err == nil && (current.Status != storage.StatusRunning || current.LastStarted != nil && current.LastStarted.After(*task.RestartOwedSince)) {
+		return "", nil
+	}
+	var tasks []*storage.ScheduledTask
+	if err == nil {
+		tasks, err = s.store.ListScheduledTasks(ctx, server.ID)
+	}
+	if err != nil {
+		s.log.Warn("ModpackTask %s: the restart that was put off is not made in this run: %v", task.Name, err)
+		return "", nil
+	}
+	for _, other := range tasks {
+		// A task that runs once stays enabled after it. One that ran before the copy
+		// restarts nothing more.
+		over := other.Schedule == storage.ScheduleTypeOnce && other.NextRun == nil && other.LastRun != nil && other.LastRun.Before(*task.RestartOwedSince)
+		if other.TaskType == storage.TaskTypeRestart && other.Status == storage.TaskStatusEnabled && !over {
+			return "", nil
+		}
+	}
+	countdown := cfg.GracefulCountdownSeconds
+	if countdown <= 0 && cfg.GracefulRestart {
+		countdown = 10
+	}
+	var out string
+	if countdown > 0 {
+		out, err = s.executeGracefulRestart(ctx, current, task, countdown)
+	} else {
+		out, err = s.executeRestartTask(ctx, current, task)
+	}
+	switch {
+	case errors.Is(err, docker.ErrTransitionInFlight), errors.Is(err, storage.ErrServerOperationActive):
+		return "\nThe restart that was put off stays owed: " + err.Error(), nil
+	case err != nil:
+		return "", fmt.Errorf("the restart that an earlier run put off: %w", err)
+	}
+	return "\nThe restart that was put off: " + out, nil
 }
 
 // serverWorldRoot is the controller-side directory for a server's files.

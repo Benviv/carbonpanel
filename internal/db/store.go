@@ -1805,6 +1805,11 @@ func (s *Store) UpdateTaskNextRun(ctx context.Context, taskID string, nextRun *t
 	return s.db.WithContext(ctx).Model(&ScheduledTask{}).Where("id = ?", taskID).Updates(updates).Error
 }
 
+// SetTaskRestartOwedSince records when a modpack run of the task put its restart off.
+func (s *Store) SetTaskRestartOwedSince(ctx context.Context, taskID string, at time.Time) error {
+	return s.db.WithContext(ctx).Model(&ScheduledTask{}).Where("id = ?", taskID).Update("restart_owed_since", at).Error
+}
+
 // TaskExecution operations
 func (s *Store) CreateTaskExecution(ctx context.Context, execution *TaskExecution) error {
 	if execution.ID == "" {
