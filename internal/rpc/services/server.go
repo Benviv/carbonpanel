@@ -5343,6 +5343,21 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 		}
 	}
 
+	// A stopped or stale recorded ID does not rule out a different source
+	// container, including a retained container that can still write.
+	if sourceDockerCli != nil {
+		verifyErr := sourceDockerCli.VerifyMigrationSourceContainer(ctx, serverID, oldContainerID)
+		switch {
+		case ctx.Err() != nil:
+			return nil, migrationResponseError(ctx.Err())
+		case errors.Is(verifyErr, docker.ErrMigrationSourceIdentity):
+			return nil, connect.NewError(connect.CodeAborted, errors.New("a source container was found outside the recorded identity; retry after the server is reconciled"))
+		case verifyErr != nil:
+			s.log.Warn("Cannot verify the migration source container for server %s: %v", serverID, verifyErr)
+			return nil, connect.NewError(connect.CodeUnavailable, errors.New("cannot verify the source container state; retry when the source node responds"))
+		}
+	}
+
 	// Resolve the world transfer paths before touching anything, so a world
 	// that cannot be transferred aborts with the source fully intact.
 	srcRoot, _, rootErr := s.migrationWorldRoots(ctx, server, targetNode)

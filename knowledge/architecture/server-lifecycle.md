@@ -17,10 +17,14 @@ sources:
 Migration takes the server transition before refreshing the source binding
 and observing Docker. If the node or configured memory changed during
 admission, retry the migration. Unavailable or unrecognized source state
-refuses the copy before the journal claims the world. A confirmed missing
-source container has no writer or container to remove. A running container
-with an unhealthy health check still needs to stop before the copy. Resume
-or stop a paused source before migrating so its in-memory world can be saved.
+refuses the copy before the journal claims the world. The source daemon
+checks the server ownership labels and deterministic name, including when
+the recorded ID still exists but is stopped. The retained-name lookup also
+checks legacy containers without an installation label. An unrecorded
+container refuses the transfer unless Docker confirms it is an exited or
+dead retained container. A running container with an unhealthy health check
+still needs to stop before the copy. Resume or stop a paused source before
+migrating so its in-memory world can be saved.
 
 Migration rechecks runtime state. A running source stops and disconnects
 players. The world is copied and verified before the target starts. A stopped

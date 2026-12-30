@@ -37,6 +37,13 @@ type fakeNodeDaemon struct {
 	startFails         bool
 	stopFails          bool
 	inspectCode        int
+	listCode           int
+	labeledSource      bool
+	retainedSource     bool
+	legacyRetained     bool
+	retainedStopped    bool
+	recordedStopped    bool
+	namedSource        bool
 	noState            bool
 	paused             bool
 	unhealthy          bool
@@ -88,11 +95,38 @@ func (f *fakeNodeDaemon) handler() http.HandlerFunc {
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/images/") && strings.HasSuffix(r.URL.Path, "/json"):
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"Id":"sha256:fixture"}`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/json"):
+			w.Header().Set("Content-Type", "application/json")
+			if f.listCode != 0 {
+				w.WriteHeader(f.listCode)
+				_, _ = w.Write([]byte(`{"message":"source inventory unavailable"}`))
+				return
+			}
+			if f.labeledSource {
+				_, _ = w.Write([]byte(`[{"Id":"replacement","Names":["/carbon-panel-server-server-1"],"State":"running","Labels":{"carbon-panel.server.id":"server-1"}}]`))
+				return
+			}
+			if f.retainedSource || (f.legacyRetained && strings.Contains(r.URL.Query().Get("filters"), "carbon-panel-replaced-")) {
+				state := "running"
+				if f.retainedStopped {
+					state = "exited"
+				}
+				_, _ = w.Write([]byte(`[{"Id":"retained","Names":["/carbon-panel-replaced-server-1-1"],"State":` + strconv.Quote(state) + `}]`))
+				return
+			}
+			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/carbon-panel-server-server-1/json") && f.namedSource:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Id":"legacy-replacement","Name":"/carbon-panel-server-server-1","State":{"Status":"running","Running":true}}`))
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/old-1/json"):
 			w.Header().Set("Content-Type", "application/json")
 			if f.inspectCode != 0 {
 				w.WriteHeader(f.inspectCode)
 				_, _ = w.Write([]byte(`{"message":"source container could not be inspected"}`))
+				return
+			}
+			if f.recordedStopped {
+				_, _ = w.Write([]byte(`{"Id":"old-1","State":{"Status":"exited","Running":false}}`))
 				return
 			}
 			if f.noState {
@@ -367,9 +401,90 @@ func TestMigrateServerRefusesUnsafeSourceBeforeCopy(t *testing.T) {
 	}
 }
 
+func TestMigrateServerRefusesUnconfirmedAbsenceOfSource(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		emptyID         bool
+		labeledSource   bool
+		namedSource     bool
+		retainedSource  bool
+		legacyRetained  bool
+		recordedStopped bool
+		listCode        int
+		want            connect.Code
+	}{
+		{name: "empty ID with a labeled writer", emptyID: true, labeledSource: true, want: connect.CodeAborted},
+		{name: "stale ID with a labeled writer", labeledSource: true, want: connect.CodeAborted},
+		{name: "stale ID with a legacy named writer", namedSource: true, want: connect.CodeAborted},
+		{name: "stopped recorded ID with a labeled writer", recordedStopped: true, labeledSource: true, want: connect.CodeAborted},
+		{name: "empty ID with a running retained container", emptyID: true, retainedSource: true, want: connect.CodeAborted},
+		{name: "stopped recorded ID with an unlabeled retained writer", recordedStopped: true, legacyRetained: true, want: connect.CodeAborted},
+		{name: "stale ID with unavailable inventory", listCode: http.StatusServiceUnavailable, want: connect.CodeUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRunningMigrationFixture(t)
+			f.source.inspectCode = http.StatusNotFound
+			f.source.labeledSource = tc.labeledSource
+			f.source.namedSource = tc.namedSource
+			f.source.retainedSource = tc.retainedSource
+			f.source.legacyRetained = tc.legacyRetained
+			f.source.recordedStopped = tc.recordedStopped
+			f.source.listCode = tc.listCode
+			if tc.recordedStopped {
+				f.source.inspectCode = 0
+			}
+
+			ctx := context.Background()
+			server, err := f.store.GetServer(ctx, "server-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.emptyID {
+				server.ContainerID = ""
+				if err := f.store.UpdateServer(ctx, server); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			err = f.migrate(t)
+			if code := connect.CodeOf(err); code != tc.want {
+				t.Errorf("migration code = %s, want %s: %v", code, tc.want, err)
+			}
+			if !f.source.has("GET /containers/json") {
+				t.Error("migration did not check source inventory")
+			}
+			if tc.namedSource && !f.source.has("GET /containers/carbon-panel-server-server-1/json") {
+				t.Error("migration did not check the deterministic source container name")
+			}
+			if f.source.has("POST /containers/") || f.source.has("DELETE /containers/") || f.target.has("POST /containers/") {
+				t.Error("preflight refusal must not mutate either Docker daemon")
+			}
+			if _, err := os.Stat(f.worldB); !os.IsNotExist(err) {
+				t.Errorf("preflight refusal must leave the target world absent: %v", err)
+			}
+			contents, err := os.ReadFile(filepath.Join(f.worldA, "world", "level.dat"))
+			if err != nil || string(contents) != "level-1" {
+				t.Errorf("source world changed: %q, %v", contents, err)
+			}
+			updated, err := f.store.GetServer(ctx, "server-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if updated.NodeID != server.NodeID || updated.ContainerID != server.ContainerID || updated.Status != server.Status {
+				t.Errorf("migration changed the source binding: node=%s container=%s status=%s", updated.NodeID, updated.ContainerID, updated.Status)
+			}
+			if err := f.store.AssertNoServerOperation(ctx, "server-1"); err != nil {
+				t.Errorf("preflight refusal must not retain a journal lock: %v", err)
+			}
+		})
+	}
+}
+
 func TestMigrateServerMissingSourceCanMigrateOffline(t *testing.T) {
 	f := newRunningMigrationFixture(t)
 	f.source.inspectCode = http.StatusNotFound
+	f.source.retainedSource = true
+	f.source.retainedStopped = true
 
 	ctx := context.Background()
 	server, err := f.store.GetServer(ctx, "server-1")
