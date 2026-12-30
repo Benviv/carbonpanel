@@ -42,6 +42,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/internal/scheduler"
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
+	"github.com/athNdev/carbon-panel/internal/snapshot"
 	"github.com/athNdev/carbon-panel/internal/staging"
 	"github.com/athNdev/carbon-panel/pkg/download"
 	"github.com/athNdev/carbon-panel/pkg/files"
@@ -3251,17 +3252,9 @@ func (s *ServerService) removeServerSnapshots(ctx context.Context, serverID stri
 		return
 	}
 	for _, snap := range snaps {
-		// An empty path names no archive, and its checksum path would be a
-		// file in the working directory.
-		if snap.FilePath != "" {
-			rmErr := os.Remove(snap.FilePath)
-			if rmErr == nil || errors.Is(rmErr, os.ErrNotExist) {
-				rmErr = os.Remove(snap.FilePath + ".sha256")
-			}
-			if rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				s.log.Error("Failed to remove the files of snapshot %s of deleted server %s; its record is kept: %v", snap.ID, serverID, rmErr)
-				continue
-			}
+		if rmErr := snapshot.RemoveFiles(snap.FilePath); rmErr != nil {
+			s.log.Error("Failed to remove the files of snapshot %s of deleted server %s; its record is kept: %v", snap.ID, serverID, rmErr)
+			continue
 		}
 		if err := s.store.DeleteSnapshot(ctx, snap.ID); err != nil {
 			s.log.Error("Failed to remove the record of snapshot %s of deleted server %s: %v", snap.ID, serverID, err)
