@@ -116,6 +116,20 @@ func (e *Engine) resolveDocker(nodeID string) (*docker.Client, error) {
 	return docker.NewLocator(e.pool, e.docker, e.store).For(context.Background(), nodeID)
 }
 
+// recordSaveLimit is how long the save of a snapshot's record goes on without
+// its caller. It is a variable for the tests.
+var recordSaveLimit = 5 * time.Second
+
+// recordSaveContext lets the record of a finished archive be saved after the
+// caller has gone or its time has run out. The limit counts from then: a caller
+// who stays waits for the save as long as before.
+func recordSaveContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	limit := recordSaveLimit
+	saveCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(limit, cancel) })
+	return saveCtx, func() { stop(); cancel() }
+}
+
 // CreatePreUpdateSnapshot creates an atomic volume snapshot before updating modpacks or configs
 func (e *Engine) CreatePreUpdateSnapshot(ctx context.Context, server *storage.Server, reason string) (*storage.ServerSnapshot, error) {
 	if server == nil || server.DataPath == "" {
@@ -240,8 +254,18 @@ func (e *Engine) CreatePreUpdateSnapshot(ctx context.Context, server *storage.Se
 	}
 
 	if e.store != nil {
-		if err := e.store.CreateSnapshot(ctx, snapshot); err != nil {
-			e.log.Warn("Failed to persist snapshot record in database: %v", err)
+		// The archive is finished, so its record is saved even when the caller
+		// has gone meanwhile. Without the record nothing could roll back to the
+		// archive or remove it.
+		saveCtx, cancel := recordSaveContext(ctx)
+		saveErr := e.store.CreateSnapshot(saveCtx, snapshot)
+		cancel()
+		if saveErr != nil {
+			// The archive is kept and returned as before: the caller goes on to
+			// change the data folder, and an archive that only a person can
+			// unpack is more than none.
+			e.log.Warn("Pre-update snapshot %s for server %s was archived but its record could not be saved: %v. A rollback finds a snapshot by its record, so an automatic rollback cannot restore this server if the update fails, and retention will not remove the archive. The archive is kept, can be unpacked by hand and has to be removed by hand: %s",
+				snapshot.ID, server.Name, saveErr, archivePath)
 		}
 		// Prune older snapshots according to retention policy
 		_, _ = e.PruneSnapshots(ctx, server.ID)
@@ -432,7 +456,28 @@ func (e *Engine) ListSnapshots(ctx context.Context, serverID string) ([]*storage
 	return e.store.ListSnapshots(ctx, serverID)
 }
 
-// DeleteSnapshot removes a snapshot from DB and disk
+// RemoveFiles removes a snapshot's archive and then its checksum file, and
+// returns the error that left one of them in place. A file that is already
+// gone is no error. On an error the caller keeps the snapshot's record:
+// retention works from the records, so a file without one is never tried
+// again. An empty path names no archive, and its checksum path would be a file
+// in the working directory.
+func RemoveFiles(archivePath string) error {
+	if archivePath == "" {
+		return nil
+	}
+	err := os.Remove(archivePath)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		err = os.Remove(archivePath + ".sha256")
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// DeleteSnapshot removes a snapshot from disk and then from the DB. A snapshot
+// whose files could not both be removed keeps its record.
 func (e *Engine) DeleteSnapshot(ctx context.Context, snapshotID string) error {
 	if e.store == nil {
 		return fmt.Errorf("store not available")
@@ -442,12 +487,16 @@ func (e *Engine) DeleteSnapshot(ctx context.Context, snapshotID string) error {
 		return err
 	}
 
-	_ = os.Remove(snap.FilePath)
-	_ = os.Remove(snap.FilePath + ".sha256")
+	if err := RemoveFiles(snap.FilePath); err != nil {
+		return fmt.Errorf("snapshot %s keeps its record because its files could not be removed: %w", snapshotID, err)
+	}
 	return e.store.DeleteSnapshot(ctx, snapshotID)
 }
 
 // PruneSnapshots enforces retention limits (max count and age) for a server.
+// A snapshot whose files could not both be removed keeps its record, so the
+// next prune tries again. That is logged, once for each such snapshot, and is
+// not returned as an error.
 func (e *Engine) PruneSnapshots(ctx context.Context, serverID string) (int, error) {
 	if e.store == nil || (e.maxSnapshots <= 0 && e.retentionDays <= 0) {
 		return 0, nil
@@ -482,13 +531,11 @@ func (e *Engine) PruneSnapshots(ctx context.Context, serverID string) (int, erro
 	pruned := 0
 	var firstErr error
 	for _, s := range toDelete {
-		e.log.Info("Pruning expired snapshot %s (%s)", s.ID, s.Name)
-		if err := os.Remove(s.FilePath); err != nil && !os.IsNotExist(err) {
-			if firstErr == nil {
-				firstErr = err
-			}
+		if err := RemoveFiles(s.FilePath); err != nil {
+			e.log.Error("Expired snapshot %s (%s) of server %s keeps its record because its files could not be removed; the next prune tries again: %v", s.ID, s.Name, serverID, err)
+			continue
 		}
-		_ = os.Remove(s.FilePath + ".sha256")
+		e.log.Info("Pruning expired snapshot %s (%s)", s.ID, s.Name)
 		if err := e.store.DeleteSnapshot(ctx, s.ID); err != nil {
 			if firstErr == nil {
 				firstErr = err
