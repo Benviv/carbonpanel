@@ -537,21 +537,56 @@ func applyServerFieldsToConfig(config *ServerConfig, server *Server) {
 	config.MaxPlayers = intPtr(server.MaxPlayers)
 }
 
-// SyncServerConfigWithServer updates system fields in ServerConfig based on Server settings
+// SyncServerConfigWithServer updates system fields in ServerConfig based on
+// Server settings, and creates the config if there is none. It writes nothing
+// when the config already has them. Before it writes it reads both rows again,
+// so that it keeps what was saved after the caller read the server.
 func (s *Store) SyncServerConfigWithServer(ctx context.Context, server *Server) error {
-	// Get or create config
 	config, err := s.GetServerConfig(ctx, server.ID)
-	if err != nil {
-		if err.Error() == "server config not found" {
-			config = s.CreateDefaultServerConfig(server.ID)
-		} else {
-			return err
+	if err != nil && !errors.Is(err, ErrServerConfigNotFound) {
+		return err
+	}
+	if err == nil {
+		synced := *config
+		applyServerFieldsToConfig(&synced, server)
+		if reflect.DeepEqual(*config, synced) {
+			return nil
 		}
 	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := takeServerConfigWriterLock(tx, server.ID); err != nil {
+			return err
+		}
+		current, err := (&Store{db: tx}).GetServer(ctx, server.ID)
+		if err != nil {
+			return err
+		}
+		return s.syncServerConfigWithServerTx(tx, current)
+	})
+}
 
-	applyServerFieldsToConfig(config, server)
-
-	return s.SaveServerConfig(ctx, config)
+// ChangeServerConfig applies change to the config as it is in the database at
+// that point, or to a default config if there is none, and saves the result.
+// An error from change is returned as it is, and nothing is saved.
+func (s *Store) ChangeServerConfig(ctx context.Context, serverID string, change func(*ServerConfig) error) (*ServerConfig, error) {
+	var config *ServerConfig
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := takeServerConfigWriterLock(tx, serverID); err != nil {
+			return err
+		}
+		var err error
+		if config, err = serverConfigTx(tx, serverID); err != nil {
+			return err
+		}
+		if config == nil {
+			config = createDefaultServerConfig(tx, serverID)
+		}
+		if err := change(config); err != nil {
+			return err
+		}
+		return saveServerConfigTx(tx, config)
+	})
+	return config, err
 }
 
 func (s *Store) CreateDefaultServerConfig(serverID string) *ServerConfig {

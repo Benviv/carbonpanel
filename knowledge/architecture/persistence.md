@@ -42,6 +42,8 @@ itself.
 - A row that was read before a long step can be out of date when the step ends.
   Save only the columns that the step changed, as `UpdateServerFields` and
   `MoveServerToNode` do.
+- `GetServerConfig` in the config service writes only to repair: when the config
+  is missing, or its type, version, port or player limit is not the server's.
 - A server moves to a node only while the node's row is there, and a node is
   deleted only while no server and no module is on it. Each holds its condition
   in the statement that writes, so one of two that overlap is refused.
