@@ -47,7 +47,10 @@ const (
 //     replacement was not accepted, so the retained files, config, module rows
 //     and snapshot are compensated and the batch becomes retryable;
 //   - an observation error, absent old container or failed write keeps the
-//     journal lock and reports the batch for review.
+//     journal lock and reports the batch for review;
+//   - so does a server that is no longer bound to the daemon the publication was
+//     sent to, whenever that is found: before the observation, before a write, or
+//     in the release itself.
 //
 // The caller must run this before a sweep can retry the batch.
 func RecoverInterruptedPublications(ctx context.Context, store *storage.Store, observer operation.Observer, log *logger.Logger, resolvers ...*nodestorage.Resolver) (PublicationRecoverySummary, error) {
@@ -66,18 +69,6 @@ func RecoverInterruptedPublications(ctx context.Context, store *storage.Store, o
 			continue
 		}
 		summary.Scanned++
-		if reason, changed := operation.ReviewRecordedBinding(ctx, store, op); changed {
-			// The batch is about to be observed through the server's current
-			// node. A moved binding means that node is not the one the
-			// publisher recorded, so neither completing nor compensating the
-			// batch is justified until an operator resolves it.
-			summary.NeedsReview++
-			cause := fmt.Errorf("server %s no longer matches the recorded node binding: %s", op.ServerID, reason)
-			if noteErr := notePublicationReview(ctx, store, log, op, cause); noteErr != nil && log != nil {
-				log.Error("Interrupted staged publication %s for server %s stays locked: %v", op.ID, op.ServerID, noteErr)
-			}
-			continue
-		}
 		publication, gateErr := module.TryBeginServerStagedPublication(op.ServerID)
 		if gateErr != nil {
 			// Leave the journal lock held while an archive export, another
@@ -108,9 +99,6 @@ func RecoverInterruptedPublications(ctx context.Context, store *storage.Store, o
 }
 
 func recoverPublication(ctx context.Context, store *storage.Store, observer operation.Observer, op storage.ServerOperation, resolver *nodestorage.Resolver) (publicationRecoveryResult, error) {
-	if observer == nil {
-		return publicationRecoveryRetried, errors.New("no container observer is configured")
-	}
 	server, err := store.GetServer(ctx, op.ServerID)
 	if err != nil {
 		return publicationRecoveryRetried, err
@@ -119,9 +107,11 @@ func recoverPublication(ctx context.Context, store *storage.Store, observer oper
 	// any update: an out-of-band Docker change must never become the recorded
 	// replacement just because it was observed first.
 	recorded := server.ContainerID
-	observed, err := observer.Observe(ctx, op.ServerID, op.ContainerID)
+	// A moved binding, or an answer from another daemon, justifies neither
+	// completing nor compensating the batch.
+	observed, binding, err := operation.ObserveRecordedBinding(ctx, store, observer, op)
 	if err != nil {
-		return publicationRecoveryRetried, fmt.Errorf("observe container identity: %w", err)
+		return publicationRecoveryRetried, err
 	}
 	if observed.Exists && observed.ContainerID == "" {
 		return publicationRecoveryRetried, errors.New("the daemon reported a container without an identity")
@@ -146,7 +136,7 @@ func recoverPublication(ctx context.Context, store *storage.Store, observer oper
 	if batch == nil {
 		// Publication bookkeeping finished before the journal; only the lock is
 		// left. Nothing may be replayed.
-		if err := advancePublicationRecovery(ctx, store, op, "staged publication completed; released the interrupted journal lock"); err != nil {
+		if err := releaseRecoveredPublication(ctx, store, op, binding, "staged publication completed; released the interrupted journal lock"); err != nil {
 			return publicationRecoveryRetried, err
 		}
 		return publicationRecoveryCompleted, nil
@@ -164,6 +154,10 @@ func recoverPublication(ctx context.Context, store *storage.Store, observer oper
 		}
 		return publicationRecoveryRetried, fmt.Errorf("container %s is absent; staged publication retained", op.ContainerID)
 	}
+	// The node can have been edited since it was observed.
+	if err := store.CheckServerOperationBinding(ctx, op.ID, op.Phase, binding); err != nil {
+		return publicationRecoveryRetried, err
+	}
 	if accepted {
 		if observed.ContainerID != recorded {
 			if err := recordObservedIdentity(ctx, store, server, observed.ContainerID); err != nil {
@@ -173,7 +167,7 @@ func recoverPublication(ctx context.Context, store *storage.Store, observer oper
 		if err := completeRecoveredPublication(ctx, store, server, batch, resolver); err != nil {
 			return publicationRecoveryCompleted, err
 		}
-		if err := advancePublicationRecovery(ctx, store, op, fmt.Sprintf("replacement %s accepted the staged batch; completed publication", shortContainerID(observed.ContainerID))); err != nil {
+		if err := releaseRecoveredPublication(ctx, store, op, binding, fmt.Sprintf("replacement %s accepted the staged batch; completed publication", shortContainerID(observed.ContainerID))); err != nil {
 			return publicationRecoveryCompleted, err
 		}
 		return publicationRecoveryCompleted, nil
@@ -199,10 +193,20 @@ func recoverPublication(ctx context.Context, store *storage.Store, observer oper
 		}
 		return publicationRecoveryRetried, errors.New("staged module runtime identity is unverified; publication retained")
 	}
-	if err := compensateRecoveredPublication(ctx, store, server, batch, resolver); err != nil {
+	acc, err := openAccessor(ctx, store, server, resolver)
+	if err != nil {
 		return publicationRecoveryRetried, err
 	}
-	if err := advancePublicationRecovery(ctx, store, op, "original container retained; staged publication compensated and left retryable"); err != nil {
+	defer func() { _ = acc.Close() }()
+	// Storage was opened on the node the server has now. Another node's storage
+	// has no undo snapshot, which reads as a batch that wrote nothing.
+	if err := store.CheckServerOperationBinding(ctx, op.ID, op.Phase, binding); err != nil {
+		return publicationRecoveryRetried, err
+	}
+	if err := compensateRecoveredPublication(ctx, store, server, batch, acc); err != nil {
+		return publicationRecoveryRetried, err
+	}
+	if err := releaseRecoveredPublication(ctx, store, op, binding, "original container retained; staged publication compensated and left retryable"); err != nil {
 		return publicationRecoveryRetried, err
 	}
 	return publicationRecoveryRetried, nil
@@ -231,13 +235,7 @@ func completeRecoveredPublication(ctx context.Context, store *storage.Store, ser
 	return store.CloseUpdateBatch(ctx, batch.ID, storage.UpdateBatchApplied)
 }
 
-func compensateRecoveredPublication(ctx context.Context, store *storage.Store, server *storage.Server, batch *storage.ServerUpdateBatch, resolver *nodestorage.Resolver) error {
-	acc, err := openAccessor(ctx, store, server, resolver)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = acc.Close() }()
-
+func compensateRecoveredPublication(ctx context.Context, store *storage.Store, server *storage.Server, batch *storage.ServerUpdateBatch, acc nodestorage.Accessor) error {
 	content, err := store.ListBatchContent(ctx, batch.ID)
 	if err != nil {
 		return err
@@ -353,10 +351,12 @@ func recordObservedIdentity(ctx context.Context, store *storage.Store, server *s
 	return nil
 }
 
-func advancePublicationRecovery(ctx context.Context, store *storage.Store, op storage.ServerOperation, detail string) error {
+// releaseRecoveredPublication releases the lock only while the server still has
+// the binding the observation was accepted for.
+func releaseRecoveredPublication(ctx context.Context, store *storage.Store, op storage.ServerOperation, binding storage.ServerBinding, detail string) error {
 	recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return store.AdvanceServerOperation(recoveryCtx, op.ID, op.Phase, storage.ServerOperationRecovered, detail)
+	return store.RecoverServerOperation(recoveryCtx, op.ID, op.Phase, detail, binding)
 }
 
 func notePublicationReview(ctx context.Context, store *storage.Store, log *logger.Logger, op storage.ServerOperation, cause error) error {

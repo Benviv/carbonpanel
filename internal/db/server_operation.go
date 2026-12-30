@@ -194,14 +194,7 @@ type ServerBinding struct {
 // accepted for. The binding is compared in the update itself, so no node edit
 // can fall between the comparison and the release.
 func (s *Store) RecoverServerOperation(ctx context.Context, id, from, detail string, binding ServerBinding) error {
-	q := s.db.WithContext(ctx).Model(&ServerOperation{}).
-		Where("id = ? AND phase = ? AND active_server IS NOT NULL", id, from).
-		Where("EXISTS (SELECT 1 FROM servers WHERE servers.id = server_operations.server_id AND COALESCE(servers.node_id, '') = ?)", binding.NodeID)
-	if binding.EndpointGeneration != 0 {
-		q = q.Where("EXISTS (SELECT 1 FROM nodes WHERE nodes.id = ? AND nodes.endpoint_generation = ? AND (? = '' OR COALESCE(nodes.daemon_id, '') IN ('', ?)))",
-			binding.NodeID, binding.EndpointGeneration, binding.DaemonID, binding.DaemonID)
-	}
-	r := q.Updates(map[string]any{"phase": ServerOperationRecovered, "active_server": nil, "last_error": detail, "updated_at": time.Now().UTC()})
+	r := s.boundOperation(ctx, id, from, binding).Updates(map[string]any{"phase": ServerOperationRecovered, "active_server": nil, "last_error": detail, "updated_at": time.Now().UTC()})
 	if r.Error != nil {
 		return r.Error
 	}
@@ -209,6 +202,33 @@ func (s *Store) RecoverServerOperation(ctx context.Context, id, from, detail str
 		return fmt.Errorf("operation %s was not released: its phase or its server's node binding changed", id)
 	}
 	return nil
+}
+
+// CheckServerOperationBinding returns an error unless the operation is still
+// active in phase and its server still has the binding. Recovery that writes
+// before it releases calls it first, so that it does not write on the strength
+// of an observation that no longer counts.
+func (s *Store) CheckServerOperationBinding(ctx context.Context, id, phase string, binding ServerBinding) error {
+	var count int64
+	if err := s.boundOperation(ctx, id, phase, binding).Count(&count).Error; err != nil {
+		return err
+	}
+	if count != 1 {
+		return fmt.Errorf("operation %s was left alone: its phase or its server's node binding changed", id)
+	}
+	return nil
+}
+
+// boundOperation selects one active operation while its server has the binding.
+func (s *Store) boundOperation(ctx context.Context, id, phase string, binding ServerBinding) *gorm.DB {
+	q := s.db.WithContext(ctx).Model(&ServerOperation{}).
+		Where("id = ? AND phase = ? AND active_server IS NOT NULL", id, phase).
+		Where("EXISTS (SELECT 1 FROM servers WHERE servers.id = server_operations.server_id AND COALESCE(servers.node_id, '') = ?)", binding.NodeID)
+	if binding.EndpointGeneration != 0 {
+		q = q.Where("EXISTS (SELECT 1 FROM nodes WHERE nodes.id = ? AND nodes.endpoint_generation = ? AND (? = '' OR COALESCE(nodes.daemon_id, '') IN ('', ?)))",
+			binding.NodeID, binding.EndpointGeneration, binding.DaemonID, binding.DaemonID)
+	}
+	return q
 }
 
 // HasCompletedServerOperationForRequest reports whether any journaled step for

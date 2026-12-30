@@ -96,19 +96,14 @@ func retryOnce(ctx context.Context, store ReviewStore, observer Observer, log *l
 			still = append(still, id)
 			continue
 		}
-		binding := verdict.binding
-		if answeredElsewhere(*op, observed) {
-			// The binding changed after the check above. Unless the same daemon
-			// answered, leave the operation to the next pass's check.
-			if err := checkDaemon(ctx, *op, binding, observed); err != nil {
-				still = append(still, id)
-				if log != nil {
-					log.Warn("Interrupted %s operation %s for server %s stays locked: its node changed while it was being checked: %v", op.Kind, op.ID, op.ServerID, err)
-				}
-				continue
+		binding, err := acceptAnswer(ctx, *op, verdict.binding, observed)
+		if err != nil {
+			// Leave the operation to the next pass's check.
+			still = append(still, id)
+			if log != nil {
+				log.Warn("Interrupted %s operation %s for server %s stays locked: %v", op.Kind, op.ID, op.ServerID, err)
 			}
-			// The answer counts for the endpoint that gave it.
-			binding.NodeID, binding.EndpointGeneration = observed.NodeID, observed.EndpointGeneration
+			continue
 		}
 		detail := describeObservation(observed) + "; observed after the daemon became reachable"
 		if err := store.RecoverServerOperation(ctx, op.ID, op.Phase, detail, binding); err != nil {

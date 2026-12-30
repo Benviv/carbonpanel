@@ -185,7 +185,10 @@ func TestCompensateRecoveredPublicationRestagesAppliedRouting(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, batch)
 
-	require.NoError(t, compensateRecoveredPublication(ctx, store, server, batch, nil))
+	acc, err := openAccessor(ctx, store, server, nil)
+	require.NoError(t, err)
+	defer func() { _ = acc.Close() }()
+	require.NoError(t, compensateRecoveredPublication(ctx, store, server, batch, acc))
 	restored, err := store.GetServer(ctx, server.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "play.example.com", restored.ProxyHostname)

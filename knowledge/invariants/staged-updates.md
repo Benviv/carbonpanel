@@ -45,16 +45,16 @@ identity is not recorded on the server row, so that case still retains the batch
 restores a field still at the staged value, skips one already at its recorded base, and refuses any
 other value. Unresolved startup recovery or failed sweep compensation arms bounded recovery
 (three attempts, thirty seconds apart, before the sweep). Recovery retries never publish or release
-an unverified lock. An existing lease does not reset the budget. Startup container reconciliation
-leaves the recorded identity of a server with an active staged publication unadopted so recovery
-makes that comparison first.
+an unverified lock. An answer counts only from the daemon the publication was sent to, and only
+while the server's node binding holds: that is checked before anything is written and in the release
+itself. An existing lease does not reset the budget. Startup container reconciliation leaves the
+recorded identity of a server with an active staged publication unadopted so recovery compares first.
 
 A due sweep that meets a batch retained by its own active server-operation lock
 treats it as an intentional hold: no apply error, no republish and no second
 compensation. Recovery still owns the decision. A next-restart commit from start,
 restart or the scheduler takes that same claim too.
 
-A typed publish error whose outcome is not the definite one is reported as
-uncertain, so an unrecognised outcome never compensates under a possible
-replacement; a plain untyped publisher error keeps the legacy definite
-behavior.
+A typed publish error whose outcome is not the definite one is reported as uncertain, so an
+unrecognised outcome never compensates under a possible replacement; a plain untyped publisher
+error keeps the legacy definite behavior.

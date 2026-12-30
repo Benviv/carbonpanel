@@ -491,7 +491,10 @@ func TestCompensateRecoveredPublicationFailsClosedOnUnreadableModulePayload(t *t
 			require.NoError(t, err)
 			require.Len(t, before, 1)
 
-			require.Error(t, compensateRecoveredPublication(ctx, store, server, batch, nil))
+			acc, err := openAccessor(ctx, store, server, nil)
+			require.NoError(t, err)
+			defer func() { _ = acc.Close() }()
+			require.Error(t, compensateRecoveredPublication(ctx, store, server, batch, acc))
 
 			live, err := store.GetModule(ctx, moduleID)
 			require.NoError(t, err)

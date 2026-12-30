@@ -146,6 +146,41 @@ func checkDaemon(ctx context.Context, op db.ServerOperation, checked db.ServerBi
 	return nil
 }
 
+// acceptAnswer returns the binding an observation counts for. checked is the
+// binding that was compared before the daemon was asked. When the binding changed
+// after that comparison, the answer is refused unless the same daemon gave it.
+func acceptAnswer(ctx context.Context, op db.ServerOperation, checked db.ServerBinding, observed Observed) (db.ServerBinding, error) {
+	if !answeredElsewhere(op, observed) {
+		return checked, nil
+	}
+	if err := checkDaemon(ctx, op, checked, observed); err != nil {
+		return db.ServerBinding{}, fmt.Errorf("its node changed while it was being checked: %w", err)
+	}
+	// The answer counts for the endpoint that gave it.
+	checked.NodeID, checked.EndpointGeneration = observed.NodeID, observed.EndpointGeneration
+	return checked, nil
+}
+
+// ObserveRecordedBinding observes the container of an interrupted operation and
+// returns the binding the answer counts for. It fails when the server's binding
+// is no longer the recorded one, and when another daemon answered. The caller
+// must release the operation only while that binding still holds.
+func ObserveRecordedBinding(ctx context.Context, store any, observer Observer, op db.ServerOperation) (Observed, db.ServerBinding, error) {
+	verdict := bindingReview(ctx, store, op)
+	if verdict.changed {
+		return Observed{}, db.ServerBinding{}, fmt.Errorf("server %s no longer matches the recorded node binding: %s", op.ServerID, verdict.reason)
+	}
+	if observer == nil {
+		return Observed{}, db.ServerBinding{}, errors.New("no container observer is configured")
+	}
+	observed, err := observer.Observe(ctx, op.ServerID, op.ContainerID)
+	if err != nil {
+		return Observed{}, db.ServerBinding{}, fmt.Errorf("observe container identity: %w", err)
+	}
+	binding, err := acceptAnswer(ctx, op, verdict.binding, observed)
+	return observed, binding, err
+}
+
 // missingNodeReview preserves the controller-local path when no node row
 // exists. A remote node id without a row is still left to the observer, whose
 // locator fails closed instead of falling back to the local daemon.
