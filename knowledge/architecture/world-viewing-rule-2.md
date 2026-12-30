@@ -10,6 +10,8 @@ sources:
     resource: world-viewing.md
   - title: Installed BlueMap discovery
     resource: ../../docs/adr/0040-bluemap-installed-module-discovery.md
+  - title: World View operations
+    resource: ../../docs/world-viewing.md
 ---
 Managed BlueMap install and private discovery share one node eligibility
 check. It accepts legacy controller aliases and enabled registered nodes
@@ -21,3 +23,7 @@ share that lease and recheck node eligibility. Async recreation keeps the lease.
 Only the guarded installer sets the persisted managed marker. Module metadata
 updates preserve that decision. A canceled post-create write records the known
 container ID and stopped state so a later Start can reuse it.
+
+Fresh managed BlueMap maps point to the mounted save root `/app/world` and
+supply the explicit dimension key separately. BlueMap resolves the dimension
+folder from that pair. The installer preserves retained config files.
