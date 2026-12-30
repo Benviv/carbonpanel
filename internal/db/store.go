@@ -1982,27 +1982,51 @@ func (s *Store) ListNodes(ctx context.Context) ([]*Node, error) {
 	return nodes, err
 }
 
+// lockNode reads a node for a change, inside a transaction of the caller. The
+// UPDATE changes nothing but takes SQLite's writer lock, as
+// takeServerConfigWriterLock does, so the row stays as it was read until the
+// transaction ends.
+func (s *Store) lockNode(ctx context.Context, id string) (*Node, error) {
+	err := s.db.WithContext(ctx).Model(&Node{}).Where("id = ?", id).UpdateColumn("id", gorm.Expr("id")).Error
+	if err != nil {
+		return nil, err
+	}
+	return s.GetNode(ctx, id)
+}
+
 // UpdateNode saves every column of a node that exists. It does not create one:
 // a node that was deleted since the caller read it stays deleted.
 func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 	if node == nil || node.ID == "" {
 		return errors.New("node id is required")
 	}
-	current, err := s.GetNode(ctx, node.ID)
-	if err != nil {
-		return err
-	}
-	if !current.SameEndpoint(node) {
-		node.EndpointGeneration = current.EndpointGeneration + 1
-	} else {
+	return s.Transaction(ctx, func(tx *Store) error {
+		current, err := tx.lockNode(ctx, node.ID)
+		if err != nil {
+			return err
+		}
 		node.EndpointGeneration = current.EndpointGeneration
-	}
-	// Without a Select, Save inserts the row when the update matches none.
-	res := s.db.WithContext(ctx).Select("*").Save(node)
-	if res.Error == nil && res.RowsAffected == 0 {
-		return ErrNodeNotFound
-	}
-	return res.Error
+		if !current.SameEndpoint(node) {
+			node.EndpointGeneration++
+		}
+		return tx.db.WithContext(ctx).Save(node).Error
+	})
+}
+
+// EditNode applies edit to the current row of a node and saves it, and returns
+// the saved row. No other write of the node comes between the two, so edit must
+// not call Docker or the network.
+func (s *Store) EditNode(ctx context.Context, id string, edit func(*Node)) (*Node, error) {
+	var node *Node
+	err := s.Transaction(ctx, func(tx *Store) error {
+		var err error
+		if node, err = tx.lockNode(ctx, id); err != nil {
+			return err
+		}
+		edit(node)
+		return tx.UpdateNode(ctx, node)
+	})
+	return node, err
 }
 
 // ErrNodeCheckSuperseded is returned when a node was removed, or got another
@@ -2028,6 +2052,17 @@ func (s *Store) RecordNodeCheck(ctx context.Context, checked *Node) error {
 		return ErrNodeCheckSuperseded
 	}
 	return res.Error
+}
+
+// RecordNodeTimeout saves a node as offline because its daemon did not answer a
+// check in time. That is weaker than an answer, so it changes nothing when the
+// node got a heartbeat or another endpoint since the check read checked. It also
+// leaves a managed node to its agent: the panel may not reach that daemon.
+func (s *Store) RecordNodeTimeout(ctx context.Context, checked *Node) error {
+	return s.db.WithContext(ctx).Model(&Node{}).
+		Where("id = ? AND COALESCE(endpoint_generation, 0) = ? AND last_heartbeat IS ? AND COALESCE(transport, '') <> ?",
+			checked.ID, checked.EndpointGeneration, checked.LastHeartbeat, NodeTransportManagedAgent).
+		Update("status", NodeStatusOffline).Error
 }
 
 func (s *Store) DeleteNode(ctx context.Context, id string) error {

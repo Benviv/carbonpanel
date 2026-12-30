@@ -10,8 +10,11 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 
 	"github.com/athNdev/carbon-panel/internal/config"
 )
@@ -315,5 +318,110 @@ func TestPinNodeDaemonAcceptsAnOlderRow(t *testing.T) {
 	}
 	if err := store.PinNodeDaemon(ctx, "n", "b"); !errors.Is(err, ErrNodeDaemonMismatch) {
 		t.Fatalf("another daemon = %v, want ErrNodeDaemonMismatch", err)
+	}
+}
+
+// TestUpdateNodeGivesEachEndpointItsOwnGeneration lets a second change of the
+// address start after the first one read the row.
+func TestUpdateNodeGivesEachEndpointItsOwnGeneration(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	defer func() { _ = store.Close() }()
+	if err := store.CreateNode(ctx, &Node{ID: "n", Name: "n", Host: "tcp://10.0.0.1:2375"}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() *Node {
+		node, err := store.GetNode(ctx, "n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return node
+	}
+	first, second := read(), read()
+	first.Host, second.Host = "tcp://10.0.0.2:2375", "tcp://10.0.0.3:2375"
+
+	var started atomic.Bool
+	secondDone := make(chan error, 1)
+	if err := store.DB().Callback().Query().After("gorm:query").Register("test:overlap", func(tx *gorm.DB) {
+		if tx.Statement.Table != "nodes" || !started.CompareAndSwap(false, true) {
+			return
+		}
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			secondDone <- store.UpdateNode(ctx, second)
+		}()
+		select {
+		case <-finished:
+		case <-time.After(300 * time.Millisecond): // it waits for the first one
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateNode(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-secondDone; err != nil {
+		t.Fatal(err)
+	}
+	if first.EndpointGeneration == second.EndpointGeneration {
+		t.Fatalf("both endpoints have generation %d", first.EndpointGeneration)
+	}
+	if got := read(); got.EndpointGeneration != 3 {
+		t.Fatalf("generation after two changes = %d, want 3", got.EndpointGeneration)
+	}
+	if err := store.DeleteNode(ctx, "n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateNode(ctx, first); !errors.Is(err, ErrNodeNotFound) {
+		t.Fatalf("update of a deleted node = %v, want ErrNodeNotFound", err)
+	}
+	if _, err := store.GetNode(ctx, "n"); !errors.Is(err, ErrNodeNotFound) {
+		t.Fatalf("read after the update = %v, want ErrNodeNotFound", err)
+	}
+}
+
+// TestRecordNodeTimeout: one node timed out, and another is next to it. A row
+// from an older version has no generation and no transport.
+func TestRecordNodeTimeout(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, meanwhile string
+		want            NodeStatus
+	}{
+		{"same node", "SELECT 1", NodeStatusOffline},
+		{"row of an older version", "UPDATE nodes SET endpoint_generation = NULL, transport = NULL", NodeStatusOffline},
+		{"deleted", "DELETE FROM nodes WHERE id = 'n'", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newTestStore(t)
+			defer func() { _ = store.Close() }()
+			for _, id := range []string{"m", "n", "o"} {
+				if err := store.CreateNode(ctx, &Node{ID: id, Name: id, Host: "tcp://10.0.0.1:2375", Status: NodeStatusOnline}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := store.DB().Exec(tc.meanwhile).Error; err != nil {
+				t.Fatal(err)
+			}
+			checked, err := store.GetNode(ctx, "n")
+			if err != nil {
+				checked = &Node{ID: "n", EndpointGeneration: 1}
+			}
+			if err := store.RecordNodeTimeout(ctx, checked); err != nil {
+				t.Fatal(err)
+			}
+			nodes, err := store.ListNodes(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]NodeStatus{}
+			for _, node := range nodes {
+				got[node.ID] = node.Status
+			}
+			if got["n"] != tc.want || got["m"] != NodeStatusOnline || got["o"] != NodeStatusOnline {
+				t.Fatalf("status after the timeout = %v, want %q for n and online for the others", got, tc.want)
+			}
+		})
 	}
 }
