@@ -1487,6 +1487,10 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	return s.restartServer(ctx, server, nil)
 }
 
+// restartedUnsaved starts what a restart returns when it started the container
+// and could not save the server's status.
+const restartedUnsaved = "server restarted, but its status could not be saved: "
+
 // restartServer stops and starts a server. With owedSince it goes by the server's
 // row as it is once the restart holds the server, and does nothing when the
 // restart is no longer owed.
@@ -1573,11 +1577,24 @@ func (s *Scheduler) restartServer(ctx context.Context, server *storage.Server, o
 	server.Status = storage.StatusStarting
 	now := time.Now()
 	server.LastStarted = &now
-	if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+	started := map[string]interface{}{
 		"status":       storage.StatusStarting,
 		"last_started": now,
-	}); err != nil {
-		return "", fmt.Errorf("server restarted but status could not be saved: %w", err)
+	}
+	err = s.store.UpdateServerFields(ctx, server.ID, started)
+	if err != nil {
+		// The caller may have left, which ends its context. The server is
+		// restarted all the same, so the save is tried once more without it.
+		saveCtx, saved := recordContext(ctx)
+		err = s.store.UpdateServerFields(saveCtx, server.ID, started)
+		saved()
+	}
+	if err != nil {
+		// The restart is made, and is not reported as a failed one: a retry of
+		// the task or the rollback of a modpack update would stop the server
+		// again. The row keeps the status and start time from before.
+		s.log.Error("Server %s was restarted, and its status and start time could not be saved: %v", server.Name, err)
+		return restartedUnsaved + err.Error(), nil
 	}
 	s.refreshRouteAfterLifecycle(ctx, server.ID, "restart")
 	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {

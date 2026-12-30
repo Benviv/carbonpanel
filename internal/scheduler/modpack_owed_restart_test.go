@@ -709,17 +709,6 @@ func TestOwedModpackRestartThatFails(t *testing.T) {
 		f.docker.failStart = false
 		f.restarted(task)
 	})
-
-	t.Run("the server is started and its row is not written", func(t *testing.T) {
-		f := newOwedRestartFixture(t)
-		task := f.inWindow(f.owing("git-modpack-window"), ModpackUpdateTaskConfig{})
-		on, off := f.failRows(true, "servers")
-		f.docker.onStart = on
-		failed(f, task, "server restarted but status could not be saved", "stop", "start")
-		off()
-		f.docker.onStart = nil
-		f.restarted(task)
-	})
 }
 
 // A container that is gone is not a failed restart: the server is marked as
