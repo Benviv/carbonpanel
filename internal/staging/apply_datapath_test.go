@@ -16,6 +16,7 @@ import (
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // A stopped-server timed batch has no container work, so its file commit could
@@ -295,4 +296,107 @@ func TestStagedApplyDoesNotInterleaveWithDirectDataWrite(t *testing.T) {
 	body, err = os.ReadFile(filepath.Join(data, "keep.txt"))
 	require.NoError(t, err)
 	require.Equal(t, "new", string(body))
+}
+
+// bakeEndsAfterRead puts the version and loader of the server back once, after
+// the next read of a server, as a failed packwiz bake does before it releases
+// the data path. The server had the ones of the pack until then.
+func bakeEndsAfterRead(t *testing.T, store *storage.Store, server *storage.Server) {
+	t.Helper()
+	require.NoError(t, store.UpdateServerFields(context.Background(), server.ID, map[string]any{
+		"mc_version": "1.21.1", "mod_loader": "neoforge", "loader_version": "",
+	}))
+	done := false
+	require.NoError(t, store.DB().Callback().Query().After("gorm:query").Register("test:bake_ends", func(tx *gorm.DB) {
+		if done || tx.Statement.Table != "servers" {
+			return
+		}
+		done = true
+		require.NoError(t, store.UpdateServerFields(context.Background(), server.ID, map[string]any{
+			"mc_version": "1.20.1", "mod_loader": "fabric", "loader_version": "0.16.10",
+		}))
+	}))
+}
+
+// A packwiz bake can end between the read of the server and the claim on its
+// data path. The container is then published with the version, loader and
+// pinned build that the bake put back, not with the ones it had set.
+func TestPublicationUsesTheRuntimeABakePutBack(t *testing.T) {
+	want := [3]string{"1.20.1", "fabric", "0.16.10"}
+	runtime := func(server *storage.Server) [3]string {
+		return [3]string{server.MCVersion, string(server.ModLoader), server.LoaderVersion}
+	}
+	setup := func(t *testing.T, window storage.UpdateWindow, at *time.Time) (*storage.Store, *storage.Server) {
+		t.Helper()
+		store, data := newStageStore(t)
+		server := &storage.Server{
+			ID: "after-bake", Name: "after-bake", DataPath: data, ContainerID: "container", Status: storage.StatusRunning,
+		}
+		require.NoError(t, store.CreateServer(context.Background(), server))
+		batchID := openBatch(t, store, server.ID, window, at, 0)
+		stageFile(t, store, data, batchID, server.ID, "keep.txt", "new")
+		bakeEndsAfterRead(t, store, server)
+		return store, server
+	}
+
+	t.Run("due batch", func(t *testing.T) {
+		when := time.Now().Add(-time.Minute).UTC()
+		store, _ := setup(t, storage.UpdateWindowAtTime, &when)
+		var published [3]string
+		require.NoError(t, Sweep(context.Background(), store, nil, time.Now(), nil, func(_ context.Context, server *storage.Server, _ Plan) error {
+			published = runtime(server)
+			return nil
+		}))
+		require.Equal(t, want, published)
+	})
+	t.Run("next restart", func(t *testing.T) {
+		store, server := setup(t, storage.UpdateWindowNextRestart, nil)
+		read, err := store.GetServer(context.Background(), server.ID)
+		require.NoError(t, err)
+		require.Equal(t, [3]string{"1.21.1", "neoforge", ""}, runtime(read))
+		commit, err := CommitNextRestartFiles(context.Background(), store, read, nil, nil)
+		require.NoError(t, err)
+		require.NotNil(t, commit)
+		defer commit.Finish()
+		require.Equal(t, want, runtime(read))
+	})
+}
+
+// A server that cannot be read under the claim is not published. The batch
+// stays staged and the data path is free again.
+func TestPublicationStopsWhenTheServerCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{ID: "unread", Name: "unread", DataPath: data, Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, os.WriteFile(filepath.Join(data, "keep.txt"), []byte("old"), 0o644))
+	batchID := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
+	stageFile(t, store, data, batchID, server.ID, "keep.txt", "new")
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	failed := errors.New("disk I/O error")
+	require.NoError(t, store.DB().Callback().Query().Before("gorm:query").Register("test:unreadable", func(tx *gorm.DB) {
+		if tx.Statement.Table == "servers" {
+			_ = tx.AddError(failed)
+		}
+	}))
+
+	for name, publish := range map[string]func() error{
+		"due batch": func() error { return ApplyBatch(ctx, store, nil, server, *batch, nil) },
+		"next restart": func() error {
+			_, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
+			return err
+		},
+	} {
+		require.ErrorIs(t, publish(), failed, name)
+		body, err := os.ReadFile(filepath.Join(data, "keep.txt"))
+		require.NoError(t, err)
+		require.Equal(t, "old", string(body), name)
+		write, err := module.TryBeginServerDataWrite(server.ID)
+		require.NoError(t, err, name)
+		write.Release()
+	}
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open)
 }

@@ -123,6 +123,13 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		return err
 	}
 	defer publication.Release()
+	current, err := store.GetServer(ctx, server.ID)
+	if err != nil {
+		return err
+	}
+	// The caller read the server without the claim. A packwiz bake that held the
+	// data path then can have put another version and loader back since.
+	*server = *current
 	// The publish outcome may be uncertain: Docker can accept a replacement and
 	// then time out before the caller learns it. RunJournaledOutcome keeps the
 	// active server lock and records an explicit uncertainty note in that case,
@@ -342,6 +349,13 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 			claim.Release()
 		}
 	}()
+	current, err := store.GetServer(ctx, server.ID)
+	if err != nil {
+		return nil, err
+	}
+	// The caller read the server without the claim. A packwiz bake that held the
+	// data path then can have put another version and loader back since.
+	server.MCVersion, server.ModLoader, server.LoaderVersion = current.MCVersion, current.ModLoader, current.LoaderVersion
 	batch, err := store.OpenUpdateBatch(ctx, server.ID)
 	if err != nil {
 		return nil, err

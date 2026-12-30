@@ -34,7 +34,8 @@ aliases. See [storage recovery](../../docs/storage-streaming.md).
 
 Publishing a due batch is journaled and first takes the server's exclusive data-path publication claim.
 A next-restart commit from start, restart or scheduled restart/deep-sleep holds that claim for its whole
-commit, so an export or direct write already owning the path refuses it and the batch stays staged. A
+commit, so an export or direct write already owning the path refuses it and the batch stays staged. Both read
+the version and loader to publish under the claim, because a packwiz bake can put others back until then. A
 caller failure after the commit has the undo re-acquire that claim; a refusal reports the writer, rewrites
 no live byte and stays recoverable for retry. Module mutations stay admitted because publication may
 recreate a module. Future timestamps and unfinished idle stretches stay staged over an incidental restart;
