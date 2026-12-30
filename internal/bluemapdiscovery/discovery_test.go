@@ -8,6 +8,8 @@ package bluemapdiscovery
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,10 +21,87 @@ import (
 	"github.com/athNdev/carbon-panel/internal/hostmount"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/worldview"
+	"github.com/athNdev/carbon-panel/pkg/logger"
 )
 
 // These are owned read-only config fixtures behind a confined node accessor.
 // No live container, Docker daemon, world folder or panel config is touched.
+
+type rendererLifecycleStore struct {
+	Store
+	server *storage.Server
+	module *storage.Module
+}
+
+func (s rendererLifecycleStore) ListModulesByTemplate(context.Context, string) ([]*storage.Module, error) {
+	return []*storage.Module{s.module}, nil
+}
+
+func (s rendererLifecycleStore) GetServer(context.Context, string) (*storage.Server, error) {
+	return s.server, nil
+}
+
+func (rendererLifecycleStore) GetServerConfig(context.Context, string) (*storage.ServerConfig, error) {
+	return nil, os.ErrNotExist
+}
+
+func TestDiscoverInterruptedFirstProvision(t *testing.T) {
+	const serverID, moduleID = "interrupt-discovery-server", "interrupt-discovery-module"
+	for _, tc := range []struct {
+		name, phase      string
+		hasDocker, lease bool
+		want             worldview.ModuleLifecycle
+	}{
+		{"seeded row awaiting an absent first container", storage.BlueMapWebappAwaitingContainer, false, false, worldview.ModuleFailed},
+		{"seeded row awaiting a start with an idle created container", storage.BlueMapWebappAwaitingStart, true, false, worldview.ModuleStopped},
+		{"seeded row with an active first start", storage.BlueMapWebappAwaitingStart, true, true, worldview.ModulePending},
+		{"legacy created container", "", true, false, worldview.ModulePending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.URL.Path == "/_ping":
+					w.Header().Set("Api-Version", "1.45")
+				case strings.HasSuffix(r.URL.Path, "/containers/json"):
+					if tc.hasDocker {
+						_, _ = w.Write([]byte(`[{"Id":"fixture-renderer","State":"created"}]`))
+					} else {
+						_, _ = w.Write([]byte(`[]`))
+					}
+				case tc.hasDocker && strings.HasSuffix(r.URL.Path, "/containers/fixture-renderer/json"):
+					_, _ = w.Write([]byte(`{"Id":"fixture-renderer","State":{"Status":"created"},"Config":{}}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer daemon.Close()
+			log := logger.New()
+			cli, err := docker.NewClient("tcp://"+strings.TrimPrefix(daemon.URL, "http://"), log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cli.Close() }()
+			if tc.lease {
+				lease, err := docker.TryBeginServerTransition(serverID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer lease.Release()
+			}
+			fixture := rendererLifecycleStore{
+				server: &storage.Server{ID: serverID, DataPath: t.TempDir()},
+				module: &storage.Module{ID: moduleID, ServerID: serverID, TemplateID: worldview.BuiltinBlueMapTemplateID,
+					Status: storage.ModuleStatusCreating, ManagedBlueMapWebapp: tc.phase},
+			}
+			discovery := New(fixture, docker.NewClientPool(nil, cli, log), nodestorage.NewResolver(nil), "fixture-net", nil)
+			facts, err := discovery.FindRenderer(context.Background(), "default", serverID)
+			if err != nil || facts == nil || facts.Lifecycle != tc.want {
+				t.Fatalf("discovery lifecycle = %v, %v, want %s", facts, err, tc.want)
+			}
+		})
+	}
+}
 
 func fixtureAccessor(t *testing.T, dataRoot string) configAccessor {
 	t.Helper()

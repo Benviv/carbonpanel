@@ -148,14 +148,19 @@ func (d *Discovery) FindRenderer(ctx context.Context, nodeID, serverID string) (
 		return facts, nil
 	}
 	identity, inspectErr := runtime.InspectModuleRuntime(ctx, chosen.ID, chosen.ContainerID, d.networkName)
+	firstProvision := chosen.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingContainer || chosen.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingStart
+	firstProvisionIdle := firstProvision && !docker.ServerTransitionInFlight(serverID)
 	if inspectErr != nil || identity == nil {
 		facts.Lifecycle = worldview.ModuleFailed
-		if chosen.ContainerID == "" && (chosen.Status == storage.ModuleStatusCreating || chosen.Status == storage.ModuleStatusStarting) {
+		if !firstProvisionIdle && chosen.ContainerID == "" && (chosen.Status == storage.ModuleStatusCreating || chosen.Status == storage.ModuleStatusStarting) {
 			facts.Lifecycle = worldview.ModulePending
 		}
 		return facts, nil
 	}
 	facts.Lifecycle = lifecycleFromState(identity.State)
+	if firstProvisionIdle && identity.State == "created" {
+		facts.Lifecycle = worldview.ModuleStopped
+	}
 	facts.IdentityVerified = identityMatchesRuntime(chosen, serverID, nodeID, identity)
 	facts.NetworkVerified = identity.OnOwnedNetwork
 	// Dial the inspected owned-network IP. Docker DNS names are NOT resolvable

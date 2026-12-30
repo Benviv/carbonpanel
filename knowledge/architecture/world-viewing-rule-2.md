@@ -33,6 +33,9 @@ and publish `index.html` last. Staging and existing target directories must
 support exclusive hard links. Server-owned phases resume verified files and
 first container creation or start with renewed authorization. Once setup
 settles, clearing the container ID does not reopen the first-install phase.
+World View offers recovery from the scoped ModuleService projection. A created
+first container without a lifecycle transition is stopped, so a crash does not
+leave the view waiting for an installer that exited.
 Provisioning and discovery require
 the paired immutable v5.29 image and effective writable web bind. Stored
 managed bind sources use controller paths and translate once for the daemon.

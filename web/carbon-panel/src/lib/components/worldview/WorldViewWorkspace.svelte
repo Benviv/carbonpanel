@@ -761,6 +761,18 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	});
 </script>
 
+{#snippet resumeBlueMapSetup()}
+	{#key statusKey}
+		<BlueMapInstall
+			{serverId}
+			target={statusTarget}
+			can={canManageModules}
+			oncomplete={() => void retry()}
+			resumeOnly
+		/>
+	{/key}
+{/snippet}
+
 {#if preview}
 	<section
 		class="relative isolate flex min-h-64 flex-col overflow-hidden border border-border bg-card lg:min-h-72"
@@ -990,10 +1002,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									can={canManageModules}
 									oncomplete={() => void retry()}
 								/>
-							{:else if canManageModules('modules', 'read')}
-								<CarbonButton kind="secondary" size="sm" href={modulesHref}>
-									Open Modules
-								</CarbonButton>
+							{:else}
+								{@render resumeBlueMapSetup()}
+								{#if canManageModules('modules', 'read')}
+									<CarbonButton kind="secondary" size="sm" href={modulesHref}>
+										Open Modules
+									</CarbonButton>
+								{/if}
 							{/if}
 						</div>
 					{:else if view === 'error'}
@@ -1006,6 +1021,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							retryLabel="Retry"
 							onretry={retry}
 						/>
+						{@render resumeBlueMapSetup()}
 					{:else if view === 'unsupported'}
 						<div class="space-y-3 border border-border bg-card p-8">
 							<div class="flex items-center gap-2">
@@ -1026,6 +1042,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							<p class="text-sm text-muted-foreground">
 								{statusTarget?.freshness?.note || 'The renderer has stopped serving tiles.'}
 							</p>
+							{@render resumeBlueMapSetup()}
 							{#if statusTarget?.freshness?.source === 'worldview.discovered.bluemap' && canManageModules('modules', 'read')}
 								<CarbonButton kind="secondary" size="sm" href={modulesHref}>
 									Open Modules
@@ -1040,6 +1057,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							</p>
 							{#if statusTarget?.error}
 								<p class="text-muted-foreground">{statusTarget.error}</p>
+								{@render resumeBlueMapSetup()}
 								{#if canManageModules('modules', 'read')}
 									<CarbonButton kind="tertiary" size="sm" href={modulesHref}>
 										Open Modules

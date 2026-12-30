@@ -26,6 +26,15 @@ import type { WorldViewTarget } from '$lib/proto/carbonpanel/v1/worldview_pb';
 
 export const BLUEMAP_TEMPLATE_ID = 'builtin-bluemap';
 
+export function canResumeBlueMapInstall(module: Module): boolean {
+	const setupState = module.metadata.bluemap_webapp;
+	return (
+		setupState === 'pending-v5.29-jit' ||
+		setupState === 'start-pending-v5.29-jit' ||
+		(setupState === 'ready-v5.29-jit' && !module.containerId)
+	);
+}
+
 /** Consent is an explicit operator action, never a default. The actor and
  * time are added by the backend, not supplied by the browser. */
 export interface BlueMapConsent {
@@ -150,12 +159,7 @@ export async function installBlueMap(
 	const adopted = existing.modules.find(
 		(m) => m && m.serverId === serverId && m.templateId === BLUEMAP_TEMPLATE_ID
 	);
-	const setupState = adopted?.metadata.bluemap_webapp;
-	const unfinished =
-		setupState === 'pending-v5.29-jit' ||
-		setupState === 'start-pending-v5.29-jit' ||
-		(setupState === 'ready-v5.29-jit' && !adopted?.containerId);
-	if (adopted && !unfinished) {
+	if (adopted && !canResumeBlueMapInstall(adopted)) {
 		// Never overwrite config, reconfigure, restart or duplicate. The
 		// existing container and its config remain authoritative.
 		return { outcome: 'adopted', module: adopted };
