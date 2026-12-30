@@ -24,6 +24,18 @@ feed. **Map ready** means the renderer can serve a map.
 Map sessions renew automatically. During a temporary connection failure the
 page keeps an authorized map available until its session expires, then retries.
 
+The authenticated World View proxy can refresh 3D tiles and renderer markers
+from the verified managed BlueMap v5.29 standalone renderer. The short-lived
+stream sends tile coordinates and validated marker sets and rechecks the map
+session on reconnect. Oversized or unsupported marker snapshots fall back to
+ordinary marker polling. Configured, customized and older BlueMap renderers use polling for
+markers. Panel overlays continue through their scoped RPCs.
+
+BlueMap player JSON and player head assets require an explicitly configured
+player bridge and scoped player-observation permission, including when the
+endpoint sets custom data roots. Managed BlueMap has no player bridge. The
+separately authorized Panel visibility flag is unchanged.
+
 The native saved-terrain map shows saved markers, waypoints and points of
 interest for the selected map dimension. Select a pin for its coordinates.
 Open **Map markers** to center the map on a point or toggle pin visibility.

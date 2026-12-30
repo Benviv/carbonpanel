@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	shellparse "github.com/arkady-emelyanov/go-shellparse"
@@ -319,24 +320,39 @@ func (c *Client) CreateModuleContainer(ctx context.Context, module *models.Modul
 	return containerID, nil
 }
 
-// buildModuleEnv builds environment variables for a module container
-func (c *Client) buildModuleEnv(module *models.Module, server *models.Server, aliasCtx *alias.Context) []string {
-	env := make([]string, 0)
-
-	// Add Carbon Panel context variables
-	env = append(env,
+func moduleContextEnvironment(module *models.Module, server *models.Server) []string {
+	env := []string{
 		fmt.Sprintf("CARBONPANEL_SERVER_ID=%s", server.ID),
 		fmt.Sprintf("CARBONPANEL_SERVER_NAME=%s", server.Name),
 		fmt.Sprintf("CARBONPANEL_SERVER_HOST=carbon-panel-server-%s", server.ID),
 		fmt.Sprintf("CARBONPANEL_SERVER_PORT=%d", DefaultMinecraftPort),
 		fmt.Sprintf("CARBONPANEL_MODULE_ID=%s", module.ID),
 		fmt.Sprintf("CARBONPANEL_MODULE_NAME=%s", module.Name),
-	)
-
-	// Add module API token if available
+	}
 	if module.TokenPlaintext != "" {
 		env = append(env, fmt.Sprintf("CARBONPANEL_API_TOKEN=%s", module.TokenPlaintext))
 	}
+	return env
+}
+
+// MatchesModuleLaunchEnvironment checks an inspected environment against the
+// pinned image defaults and launcher context. Operator overrides are excluded.
+func MatchesModuleLaunchEnvironment(observed, imageDefaults []string, module *models.Module, server *models.Server) bool {
+	expected := append(moduleContextEnvironment(module, server), imageDefaults...)
+	if len(observed) != len(expected) {
+		return false
+	}
+	for _, entry := range expected {
+		if !slices.Contains(observed, entry) {
+			return false
+		}
+	}
+	return true
+}
+
+// buildModuleEnv builds environment variables for a module container.
+func (c *Client) buildModuleEnv(module *models.Module, server *models.Server, aliasCtx *alias.Context) []string {
+	env := moduleContextEnvironment(module, server)
 
 	// Add module environment variables (frontend sends complete config with alias substitution)
 	if module.EnvOverrides != "" {

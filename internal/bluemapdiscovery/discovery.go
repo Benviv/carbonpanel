@@ -23,6 +23,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -180,6 +181,7 @@ func (d *Discovery) FindRenderer(ctx context.Context, nodeID, serverID string) (
 	}
 	if bluemapsetup.UsesManagedWebapp(chosen) {
 		facts.MountVerified = facts.MountVerified && docker.ManagedBlueMapWebMountMatches(identity.Mounts, docker.ManagedBlueMapWebSource(server.DataPath))
+		facts.ManagedMapEvents = facts.IdentityVerified && facts.NetworkVerified && facts.MountVerified && managedStandaloneCLI(identity, chosen, server)
 	}
 
 	if !facts.IdentityVerified || !facts.NetworkVerified || !facts.MountVerified || !hasWorldMount || facts.Lifecycle != worldview.ModuleRunning {
@@ -262,6 +264,43 @@ func identityMatchesRuntime(module *storage.Module, serverID, nodeID string, run
 		bluemapsetup.SameRendererNode(runtime.NodeID, nodeID) &&
 		runtime.TemplateID == worldview.BuiltinBlueMapTemplateID &&
 		!runtime.Privileged
+}
+
+// managedCLIEnvironment is the public image config of the pinned standalone
+// CLI. Unqualified image variants and effective launch overrides keep polling.
+var managedCLIEnvironment = []string{
+	"PATH=/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+	"JAVA_HOME=/opt/java/openjdk",
+	"LANG=en_US.UTF-8",
+	"LANGUAGE=en_US:en",
+	"LC_ALL=en_US.UTF-8",
+	"JAVA_VERSION=jdk-25.0.4.1+1",
+	"BLUEMAP_COMMAND=docker run --rm -it ghcr.io/bluemap-minecraft/bluemap",
+}
+
+// managedStandaloneCLI uses observed settings. A bind over the jar or its
+// working directory can replace the CLI even with the pinned image.
+func managedStandaloneCLI(runtime *docker.ModuleRuntimeIdentity, module *storage.Module, server *storage.Server) bool {
+	if !runtime.ReadOnlyRoot || runtime.WorkingDir != "/app" || !slices.Equal(runtime.Entrypoint, []string{"java", "-jar", "cli.jar"}) ||
+		!slices.Equal(runtime.Command, []string{"-r", "-u", "-w"}) ||
+		!docker.MatchesModuleLaunchEnvironment(runtime.Environment, managedCLIEnvironment, module, server) {
+		return false
+	}
+	for _, mount := range runtime.Mounts {
+		switch path.Clean(mount.Target) {
+		case "/app/config", "/app/world", "/app/data", "/app/bluemap", "/app/web":
+			if mount.Type != "bind" {
+				return false
+			}
+		case "/tmp":
+			if mount.Type != "tmpfs" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // legacyProvenanceOK is the strict gate for adopting the previously shipped

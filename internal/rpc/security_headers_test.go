@@ -3,7 +3,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 // Merged in the MINE-172 integration: this file existed independently on
 // both lines of development, so the union of both test sets is kept.
 
@@ -15,6 +14,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSecurityHeaders_DefaultSet(t *testing.T) {
@@ -171,5 +171,33 @@ func TestSecurityHeadersOnErrorPaths(t *testing.T) {
 	securityHeaders(inner, false).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ws", nil))
 	if got := rec.Result().Header.Get("Content-Security-Policy"); got == "" {
 		t.Fatal("CSP missing on error response")
+	}
+}
+
+func TestSecurityHeadersPreserveStreamingWriter(t *testing.T) {
+	const route = "/api/v1/worldview/map/session/maps/world/live/sse"
+	mux := http.NewServeMux()
+	mux.HandleFunc(route, func(w http.ResponseWriter, _ *http.Request) {
+		controller := http.NewResponseController(w)
+		if err := controller.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Errorf("set stream deadline through same-origin middleware: %v", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if err := controller.Flush(); err != nil {
+			t.Errorf("flush stream through same-origin middleware: %v", err)
+		}
+	})
+	gateway := httptest.NewServer(securityHeaders(mux, false))
+	defer gateway.Close()
+	resp, err := gateway.Client().Get(gateway.URL + route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "text/event-stream" ||
+		resp.Header.Get("Content-Security-Policy") != contentSecurityPolicy {
+		t.Fatalf("stream response lost its status or security policy: %d %v", resp.StatusCode, resp.Header)
 	}
 }

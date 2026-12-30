@@ -508,6 +508,7 @@ func (s *Server) registerServices(mux connectHandlerMux, opts []connect.HandlerO
 	s.worldViewProxy = worldview.NewProxyHandler(worldview.ProxyDeps{
 		Auth: s.authManager, Authorizer: s.enforcer, Subusers: s.store, Servers: s.store,
 		Resolver: worldViewResolver, Sessions: worldViewService.SessionRegistry(), Native: nativeMap, Log: s.log,
+		ServerWriteTimeout: time.Duration(s.config.Server.WriteTimeout) * time.Second,
 	})
 
 	// World Library (OSS-347). Its binder takes explicit lifecycle, resolver
