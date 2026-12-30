@@ -167,6 +167,10 @@ func (s *Store) RecordNodeEnrollmentPending(ctx context.Context, nodeID, enrollm
 			"enrollment_state":      "pending",
 			"enrollment_id":         enrollmentID,
 			"enrollment_expires_at": expiresAt,
+			// Managed-only reports belong to the previous enrollment. A
+			// configured Docker endpoint keeps its existing observation.
+			"last_heartbeat": gorm.Expr("CASE WHEN substr(host, 1, ?) = ? THEN NULL ELSE last_heartbeat END",
+				len(NodeAgentEndpointPrefix), NodeAgentEndpointPrefix),
 		})
 	if res.Error != nil {
 		if isNodeEnrollmentIDUniqueViolation(res.Error) {

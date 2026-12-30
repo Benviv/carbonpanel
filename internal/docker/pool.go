@@ -30,8 +30,8 @@ var ErrDaemonIdentity = errors.New("docker: daemon identity mismatch")
 var errManagedAgentEndpoint = errors.New("node requires managed agent control")
 
 func requiresManagedAgent(node *models.Node) bool {
-	return strings.HasPrefix(node.Host, models.NodeAgentEndpointPrefix) ||
-		(node.Transport == models.NodeTransportManagedAgent && node.EnrollmentState == models.NodeEnrollmentStatePending)
+	// Enrollment does not replace a previously configured Docker endpoint.
+	return strings.HasPrefix(node.Host, models.NodeAgentEndpointPrefix)
 }
 
 // pingDocker and readDaemonIdentity are the live daemon calls PingNode makes.
@@ -418,12 +418,14 @@ func (p *ClientPool) RemoveNode(nodeID string) error {
 // secret: health aggregates these into counts.
 type NodeProbe struct {
 	Reachable bool
+	// ManagedOnly observations come from the stored authenticated health report.
+	ManagedOnly bool
+	ObservedAt  time.Time
 }
 
-// ProbeNodes pings every enabled node in parallel. An empty result means the
-// pool has no node inventory to fan out to; callers should fall back to the
-// default client. Listing the inventory is an observation: a list error is
-// returned so health can report unknown rather than inventing an outage.
+// ProbeNodes pings configured Docker endpoints in parallel and reads the
+// persisted observation for each managed-only node. An empty result means no
+// enabled inventory; a list error leaves reachability unknown.
 func (p *ClientPool) ProbeNodes(ctx context.Context) ([]NodeProbe, error) {
 	if p == nil || p.store == nil {
 		return nil, nil
@@ -446,6 +448,15 @@ func (p *ClientPool) ProbeNodes(ctx context.Context) ([]NodeProbe, error) {
 	out := make([]NodeProbe, len(enabled))
 	var wg sync.WaitGroup
 	for i, node := range enabled {
+		if requiresManagedAgent(node) {
+			out[i].ManagedOnly = true
+			if node.Transport == models.NodeTransportManagedAgent && node.EnrollmentState == models.NodeEnrollmentStateActive &&
+				node.LastHeartbeat != nil && (node.Status == models.NodeStatusOnline || node.Status == models.NodeStatusOffline) {
+				out[i].ObservedAt = *node.LastHeartbeat
+				out[i].Reachable = node.Status == models.NodeStatusOnline
+			}
+			continue
+		}
 		wg.Add(1)
 		go func(i int, id string) {
 			defer wg.Done()

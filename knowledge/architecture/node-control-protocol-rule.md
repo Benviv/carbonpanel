@@ -4,7 +4,7 @@ title: "Node control protocol — Rule"
 description: "Managed-node control uses the separate versioned contract in"
 status: stable
 owners: [oss-runtime]
-code_refs: [proto/carbonpanel/v1/node_control.proto, pkg/proto/carbonpanel/v1/carbonpanelv1connect/node_control.connect.go, internal/db/models.go, internal/db/migrations.go, internal/rpc/node_control_contract_test.go]
+code_refs: [proto/carbonpanel/v1/node_control.proto, pkg/proto/carbonpanel/v1/carbonpanelv1connect/node_control.connect.go, internal/db/models.go, internal/db/migrations.go, internal/docker/pool.go, internal/rpc/node_control_contract_test.go]
 sources:
   - title: Parent concept
     resource: node-control-protocol.md
@@ -45,9 +45,9 @@ and dispatch outcomes are defined for the agent path.
   revocation are durable across restart.
 - `CreateEnrollment` normally requires an existing node. An operator can set
   `register_new_node` to atomically reserve the retained first-boot ID and
-  label with the approved pending enrollment. Collisions are refused. The
-  new node keeps its endpoint. Settings edits and Docker TLS credential clears
-  preserve enrollment state for existing and fresh nodes.
+  unique label with the pending enrollment. Direct Docker excludes `agent://`
+  endpoints. Configured Docker endpoints remain usable during enrollment.
+  Settings and Docker TLS credential clears preserve enrollment state.
 - Capability negotiation and an explicit supported-version range gate
   operations. Version skew is an `UPGRADE_REQUIRED` outcome, not silent
   degradation.
