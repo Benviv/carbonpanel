@@ -68,12 +68,26 @@ func (s *Scheduler) verifyBootAfterUpdate(ctx context.Context, server *storage.S
 	}
 	s.log.Info("ModpackTask %s: verifying boot via SLP gate (timeout %s)", task.Name, timeout.Round(time.Second))
 	if err := s.waitForBoot(ctx, server, timeout); err != nil {
+		err = fmt.Errorf("server failed boot verification after update: %w", err)
 		if cfg.AutoRollbackOnFailure && s.snapshotEngine != nil {
 			s.log.Warn("ModpackTask %s: boot gate failed, rolling back to pre-update snapshot %s", task.Name, createdSnapshot.ID)
-			_ = s.snapshotEngine.Rollback(ctx, server, createdSnapshot.ID)
+			err = s.rollBackModpackUpdate(ctx, server, task, createdSnapshot.ID, err)
 		}
-		return fmt.Errorf("server failed boot verification after update: %w", err)
+		return err
 	}
 	s.log.Info("ModpackTask %s: boot gate passed", task.Name)
 	return nil
+}
+
+// rollBackModpackUpdate rolls the server back to the snapshot from before a
+// modpack update that failed with cause, and returns cause. A rollback that
+// fails is logged and added to it: the data folder may then hold a part of the
+// update, and the rollback may have stopped the server.
+func (s *Scheduler) rollBackModpackUpdate(ctx context.Context, server *storage.Server, task *storage.ScheduledTask, snapshotID string, cause error) error {
+	err := s.snapshotEngine.Rollback(ctx, server, snapshotID)
+	if err == nil {
+		return cause
+	}
+	s.log.Error("ModpackTask %s: the rollback to pre-update snapshot %s failed: %v", task.Name, snapshotID, err)
+	return fmt.Errorf("%w; the rollback to pre-update snapshot %s failed as well: %v", cause, snapshotID, err)
 }

@@ -2692,7 +2692,7 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		out, copied, syncErr := s.syncModpackFiles(ctx, server, srcDir, worldRoot)
 		if syncErr != nil {
 			if cfg.AutoRollbackOnFailure && createdSnapshot != nil && s.snapshotEngine != nil {
-				_ = s.snapshotEngine.Rollback(ctx, server, createdSnapshot.ID)
+				syncErr = s.rollBackModpackUpdate(ctx, server, task, createdSnapshot.ID, syncErr)
 			}
 			// The clone is at the commit that was not copied, which the next run
 			// would take for up to date. After a rollback there is no clone.
@@ -2738,7 +2738,7 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 				if err != nil {
 					if cfg.AutoRollbackOnFailure && createdSnapshot != nil && s.snapshotEngine != nil {
 						s.log.Warn("ModpackTask %s: Restart failed, rolling back to pre-update snapshot %s", task.Name, createdSnapshot.ID)
-						_ = s.snapshotEngine.Rollback(ctx, server, createdSnapshot.ID)
+						err = s.rollBackModpackUpdate(ctx, server, task, createdSnapshot.ID, err)
 					}
 					return fmt.Sprintf("%s\nModpack synced, but graceful restart failed: %v", updateSummary, err), err
 				}
@@ -2753,7 +2753,7 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			if err != nil {
 				if cfg.AutoRollbackOnFailure && createdSnapshot != nil && s.snapshotEngine != nil {
 					s.log.Warn("ModpackTask %s: Restart failed, rolling back to pre-update snapshot %s", task.Name, createdSnapshot.ID)
-					_ = s.snapshotEngine.Rollback(ctx, server, createdSnapshot.ID)
+					err = s.rollBackModpackUpdate(ctx, server, task, createdSnapshot.ID, err)
 				}
 				return fmt.Sprintf("%s\nModpack synced, but server restart failed: %v", updateSummary, err), err
 			}
