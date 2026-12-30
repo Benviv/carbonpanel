@@ -48,9 +48,9 @@ itself.
   server, or if it needs a recreation and the proxy was switched on or off.
 - `GetServerConfig` in the config service writes only to repair: when the config
   is missing, or its type, version, port or player limit is not the server's.
-- A server moves to a node only while the node's row is there, and a node is
-  deleted only while no server and no module is on it. Each holds its condition
-  in the statement that writes, so one of two that overlap is refused.
+- A server is created on or moves to a node only while the node's row is there,
+  and a node is deleted only while no server and no module is on it. Each holds
+  its condition while it writes, so one of two that overlap is refused.
 
 # Read next
 

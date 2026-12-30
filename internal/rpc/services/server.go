@@ -2006,15 +2006,17 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 	}
 
 	// Save to database
-	createRecord := s.store.CreateServer
-	if imported != nil {
-		createRecord = func(ctx context.Context, server *storage.Server) error {
-			return s.store.CreateArchiveServer(ctx, server, archiveGameplaySeed(imported.verified.Gameplay),
+	if err := s.store.CreateOnNode(ctx, server.NodeID, func(store *storage.Store) error {
+		if imported != nil {
+			return store.CreateArchiveServer(ctx, server, archiveGameplaySeed(imported.verified.Gameplay),
 				archiveIntent.RequestKey, imported.digest, imported.uploadID)
 		}
-	}
-	if err := createRecord(ctx, server); err != nil {
+		return store.CreateServer(ctx, server)
+	}); err != nil {
 		s.capacityMu.Unlock()
+		if errors.Is(err, storage.ErrNodeNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, err)
+		}
 		if imported != nil {
 			return nil, archiveNameError(err)
 		}

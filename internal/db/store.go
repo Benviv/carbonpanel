@@ -132,6 +132,25 @@ func (s *Store) CreateServer(ctx context.Context, server *Server) error {
 	return s.SyncServerConfigWithServer(ctx, server)
 }
 
+// CreateOnNode runs create in a transaction that holds the row of the node, so
+// that DeleteNode comes before all of it or after all of it. It returns
+// ErrNodeNotFound, and creates nothing, if the node was deleted before. A local
+// alias needs no node row.
+func (s *Store) CreateOnNode(ctx context.Context, nodeID string, create func(*Store) error) error {
+	return s.Transaction(ctx, func(tx *Store) error {
+		// A write that changes nothing takes SQLite's writer lock before create
+		// reads anything.
+		held := tx.db.Model(&Node{}).Where("id = ?", nodeID).UpdateColumn("id", gorm.Expr("id"))
+		if held.Error != nil {
+			return held.Error
+		}
+		if held.RowsAffected == 0 && !nodestorage.IsLegacyLocalNodeID(nodeID) {
+			return fmt.Errorf("%w: %s was deleted", ErrNodeNotFound, nodeID)
+		}
+		return create(tx)
+	})
+}
+
 // ErrServerNameInUse is returned when creation from an archive would obscure an
 // existing server that has the same display name.
 var ErrServerNameInUse = errors.New("a server already uses that name")
