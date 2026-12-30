@@ -292,16 +292,7 @@ func unpackedBytes(archivePath string) (int64, error) {
 	return total, nil
 }
 
-// restartAfterUnchangedRollback is how long the start of a server may take after
-// a rollback that changed nothing, when the rollback's caller has gone.
-const restartAfterUnchangedRollback = 90 * time.Second
-
-// Rollback restores a server to the specified snapshot state. A rollback that
-// fails with the data folder as it found it starts a server it stopped again
-// and returns the failure. One that fails with the folder not known to be as it
-// was leaves the server stopped: the folder could not be moved back, there was
-// none when the rollback began, or the archive was being unpacked on a
-// transport-only node.
+// Rollback restores a server to the specified snapshot state
 func (e *Engine) Rollback(ctx context.Context, server *storage.Server, snapshotID string) error {
 	if server == nil || server.DataPath == "" {
 		return fmt.Errorf("server or data path cannot be empty")
@@ -365,14 +356,7 @@ func (e *Engine) Rollback(ctx context.Context, server *storage.Server, snapshotI
 	}
 	transportOnly := nodestorage.RequiresRemoteTransport(info)
 	var worldRoot string
-	// worldRoot makes a missing data folder on most nodes, so whether there is
-	// one is asked before it.
-	hadFolder := false
 	if !transportOnly {
-		if mapped, merr := e.worldRoot(ctx, server, false); merr == nil {
-			_, serr := os.Stat(mapped)
-			hadFolder = serr == nil
-		}
 		worldRoot, err = e.worldRoot(ctx, server, true)
 		if err != nil {
 			return fmt.Errorf("cannot safely rollback: %w", err)
@@ -437,50 +421,13 @@ func (e *Engine) Rollback(ctx context.Context, server *storage.Server, snapshotI
 			}
 		}
 
-		// start starts the container that was stopped above and notes the start
-		// on the server. Saving it is left to the caller.
-		start := func(ctx context.Context) error {
-			e.log.Info("Restarting container %s following snapshot rollback...", server.ContainerID)
-			if err := dockerCli.StartContainer(ctx, server.ContainerID); err != nil {
-				return err
-			}
-			server.Status = storage.StatusStarting
-			now := time.Now().UTC()
-			server.LastStarted = &now
-			return nil
-		}
-		// unchanged ends a rollback that failed with the data folder as it found
-		// it. Such a rollback leaves the server running if it found it running,
-		// so a server it stopped is started again; one that was paused comes
-		// back running, as after a rollback that worked. The caller's context
-		// does not end that start: a run whose time is up is one way to get here.
-		unchanged := func(cause error) error {
-			if !wasRunning {
-				return cause
-			}
-			startCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restartAfterUnchangedRollback)
-			defer cancel()
-			if err := start(startCtx); err != nil {
-				e.log.Warn("Rollback of server %s to snapshot %s failed and left its data folder as it was, but the server could not be started again and stays stopped: %v", server.Name, snapshot.ID, err)
-				return fmt.Errorf("%w; the data folder is as it was, and container %s could not be started again: %w", cause, server.ContainerID, err)
-			}
-			e.log.Warn("Rollback of server %s to snapshot %s failed and left its data folder as it was, so the server was started again: %v", server.Name, snapshot.ID, cause)
-			// Only what the start established is saved. Nothing else of the
-			// server changed here, and the caller's copy of the row may be older
-			// than the row.
-			if e.store != nil {
-				_ = e.store.UpdateServerFields(startCtx, server.ID, map[string]interface{}{"status": server.Status, "last_started": *server.LastStarted})
-			}
-			return cause
-		}
-
 		e.log.Info("Rolling back server %s to snapshot %s (%s)...", server.Name, snapshot.ID, snapshot.Name)
 
 		var extracted int
 		if transportOnly {
 			acc, aerr := e.storageResolver.ForNode(ctx, info, server.DataPath)
 			if aerr != nil {
-				return unchanged(aerr)
+				return aerr
 			}
 			defer func() { _ = acc.Close() }()
 			extracted, err = nodestorage.ReplaceTreeFromZipFile(ctx, acc, snapshot.FilePath)
@@ -494,20 +441,20 @@ func (e *Engine) Rollback(ctx context.Context, server *storage.Server, snapshotI
 			// untouched (OSS-235).
 			extracted, err = files.ExtractArchiveAtomicLimit(ctx, snapshot.FilePath, worldRoot, e.rollbackMaxBytes)
 			if err != nil {
-				err = fmt.Errorf("failed to extract snapshot archive: %w", err)
-				if hadFolder && errors.Is(err, files.ErrTreeInPlace) {
-					return unchanged(err)
-				}
-				return err
+				return fmt.Errorf("failed to extract snapshot archive: %w", err)
 			}
 			e.log.Info("Restored %d files to %s from snapshot %s", extracted, worldRoot, snapshot.ID)
 		}
 
 		// Restart container if it was running before rollback
 		if wasRunning && dockerCli != nil && server.ContainerID != "" {
-			if err := start(ctx); err != nil {
+			e.log.Info("Restarting container %s following snapshot rollback...", server.ContainerID)
+			if err := dockerCli.StartContainer(ctx, server.ContainerID); err != nil {
 				return fmt.Errorf("rollback succeeded but failed to restart container %s: %w", server.ContainerID, err)
 			}
+			server.Status = storage.StatusStarting
+			now := time.Now().UTC()
+			server.LastStarted = &now
 			if e.store != nil {
 				_ = e.store.UpdateServer(ctx, server)
 			}
