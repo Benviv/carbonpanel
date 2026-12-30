@@ -25,7 +25,7 @@ sources:
 - A backup, snapshot, restore or retention change is being made.
 - Scheduled backup archives, snapshot create/restore, and scheduled modpack
 - Panel database snapshots and the offline restore command are specified in
-- A backup is not complete until it can be restored. Test the restore path.
+- A backup is not complete until it can be restored. Test the restore path. It is recorded as verified stopped only when the server was down; one of a server that is up, or may be, and was not flushed is crash-consistent.
 - `docs/runbook-panel-db-restore.md`.
 - Dispatch the Packaged Panel database restore workflow with the exact release
   build run and product commit. It uses the staged Linux archive to verify daily
