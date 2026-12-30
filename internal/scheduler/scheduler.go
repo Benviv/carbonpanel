@@ -1487,14 +1487,17 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	return s.restartServer(ctx, server, nil)
 }
 
+// restartNotMade is what a restart returns when it left the server as it was.
+const restartNotMade = "not made, because the server was stopped or started meanwhile"
+
 // restartedUnsaved starts what a restart returns when it started the container
 // and could not save the server's status.
 const restartedUnsaved = "server restarted, but its status could not be saved: "
 
-// restartServer stops and starts a server. With owedSince it goes by the server's
-// row as it is once the restart holds the server, and does nothing when the
-// restart is no longer owed.
-func (s *Scheduler) restartServer(ctx context.Context, server *storage.Server, owedSince *time.Time) (string, error) {
+// restartServer stops and starts a server. With asIsNow it asks, once the restart
+// holds the server, for the row to go by and whether the restart is still to be
+// made, and does nothing when it is not.
+func (s *Scheduler) restartServer(ctx context.Context, server *storage.Server, asIsNow func() (*storage.Server, bool, error)) (string, error) {
 	transition, err := docker.TryBeginServerTransition(server.ID)
 	if err != nil {
 		return "", err
@@ -1503,13 +1506,15 @@ func (s *Scheduler) restartServer(ctx context.Context, server *storage.Server, o
 	if err := s.refuseActiveOperation(ctx, server.ID); err != nil {
 		return "", err
 	}
-	if owedSince != nil {
-		if server, err = s.store.GetServer(ctx, server.ID); err != nil {
+	if asIsNow != nil {
+		current, wanted, err := asIsNow()
+		if err != nil {
 			return "", err
 		}
-		if !restartOwed(server, *owedSince) {
-			return "not made, because the server was stopped or started meanwhile", nil
+		if !wanted {
+			return restartNotMade, nil
 		}
+		server = current
 	}
 
 	if server.ContainerID == "" {
@@ -2748,16 +2753,37 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			if countdown <= 0 && cfg.GracefulRestart {
 				countdown = 10
 			}
+			// The run read the server's row when it began. The server can be stopped
+			// while the run fetches, copies and warns the players, so the restart
+			// goes by the row as it is once it holds the server. A row that cannot be
+			// read then leaves it with the row from the beginning, as before.
+			asIsNow := func() (*storage.Server, bool, error) {
+				now, err := s.store.GetServer(ctx, server.ID)
+				if err != nil {
+					s.log.Warn("ModpackTask %s: the restart goes by the server as it was when the run began, because its row cannot be read now: %v", task.Name, err)
+					return server, true, nil
+				}
+				if stoppedSince(server, now) {
+					return now, false, nil
+				}
+				// The boot check and a rollback after the restart go by the same row.
+				*server = *now
+				return server, true, nil
+			}
+			notMade := fmt.Sprintf("%s\nThe restart after the copy was not made, because the server was stopped meanwhile", updateSummary)
 
 			if cfg.GracefulRestart || countdown > 0 {
 				s.log.Info("ModpackTask %s: Executing graceful restart (countdown: %ds) for server %s", task.Name, countdown, server.Name)
-				restartOut, err := s.executeGracefulRestart(ctx, server, task, countdown)
+				restartOut, err := s.executeGracefulRestart(ctx, server, countdown, asIsNow)
 				if err != nil {
 					if cfg.AutoRollbackOnFailure && createdSnapshot != nil && s.snapshotEngine != nil {
 						s.log.Warn("ModpackTask %s: Restart failed, rolling back to pre-update snapshot %s", task.Name, createdSnapshot.ID)
 						err = s.rollBackModpackUpdate(ctx, server, task, createdSnapshot.ID, err)
 					}
 					return fmt.Sprintf("%s\nModpack synced, but graceful restart failed: %v", updateSummary, err), err
+				}
+				if restartOut == restartNotMade {
+					return notMade, nil
 				}
 				if bootErr := s.verifyBootAfterUpdate(ctx, server, task, cfg, createdSnapshot); bootErr != nil {
 					return fmt.Sprintf("%s\n%s", updateSummary, restartOut), bootErr
@@ -2766,13 +2792,16 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			}
 
 			s.log.Info("ModpackTask %s: Restarting server %s immediately", task.Name, server.Name)
-			restartOut, err := s.executeRestartTask(ctx, server, task)
+			restartOut, err := s.restartServer(ctx, server, asIsNow)
 			if err != nil {
 				if cfg.AutoRollbackOnFailure && createdSnapshot != nil && s.snapshotEngine != nil {
 					s.log.Warn("ModpackTask %s: Restart failed, rolling back to pre-update snapshot %s", task.Name, createdSnapshot.ID)
 					err = s.rollBackModpackUpdate(ctx, server, task, createdSnapshot.ID, err)
 				}
 				return fmt.Sprintf("%s\nModpack synced, but server restart failed: %v", updateSummary, err), err
+			}
+			if restartOut == restartNotMade {
+				return notMade, nil
 			}
 			if bootErr := s.verifyBootAfterUpdate(ctx, server, task, cfg, createdSnapshot); bootErr != nil {
 				return fmt.Sprintf("%s\n%s", updateSummary, restartOut), bootErr
@@ -2836,7 +2865,10 @@ func (s *Scheduler) makeOwedModpackRestart(ctx context.Context, server *storage.
 			return "", fmt.Errorf("the restart that an earlier run put off: %w", err)
 		}
 	}
-	out, err := s.restartServer(ctx, current, task.RestartOwedSince)
+	out, err := s.restartServer(ctx, current, func() (*storage.Server, bool, error) {
+		now, err := s.store.GetServer(ctx, current.ID)
+		return now, err == nil && restartOwed(now, *task.RestartOwedSince), err
+	})
 	switch {
 	case errors.Is(err, docker.ErrTransitionInFlight), errors.Is(err, storage.ErrServerOperationActive):
 		return "\nThe restart that was put off stays owed: " + err.Error(), nil
@@ -2844,6 +2876,14 @@ func (s *Scheduler) makeOwedModpackRestart(ctx context.Context, server *storage.
 		return "", fmt.Errorf("the restart that an earlier run put off: %w", err)
 	}
 	return "\nThe restart that was put off: " + out, nil
+}
+
+// stoppedSince reports whether a server that was not stopped, or had a
+// container, when the row before was read is stopped, or has none, in the row
+// now. A restart would start it.
+func stoppedSince(before, now *storage.Server) bool {
+	return before.Status != storage.StatusStopped && now.Status == storage.StatusStopped ||
+		before.ContainerID != "" && now.ContainerID == ""
 }
 
 // restartOwed reports whether a server runs and has not started since the end of
@@ -2916,11 +2956,11 @@ func (s *Scheduler) isWithinMaintenanceWindow(cronExpr string, now time.Time) bo
 }
 
 // executeGracefulRestart notifies in-game players, saves world data, and restarts the server
-func (s *Scheduler) executeGracefulRestart(ctx context.Context, server *storage.Server, task *storage.ScheduledTask, countdownSeconds int) (string, error) {
+func (s *Scheduler) executeGracefulRestart(ctx context.Context, server *storage.Server, countdownSeconds int, asIsNow func() (*storage.Server, bool, error)) (string, error) {
 	if err := s.warnBeforeRestart(ctx, server, countdownSeconds); err != nil {
 		return "", err
 	}
-	return s.executeRestartTask(ctx, server, task)
+	return s.restartServer(ctx, server, asIsNow)
 }
 
 // warnBeforeRestart counts down to a restart for the players and saves the world.
