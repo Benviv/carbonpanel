@@ -1703,8 +1703,14 @@ func inspectToSummary(inspect container.InspectResponse) *container.Summary {
 	return summary
 }
 
+// VerifySharedStorage checks the controller mount for this client's node.
+// Restart callers can use it before stopping the running container.
+func (c *Client) VerifySharedStorage() error {
+	return nodestorage.VerifySharedStorage(c.nodeStorage)
+}
+
 func (c *Client) StartContainer(ctx context.Context, containerID string) error {
-	if err := nodestorage.VerifySharedStorage(c.nodeStorage); err != nil {
+	if err := c.VerifySharedStorage(); err != nil {
 		return err
 	}
 	if _, err := c.docker.ContainerStart(ctx, containerID, client.ContainerStartOptions{}); err != nil {
@@ -1843,7 +1849,7 @@ func (c *Client) UnpauseContainer(ctx context.Context, containerID string) error
 
 // Stops and starts a container with an optional delay between operations
 func (c *Client) RestartContainer(ctx context.Context, containerID string, delay time.Duration) error {
-	if err := nodestorage.VerifySharedStorage(c.nodeStorage); err != nil {
+	if err := c.VerifySharedStorage(); err != nil {
 		return err
 	}
 	found, err := c.StopContainer(ctx, containerID)
@@ -1925,7 +1931,7 @@ func isRetainedContainerName(names []string) bool {
 // old identity instead of leaving the server without an executable container.
 func (c *Client) RecreateContainer(ctx context.Context, oldContainerID string, server *models.Server, serverConfig *models.ServerConfig) (*RecreateContainerResult, error) {
 	result := &RecreateContainerResult{NewContainerID: oldContainerID}
-	if err := nodestorage.VerifySharedStorage(c.nodeStorage); err != nil {
+	if err := c.VerifySharedStorage(); err != nil {
 		return result, recreatePreflightError("verify shared storage", err)
 	}
 
