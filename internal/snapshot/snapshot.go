@@ -116,6 +116,20 @@ func (e *Engine) resolveDocker(nodeID string) (*docker.Client, error) {
 	return docker.NewLocator(e.pool, e.docker, e.store).For(context.Background(), nodeID)
 }
 
+// recordSaveLimit is how long the save of a snapshot's record goes on without
+// its caller. It is a variable for the tests.
+var recordSaveLimit = 5 * time.Second
+
+// recordSaveContext lets the record of a finished archive be saved after the
+// caller has gone or its time has run out. The limit counts from then: a caller
+// who stays waits for the save as long as before.
+func recordSaveContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	limit := recordSaveLimit
+	saveCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(limit, cancel) })
+	return saveCtx, func() { stop(); cancel() }
+}
+
 // CreatePreUpdateSnapshot creates an atomic volume snapshot before updating modpacks or configs
 func (e *Engine) CreatePreUpdateSnapshot(ctx context.Context, server *storage.Server, reason string) (*storage.ServerSnapshot, error) {
 	if server == nil || server.DataPath == "" {
@@ -240,8 +254,18 @@ func (e *Engine) CreatePreUpdateSnapshot(ctx context.Context, server *storage.Se
 	}
 
 	if e.store != nil {
-		if err := e.store.CreateSnapshot(ctx, snapshot); err != nil {
-			e.log.Warn("Failed to persist snapshot record in database: %v", err)
+		// The archive is finished, so its record is saved even when the caller
+		// has gone meanwhile. Without the record nothing could roll back to the
+		// archive or remove it.
+		saveCtx, cancel := recordSaveContext(ctx)
+		saveErr := e.store.CreateSnapshot(saveCtx, snapshot)
+		cancel()
+		if saveErr != nil {
+			// The archive is kept and returned as before: the caller goes on to
+			// change the data folder, and an archive that only a person can
+			// unpack is more than none.
+			e.log.Warn("Pre-update snapshot %s for server %s was archived but its record could not be saved: %v. A rollback finds a snapshot by its record, so an automatic rollback cannot restore this server if the update fails, and retention will not remove the archive. The archive is kept, can be unpacked by hand and has to be removed by hand: %s",
+				snapshot.ID, server.Name, saveErr, archivePath)
 		}
 		// Prune older snapshots according to retention policy
 		_, _ = e.PruneSnapshots(ctx, server.ID)
