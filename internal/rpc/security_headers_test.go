@@ -195,7 +195,7 @@ func TestSecurityHeadersPreserveStreamingWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "text/event-stream" ||
 		resp.Header.Get("Content-Security-Policy") != contentSecurityPolicy {
 		t.Fatalf("stream response lost its status or security policy: %d %v", resp.StatusCode, resp.Header)

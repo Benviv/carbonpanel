@@ -8,7 +8,6 @@ package worldview
 import (
 	"bufio"
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -100,7 +99,7 @@ func checkFirstTileFrame(t *testing.T, input string) {
 	if err != nil {
 		t.Fatalf("first safe event did not flush while renderer remained open: %v", err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != 200 || response.Header.Get("Content-Type") != "text/event-stream" ||
 		response.Header.Get("Cache-Control") != proxyCachePolicy || response.Header.Get("Set-Cookie") != "" {
 		t.Fatalf("unexpected stream response: %d %v", response.StatusCode, response.Header)
@@ -133,7 +132,7 @@ func TestBlueMapProxyKeepsStandalonePlayerDataPrivate(t *testing.T) {
 		if r.URL.Path != "/maps/world/live/markers.json" {
 			t.Errorf("unwanted renderer request %s", r.URL.Path)
 		}
-		fmt.Fprint(w, "{}")
+		_, _ = io.WriteString(w, "{}")
 	}))
 	key, _ := f.sessions.Issue("srv-a", "fixture-world", "user-a", time.Minute)
 
@@ -156,7 +155,7 @@ func TestBlueMapProxyKeepsStandalonePlayerDataPrivate(t *testing.T) {
 func TestBlueMapProxyRefusesUnrecognizedEventStreamRoute(t *testing.T) {
 	f := newAssetProxyFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-		io.WriteString(w, "event: player\ndata: {}\n\n")
+		_, _ = io.WriteString(w, "event: player\ndata: {}\n\n")
 	}))
 	key, _ := f.sessions.Issue("srv-a", "fixture-world", "user-a", time.Minute)
 	rec := callAssetProxy(t, f, key, "tok-a", http.MethodGet, "fixture-stream", "")
@@ -248,7 +247,7 @@ func TestBlueMapTileStreamClosesAtSessionExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != 200 {
 		t.Fatalf("stream status = %d", response.StatusCode)
 	}
@@ -367,7 +366,7 @@ func TestBlueMapTileStreamKeepsTheConfiguredServerWriteTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("initial stream headers: %v", err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != 200 {
 		t.Fatalf("stream status = %d", response.StatusCode)
 	}
@@ -419,7 +418,7 @@ func TestManagedBlueMapStreamRefreshesMarkersWhileConnected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("stream status = %d", resp.StatusCode)
 	}
