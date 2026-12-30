@@ -457,7 +457,14 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 	if module.ContainerID == "" {
 		return m.createAndStartModule(ctx, moduleID, true)
 	}
-	if err := m.verifyManagedBlueMapWebapp(ctx, module, nil); err != nil {
+	var seededServer *storage.Server
+	if bluemapsetup.UsesManagedWebapp(module) {
+		seededServer, err = m.store.GetServer(ctx, module.ServerID)
+		if err != nil {
+			return fmt.Errorf("failed to get the managed BlueMap server: %w", err)
+		}
+	}
+	if err := m.verifyManagedBlueMapWebapp(ctx, module, seededServer); err != nil {
 		return err
 	}
 
@@ -469,7 +476,11 @@ func (m *Manager) startModule(ctx context.Context, moduleID string) error {
 	}
 
 	// Check if container still exists in Docker
-	_, err = dockerCli.GetContainerStatus(ctx, module.ContainerID)
+	if seededServer != nil {
+		err = dockerCli.VerifyManagedBlueMapContainer(ctx, module.ContainerID, bluemapsetup.ManagedWebappImage, seededServer.DataPath)
+	} else {
+		_, err = dockerCli.GetContainerStatus(ctx, module.ContainerID)
+	}
 	if err != nil {
 		// Any other error says nothing about whether the container exists.
 		if ctx.Err() != nil || !errdefs.IsNotFound(err) {

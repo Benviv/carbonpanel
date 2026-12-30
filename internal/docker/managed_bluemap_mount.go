@@ -6,8 +6,10 @@
 package docker
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -15,11 +17,33 @@ import (
 
 	"github.com/athNdev/carbon-panel/internal/alias"
 	"github.com/athNdev/carbon-panel/internal/hostmount"
+	"github.com/moby/moby/client"
 )
 
 const managedBlueMapWebTarget = "/app/web"
 
 var ErrManagedBlueMapWebMount = errors.New("the seeded BlueMap webapp requires its original writable /app/web bind")
+
+var ErrManagedBlueMapImage = errors.New("the existing BlueMap container does not use the pinned renderer image")
+
+// VerifyManagedBlueMapContainer checks the exact existing or returned container
+// ID. Creation can return a previously adopted container, whose mounts and
+// image may differ from the create request. A daemon 404 remains NotFound.
+func (c *Client) VerifyManagedBlueMapContainer(ctx context.Context, containerID, image, serverDataPath string) error {
+	ctx, cancel := boundedCall(ctx)
+	defer cancel()
+	result, err := c.docker.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
+	if err != nil {
+		return err
+	}
+	if cfg := result.Container.Config; cfg == nil || cfg.Image != image {
+		return fmt.Errorf("%w; recreate the module container to apply its managed settings", ErrManagedBlueMapImage)
+	}
+	if !ManagedBlueMapWebMountMatches(moduleRuntimeMounts(result.Container.Mounts), ManagedBlueMapWebSource(serverDataPath)) {
+		return fmt.Errorf("%w; recreate the module container to apply its managed settings", ErrManagedBlueMapWebMount)
+	}
+	return nil
+}
 
 func ManagedBlueMapWebSource(serverDataPath string) string {
 	return hostmount.Translate(filepath.Join(serverDataPath, "modules", "bluemap", "web"))

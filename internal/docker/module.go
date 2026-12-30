@@ -287,18 +287,22 @@ func (c *Client) CreateModuleContainer(ctx context.Context, module *models.Modul
 
 	// Idempotent create (Wings pattern, MINE-104): adopt an already-alive module container with
 	// this identity instead of duplicating it, or clear away a stale leftover before creating.
-	if adoptedID, ok, err := c.preflightResolveForCreate(ctx, "module", module.ID, c.ResolveModuleContainer); err != nil {
-		return "", err
-	} else if ok {
-		return adoptedID, nil
-	}
-
-	// Create the container
-	containerID, err := c.createContainerWithConflictRetry(ctx, config, hostConfig, networkConfig, containerName, func() (*container.Summary, error) {
-		return c.ResolveModuleContainer(ctx, module.ID)
-	})
+	containerID, adopted, err := c.preflightResolveForCreate(ctx, "module", module.ID, c.ResolveModuleContainer)
 	if err != nil {
-		return "", fmt.Errorf("failed to create module container: %w", err)
+		return "", err
+	}
+	if !adopted {
+		containerID, err = c.createContainerWithConflictRetry(ctx, config, hostConfig, networkConfig, containerName, func() (*container.Summary, error) {
+			return c.ResolveModuleContainer(ctx, module.ID)
+		})
+		if err != nil {
+			return "", fmt.Errorf("failed to create module container: %w", err)
+		}
+	}
+	if module.ManagedBlueMapWebapp == models.BlueMapWebappReady {
+		if err := c.VerifyManagedBlueMapContainer(ctx, containerID, imageName, server.DataPath); err != nil {
+			return "", err
+		}
 	}
 
 	return containerID, nil

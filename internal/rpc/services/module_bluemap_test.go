@@ -346,6 +346,20 @@ func TestBuiltinBlueMapManagedActionIsolatedFromGenericCreate(t *testing.T) {
 	}
 }
 
+func TestLegacyBlueMapCallerMetadataCannotAdvertisePendingInstall(t *testing.T) {
+	legacy := &storage.Module{
+		ID: "legacy-renderer", ServerID: "srv-parity", TemplateID: blueMapTemplateID,
+		Metadata: map[string]string{"bluemap_managed": "true", "bluemap_webapp": "pending-v5.29-jit", "operator-note": "kept"},
+	}
+	response := dbModuleToProto(legacy, "World", "BlueMap", "", "")
+	if _, present := response.GetMetadata()["bluemap_webapp"]; present {
+		t.Fatal("historical caller metadata advertised a server-owned pending install")
+	}
+	if response.GetMetadata()["operator-note"] != "kept" || legacy.Metadata["bluemap_webapp"] != "pending-v5.29-jit" {
+		t.Fatal("response filtering altered the stored metadata or unrelated values")
+	}
+}
+
 // A failed seeded install keeps its server-owned reservation. A regular start
 // cannot use it until the same managed request completes the files.
 func TestBuiltinBlueMapCommitFailureRollbackAndRetry(t *testing.T) {
@@ -670,6 +684,7 @@ func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const serverID = "srv-managed-lease"
 			const containerID = "abcdef0123456789"
+			const wantImage = "ghcr.io/bluemap-minecraft/bluemap@sha256:bb49bfdef996c6fd9cf68c8c6a2b79189e6711fa90ae4d43cf22d81a6811301e"
 			store, dataRoot := blueMapFixtureStore(t, context.Background(), serverID, "default", "actual_world")
 			t.Cleanup(func() { _ = store.Close() })
 			if err := store.UpdateServerFields(context.Background(), serverID, map[string]any{"proxy_hostname": "world.test"}); err != nil {
@@ -680,6 +695,7 @@ func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 			recreating, recreateDone := make(chan struct{}, 1), make(chan struct{})
 			startCanceled := make(chan struct{})
 			var creates, inspects, starts atomic.Int32
+			var wrongImage, wrongWebroot atomic.Bool
 			var allowCreate, allowStart sync.Once
 			var allowRecreate sync.Once
 			unblockCreate := func() { allowCreate.Do(func() { close(createDone) }) }
@@ -697,7 +713,6 @@ func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 						t.Errorf("decode container create: %v", err)
 					}
-					const wantImage = "ghcr.io/bluemap-minecraft/bluemap@sha256:bb49bfdef996c6fd9cf68c8c6a2b79189e6711fa90ae4d43cf22d81a6811301e"
 					if request.Image != wantImage {
 						t.Errorf("fresh managed container was created with %q, want %q", request.Image, wantImage)
 					}
@@ -712,7 +727,17 @@ func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 					_, _ = w.Write([]byte(`{"Id":"` + containerID + `"}`))
 				case strings.HasSuffix(r.URL.Path, "/containers/"+containerID+"/json"):
 					inspects.Add(1)
-					_, _ = w.Write([]byte(`{"State":{"Status":"created"}}`))
+					image, web := wantImage, docker.ManagedBlueMapWebSource(dataRoot)
+					if wrongImage.Load() {
+						image = "ghcr.io/bluemap-minecraft/bluemap:v5.29"
+					}
+					if wrongWebroot.Load() {
+						web = filepath.Join(dataRoot, "other-webroot")
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"State": map[string]string{"Status": "created"}, "Config": map[string]string{"Image": image},
+						"Mounts": []map[string]any{{"Type": "bind", "Source": web, "Destination": "/app/web", "RW": true}},
+					})
 				case strings.HasSuffix(r.URL.Path, "/containers/"+containerID+"/stop"),
 					r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/containers/"+containerID):
 					w.WriteHeader(http.StatusNoContent)
@@ -871,7 +896,7 @@ func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 			if err := proxyManager.UpdateModuleRoute(row, &storage.Server{ProxyHostname: "world.test"}); err != nil {
 				t.Fatalf("private renderer route refresh: %v", err)
 			}
-			if inspects.Load() != starts.Load() || len(proxyManager.GetModuleRoutes()) != 0 {
+			if inspects.Load() != starts.Load()+creates.Load() || len(proxyManager.GetModuleRoutes()) != 0 {
 				t.Fatalf("private renderer reached host route setup: %d inspects for %d starts", inspects.Load(), starts.Load())
 			}
 			updateMemory := func(memory int32) error {
@@ -900,6 +925,21 @@ func TestMountedManagedBlueMapHoldsTransitionThroughRuntime(t *testing.T) {
 				updated, err := store.GetModule(ctx, moduleID)
 				if err != nil || updated.Status != storage.ModuleStatusRunning || updated.Memory != 768 || creates.Load() != 2 {
 					t.Fatalf("update did not recreate the managed renderer: %v %v; creates=%d", updated, err, creates.Load())
+				}
+				for _, tamper := range []struct {
+					field string
+					flag  *atomic.Bool
+				}{
+					{field: "pinned renderer image", flag: &wrongImage},
+					{field: "original writable /app/web bind", flag: &wrongWebroot},
+				} {
+					before := starts.Load()
+					tamper.flag.Store(true)
+					err := start()
+					tamper.flag.Store(false)
+					if connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), tamper.field) || starts.Load() != before {
+						t.Fatalf("existing renderer with wrong %s reached Docker start: %v", tamper.field, err)
+					}
 				}
 				index := filepath.Join(dataRoot, "modules", "bluemap", "web", "index.html")
 				if err := os.Remove(index); err != nil {

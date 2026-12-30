@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 )
@@ -94,13 +95,19 @@ func (c *Client) InspectModuleRuntime(ctx context.Context, moduleID, recordedID,
 			identity.RendererIP = endpoint.IPAddress.String()
 		}
 	}
-	for _, m := range inspectResult.Container.Mounts {
-		identity.Mounts = append(identity.Mounts, ModuleRuntimeMount{
+	identity.Mounts = moduleRuntimeMounts(inspectResult.Container.Mounts)
+	return identity, nil
+}
+
+func moduleRuntimeMounts(actual []container.MountPoint) []ModuleRuntimeMount {
+	mounts := make([]ModuleRuntimeMount, 0, len(actual))
+	for _, m := range actual {
+		mounts = append(mounts, ModuleRuntimeMount{
 			Type: strings.ToLower(string(m.Type)), Source: m.Source,
 			Target: m.Destination, ReadOnly: !m.RW,
 		})
 	}
-	return identity, nil
+	return mounts
 }
 
 func labelValue(labels map[string]string, key string) string {

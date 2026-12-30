@@ -383,12 +383,15 @@ func dbModuleToProto(m *storage.Module, serverName, templateName, serverProxyHos
 	if m.LastStarted != nil {
 		protoModule.LastStarted = timestamppb.New(*m.LastStarted)
 	}
-	if m.ManagedBlueMapWebapp != "" {
+	if _, reserved := m.Metadata[bluemapsetup.ManagedWebappMetadataKey]; reserved || m.ManagedBlueMapWebapp != "" {
 		protoModule.Metadata = maps.Clone(m.Metadata)
-		if protoModule.Metadata == nil {
-			protoModule.Metadata = make(map[string]string)
+		delete(protoModule.Metadata, bluemapsetup.ManagedWebappMetadataKey)
+		if m.ManagedBlueMapWebapp != "" {
+			if protoModule.Metadata == nil {
+				protoModule.Metadata = make(map[string]string)
+			}
+			protoModule.Metadata[bluemapsetup.ManagedWebappMetadataKey] = m.ManagedBlueMapWebapp
 		}
-		protoModule.Metadata[bluemapsetup.ManagedWebappMetadataKey] = m.ManagedBlueMapWebapp
 	}
 
 	return protoModule
@@ -979,6 +982,8 @@ func moduleLifecycleError(err error) error {
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("a staged update is applying to this server, or a backup restore is replacing its data; retry after it finishes"))
 	case errors.Is(err, module.ErrModuleLifecycleInFlight):
 		return connect.NewError(connect.CodeAborted, errors.New("another module lifecycle operation is in progress; retry"))
+	case errors.Is(err, docker.ErrManagedBlueMapWebMount), errors.Is(err, docker.ErrManagedBlueMapImage):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
 	default:
 		return connect.NewError(connect.CodeInternal, err)
 	}
