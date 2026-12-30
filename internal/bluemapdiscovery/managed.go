@@ -226,8 +226,8 @@ func stageManagedConfig(ctx context.Context, resolver *nodestorage.Resolver, nod
 			_ = accessor.Close()
 		}
 	}()
-	if err := recoverManagedWebappProbes(server.DataPath); err != nil {
-		return nil, fmt.Errorf("recover interrupted managed BlueMap link probe: %w", err)
+	if err := recoverManagedWebappStage(server.DataPath, desired); err != nil {
+		return nil, fmt.Errorf("recover interrupted managed BlueMap stage: %w", err)
 	}
 	if resume {
 		if err := checkConfigResume(accessor, desired); err != nil {

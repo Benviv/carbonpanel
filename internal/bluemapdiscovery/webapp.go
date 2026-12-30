@@ -8,6 +8,7 @@ package bluemapdiscovery
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -30,8 +31,12 @@ var managedFileRename = renameManagedRegularFile
 
 const managedWebappProbeSuffix = ".link-probe"
 const managedQuarantineEntry = "entry"
+const managedQuarantinePrefix = ".file-quarantine-"
+const managedQuarantineTarget = "target"
+const managedQuarantinePlaceholder = "placeholder"
 
 var managedWebappProbeName = regexp.MustCompile(`^` + regexp.QuoteMeta(managedStagePrefix) + `[a-f0-9]{32}` + regexp.QuoteMeta(managedWebappProbeSuffix) + `$`)
+var managedQuarantineName = regexp.MustCompile(`^` + regexp.QuoteMeta(managedQuarantinePrefix) + `[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
 
 var managedWebappPublicationTargets = []string{
 	bluemapsetup.ModulePath + "/config", bluemapsetup.ModulePath + "/config/maps",
@@ -114,12 +119,15 @@ func (s *ManagedConfigStager) probeManagedWebappPublication(root *os.Root, index
 // owned only if its generated name references an existing confined staging
 // directory, its source index matches the pinned bytes, and it shares that
 // exact inode. Operator lookalikes stay where they were found.
-func recoverManagedWebappProbes(dataRoot string) error {
+func recoverManagedWebappStage(dataRoot string, desired map[string][]byte) error {
 	root, err := os.OpenRoot(dataRoot)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
+	if err := recoverManagedFileQuarantines(root, desired); err != nil {
+		return err
+	}
 	for _, dir := range managedWebappPublicationTargets {
 		parent, err := root.Lstat(path.Dir(dir))
 		if errors.Is(err, os.ErrNotExist) || (err == nil && !parent.IsDir()) {
@@ -206,28 +214,39 @@ func removeOwnedWebappProbe(root *os.Root, dir, name string) error {
 // The new private quarantine directory sits under the controller's stage.
 func quarantineManagedFile(root *os.Root, stage string, sourceInfo os.FileInfo, file bluemapweb.File) error {
 	live := file.Name
-	quarantine := path.Join(stage, ".file-quarantine-"+uuid.NewString())
+	quarantine := path.Join(stage, managedQuarantinePrefix+uuid.NewString())
 	if err := root.Mkdir(quarantine, 0o700); err != nil {
 		return fmt.Errorf("create private managed BlueMap quarantine: %w", err)
+	}
+	// Publish provenance before any entry can leave its live path. A second
+	// link to the placeholder identifies an interrupted move that never ran.
+	if err := writeManagedQuarantineTarget(root, quarantine, live); err != nil {
+		return fmt.Errorf("record managed BlueMap quarantine target: %w", err)
 	}
 	entry := path.Join(quarantine, managedQuarantineEntry)
 	// Renaming over a private regular file refuses a replacement directory.
 	// A concurrent operator can leave a directory at the live name, and no
 	// populated tree should move with this file rollback.
-	placeholder, err := root.OpenFile(entry, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	placeholderPath := path.Join(quarantine, managedQuarantinePlaceholder)
+	placeholder, err := root.OpenFile(placeholderPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 	if err := placeholder.Close(); err != nil {
 		return err
 	}
+	if err := root.Link(placeholderPath, entry); err != nil {
+		return err
+	}
 	if err := managedFileRename(root, live, entry); err != nil {
-		_ = root.Remove(entry)
-		_ = root.Remove(quarantine)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
+		if current, statErr := root.Lstat(entry); statErr == nil && isManagedQuarantinePlaceholder(root, quarantine, current) {
+			_ = root.Remove(entry)
+			_ = removeEmptyManagedQuarantine(root, quarantine)
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
 		}
-		return fmt.Errorf("quarantine managed BlueMap file %s: %w", live, err)
+		return fmt.Errorf("quarantine managed BlueMap file %s at %s: %w", live, quarantine, err)
 	}
 	current, err := root.Lstat(entry)
 	file.Name = entry
@@ -242,8 +261,138 @@ func quarantineManagedFile(root *os.Root, stage string, sourceInfo os.FileInfo, 
 	if err := managedFileRemove(root, entry); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove confirmed managed file from %s: %w", quarantine, err)
 	}
-	if err := root.Remove(quarantine); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := removeEmptyManagedQuarantine(root, quarantine); err != nil {
 		return fmt.Errorf("remove empty managed BlueMap quarantine %s: %w", quarantine, err)
+	}
+	return nil
+}
+
+func writeManagedQuarantineTarget(root *os.Root, quarantine, live string) error {
+	target, err := root.OpenFile(path.Join(quarantine, managedQuarantineTarget), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := target.WriteString(live); err != nil {
+		return errors.Join(err, target.Close())
+	}
+	return errors.Join(target.Sync(), target.Close())
+}
+
+func isManagedQuarantinePlaceholder(root *os.Root, quarantine string, entry os.FileInfo) bool {
+	info, err := root.Lstat(path.Join(quarantine, managedQuarantinePlaceholder))
+	return err == nil && info.Mode().IsRegular() && info.Size() == 0 && entry.Size() == 0 && os.SameFile(info, entry)
+}
+
+func recoverManagedFileQuarantines(root *os.Root, desired map[string][]byte) error {
+	stages, err := fs.ReadDir(root.FS(), bluemapsetup.ModulePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, stageEntry := range stages {
+		if !stageEntry.IsDir() || !managedWebappProbeName.MatchString(stageEntry.Name()+managedWebappProbeSuffix) {
+			continue
+		}
+		stage := path.Join(bluemapsetup.ModulePath, stageEntry.Name())
+		entries, err := fs.ReadDir(root.FS(), stage)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if entry.IsDir() && managedQuarantineName.MatchString(entry.Name()) {
+				if err := recoverManagedFileQuarantine(root, stage, path.Join(stage, entry.Name()), desired); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func recoverManagedFileQuarantine(root *os.Root, stage, quarantine string, desired map[string][]byte) error {
+	entry := path.Join(quarantine, managedQuarantineEntry)
+	info, err := root.Lstat(entry)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if isManagedQuarantinePlaceholder(root, quarantine, info) {
+		return nil // The atomic move did not consume its placeholder.
+	}
+	live, err := readManagedQuarantineTarget(root, quarantine)
+	if err != nil {
+		return fmt.Errorf("preserved unresolved managed BlueMap object in %s: %w", quarantine, err)
+	}
+	source, content, err := quarantinedManagedFileSource(stage, live, desired)
+	if err != nil {
+		return fmt.Errorf("preserved unresolved managed BlueMap file %q in %s: %w", live, quarantine, err)
+	}
+	original, err := root.Lstat(source)
+	if err != nil || !info.Mode().IsRegular() || !original.Mode().IsRegular() || !os.SameFile(original, info) ||
+		bluemapsetup.VerifyFile(root, bluemapweb.File{Name: entry, Data: content}) != nil {
+		return fmt.Errorf("preserved unresolved managed BlueMap file %q in %s", live, quarantine)
+	}
+	if err := managedFileRemove(root, entry); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("settle interrupted managed BlueMap quarantine %s: %w", quarantine, err)
+	}
+	return removeEmptyManagedQuarantine(root, quarantine)
+}
+
+func readManagedQuarantineTarget(root *os.Root, quarantine string) (string, error) {
+	const maxTargetPath = 4096
+	target := path.Join(quarantine, managedQuarantineTarget)
+	info, err := root.Lstat(target)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxTargetPath {
+		return "", errors.New("quarantine target record is missing or invalid")
+	}
+	file, err := root.Open(target)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	contents, err := io.ReadAll(io.LimitReader(file, maxTargetPath+1))
+	if err != nil {
+		return "", err
+	}
+	if len(contents) == 0 || len(contents) > maxTargetPath {
+		return "", errors.New("invalid quarantine target length")
+	}
+	return string(contents), nil
+}
+
+func quarantinedManagedFileSource(stage, live string, desired map[string][]byte) (string, []byte, error) {
+	if content, ok := desired[live]; ok {
+		return path.Join(stage, path.Base(live)), content, nil
+	}
+	files, err := bluemapweb.Files()
+	if err != nil {
+		return "", nil, err
+	}
+	dir := path.Dir(live)
+	if path.Base(live) == path.Base(stage)+managedWebappProbeSuffix && path.Clean(live) == live &&
+		(dir == stage || slices.Contains(managedWebappPublicationTargets, dir)) {
+		return stage + "/webapp/index.html", files[len(files)-1].Data, nil
+	}
+	for _, file := range files {
+		if live == path.Join(bluemapsetup.WebPath, file.Name) {
+			return path.Join(stage, "webapp", file.Name), file.Data, nil
+		}
+	}
+	return "", nil, errors.New("quarantine target is outside the managed install paths")
+}
+
+func removeEmptyManagedQuarantine(root *os.Root, quarantine string) error {
+	for _, name := range []string{managedQuarantineTarget, managedQuarantinePlaceholder} {
+		if err := root.Remove(path.Join(quarantine, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if err := root.Remove(quarantine); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }

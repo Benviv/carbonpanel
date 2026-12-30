@@ -188,13 +188,162 @@ func TestManagedWebappProbeRecoveryPreservesOperatorLookalikes(t *testing.T) {
 			} else {
 				writeFixture(t, target, tc.contents)
 			}
-			if err := recoverManagedWebappProbes(root); err != nil {
+			if err := recoverManagedWebappStage(root, nil); err != nil {
 				t.Fatal(err)
 			}
 			if raw, err := os.ReadFile(target); err != nil || string(raw) != tc.contents {
 				t.Fatalf("operator lookalike changed: %v", err)
 			}
 		})
+	}
+}
+
+func TestManagedWebappStageRecoversInterruptedQuarantine(t *testing.T) {
+	for _, tc := range []struct {
+		name, target                        string
+		resume, operatorFile, invalidRecord bool
+	}{
+		{name: "fresh owned file", target: "config/maps"},
+		{name: "pending owned file", target: "web/assets", resume: true},
+		{name: "fresh operator replacement", target: "config/maps", operatorFile: true},
+		{name: "pending operator replacement", target: "web/assets", resume: true, operatorFile: true},
+		{name: "unrecognized target provenance", target: "web/assets", resume: true, invalidRecord: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join("modules", "bluemap", filepath.FromSlash(tc.target))
+			if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			stage := StageManagedConfig
+			if tc.resume {
+				stage = ResumeManagedConfig
+			}
+			ctx, node, resolver := context.Background(), nodestorage.LocalNode(), nodestorage.NewResolver(nil)
+			server := &storage.Server{ID: "srv-a", DataPath: root}
+			var live, moved string
+			const replacement = "operator file after the installer checked the inode"
+			crashed := errors.New("fixture disconnected after the atomic move")
+			original := managedFileRename
+			managedFileRename = func(root *os.Root, source, destination string) error {
+				if filepath.Dir(filepath.FromSlash(source)) != dir {
+					return original(root, source, destination)
+				}
+				live, moved = source, destination
+				if tc.operatorFile {
+					if err := root.Remove(live); err != nil {
+						return err
+					}
+					if err := root.WriteFile(live, []byte(replacement), 0o600); err != nil {
+						return err
+					}
+				}
+				if err := original(root, live, moved); err != nil {
+					return err
+				}
+				panic(crashed)
+			}
+			defer func() { managedFileRename = original }()
+			func() {
+				var stageErr error
+				defer func() {
+					if got := recover(); got != crashed {
+						t.Fatalf("fixture did not interrupt the successful move: %v (staging returned %v)", got, stageErr)
+					}
+				}()
+				_, stageErr = stage(ctx, resolver, node, server, managedFactsFixture())
+			}()
+			managedFileRename = original
+			ledger := filepath.Join(root, filepath.FromSlash(path.Dir(moved)), managedQuarantineTarget)
+			if raw, err := os.ReadFile(ledger); err != nil || string(raw) != live {
+				t.Fatalf("the live path was not recorded before the move: %q, %v", raw, err)
+			}
+			if tc.invalidRecord {
+				writeFixture(t, ledger, "modules/bluemap/operator.conf")
+			}
+			stager, err := stage(ctx, resolver, node, server, managedFactsFixture())
+			if tc.operatorFile || tc.invalidRecord {
+				if stager != nil || err == nil || !strings.Contains(err.Error(), path.Dir(moved)) {
+					t.Fatalf("retry did not block on the unresolved quarantine: %v, %v", stager, err)
+				}
+				if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(live))); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("retry reused the unresolved live path: %v", err)
+				}
+				if raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(moved))); err != nil || (tc.operatorFile && string(raw) != replacement) {
+					t.Fatalf("retry removed or changed the unresolved object: %q, %v", raw, err)
+				}
+				return
+			}
+			if err != nil || stager == nil || !stager.SeedsWebapp() {
+				t.Fatalf("verified interrupted move did not leave setup eligible: %v, %v", stager, err)
+			}
+			defer func() { _ = stager.Close() }()
+			if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(path.Dir(moved)))); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("settled quarantine was not removed: %v", err)
+			}
+			if err := stager.Commit(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestManagedWebappStageSettlesInterruptedSeededConfigRollback(t *testing.T) {
+	root := t.TempDir()
+	ctx, node, resolver := context.Background(), nodestorage.LocalNode(), nodestorage.NewResolver(nil)
+	server := &storage.Server{ID: "srv-a", DataPath: root}
+	stager, err := StageManagedConfig(ctx, resolver, node, server, managedFactsFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stager.Close() }()
+	if err := os.MkdirAll(filepath.Join(root, "modules", "bluemap", "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const live = "modules/bluemap/config/core.conf"
+	stageSource := filepath.Join(root, filepath.FromSlash(stager.staged[live]))
+	if err := os.Link(stageSource, filepath.Join(root, filepath.FromSlash(live))); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(stageSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsRoot, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fsRoot.Close() }()
+	crashed := errors.New("fixture disconnected after moving managed core.conf")
+	var quarantine string
+	original := managedFileRename
+	managedFileRename = func(root *os.Root, source, destination string) error {
+		if err := original(root, source, destination); err != nil {
+			return err
+		}
+		quarantine = path.Dir(destination)
+		panic(crashed)
+	}
+	defer func() { managedFileRename = original }()
+	func() {
+		defer func() {
+			if got := recover(); got != crashed {
+				t.Fatalf("fixture did not interrupt the successful config move: %v", got)
+			}
+		}()
+		_ = quarantineManagedFile(fsRoot, stager.stageDir, info, bluemapweb.File{Name: live, Data: stager.desired[live]})
+	}()
+	managedFileRename = original
+	retry, err := ResumeManagedConfig(ctx, resolver, node, server, managedFactsFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = retry.Close() }()
+	if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(quarantine))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("owned seeded config quarantine was not settled: %v", err)
+	}
+	if err := retry.Commit(); err != nil {
+		t.Fatal(err)
 	}
 }
 

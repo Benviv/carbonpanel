@@ -203,7 +203,9 @@ first start. The installer verifies files that survived and fills missing files.
 Cleanup moves interrupted link probes and seeded files being rolled back into
 private staging before checking their inode and bytes. If a file is replaced
 during that operation, Panel preserves the replacement and reports its recovery
-path. Rollback leaves directories in place. The
+path. A retry rechecks the recorded target of an interrupted move before
+publishing files. Unresolved replacements stay in staging for administrator
+recovery. Rollback leaves directories in place. The
 renderer is pinned to the v5.29 multiarchitecture image
 index `sha256:bb49bfdef996c6fd9cf68c8c6a2b79189e6711fa90ae4d43cf22d81a6811301e`.
 The normal BlueMap command preserves those web files while generating the map
