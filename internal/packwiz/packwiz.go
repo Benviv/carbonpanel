@@ -22,6 +22,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -623,6 +624,8 @@ func readContentDir(root *os.Root, folder, kind string) []ModItem {
 	if err != nil {
 		return items
 	}
+	// Unlike os.ReadDir, this gives the order of the file system.
+	slices.SortFunc(files, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	for _, f := range files {
 		if f.IsDir() || !strings.HasSuffix(f.Name(), ".pw.toml") {
 			continue
