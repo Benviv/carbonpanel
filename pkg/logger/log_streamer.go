@@ -9,26 +9,46 @@
 package logger
 
 import (
-	"bufio"
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
 	"time"
 
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"github.com/containerd/errdefs"
 	"github.com/moby/moby/client"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // ContainerLogStream manages log streaming for a single container
 type ContainerLogStream struct {
-	containerID string
-	logs        []*v1.LogEntry
-	mu          sync.RWMutex
-	maxEntries  int
-	cancelFunc  context.CancelFunc
-	active      bool
+	containerID  string
+	logs         []*v1.LogEntry
+	mu           sync.RWMutex
+	maxEntries   int
+	cancelFunc   context.CancelFunc
+	active       bool
+	startPending bool
+
+	// Availability is separate from the buffered log records.
+	unavailable         bool
+	availabilityChanged chan struct{}
+
+	// The worker owns the highest observed timestamp and the number of
+	// complete records consumed from its first position in source order.
+	historyReady       bool
+	historyWasEmpty    bool
+	historyFailures    int
+	lastTimestamp      time.Time
+	lastTimestampCount int
+	lastPartial        []byte
+	stoppedHistory     *stoppedDockerLogProbe
+	degradedTail       *degradedDockerTail
 }
 
 // LogStreamer manages log streaming for all containers
@@ -38,9 +58,12 @@ type LogStreamer struct {
 	mu         sync.RWMutex
 	log        *Logger
 	maxEntries int
+	// Wakes availability watchers that are waiting for a stopped stream to return.
+	streamStarted chan struct{}
 
 	subscribers map[string]map[chan *v1.LogEntry]bool // containerID -> set of subscriber channels
 	subMu       sync.RWMutex                          // mutex for subscribers
+	overflows   map[chan *v1.LogEntry]chan struct{}   // optional coalesced loss signal per subscriber
 
 	// containerAliases maps a container ID that subscribers were originally
 	// registered under to the ID their channels were later migrated to
@@ -71,7 +94,9 @@ func NewLogStreamer(dockerClient *client.Client, log *Logger, maxEntriesPerConta
 		streams:          make(map[string]*ContainerLogStream),
 		log:              log,
 		maxEntries:       maxEntriesPerContainer,
+		streamStarted:    make(chan struct{}),
 		subscribers:      make(map[string]map[chan *v1.LogEntry]bool),
+		overflows:        make(map[chan *v1.LogEntry]chan struct{}),
 		containerAliases: make(map[string]string),
 	}
 }
@@ -89,24 +114,30 @@ func (ls *LogStreamer) StartStreaming(containerID string) error {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
 
-	// Check if already streaming
-	if stream, exists := ls.streams[containerID]; exists && stream.active {
-		return nil // Already streaming
+	stream := ls.streams[containerID]
+	if stream == nil {
+		stream = &ContainerLogStream{
+			containerID: containerID,
+			logs:        make([]*v1.LogEntry, 0, ls.maxEntries),
+			maxEntries:  ls.maxEntries,
+		}
+		ls.streams[containerID] = stream
+	}
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	if stream.active {
+		stream.startPending = true
+		return nil
 	}
 
-	// Create new stream
 	ctx, cancel := context.WithCancel(context.Background())
-	stream := &ContainerLogStream{
-		containerID: containerID,
-		logs:        make([]*v1.LogEntry, 0, ls.maxEntries),
-		maxEntries:  ls.maxEntries,
-		cancelFunc:  cancel,
-		active:      true,
+	stream.cancelFunc = cancel
+	stream.active = true
+	if stream.availabilityChanged == nil {
+		stream.availabilityChanged = make(chan struct{})
+		close(ls.streamStarted)
+		ls.streamStarted = make(chan struct{})
 	}
-
-	ls.streams[containerID] = stream
-
-	// Start streaming in background
 	go ls.streamLogs(ctx, stream)
 
 	return nil
@@ -118,11 +149,14 @@ func (ls *LogStreamer) StopStreaming(containerID string) {
 	defer ls.mu.Unlock()
 
 	if stream, exists := ls.streams[containerID]; exists {
-		if stream.active && stream.cancelFunc != nil {
-			stream.cancelFunc()
-			stream.active = false
-		}
 		stream.mu.Lock()
+		if stream.cancelFunc != nil {
+			stream.cancelFunc()
+		}
+		if stream.availabilityChanged != nil {
+			close(stream.availabilityChanged)
+			stream.availabilityChanged = nil
+		}
 		stream.logs = nil
 		stream.mu.Unlock()
 		delete(ls.streams, containerID)
@@ -136,7 +170,7 @@ func (ls *LogStreamer) RemoveContainer(containerID string) {
 	ls.subMu.Lock()
 	if subs, exists := ls.subscribers[containerID]; exists {
 		for ch := range subs {
-			close(ch)
+			ls.closeSubscriberLocked(ch)
 		}
 		delete(ls.subscribers, containerID)
 	}
@@ -160,134 +194,657 @@ func (ls *LogStreamer) CleanupContainer(containerID string) {
 	ls.RemoveContainer(containerID)
 }
 
-// clientForContainer returns the Docker client that owns containerID, using the
-// injected multi-node resolver when available and falling back to the local
-// client otherwise (e.g. when the resolver is not configured, or the container
-// is not one it can attribute to a node).
-func (ls *LogStreamer) clientForContainer(ctx context.Context, containerID string) *client.Client {
+// WatchAvailability returns the current state and a notification that it may
+// have changed. If the stream is absent, the notification wakes the caller on stream creation.
+func (ls *LogStreamer) WatchAvailability(containerID string) (bool, <-chan struct{}) {
+	ls.subMu.RLock()
+	containerID = ls.resolveContainerIDLocked(containerID)
+	ls.subMu.RUnlock()
+	ls.mu.RLock()
+	defer ls.mu.RUnlock()
+	stream := ls.streams[containerID]
+	if stream == nil {
+		return false, ls.streamStarted
+	}
+	stream.mu.RLock()
+	defer stream.mu.RUnlock()
+	if stream.availabilityChanged == nil {
+		return false, ls.streamStarted
+	}
+	return stream.unavailable, stream.availabilityChanged
+}
+
+func (stream *ContainerLogStream) setUnavailable(unavailable bool) bool {
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	if stream.availabilityChanged == nil || stream.unavailable == unavailable {
+		return false
+	}
+	stream.unavailable = unavailable
+	close(stream.availabilityChanged)
+	stream.availabilityChanged = make(chan struct{})
+	return true
+}
+
+// clientForContainer falls back to local only when the resolver cannot
+// attribute the container. A failure resolving a known node is retried there.
+func (ls *LogStreamer) clientForContainer(ctx context.Context, containerID string) (*client.Client, error) {
 	ls.mu.RLock()
 	resolver := ls.clientResolver
 	local := ls.docker
 	ls.mu.RUnlock()
 
 	if resolver != nil {
-		c, err := resolver.ResolveLogClient(ctx, containerID)
-		if err != nil {
-			if ls.log != nil {
-				ls.log.Warn("Failed to resolve log client for container %s, falling back to local: %v", containerID, err)
-			}
-		} else if c != nil {
-			return c
+		dock, err := resolver.ResolveLogClient(ctx, containerID)
+		if err != nil || dock != nil {
+			return dock, err
 		}
 	}
-
-	return local
+	if local == nil {
+		return nil, fmt.Errorf("no Docker client available for container %s", containerID)
+	}
+	return local, nil
 }
 
-// streamLogs sets up and starts streaming of logs from Docker in the background
+// streamLogs coalesces starts during a replay into a fresh Docker inspection.
 func (ls *LogStreamer) streamLogs(ctx context.Context, stream *ContainerLogStream) {
-	defer func() {
+	for {
+		ls.followUntilIdle(ctx, stream)
 		stream.mu.Lock()
-		stream.active = false
+		// A concurrent start either asks this worker to continue or sees
+		// active=false and starts a new worker after we release the lock.
+		continueFollowing := ctx.Err() == nil && stream.startPending
+		stream.startPending = false
+		stream.active = continueFollowing
 		stream.mu.Unlock()
-	}()
+		if !continueFollowing {
+			return
+		}
+	}
+}
 
-	dock := ls.clientForContainer(ctx, stream.containerID)
-	if dock == nil {
-		ls.log.Error("No Docker client available to stream logs for container %s", stream.containerID)
-		return
+// followUntilIdle keeps the same buffer and subscribers through a failed follow
+// request. A stopped container's finite replay ends the follow normally.
+func (ls *LogStreamer) followUntilIdle(ctx context.Context, stream *ContainerLogStream) {
+	const retryDelay = 2 * time.Second
+	defer func() {
+		if !stream.historyReady || ctx.Err() != nil {
+			stream.stoppedHistory = nil
+		}
+	}()
+	for ctx.Err() == nil {
+		retry, err := ls.followLogs(ctx, stream)
+		if ctx.Err() != nil {
+			return
+		}
+		if !retry {
+			if err != nil {
+				stream.stoppedHistory = nil
+				stream.setUnavailable(true)
+			}
+			return
+		}
+		// An ordinary stop can end the follow body cleanly. Confirm that
+		// the source is unavailable before announcing a failed connection.
+		if err != io.EOF && stream.setUnavailable(true) && ls.log != nil {
+			ls.log.Warn("Lost Docker log stream for container %s: %v", stream.containerID, err)
+		}
+
+		timer := time.NewTimer(retryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStream) (bool, error) {
+	dock, err := ls.clientForContainer(ctx, stream.containerID)
+	if err != nil {
+		return true, err
 	}
 
-	// Check if container has TTY enabled
 	inspectResult, err := dock.ContainerInspect(ctx, stream.containerID, client.ContainerInspectOptions{})
 	if err != nil {
-		ls.log.Error("Failed to inspect container %s: %v", stream.containerID, err)
-		return
+		return !errdefs.IsNotFound(err), err
 	}
-	inspect := inspectResult.Container
 
-	// Log streaming config
+	inspect := inspectResult.Container
+	follow := inspect.State == nil || inspect.State.Running || inspect.State.Restarting
+	tty := inspect.Config != nil && inspect.Config.Tty
+	if !stream.historyReady {
+		if err := ls.loadLogHistory(ctx, dock, stream, tty, follow); err != nil {
+			if errors.Is(err, errDockerLogMayContinue) {
+				return true, io.EOF
+			}
+			return !errdefs.IsNotFound(err), err
+		}
+		if !follow {
+			return false, nil
+		}
+	}
 	options := client.ContainerLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
-		Follow:     true,
-		Timestamps: false,
-		Tail:       "100", // Start with last 100 lines
+		Follow:     follow,
+		Timestamps: true,
+		Tail:       "100",
 	}
-
-	// Start streaming
+	if stream.degradedTail != nil {
+		return ls.followDegradedTail(ctx, dock, stream, tty, options)
+	}
+	boundary, remaining := stream.lastTimestamp, stream.lastTimestampCount
+	reachedBoundary := boundary.IsZero()
+	requestSince := boundary
+	replay := stoppedDockerLogReplay{probe: stream.stoppedHistory}
+	if replay.probe != nil && !boundary.IsZero() && replay.probe.first.Before(boundary) &&
+		!bytes.Equal(stream.lastPartial, replay.probe.partial) {
+		// See the stopped predecessor records even when the logical skip
+		// cursor starts at a higher, earlier-in-source record.
+		requestSince = replay.probe.first
+	}
+	if !requestSince.IsZero() {
+		options.Since = requestSince.Format(time.RFC3339Nano)
+	}
+	if !boundary.IsZero() || stream.historyWasEmpty {
+		options.Tail = "all"
+	}
 	reader, err := dock.ContainerLogs(ctx, stream.containerID, options)
 	if err != nil {
-		ls.log.Error("Failed to start log streaming for container %s: %v", stream.containerID, err)
-		return
+		return !errdefs.IsNotFound(err), err
 	}
 	defer reader.Close()
+	stream.setUnavailable(false)
 
-	// If TTY is disabled, Docker sends multiplexed stream that needs demultiplexing
-	var logReader io.Reader
-	if !inspect.Config.Tty {
-		pr, pw := io.Pipe()
-		go func() {
-			defer pw.Close()
-			_, err := CopyDockerLogs(pw, pw, reader)
-			if err != nil && err != io.EOF {
-				ls.log.Error("Error demultiplexing logs for container %s: %v", stream.containerID, err)
-			}
-		}()
-		logReader = pr
-	} else {
-		// TTY enabled: raw stream, no headers
-		logReader = reader
+	replayPartial := func() []byte {
+		if partial := replay.partial(); len(partial) > 0 {
+			return partial
+		}
+		if remaining == 1 && (reachedBoundary || requestSince.Equal(boundary)) {
+			return stream.lastPartial
+		}
+		return nil
 	}
-
-	scanner := bufio.NewScanner(logReader)
-	scanner.Buffer(make([]byte, 1024*1024), 1024*1024) // 1MB buffer for long lines
-
-	for scanner.Scan() {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-			line := scanner.Text()
-			// Split on \r carriage return and take last chunk
-			if strings.Contains(line, "\r") {
-				parts := strings.Split(line, "\r")
-				line = parts[len(parts)-1]
-			}
-
-			// Filter out RCON spam
-			if ls.shouldFilterLine(line) {
-				continue
-			}
-
-			if line != "" {
-				entry := &v1.LogEntry{
-					Timestamp: timestamppb.New(time.Now()),
-					Message:   line,
-					Level:     "info",
-					Source:    "stdout",
-					IsCommand: false,
-					IsError:   false,
+	incompleteTimestamp, err := streamDockerLogRecords(reader, tty, func([]byte) bool { return !follow }, replayPartial, func(record dockerLogRecord) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		stream.historyWasEmpty = false
+		timestamp := record.timestamp
+		attested := len(record.partial) > 0 && bytes.Equal(record.partial, replayPartial())
+		if len(record.partial) != 0 && !attested {
+			if err := confirmStoppedLogTail(ctx, dock, stream.containerID); err != nil {
+				if stream.lastTimestamp.IsZero() && ctx.Err() == nil {
+					stream.lastTimestamp = timestamp
 				}
-
-				stream.mu.Lock()
-				stream.logs = append(stream.logs, entry)
-
-				// Trim if exceeding max entries, keep recent
-				if len(stream.logs) > stream.maxEntries {
-					stream.logs = stream.logs[len(stream.logs)-stream.maxEntries:]
-				}
-				stream.mu.Unlock()
-
-				// Broadcast to subscribers
-				ls.broadcast(stream.containerID, entry)
+				return err
 			}
 		}
+		seamPassed := replay.matched
+		if attested && replay.probe != nil && bytes.Equal(record.partial, replay.probe.partial) {
+			// The final cursor can attest the same boundary without the earlier
+			// predecessor window in this request.
+			replay.matched = true
+		} else {
+			replay.observe(record)
+		}
+		if !reachedBoundary {
+			if timestamp.Before(boundary) {
+				return nil
+			}
+			reachedBoundary = true
+		}
+		// Moby stops applying Since at the first qualifying record. Its
+		// inclusive replay can then contain older timestamps in source order.
+		if remaining > 0 && !timestamp.After(boundary) {
+			remaining--
+			return nil
+		}
+		remaining = 0
+		if timestamp.After(stream.lastTimestamp) {
+			if seamPassed {
+				stream.stoppedHistory = nil
+			}
+			stream.lastTimestamp = timestamp
+			stream.lastTimestampCount = 0
+		}
+		if !stream.lastTimestamp.IsZero() {
+			stream.lastTimestampCount++
+			stream.lastPartial = record.partial
+		}
+		return ls.publishDockerRecord(ctx, stream, record)
+	})
+	if ctx.Err() == nil && stream.lastTimestamp.IsZero() && !incompleteTimestamp.IsZero() {
+		// Anchor a first interrupted record without counting it as consumed.
+		// Once a cursor exists, resume from it to cover every undelivered line.
+		stream.lastTimestamp = incompleteTimestamp
 	}
 
-	if err := scanner.Err(); err != nil && err != io.EOF {
-		ls.log.Error("Error reading logs for container %s: %v", stream.containerID, err)
+	if errors.Is(err, errDockerLogMayContinue) {
+		return true, io.EOF
 	}
+	if !errors.Is(err, io.EOF) {
+		return true, err
+	}
+	if follow {
+		return true, io.EOF
+	}
+	return false, nil
+}
+
+const dockerHistorySize = 100
+
+var errDockerLogMayContinue = errors.New("container logs may still have a continuation")
+
+func confirmStoppedLogTail(ctx context.Context, dock *client.Client, containerID string) error {
+	// A start may have raced the first inspect and the finite logs request.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	inspect, err := dock.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
+	if err != nil {
+		return err
+	}
+	if state := inspect.Container.State; state == nil || state.Running || state.Restarting {
+		return errDockerLogMayContinue
+	}
+	return nil
+}
+
+type dockerLogHistory struct {
+	records    [dockerHistorySize]dockerLogRecord
+	seen       int
+	untimed    bool
+	first      time.Time
+	boundary   time.Time
+	incomplete time.Time
+	consumed   int
+	partial    []byte
+	stopped    *stoppedDockerLogProbe
+}
+
+type dockerLogIdentity struct {
+	timestamp time.Time
+	message   [sha256.Size]byte
+	oversized bool
+}
+
+func logIdentity(record dockerLogRecord) dockerLogIdentity {
+	return dockerLogIdentity{record.timestamp, sha256.Sum256([]byte(record.message)), record.oversized}
+}
+
+func (identity dockerLogIdentity) matches(other dockerLogIdentity) bool {
+	return identity.timestamp.Equal(other.timestamp) && identity.message == other.message && identity.oversized == other.oversized
+}
+
+// A degraded numeric tail has no source offset. Reconnect with the same bounded
+// request and remember only the decoded identities we already processed.
+type degradedDockerTail struct {
+	records [dockerHistorySize]dockerLogIdentity
+	seen    int
+}
+
+func (tail *degradedDockerTail) oldest(index int) dockerLogIdentity {
+	return tail.records[(max(0, tail.seen-dockerHistorySize)+index)%dockerHistorySize]
+}
+
+func (ls *LogStreamer) followDegradedTail(ctx context.Context, dock *client.Client, stream *ContainerLogStream, tty bool, options client.ContainerLogsOptions) (bool, error) {
+	reader, err := dock.ContainerLogs(ctx, stream.containerID, options)
+	if err != nil {
+		return !errdefs.IsNotFound(err), err
+	}
+	defer func() { _ = reader.Close() }()
+	stream.setUnavailable(false)
+
+	tail := stream.degradedTail
+	previous := min(tail.seen, dockerHistorySize)
+	// Match the incoming prefix against the previous tail's suffixes. Until
+	// one is settled, keep the tentative records local to this request.
+	candidates := make([]int, previous)
+	for i := range candidates {
+		candidates[i] = i
+	}
+	var pending []dockerLogRecord
+	overlap := 0
+	replay := stoppedDockerLogReplay{probe: stream.stoppedHistory}
+	replayPartial := func() []byte {
+		if partial := replay.partial(); len(partial) > 0 {
+			return partial
+		}
+		if replay.probe == nil || replay.matched || len(pending) == 0 ||
+			len(candidates) != 1 || overlap != 0 {
+			return nil
+		}
+		// A numeric tail can displace early predecessors but still contain
+		// the stopped partial. The unique matched prefix of the old suffix
+		// can place it next even if the prior read continued past it.
+		known := replay.probe.records[len(replay.probe.records)-1]
+		if tail.oldest(candidates[0]).matches(known) {
+			return replay.probe.partial
+		}
+		return nil
+	}
+	publish := func(record dockerLogRecord) error {
+		if err := ls.publishDockerRecord(ctx, stream, record); err != nil {
+			return err
+		}
+		tail.records[tail.seen%dockerHistorySize] = logIdentity(record)
+		tail.seen++
+		if len(record.partial) > 0 && (stream.stoppedHistory == nil || !bytes.Equal(record.partial, stream.stoppedHistory.partial)) {
+			witness := &stoppedDockerLogProbe{partial: record.partial, records: make([]dockerLogIdentity, min(tail.seen, dockerHistorySize))}
+			for i := range witness.records {
+				witness.records[i] = tail.oldest(i)
+			}
+			stream.stoppedHistory = witness
+		}
+		return nil
+	}
+	acceptPartial := func(line []byte) bool { return !options.Follow || bytes.Equal(line, replayPartial()) }
+	_, err = streamDockerLogRecords(reader, tty, acceptPartial, replayPartial, func(record dockerLogRecord) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if len(record.partial) > 0 && bytes.Equal(record.partial, replayPartial()) {
+			replay.matched = true
+		} else if len(record.partial) > 0 {
+			if err := confirmStoppedLogTail(ctx, dock, stream.containerID); err != nil {
+				return err
+			}
+		}
+		replay.observe(record)
+		if len(candidates) == 0 {
+			return publish(record)
+		}
+		pending = append(pending, record)
+		identity := logIdentity(record)
+		next := candidates[:0]
+		for _, at := range candidates {
+			if !identity.matches(tail.oldest(at)) {
+				continue
+			}
+			if at+1 == previous {
+				overlap = len(pending)
+			} else {
+				next = append(next, at+1)
+			}
+		}
+		candidates = next
+		if len(candidates) == 0 {
+			for _, fresh := range pending[overlap:] {
+				if err := publish(fresh); err != nil {
+					return err
+				}
+			}
+			pending = nil
+		}
+		return nil
+	})
+	if errors.Is(err, errDockerLogMayContinue) {
+		return true, io.EOF
+	}
+	if errors.Is(err, io.EOF) && !options.Follow {
+		return false, nil
+	}
+	return true, err
+}
+
+// A pending probe keeps one raw partial and fingerprints of its retained
+// predecessors, rather than pinning the whole log tail throughout an outage.
+type stoppedDockerLogProbe struct {
+	first   time.Time
+	seen    int
+	partial []byte
+	records []dockerLogIdentity
+}
+
+func (history *dockerLogHistory) stoppedProbe() *stoppedDockerLogProbe {
+	if len(history.partial) == 0 {
+		return nil
+	}
+	records := make([]dockerLogIdentity, min(history.seen, dockerHistorySize))
+	for i := range records {
+		records[i] = logIdentity(history.records[(history.seen-len(records)+i)%dockerHistorySize])
+	}
+	return &stoppedDockerLogProbe{first: history.first, seen: history.seen, partial: history.partial, records: records}
+}
+
+// A read can see a known seam again on each inclusive replay. Observation is
+// local to that read, while the original witness is immutable.
+type stoppedDockerLogReplay struct {
+	probe    *stoppedDockerLogProbe
+	observed [dockerHistorySize]dockerLogIdentity
+	seen     int
+	matched  bool
+}
+
+func (replay *stoppedDockerLogReplay) partial() []byte {
+	if replay.probe == nil || replay.matched {
+		return nil
+	}
+	preceding := len(replay.probe.records) - 1
+	if replay.seen < preceding {
+		return nil
+	}
+	for i := range preceding {
+		if !replay.observed[(replay.seen-1-i)%dockerHistorySize].matches(replay.probe.records[preceding-1-i]) {
+			return nil
+		}
+	}
+	return replay.probe.partial
+}
+
+func (replay *stoppedDockerLogReplay) observe(record dockerLogRecord) {
+	if replay.probe == nil || replay.matched {
+		return
+	}
+	identity := logIdentity(record)
+	replay.matched = bytes.Equal(record.partial, replay.partial()) && len(record.partial) > 0 &&
+		identity.matches(replay.probe.records[len(replay.probe.records)-1])
+	replay.observed[replay.seen%dockerHistorySize] = identity
+	replay.seen++
+}
+
+func readDockerLogHistory(ctx context.Context, dock *client.Client, containerID string, tty, running bool, since time.Time, stoppedProbe *stoppedDockerLogProbe) (*dockerLogHistory, error) {
+	options := client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Tail: "100"}
+	if !since.IsZero() {
+		options.Since = since.Format(time.RFC3339Nano)
+		options.Tail = "all"
+	}
+	reader, err := dock.ContainerLogs(ctx, containerID, options)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = reader.Close() }()
+	history := dockerLogHistory{stopped: stoppedProbe}
+	replay := stoppedDockerLogReplay{probe: stoppedProbe}
+	// The Docker request is finite, but a running producer can still append
+	// fragments after EOF. Only the previously attested bytes are already
+	// complete if the producer has since restarted.
+	acceptPartial := func(line []byte) bool { return !running || bytes.Equal(line, replay.partial()) }
+	incomplete, err := streamDockerLogRecords(reader, tty, acceptPartial, replay.partial, func(record dockerLogRecord) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if len(record.partial) != 0 && !bytes.Equal(record.partial, replay.partial()) {
+			if err := confirmStoppedLogTail(ctx, dock, containerID); err != nil {
+				history.incomplete = record.timestamp
+				return err
+			}
+		}
+		seamPassed := replay.matched
+		replay.observe(record)
+		history.records[history.seen%dockerHistorySize] = record
+		history.seen++
+		if record.timestamp.IsZero() {
+			history.untimed = true
+			return nil
+		}
+		if history.first.IsZero() {
+			history.first = record.timestamp
+		}
+		if record.timestamp.After(history.boundary) {
+			if seamPassed {
+				history.stopped = nil
+			}
+			history.boundary = record.timestamp
+			history.consumed = 0
+		}
+		if !history.boundary.IsZero() {
+			history.consumed++
+			history.partial = record.partial
+		}
+		return nil
+	})
+	if history.incomplete.IsZero() {
+		history.incomplete = incomplete
+	}
+	if !errors.Is(err, io.EOF) {
+		return &history, err
+	}
+	if err := ctx.Err(); err != nil {
+		return &history, err
+	}
+	if !replay.matched {
+		history.stopped = nil
+	}
+	return &history, nil
+}
+
+// loadLogHistory uses the numeric tail as a timestamp hint. An older record in
+// source order may have a higher timestamp and open the inclusive Since gate
+// ahead of that tail. Measure the offset on a finite Since snapshot before
+// publishing its last 100 records or beginning the live follow.
+func (ls *LogStreamer) loadLogHistory(ctx context.Context, dock *client.Client, stream *ContainerLogStream, tty, follow bool) error {
+	historyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	stoppedProbe := stream.stoppedHistory
+	var history *dockerLogHistory
+	var resume time.Time
+	var probeCount int
+	var err error
+	if stoppedProbe != nil {
+		resume, probeCount = stoppedProbe.first, stoppedProbe.seen
+	} else {
+		history, err = readDockerLogHistory(historyCtx, dock, stream.containerID, tty, follow, time.Time{}, nil)
+		if history != nil {
+			resume = history.first
+			if resume.IsZero() {
+				resume = history.incomplete
+			}
+		}
+		if err == nil && !history.untimed && !history.first.IsZero() {
+			probeCount, stoppedProbe = history.seen, history.stoppedProbe()
+		}
+	}
+	calibrationFailed := false
+	if probeCount > 0 {
+		history, err = readDockerLogHistory(historyCtx, dock, stream.containerID, tty, follow, resume, stoppedProbe)
+		calibrationFailed = err != nil
+		if err == nil && history.seen < probeCount {
+			err = errors.New("log history changed during the initial Docker replay")
+		}
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			stream.stoppedHistory = nil
+			return err
+		}
+		stream.historyFailures++
+		if (calibrationFailed && stoppedProbe != nil || resume.IsZero()) &&
+			(errors.Is(historyCtx.Err(), context.DeadlineExceeded) || stream.historyFailures >= 3) {
+			// A slow or repeatedly failed snapshot must not prevent ordinary
+			// delivery. No history was published, so start with the bounded
+			// numeric tail and reuse the witness only if its overlap remains.
+			stream.stoppedHistory = stoppedProbe
+			stream.degradedTail = &degradedDockerTail{}
+			stream.historyReady = true
+		} else if calibrationFailed && stoppedProbe != nil {
+			// A failed response cannot publish or consume the witness.
+			stream.stoppedHistory = stoppedProbe
+		} else {
+			stream.stoppedHistory = nil
+			// No snapshot has been published. Resume from the earliest known
+			// timestamp without claiming any records from the cut response.
+			if !resume.IsZero() {
+				stream.lastTimestamp = resume
+				stream.historyReady = true
+			}
+		}
+		return err
+	}
+	stream.historyFailures = 0
+	stream.stoppedHistory = nil
+	if history.untimed && follow {
+		// Without usable timestamps, let the original Tail=100 live request
+		// supply history once instead of publishing an unseekable snapshot.
+		stream.historyReady = true
+		return nil
+	}
+	if !follow {
+		stream.setUnavailable(false)
+	}
+	for i := max(0, history.seen-dockerHistorySize); i < history.seen; i++ {
+		if err := ls.publishDockerRecord(ctx, stream, history.records[i%dockerHistorySize]); err != nil {
+			return err
+		}
+	}
+	stream.historyReady = true
+	stream.historyWasEmpty = history.seen == 0
+	if !history.untimed {
+		stream.stoppedHistory = history.stopped
+		stream.lastTimestamp = history.boundary
+		stream.lastTimestampCount = history.consumed
+		stream.lastPartial = history.partial
+		if stream.lastTimestamp.IsZero() {
+			stream.lastTimestamp = history.incomplete
+		}
+	}
+	return nil
+}
+
+func streamDockerLogRecords(reader io.Reader, tty bool, acceptPartialAtEOF func([]byte) bool, replayPartial func() []byte, record func(dockerLogRecord) error) (time.Time, error) {
+	if tty {
+		return readDockerLogRecords(reader, acceptPartialAtEOF, replayPartial, record)
+	}
+	pr, pw := io.Pipe()
+	defer func() { _ = pr.Close() }()
+	go func() {
+		_, err := CopyDockerLogs(pw, pw, reader)
+		_ = pw.CloseWithError(err)
+	}()
+	return readDockerLogRecords(pr, acceptPartialAtEOF, replayPartial, record)
+}
+
+func (ls *LogStreamer) publishDockerRecord(ctx context.Context, stream *ContainerLogStream, record dockerLogRecord) error {
+	if record.oversized {
+		return nil
+	}
+	// Keep the last overwrite in progress lines with carriage returns.
+	line := strings.TrimSuffix(record.message, "\r")
+	line = line[strings.LastIndexByte(line, '\r')+1:]
+	if line == "" || ls.shouldFilterLine(line) {
+		return nil
+	}
+	timestamp := record.timestamp
+	if timestamp.IsZero() {
+		timestamp = time.Now()
+	}
+	entry := &v1.LogEntry{
+		Timestamp: timestamppb.New(timestamp),
+		Message:   line,
+		Level:     "info",
+		Source:    "stdout",
+	}
+	ls.mu.RLock()
+	defer ls.mu.RUnlock()
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	ls.publishLocked(stream, entry)
+	return nil
 }
 
 // shouldFilterLine checks if a log line should be filtered
@@ -310,13 +867,12 @@ func (ls *LogStreamer) shouldFilterLine(line string) bool {
 
 // AddCommandEntry prepends command execution with command input log
 func (ls *LogStreamer) AddCommandEntry(containerID, command string, timestamp time.Time) {
-	ls.mu.RLock()
-	stream, exists := ls.streams[containerID]
-	ls.mu.RUnlock()
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
 
-	if !exists {
+	stream := ls.streams[containerID]
+	if stream == nil {
 		// Create a new stream if it doesn't exist
-		ls.mu.Lock()
 		stream = &ContainerLogStream{
 			containerID: containerID,
 			logs:        make([]*v1.LogEntry, 0, ls.maxEntries),
@@ -324,10 +880,10 @@ func (ls *LogStreamer) AddCommandEntry(containerID, command string, timestamp ti
 			active:      false,
 		}
 		ls.streams[containerID] = stream
-		ls.mu.Unlock()
 	}
 
 	stream.mu.Lock()
+	defer stream.mu.Unlock()
 
 	// Add command entry with the provided timestamp + ANSI to prevent color bleed
 	entry := &v1.LogEntry{
@@ -339,31 +895,21 @@ func (ls *LogStreamer) AddCommandEntry(containerID, command string, timestamp ti
 		IsError:   false,
 	}
 
-	stream.logs = append(stream.logs, entry)
-
-	// Trim if exceeding max entries
-	if len(stream.logs) > stream.maxEntries {
-		stream.logs = stream.logs[len(stream.logs)-stream.maxEntries:]
-	}
-	stream.mu.Unlock()
-
-	// Broadcast to subscribers
-	ls.broadcast(containerID, entry)
+	ls.publishLocked(stream, entry)
 }
 
 // AddCommandOutput adds command output to the log stream (after execution)
 func (ls *LogStreamer) AddCommandOutput(containerID, output string, success bool, timestamp time.Time) {
 	ls.mu.RLock()
+	defer ls.mu.RUnlock()
 	stream, exists := ls.streams[containerID]
-	ls.mu.RUnlock()
 
 	if !exists {
 		return // No stream to add to
 	}
 
-	var entries []*v1.LogEntry
-
 	stream.mu.Lock()
+	defer stream.mu.Unlock()
 
 	// Add output entry if present + ANSI to prevent color bleed
 	if output != "" {
@@ -379,8 +925,7 @@ func (ls *LogStreamer) AddCommandOutput(containerID, output string, success bool
 					IsCommand: false,
 					IsError:   !success,
 				}
-				stream.logs = append(stream.logs, entry)
-				entries = append(entries, entry)
+				ls.publishLocked(stream, entry)
 			}
 		}
 	} else if !success {
@@ -393,19 +938,7 @@ func (ls *LogStreamer) AddCommandOutput(containerID, output string, success bool
 			IsCommand: false,
 			IsError:   true,
 		}
-		stream.logs = append(stream.logs, entry)
-		entries = append(entries, entry)
-	}
-
-	// Trim if exceeding max entries
-	if len(stream.logs) > stream.maxEntries {
-		stream.logs = stream.logs[len(stream.logs)-stream.maxEntries:]
-	}
-	stream.mu.Unlock()
-
-	// Broadcast all entries to subscribers
-	for _, entry := range entries {
-		ls.broadcast(containerID, entry)
+		ls.publishLocked(stream, entry)
 	}
 }
 
@@ -421,20 +954,45 @@ func (ls *LogStreamer) GetLogs(containerID string, tail int) []*v1.LogEntry {
 
 	stream.mu.RLock()
 	defer stream.mu.RUnlock()
+	return stream.snapshotLocked(tail)
+}
 
-	// Return the requested tail of logs
+func (stream *ContainerLogStream) snapshotLocked(tail int) []*v1.LogEntry {
 	if tail <= 0 || tail > len(stream.logs) {
-		// Return all logs
-		result := make([]*v1.LogEntry, len(stream.logs))
-		copy(result, stream.logs)
-		return result
+		tail = len(stream.logs)
 	}
-
-	// Return last 'tail' entries
-	start := len(stream.logs) - tail
 	result := make([]*v1.LogEntry, tail)
-	copy(result, stream.logs[start:])
+	copy(result, stream.logs[len(stream.logs)-tail:])
 	return result
+}
+
+// ResyncSubscriber returns the retained tail and discards queued copies for
+// the single reader of ch. The exact owner must still match, independent of
+// aliases used for cleanup. Publishers hold the same lock order across the
+// buffer append and broadcast, so subsequent entries can only enter the queue
+// after the snapshot cut.
+func (ls *LogStreamer) ResyncSubscriber(containerID string, ch chan *v1.LogEntry, tail int) ([]*v1.LogEntry, bool) {
+	ls.mu.RLock()
+	defer ls.mu.RUnlock()
+	stream := ls.streams[containerID]
+	if stream == nil {
+		return nil, false
+	}
+	stream.mu.RLock()
+	defer stream.mu.RUnlock()
+	ls.subMu.RLock()
+	defer ls.subMu.RUnlock()
+	if !ls.subscribers[containerID][ch] {
+		return nil, false
+	}
+	for range len(ch) {
+		<-ch
+	}
+	select {
+	case <-ls.overflows[ch]:
+	default:
+	}
+	return stream.snapshotLocked(tail), true
 }
 
 // ClearLogs clears logs for a container
@@ -452,17 +1010,35 @@ func (ls *LogStreamer) ClearLogs(containerID string) {
 
 // Subscribe creates a channel that receives new log entries for a container
 func (ls *LogStreamer) Subscribe(containerID string) chan *v1.LogEntry {
+	ch, _ := ls.subscribe(containerID, nil)
+	return ch
+}
+
+// SubscribeWithOverflow signals when a full subscriber queue omits an entry.
+// It returns the channel's owner after resolving any completed migrations.
+// Both channels close when the subscription is removed.
+func (ls *LogStreamer) SubscribeWithOverflow(containerID string) (chan *v1.LogEntry, <-chan struct{}, string) {
+	overflow := make(chan struct{}, 1)
+	ch, owner := ls.subscribe(containerID, overflow)
+	return ch, overflow, owner
+}
+
+func (ls *LogStreamer) subscribe(containerID string, overflow chan struct{}) (chan *v1.LogEntry, string) {
 	ls.subMu.Lock()
 	defer ls.subMu.Unlock()
 
+	containerID = ls.resolveContainerIDLocked(containerID)
 	ch := make(chan *v1.LogEntry, 100) // Buffered channel
 
 	if ls.subscribers[containerID] == nil {
 		ls.subscribers[containerID] = make(map[chan *v1.LogEntry]bool)
 	}
 	ls.subscribers[containerID][ch] = true
+	if overflow != nil {
+		ls.overflows[ch] = overflow
+	}
 
-	return ch
+	return ch, containerID
 }
 
 // Unsubscribe removes a subscriber channel for a container.
@@ -476,12 +1052,22 @@ func (ls *LogStreamer) Unsubscribe(containerID string, ch chan *v1.LogEntry) {
 
 	target := ls.resolveContainerIDLocked(containerID)
 	if subs, ok := ls.subscribers[target]; ok {
-		delete(subs, ch)
-		close(ch)
+		if subs[ch] {
+			delete(subs, ch)
+			ls.closeSubscriberLocked(ch)
+		}
 		if len(subs) == 0 {
 			delete(ls.subscribers, target)
 		}
 	}
+}
+
+func (ls *LogStreamer) closeSubscriberLocked(ch chan *v1.LogEntry) {
+	if overflow := ls.overflows[ch]; overflow != nil {
+		delete(ls.overflows, ch)
+		close(overflow)
+	}
+	close(ch)
 }
 
 // resolveContainerIDLocked follows the alias chain recorded by
@@ -525,28 +1111,30 @@ func (ls *LogStreamer) MigrateSubscribers(oldContainerID, newContainerID string)
 	delete(ls.subscribers, oldContainerID)
 }
 
-// broadcast sends a log entry to all subscribers for a container
+// publishLocked retains and delivers each entry in one cut with resync.
+// The caller holds ls.mu and the stream's write lock.
+func (ls *LogStreamer) publishLocked(stream *ContainerLogStream, entry *v1.LogEntry) {
+	// Docker and command output may contain arbitrary bytes. Normalize only
+	// the display text so one line cannot invalidate the protobuf snapshot.
+	entry.Message = strings.ToValidUTF8(entry.Message, "\uFFFD")
+	stream.logs = append(stream.logs, entry)
+	if len(stream.logs) > stream.maxEntries {
+		stream.logs = stream.logs[len(stream.logs)-stream.maxEntries:]
+	}
+	ls.broadcast(stream.containerID, entry)
+}
+
 func (ls *LogStreamer) broadcast(containerID string, entry *v1.LogEntry) {
 	ls.subMu.RLock()
-	subs, ok := ls.subscribers[containerID]
-	if !ok || len(subs) == 0 {
-		ls.subMu.RUnlock()
-		return
-	}
-
-	// Copy subscriber list to avoid holding lock during sends
-	channels := make([]chan *v1.LogEntry, 0, len(subs))
-	for ch := range subs {
-		channels = append(channels, ch)
-	}
-	ls.subMu.RUnlock()
-
-	// Non-blocking send to all subscribers
-	for _, ch := range channels {
+	defer ls.subMu.RUnlock()
+	for ch := range ls.subscribers[containerID] {
 		select {
 		case ch <- entry:
 		default:
-			// Channel full, skip this entry for this subscriber
+			select {
+			case ls.overflows[ch] <- struct{}{}:
+			default:
+			}
 		}
 	}
 }

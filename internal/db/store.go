@@ -260,7 +260,7 @@ func (s *Store) GetServerByContainerID(ctx context.Context, containerID string) 
 	err := s.db.WithContext(ctx).First(&server, "container_id = ?", containerID).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			return nil, fmt.Errorf("server not found")
+			return nil, ErrServerNotFound
 		}
 		return nil, err
 	}
