@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 )
@@ -35,15 +36,20 @@ type ModuleRuntimeIdentity struct {
 	NodeID         string
 	TemplateID     string
 	Image          string
+	Entrypoint     []string
+	Command        []string
+	WorkingDir     string
+	Environment    []string `json:"-"`
 	State          string
 	OnOwnedNetwork bool
 	// RendererIP is the container's address on the owned network. The panel
 	// dials this IP, not a Docker DNS name: in host-network and native-binary
 	// modes the controller is not attached to the bridge and cannot resolve
 	// container names.
-	RendererIP string
-	Privileged bool
-	Mounts     []ModuleRuntimeMount
+	RendererIP   string
+	Privileged   bool
+	ReadOnlyRoot bool
+	Mounts       []ModuleRuntimeMount
 	// ContainerPorts are the template-declared ports exposed inside the
 	// container. Discovery uses these, never a published host port.
 	ContainerPorts []int
@@ -71,13 +77,18 @@ func (c *Client) InspectModuleRuntime(ctx context.Context, moduleID, recordedID,
 	}
 
 	identity := &ModuleRuntimeIdentity{
-		ModuleID:   labelValue(cfg.Labels, "carbon-panel.module.id"),
-		ServerID:   labelValue(cfg.Labels, "carbon-panel.module.server_id"),
-		NodeID:     labelValue(cfg.Labels, "carbon-panel.node.id"),
-		TemplateID: labelValue(cfg.Labels, "carbon-panel.module.template_id"),
-		Image:      cfg.Image,
-		State:      strings.ToLower(state),
-		Privileged: hostCfg != nil && hostCfg.Privileged,
+		ModuleID:     labelValue(cfg.Labels, "carbon-panel.module.id"),
+		ServerID:     labelValue(cfg.Labels, "carbon-panel.module.server_id"),
+		NodeID:       labelValue(cfg.Labels, "carbon-panel.node.id"),
+		TemplateID:   labelValue(cfg.Labels, "carbon-panel.module.template_id"),
+		Image:        cfg.Image,
+		Entrypoint:   cfg.Entrypoint,
+		Command:      cfg.Cmd,
+		WorkingDir:   cfg.WorkingDir,
+		Environment:  cfg.Env,
+		State:        strings.ToLower(state),
+		Privileged:   hostCfg != nil && hostCfg.Privileged,
+		ReadOnlyRoot: hostCfg != nil && hostCfg.ReadonlyRootfs,
 	}
 	if cfg.ExposedPorts != nil {
 		for port := range cfg.ExposedPorts {
@@ -94,13 +105,19 @@ func (c *Client) InspectModuleRuntime(ctx context.Context, moduleID, recordedID,
 			identity.RendererIP = endpoint.IPAddress.String()
 		}
 	}
-	for _, m := range inspectResult.Container.Mounts {
-		identity.Mounts = append(identity.Mounts, ModuleRuntimeMount{
+	identity.Mounts = moduleRuntimeMounts(inspectResult.Container.Mounts)
+	return identity, nil
+}
+
+func moduleRuntimeMounts(actual []container.MountPoint) []ModuleRuntimeMount {
+	mounts := make([]ModuleRuntimeMount, 0, len(actual))
+	for _, m := range actual {
+		mounts = append(mounts, ModuleRuntimeMount{
 			Type: strings.ToLower(string(m.Type)), Source: m.Source,
 			Target: m.Destination, ReadOnly: !m.RW,
 		})
 	}
-	return identity, nil
+	return mounts
 }
 
 func labelValue(labels map[string]string, key string) string {

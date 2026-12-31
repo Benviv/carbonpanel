@@ -7,22 +7,106 @@ package bluemapdiscovery
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/hostmount"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/worldview"
+	"github.com/athNdev/carbon-panel/pkg/logger"
+	"github.com/moby/moby/api/types/container"
 )
 
 // These are owned read-only config fixtures behind a confined node accessor.
 // No live container, Docker daemon, world folder or panel config is touched.
+
+type rendererLifecycleStore struct {
+	Store
+	server *storage.Server
+	module *storage.Module
+}
+
+func (s rendererLifecycleStore) ListModulesByTemplate(context.Context, string) ([]*storage.Module, error) {
+	return []*storage.Module{s.module}, nil
+}
+
+func (s rendererLifecycleStore) GetServer(context.Context, string) (*storage.Server, error) {
+	return s.server, nil
+}
+
+func (rendererLifecycleStore) GetServerConfig(context.Context, string) (*storage.ServerConfig, error) {
+	return nil, os.ErrNotExist
+}
+
+func TestDiscoverInterruptedFirstProvision(t *testing.T) {
+	const serverID, moduleID = "interrupt-discovery-server", "interrupt-discovery-module"
+	for _, tc := range []struct {
+		name, phase      string
+		hasDocker, lease bool
+		want             worldview.ModuleLifecycle
+	}{
+		{"seeded row awaiting an absent first container", storage.BlueMapWebappAwaitingContainer, false, false, worldview.ModuleFailed},
+		{"seeded row awaiting a start with an idle created container", storage.BlueMapWebappAwaitingStart, true, false, worldview.ModuleStopped},
+		{"seeded row with an active first start", storage.BlueMapWebappAwaitingStart, true, true, worldview.ModulePending},
+		{"legacy created container", "", true, false, worldview.ModulePending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.URL.Path == "/_ping":
+					w.Header().Set("Api-Version", "1.45")
+				case strings.HasSuffix(r.URL.Path, "/containers/json"):
+					if tc.hasDocker {
+						_, _ = w.Write([]byte(`[{"Id":"fixture-renderer","State":"created"}]`))
+					} else {
+						_, _ = w.Write([]byte(`[]`))
+					}
+				case tc.hasDocker && strings.HasSuffix(r.URL.Path, "/containers/fixture-renderer/json"):
+					_, _ = w.Write([]byte(`{"Id":"fixture-renderer","State":{"Status":"created"},"Config":{}}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer daemon.Close()
+			log := logger.New()
+			cli, err := docker.NewClient("tcp://"+strings.TrimPrefix(daemon.URL, "http://"), log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cli.Close() }()
+			if tc.lease {
+				lease, err := docker.TryBeginServerTransition(serverID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer lease.Release()
+			}
+			fixture := rendererLifecycleStore{
+				server: &storage.Server{ID: serverID, DataPath: t.TempDir()},
+				module: &storage.Module{ID: moduleID, ServerID: serverID, TemplateID: worldview.BuiltinBlueMapTemplateID,
+					Status: storage.ModuleStatusCreating, ManagedBlueMapWebapp: tc.phase},
+			}
+			discovery := New(fixture, docker.NewClientPool(nil, cli, log), nodestorage.NewResolver(nil), "fixture-net", nil)
+			facts, err := discovery.FindRenderer(context.Background(), "default", serverID)
+			if err != nil || facts == nil || facts.Lifecycle != tc.want {
+				t.Fatalf("discovery lifecycle = %v, %v, want %s", facts, err, tc.want)
+			}
+		})
+	}
+}
 
 func fixtureAccessor(t *testing.T, dataRoot string) configAccessor {
 	t.Helper()
@@ -340,6 +424,16 @@ func TestRuntimeGatesFixture(t *testing.T) {
 	if !identityMatchesRuntime(module, "srv-blue", "default", base()) {
 		t.Fatal("exact runtime identity must pass")
 	}
+	seeded := &storage.Module{ID: module.ID, ServerID: module.ServerID, NodeID: module.NodeID, TemplateID: module.TemplateID,
+		ManagedBlueMapWebapp: storage.BlueMapWebappReady}
+	module.Metadata = map[string]string{"bluemap_managed": "true", "bluemap_webapp": "v5.29-jit"}
+	pinned := base()
+	pinned.Image = "ghcr.io/bluemap-minecraft/bluemap@sha256:bb49bfdef996c6fd9cf68c8c6a2b79189e6711fa90ae4d43cf22d81a6811301e"
+	if !identityMatchesRuntime(seeded, "srv-blue", "default", pinned) ||
+		identityMatchesRuntime(seeded, "srv-blue", "default", base()) ||
+		identityMatchesRuntime(module, "srv-blue", "default", pinned) {
+		t.Fatal("the immutable image is required for seeded installs and cannot substitute for the legacy image")
+	}
 	for _, tc := range []struct {
 		name   string
 		mutate func(*docker.ModuleRuntimeIdentity)
@@ -413,5 +507,166 @@ func TestDiscoveryReadsRefuseTemporaryPathAndTraversalFixture(t *testing.T) {
 	}
 	if !plainComponent("actual_world") || plainComponent("../tmp") || plainComponent("a/b") {
 		t.Fatal("map id validation must reject path components")
+	}
+}
+
+// The managed tile stream must fall back to polling after any effective CLI
+// override. The installer marker and image alone describe too little.
+func TestManagedMapEventsRequireTheObservedStandaloneCLI(t *testing.T) {
+	module := &storage.Module{ID: "fixture-module", Name: "Fixture BlueMap"}
+	server := &storage.Server{ID: "fixture-server", Name: "Fixture server"}
+	defaultRuntime := func() *docker.ModuleRuntimeIdentity {
+		return &docker.ModuleRuntimeIdentity{
+			WorkingDir: "/app",
+			Entrypoint: []string{"java", "-jar", "cli.jar"},
+			Command:    []string{"-r", "-u", "-w"},
+			Environment: append(slices.Clone(managedCLIEnvironment),
+				"CARBONPANEL_SERVER_ID=fixture-server",
+				"CARBONPANEL_SERVER_NAME=Fixture server",
+				"CARBONPANEL_SERVER_HOST=carbon-panel-server-fixture-server",
+				"CARBONPANEL_SERVER_PORT=25565",
+				"CARBONPANEL_MODULE_ID=fixture-module",
+				"CARBONPANEL_MODULE_NAME=Fixture BlueMap"),
+			ReadOnlyRoot: true,
+			Mounts: []docker.ModuleRuntimeMount{
+				{Type: "bind", Target: "/app/world"}, {Type: "bind", Target: "/app/web"},
+				{Type: "tmpfs", Target: "/tmp"},
+			},
+		}
+	}
+	if !managedStandaloneCLI(defaultRuntime(), module, server) {
+		t.Fatal("expected the pinned default CLI to qualify")
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*docker.ModuleRuntimeIdentity)
+	}{
+		{"command", func(r *docker.ModuleRuntimeIdentity) { r.Command = []string{"-w"} }},
+		{"entrypoint", func(r *docker.ModuleRuntimeIdentity) { r.Entrypoint = []string{"other"} }},
+		{"working directory", func(r *docker.ModuleRuntimeIdentity) { r.WorkingDir = "/custom" }},
+		{"custom locale", func(r *docker.ModuleRuntimeIdentity) { r.Environment[2] = "LANG=fr_FR.UTF-8" }},
+		{"additional timezone", func(r *docker.ModuleRuntimeIdentity) { r.Environment = append(r.Environment, "TZ=UTC") }},
+		{"writable root", func(r *docker.ModuleRuntimeIdentity) { r.ReadOnlyRoot = false }},
+		{"additional mount", func(r *docker.ModuleRuntimeIdentity) {
+			r.Mounts = append(r.Mounts, docker.ModuleRuntimeMount{Type: "bind", Target: "/app/notes"})
+		}},
+		{"jar bind", func(r *docker.ModuleRuntimeIdentity) {
+			r.Mounts = append(r.Mounts, docker.ModuleRuntimeMount{Target: "/app/cli.jar"})
+		}},
+		{"directory bind", func(r *docker.ModuleRuntimeIdentity) {
+			r.Mounts = append(r.Mounts, docker.ModuleRuntimeMount{Target: "/app"})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := defaultRuntime()
+			tc.change(runtime)
+			if managedStandaloneCLI(runtime, module, server) {
+				t.Fatal("customized CLI qualified for tile streaming")
+			}
+		})
+	}
+}
+
+func TestManagedMapEventsRecognizeTheLaunchedBlueMapEnvironment(t *testing.T) {
+	const containerID = "fixture-managed-bluemap"
+	for _, tc := range []struct {
+		name, token, overrides string
+		qualifies              bool
+	}{
+		{name: "stock module", overrides: "{}", qualifies: true},
+		{name: "stock module with API token", token: "synthetic-fixture-token", overrides: "{}", qualifies: true},
+		{name: "custom locale", overrides: `{"LANG":"fr_FR.UTF-8"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			type createRequest struct {
+				container.Config
+				HostConfig *container.HostConfig
+			}
+			var launched atomic.Pointer[createRequest]
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.URL.Path == "/_ping":
+					w.Header().Set("Api-Version", "1.45")
+				case strings.Contains(r.URL.Path, "/images/") && strings.HasSuffix(r.URL.Path, "/json"):
+					_, _ = w.Write([]byte(`{"Id":"sha256:fixture"}`))
+				case strings.HasSuffix(r.URL.Path, "/containers/json"):
+					entries := []container.Summary{}
+					if launched.Load() != nil {
+						entries = append(entries, container.Summary{ID: containerID, State: "created"})
+					}
+					_ = json.NewEncoder(w).Encode(entries)
+				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/create"):
+					var req createRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.HostConfig == nil {
+						t.Error("invalid Docker create request")
+						http.Error(w, "invalid create request", http.StatusBadRequest)
+						return
+					}
+					launched.Store(&req)
+					w.WriteHeader(http.StatusCreated)
+					_ = json.NewEncoder(w).Encode(map[string]string{"Id": containerID})
+				case strings.HasSuffix(r.URL.Path, "/containers/"+containerID+"/json"):
+					req := launched.Load()
+					if req == nil {
+						http.NotFound(w, r)
+						return
+					}
+					inspectConfig := req.Config
+					// Docker fills in the pinned image's defaults and merges
+					// the launcher environment by key before inspection.
+					inspectConfig.WorkingDir = "/app"
+					inspectConfig.Entrypoint = []string{"java", "-jar", "cli.jar"}
+					inspectConfig.Env = slices.Clone(managedCLIEnvironment)
+					for _, entry := range req.Env {
+						key, _, _ := strings.Cut(entry, "=")
+						inspectConfig.Env = slices.DeleteFunc(inspectConfig.Env, func(old string) bool {
+							return strings.HasPrefix(old, key+"=")
+						})
+						inspectConfig.Env = append(inspectConfig.Env, entry)
+					}
+					mounts := make([]container.MountPoint, 0, len(req.HostConfig.Mounts))
+					for _, mount := range req.HostConfig.Mounts {
+						mounts = append(mounts, container.MountPoint{
+							Type: mount.Type, Source: mount.Source, Destination: mount.Target, RW: !mount.ReadOnly,
+						})
+					}
+					_ = json.NewEncoder(w).Encode(container.InspectResponse{
+						ID: containerID, Config: &inspectConfig, HostConfig: req.HostConfig, Mounts: mounts,
+						State: &container.State{Status: "created"},
+					})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(daemon.Close)
+			cli, err := docker.NewClient("tcp://"+strings.TrimPrefix(daemon.URL, "http://"), logger.New())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = cli.Close() })
+			server := &storage.Server{ID: "fixture-server", Name: "Fixture server", DataPath: t.TempDir()}
+			volumes, err := ManagedVolumes(server, "world")
+			if err != nil {
+				t.Fatal(err)
+			}
+			module := &storage.Module{
+				ID: "fixture-module", Name: "Fixture BlueMap", ServerID: server.ID,
+				TemplateID: worldview.BuiltinBlueMapTemplateID, ManagedBlueMapWebapp: storage.BlueMapWebappReady,
+				CmdOverride: "-r -u -w", EnvOverrides: tc.overrides, VolumeOverrides: volumes, TokenPlaintext: tc.token,
+			}
+			template := &storage.ModuleTemplate{DockerImage: bluemapsetup.ManagedWebappImage}
+			id, err := cli.CreateModuleContainer(t.Context(), module, template, server, nil, nil)
+			if err != nil {
+				t.Fatalf("create managed BlueMap module: %v", err)
+			}
+			identity, err := cli.InspectModuleRuntime(t.Context(), module.ID, id, "carbon-panel-network")
+			if err != nil {
+				t.Fatalf("inspect managed BlueMap module: %v", err)
+			}
+			if got := managedStandaloneCLI(identity, module, server); got != tc.qualifies {
+				t.Fatalf("effective launch eligible for streaming = %t, want %t", got, tc.qualifies)
+			}
+		})
 	}
 }

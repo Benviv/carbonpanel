@@ -193,7 +193,17 @@ func (m *Manager) ensureModuleStarted(ctx context.Context, module *storage.Modul
 	}
 	if obs.Exists {
 		if obs.ContainerID != module.ContainerID {
-			if err := m.store.UpdateModuleContainerID(ctx, module.ID, obs.ContainerID); err != nil {
+			if module.HasSeededBlueMapWebapp() {
+				parent, err := m.store.GetServer(ctx, module.ServerID)
+				if err != nil {
+					return err
+				}
+				obs, err = verifySeededBlueMapAdoption(ctx, cli, module, parent, obs)
+				if err != nil {
+					return err
+				}
+			}
+			if err := m.recordObservedModuleContainer(ctx, module, obs); err != nil {
 				return err
 			}
 			module.ContainerID = obs.ContainerID

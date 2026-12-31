@@ -1297,7 +1297,7 @@ func (c *Client) CreateContainer(ctx context.Context, server *models.Server, ser
 
 	containerID, err := c.createContainerWithConflictRetry(ctx, config, hostConfig, networkConfig, containerName, func() (*container.Summary, error) {
 		return c.ResolveContainer(ctx, server.ID)
-	})
+	}, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to create container: %w", err)
 	}
@@ -1395,7 +1395,7 @@ func parseConflictingContainerID(err error) string {
 	return ""
 }
 
-func (c *Client) createContainerWithConflictRetry(ctx context.Context, config *container.Config, hostConfig *container.HostConfig, networkConfig *network.NetworkingConfig, containerName string, resolve func() (*container.Summary, error)) (string, error) {
+func (c *Client) createContainerWithConflictRetry(ctx context.Context, config *container.Config, hostConfig *container.HostConfig, networkConfig *network.NetworkingConfig, containerName string, resolve func() (*container.Summary, error), strictConflictLookup func() (string, error)) (string, error) {
 	resp, err := c.docker.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config:           config,
 		HostConfig:       hostConfig,
@@ -1422,6 +1422,13 @@ func (c *Client) createContainerWithConflictRetry(ctx context.Context, config *c
 		}
 	}
 	if !isConflictError(err) {
+		return "", err
+	}
+	if strictConflictLookup != nil {
+		id, lookupErr := strictConflictLookup()
+		if id != "" || lookupErr != nil {
+			return id, lookupErr
+		}
 		return "", err
 	}
 

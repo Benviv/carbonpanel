@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	shellparse "github.com/arkady-emelyanov/go-shellparse"
@@ -191,6 +192,15 @@ func (c *Client) CreateModuleContainer(ctx context.Context, module *models.Modul
 	}
 
 	mounts := c.moduleVolumesToMounts(vols, server.DataPath, mountRoots...)
+	if module.HasSeededBlueMapWebapp() {
+		actual := make([]ModuleRuntimeMount, 0, len(mounts))
+		for _, entry := range mounts {
+			actual = append(actual, ModuleRuntimeMount{Type: string(entry.Type), Source: entry.Source, Target: entry.Target, ReadOnly: entry.ReadOnly})
+		}
+		if !ManagedBlueMapWebMountMatches(actual, ManagedBlueMapWebSource(server.DataPath)) {
+			return "", ErrManagedBlueMapWebMount
+		}
+	}
 
 	config := &container.Config{
 		Image:        imageName,
@@ -276,43 +286,73 @@ func (c *Client) CreateModuleContainer(ctx context.Context, module *models.Modul
 
 	containerName := fmt.Sprintf("carbon-panel-module-%s", module.ID)
 
-	// Idempotent create (Wings pattern, MINE-104): adopt an already-alive module container with
-	// this identity instead of duplicating it, or clear away a stale leftover before creating.
-	if adoptedID, ok, err := c.preflightResolveForCreate(ctx, "module", module.ID, c.ResolveModuleContainer); err != nil {
-		return "", err
-	} else if ok {
-		return adoptedID, nil
+	var strictConflictLookup func() (string, error)
+	var containerID string
+	if module.HasSeededBlueMapWebapp() {
+		// The newly seeded identity has no unlabeled legacy container. Only
+		// explicit Recreate may remove its owned, incompatible predecessor.
+		strictConflictLookup = func() (string, error) {
+			id, _, err := c.ResolveOwnedManagedBlueMap(ctx, module.ID, imageName, server.DataPath)
+			return id, err
+		}
+		containerID, err = strictConflictLookup()
+	} else {
+		// Preserve ordinary adoption and stale name recovery for legacy modules.
+		containerID, _, err = c.preflightResolveForCreate(ctx, "module", module.ID, c.ResolveModuleContainer)
 	}
-
-	// Create the container
-	containerID, err := c.createContainerWithConflictRetry(ctx, config, hostConfig, networkConfig, containerName, func() (*container.Summary, error) {
-		return c.ResolveModuleContainer(ctx, module.ID)
-	})
 	if err != nil {
-		return "", fmt.Errorf("failed to create module container: %w", err)
+		return "", err
+	}
+	if containerID == "" {
+		containerID, err = c.createContainerWithConflictRetry(ctx, config, hostConfig, networkConfig, containerName, func() (*container.Summary, error) {
+			return c.ResolveModuleContainer(ctx, module.ID)
+		}, strictConflictLookup)
+		if err != nil {
+			return "", fmt.Errorf("failed to create module container: %w", err)
+		}
+	}
+	if module.HasSeededBlueMapWebapp() {
+		if err := c.VerifyManagedBlueMapContainer(ctx, containerID, imageName, server.DataPath); err != nil {
+			return "", err
+		}
 	}
 
 	return containerID, nil
 }
 
-// buildModuleEnv builds environment variables for a module container
-func (c *Client) buildModuleEnv(module *models.Module, server *models.Server, aliasCtx *alias.Context) []string {
-	env := make([]string, 0)
-
-	// Add Carbon Panel context variables
-	env = append(env,
+func moduleContextEnvironment(module *models.Module, server *models.Server) []string {
+	env := []string{
 		fmt.Sprintf("CARBONPANEL_SERVER_ID=%s", server.ID),
 		fmt.Sprintf("CARBONPANEL_SERVER_NAME=%s", server.Name),
 		fmt.Sprintf("CARBONPANEL_SERVER_HOST=carbon-panel-server-%s", server.ID),
 		fmt.Sprintf("CARBONPANEL_SERVER_PORT=%d", DefaultMinecraftPort),
 		fmt.Sprintf("CARBONPANEL_MODULE_ID=%s", module.ID),
 		fmt.Sprintf("CARBONPANEL_MODULE_NAME=%s", module.Name),
-	)
-
-	// Add module API token if available
+	}
 	if module.TokenPlaintext != "" {
 		env = append(env, fmt.Sprintf("CARBONPANEL_API_TOKEN=%s", module.TokenPlaintext))
 	}
+	return env
+}
+
+// MatchesModuleLaunchEnvironment checks an inspected environment against the
+// pinned image defaults and launcher context. Operator overrides are excluded.
+func MatchesModuleLaunchEnvironment(observed, imageDefaults []string, module *models.Module, server *models.Server) bool {
+	expected := append(moduleContextEnvironment(module, server), imageDefaults...)
+	if len(observed) != len(expected) {
+		return false
+	}
+	for _, entry := range expected {
+		if !slices.Contains(observed, entry) {
+			return false
+		}
+	}
+	return true
+}
+
+// buildModuleEnv builds environment variables for a module container.
+func (c *Client) buildModuleEnv(module *models.Module, server *models.Server, aliasCtx *alias.Context) []string {
+	env := moduleContextEnvironment(module, server)
 
 	// Add module environment variables (frontend sends complete config with alias substitution)
 	if module.EnvOverrides != "" {

@@ -11,12 +11,15 @@ SPDX-License-Identifier: MPL-2.0
 	import {
 		adaptBlueMapRpc,
 		blueMapInstallEligibility,
+		BLUEMAP_TEMPLATE_ID,
+		canResumeBlueMapInstall,
 		installBlueMap,
 		retainedBlueMapSetup,
 		type InstallOutcome,
 		type BlueMapInstallRpc,
 		type InstallEligibility
 	} from '$lib/features/worldview/bluemap-install';
+	import { ListModulesRequestSchema } from '$lib/proto/carbonpanel/v1/module_pb';
 	import { ListNodesRequestSchema } from '$lib/proto/carbonpanel/v1/node_pb';
 	import type { WorldViewTarget } from '$lib/proto/carbonpanel/v1/worldview_pb';
 
@@ -29,12 +32,17 @@ SPDX-License-Identifier: MPL-2.0
 		target: WorldViewTarget | undefined;
 		can: (resource: string, action: string) => boolean;
 		oncomplete: () => void;
+		resumeOnly?: boolean;
 	}
 
-	let { serverId, target, can, oncomplete }: Props = $props();
+	let { serverId, target, can, oncomplete, resumeOnly = false }: Props = $props();
 
 	let nodes = $state<Awaited<ReturnType<BlueMapInstallRpc['listNodes']>>['nodes']>([]);
 	let canInstall = $derived(can('modules', 'create') && can('modules', 'start'));
+	let resumeServer = $state('');
+	let showInstaller = $derived(
+		!resumeOnly || (canInstall && can('modules', 'read') && !!serverId && resumeServer === serverId)
+	);
 	let nodesLoading = $state(false);
 	let nodesError = $state(false);
 	let showingConsent = $state(false);
@@ -72,7 +80,33 @@ SPDX-License-Identifier: MPL-2.0
 	}
 
 	$effect(() => {
-		if (canInstall) void loadNodes();
+		if (!resumeOnly || !serverId || !canInstall || !can('modules', 'read')) return;
+		const requestedServer = serverId;
+		let active = true;
+		void installRpc
+			.listModules(
+				create(ListModulesRequestSchema, {
+					serverId: requestedServer,
+					templateId: BLUEMAP_TEMPLATE_ID
+				})
+			)
+			.then(({ modules }) => {
+				if (!active) return;
+				const module = modules.find(
+					(item) => item.serverId === requestedServer && item.templateId === BLUEMAP_TEMPLATE_ID
+				);
+				resumeServer = module && canResumeBlueMapInstall(module) ? requestedServer : '';
+			})
+			.catch(() => {
+				if (active) resumeServer = '';
+			});
+		return () => {
+			active = false;
+		};
+	});
+
+	$effect(() => {
+		if (showInstaller && canInstall) void loadNodes();
 	});
 
 	let eligibility = $derived<InstallEligibility>(blueMapInstallEligibility(can, nodes, target));
@@ -108,7 +142,7 @@ SPDX-License-Identifier: MPL-2.0
 	}
 </script>
 
-<div class="space-y-3">
+<div class="space-y-3" hidden={!showInstaller}>
 	{#if canInstall && nodesLoading}
 		<p role="status" class="text-sm text-muted-foreground">Checking renderer setup options…</p>
 	{:else if canInstall && nodesError}
@@ -159,11 +193,13 @@ SPDX-License-Identifier: MPL-2.0
 	{:else if !showingConsent && (outcome === 'idle' || outcome === 'error')}
 		<div class="flex flex-wrap gap-2">
 			<CarbonButton kind="primary" size="sm" onclick={() => beginSetup(false)}>
-				Install BlueMap
+				{resumeOnly ? 'Finish BlueMap setup' : 'Install BlueMap'}
 			</CarbonButton>
-			<CarbonButton kind="tertiary" size="sm" onclick={() => beginSetup(true)}>
-				Use existing configuration
-			</CarbonButton>
+			{#if !resumeOnly}
+				<CarbonButton kind="tertiary" size="sm" onclick={() => beginSetup(true)}>
+					Use existing configuration
+				</CarbonButton>
+			{/if}
 		</div>
 	{:else if showingConsent}
 		<div class="space-y-3">

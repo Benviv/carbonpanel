@@ -49,7 +49,7 @@ func TestContainerNetworkRepairUsesOperationContext(t *testing.T) {
 				if action == "start" {
 					err = client.StartContainer(ctx, "fixture")
 				} else {
-					_, err = client.createContainerWithConflictRetry(ctx, &container.Config{Image: "fixture"}, &container.HostConfig{}, nil, "fixture", nil)
+					_, err = client.createContainerWithConflictRetry(ctx, &container.Config{Image: "fixture"}, &container.HostConfig{}, nil, "fixture", nil, nil)
 				}
 				done <- err
 			}()

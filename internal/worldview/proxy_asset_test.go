@@ -28,6 +28,12 @@ func newAssetProxyFixture(t *testing.T, upstream http.Handler) *proxyFixture {
 
 func newAssetProxyFixtureWithKind(t *testing.T, upstream http.Handler, kind RendererKind) *proxyFixture {
 	t.Helper()
+	return newAssetProxyFixtureWithPolicy(t, upstream, kind, false,
+		&fakeEnforcer{allow: func([]string, string, string, string) (bool, error) { return true, nil }})
+}
+
+func newAssetProxyFixtureWithPolicy(t *testing.T, upstream http.Handler, kind RendererKind, playerFeed bool, enforcer Authorizer) *proxyFixture {
+	t.Helper()
 	renderer := httptest.NewServer(upstream)
 	t.Cleanup(renderer.Close)
 
@@ -36,8 +42,8 @@ func newAssetProxyFixtureWithKind(t *testing.T, upstream http.Handler, kind Rend
 	users := &fakeAuth{users: map[string]*auth.AuthenticatedUser{
 		"tok-a": {ID: "user-a", Username: "alice", Roles: []string{"user"}},
 	}}
-	enforcer := &fakeEnforcer{allow: func([]string, string, string, string) (bool, error) { return true, nil }}
 	ep := endpointForFixture(t, renderer.URL, "", kind)
+	ep.PlayerFeed = playerFeed
 	resolver := NewResolver(Config{Endpoints: []Endpoint{ep}}, &fakeLocator{local: map[string]bool{"default": true}})
 	doer := newCountingDoer(renderer.Client())
 	sessions := NewSessionRegistry()

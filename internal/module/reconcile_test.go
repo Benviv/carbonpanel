@@ -7,11 +7,14 @@ package module
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/pkg/logger"
@@ -376,6 +379,81 @@ func TestReconcileModuleAdoptsTheDaemonStatus(t *testing.T) {
 	}
 	if got.Status != storage.ModuleStatusRunning {
 		t.Errorf("status = %s, want running", got.Status)
+	}
+}
+
+func TestSeededBlueMapBackgroundAdoptsStatusFromVerifiedInspect(t *testing.T) {
+	const id, moduleID, serverID = "same-container-id", "seeded-module", "seeded-server"
+	for _, tc := range []struct {
+		name, first, verified string
+		want                  storage.ModuleStatus
+		adopt                 func(context.Context, *Manager, *storage.Module) error
+	}{
+		{"reconcile stopped to running", "created", "running", storage.ModuleStatusRunning, func(ctx context.Context, manager *Manager, row *storage.Module) error {
+			_, err := manager.ReconcileModule(ctx, row.ID)
+			return err
+		}},
+		{"reconcile running to stopped", "running", "exited", storage.ModuleStatusStopped, func(ctx context.Context, manager *Manager, row *storage.Module) error {
+			_, err := manager.ReconcileModule(ctx, row.ID)
+			return err
+		}},
+		{"missing-container recovery", "created", "running", storage.ModuleStatusRunning, func(ctx context.Context, manager *Manager, row *storage.Module) error {
+			return manager.restoreMissingModuleContainer(ctx, row.ID)
+		}},
+		{"start hook sees an already active container", "created", "running", storage.ModuleStatusRunning, func(ctx context.Context, manager *Manager, row *storage.Module) error {
+			return manager.ensureModuleStarted(ctx, row)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			var inspects, mutations atomic.Int32
+			manager, store := newModuleReconcileFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet && r.Method != http.MethodHead {
+					mutations.Add(1)
+					w.WriteHeader(http.StatusTeapot)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.URL.Path == "/_ping":
+					w.Header().Set("Api-Version", "1.45")
+				case strings.HasSuffix(r.URL.Path, "/containers/json"):
+					_, _ = w.Write([]byte(`[{"Id":"` + id + `","State":"created"}]`))
+				case strings.HasSuffix(r.URL.Path, "/containers/"+id+"/json"):
+					state := tc.verified
+					if inspects.Add(1) == 1 {
+						state = tc.first
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"Id": id, "State": map[string]string{"Status": state},
+						"Config": map[string]any{"Image": bluemapsetup.ManagedWebappImage, "Labels": map[string]string{"carbon-panel.module.id": moduleID}},
+						"Mounts": []map[string]any{{"Type": "bind", "Source": docker.ManagedBlueMapWebSource(root), "Destination": "/app/web", "RW": true}},
+					})
+				default:
+					http.NotFound(w, r)
+				}
+			})
+			ctx := context.Background()
+			parent := &storage.Server{ID: serverID, Name: "seeded server", NodeID: "default", Status: storage.StatusRunning, DataPath: root}
+			if err := store.CreateServer(ctx, parent); err != nil {
+				t.Fatal(err)
+			}
+			row := &storage.Module{ID: moduleID, ServerID: serverID, TemplateID: "builtin-bluemap", Name: "BlueMap", NodeID: "default",
+				Status: storage.ModuleStatusCreating, ManagedBlueMapWebapp: storage.BlueMapWebappAwaitingContainer}
+			if err := store.CreateModule(ctx, row); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.adopt(ctx, manager, row); err != nil {
+				t.Fatalf("verified adoption failed or tried to start from stale status: %v", err)
+			}
+			got, err := store.GetModule(ctx, row.ID)
+			if err != nil || got.ContainerID != id || got.Status != tc.want || got.ManagedBlueMapWebapp != storage.BlueMapWebappReady {
+				t.Fatalf("stale state persisted over the verified state: %v, %v", got, err)
+			}
+			if inspects.Load() != 2 || mutations.Load() != 0 {
+				t.Fatalf("adoption used unexpected runtime operations: %d inspects, %d mutations", inspects.Load(), mutations.Load())
+			}
+		})
 	}
 }
 

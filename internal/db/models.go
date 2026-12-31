@@ -1074,6 +1074,9 @@ type Module struct {
 	// clears it for a stop. ClearModulePendingStart clears it once the start is
 	// finished, and RecordModuleStopped for a stop whose caller has left.
 	PendingStartContainerID string `json:"-" gorm:"column:pending_start_container_id"`
+	// ManagedBlueMapWebapp is server-owned install provenance. An empty value
+	// keeps the original template and renderer behavior for historical rows.
+	ManagedBlueMapWebapp string `json:"-" gorm:"column:managed_bluemap_webapp;not null;default:''"`
 
 	// Instance configuration (JSON - merged with template defaults)
 	Config          string `json:"config" gorm:"type:text"`
