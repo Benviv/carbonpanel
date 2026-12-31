@@ -97,7 +97,7 @@ func TestRecreateContainerGoesByTheContainersState(t *testing.T) {
 				mu.Lock()
 				defer mu.Unlock()
 				w.Header().Set("Content-Type", "application/json")
-				if call == tc.failAt && !(call == "start" && id == "original") {
+				if call == tc.failAt && (call != "start" || id != "original") {
 					stopped = stopped || call == "stop"
 					http.Error(w, `{"message":"refused"}`, http.StatusInternalServerError)
 					return
