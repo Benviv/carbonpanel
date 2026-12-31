@@ -230,6 +230,39 @@ func TestDockerObserverTellsAFrozenContainerApart(t *testing.T) {
 	}
 }
 
+// A frozen server whose backup was interrupted has its saves on, because a backup
+// sends it no save-off. The lock would keep it frozen: nothing wakes or starts a
+// server that an operation owns.
+func TestInterruptedBackupOfAFrozenServerIsReleasedAtStartup(t *testing.T) {
+	ctx := context.Background()
+	for name, recover := range map[string]func(*backupFixture, answerFunc) (Summary, error){
+		"by the first pass": func(f *backupFixture, frozen answerFunc) (Summary, error) {
+			return RecoverInterrupted(ctx, f.store, frozen, logger.New())
+		},
+		"by the second pass": func(f *backupFixture, frozen answerFunc) (Summary, error) {
+			return ResumeInterruptedBackups(ctx, f.store, frozen, f.saver(), logger.New())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newBackupFixture(t)
+			summary, err := recover(f, func() (Observed, error) {
+				o := f.observed("daemon-1", 1)
+				o.Running, o.Paused = false, true
+				return o, nil
+			})
+			if err != nil || summary.Recovered != 1 || len(summary.ReviewIDs) != 0 || f.saves != 0 {
+				t.Fatalf("summary = %+v, %v, save-on sent %d times; want it released without a command", summary, err, f.saves)
+			}
+			if err := f.store.AssertNoServerOperation(ctx, "server-1"); err != nil {
+				t.Fatalf("the server cannot be woken: %v", err)
+			}
+			if op := f.row(); !strings.Contains(op.LastError, "container frozen") {
+				t.Fatalf("LastError = %q, want the state", op.LastError)
+			}
+		})
+	}
+}
+
 func TestRetryBackupOutcomes(t *testing.T) {
 	stopped := func(o Observed) Observed { o.Running = false; return o }
 	for _, tc := range []struct {

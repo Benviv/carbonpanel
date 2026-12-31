@@ -169,7 +169,9 @@ type SaveResumer interface {
 // container is still running, then releases that lock. A failed save-on leaves
 // the lock in place. A stopped container is released without a command,
 // because the next boot starts with saves enabled and this pass must not
-// start the server. The summary's ReviewIDs are the backups that
+// start the server. A frozen container is released as well: a backup sends no
+// save-off to a frozen server, and the idle sweep freezes none that an operation
+// owns. Its lock would refuse every wake and start. The summary's ReviewIDs are the backups that
 // RetryInterruptedBackups can still finish.
 func ResumeInterruptedBackups(ctx context.Context, store Store, observer Observer, saves SaveResumer, log *logger.Logger) (Summary, error) {
 	ops, err := store.ListActiveServerOperations(ctx)
@@ -289,6 +291,8 @@ func describeObservation(observed Observed) string {
 		state = "container stopped"
 		if observed.Running {
 			state = "container running"
+		} else if observed.Paused {
+			state = "container frozen"
 		}
 		if observed.ContainerID != "" {
 			state = fmt.Sprintf("%s (%s)", state, shortID(observed.ContainerID))

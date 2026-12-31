@@ -17,7 +17,8 @@ sources:
   crash leaves the row active until startup recovery observes the server.
   Recovery of that backup says the archive was not finalized and that the
   backup can be run again. A stopped container is released without a command,
-  and the server is not started. A running container stays locked until save-on
+  and the server is not started. So is a frozen one at startup: a frozen server gets no save-off, the idle
+  freeze leaves a server with an active row alone, and the lock would refuse its wake. A running container stays locked until save-on
   succeeds. What startup could not settle is tried again every 15 seconds, or later after a slow try, but
   not while the server is frozen, in a transition or worked on by a task. Recovery of
   a restore, a delete, or a migration records the next action and keeps the lock:
@@ -35,8 +36,7 @@ sources:
   knock, and converges the row to stopped.
 - A frozen server with no active lock still auto-starts. A deeply asleep
   server still stays asleep across a panel restart.
-- A client `request_id` plus the action kind is idempotent for one server.
-  Completing a key does not run the mutation again. A failure needs a new key.
+- A client `request_id` plus the action kind is idempotent for one server. Completing a key does not run the mutation again. A failure needs a new key.
 - Do not release a lock when the container state cannot be read; retry when the daemon returns.
   `RetryReview` releases only if the binding is unchanged since the answer, compared in the same update.
   If another remote node or endpoint generation answers `RetryReview`, release only on the known daemon ID, or on any if none is known.

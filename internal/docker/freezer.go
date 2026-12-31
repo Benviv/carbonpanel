@@ -193,12 +193,20 @@ func (m *HibernationManager) CheckIdleServers(ctx context.Context) error {
 	return m.runner.Check(ctx)
 }
 
-// HibernateServer freezes a server container using cgroup freezer and updates status
+// HibernateServer freezes a server container using cgroup freezer and updates status.
+// It refuses a server that an operation still owns. WakeServer refuses one as
+// well, so it could not be woken again, and after an interrupted backup its world
+// saves can still be off.
 func (m *HibernationManager) HibernateServer(ctx context.Context, serverID string) error {
 	if !m.tryBeginTransition(serverID, "hibernate") {
 		return fmt.Errorf("hibernate already in flight for server %s", serverID)
 	}
 	defer m.endTransition(serverID)
+	if err := refuseActiveOperation(ctx, m.store, serverID); err != nil {
+		// The idle sweep tries again after another idle timeout.
+		m.idle.RecordActivity(serverID)
+		return err
+	}
 	return m.hibernateServer(ctx, serverID)
 }
 

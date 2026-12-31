@@ -223,6 +223,34 @@ func TestHibernationManager_HibernateAndWake(t *testing.T) {
 	assert.Equal(t, "srv-1", wokenServer)
 }
 
+// ownedFreezerStore is a store in which an operation owns every server.
+type ownedFreezerStore struct{ *mockFreezerStore }
+
+func (ownedFreezerStore) AssertNoServerOperation(context.Context, string) error {
+	return db.ErrServerOperationActive
+}
+
+// A server that an operation owns cannot be woken, so the idle sweep must not
+// freeze it. PauseServer checks this itself and then records its own operation.
+func TestHibernationManager_LeavesAServerThatAnOperationOwns(t *testing.T) {
+	ctx := context.Background()
+	freezer := newMockFreezer()
+	store := newMockFreezerStore()
+	store.servers["srv-1"] = &db.Server{ID: "srv-1", Name: "Survival", ContainerID: "cnt-1", Status: db.StatusRunning, AutoHibernate: true, IdleTimeoutMinutes: 5}
+	owned := NewHibernationManager(freezer, ownedFreezerStore{store}, nil)
+
+	require.ErrorIs(t, owned.HibernateServer(ctx, "srv-1"), db.ErrServerOperationActive)
+	owned.idle.markIdleSince("srv-1", time.Now().Add(-time.Hour))
+	require.NoError(t, owned.CheckIdleServers(ctx))
+	require.Empty(t, freezer.pauseCalls)
+	require.Equal(t, db.StatusRunning, store.servers["srv-1"].Status)
+	_, tracked := owned.idle.idleFor("srv-1", time.Now())
+	require.False(t, tracked, "the next try comes after another idle timeout")
+
+	require.NoError(t, owned.HibernateServerHeld(ctx, "srv-1"))
+	require.Equal(t, db.StatusPaused, store.servers["srv-1"].Status)
+}
+
 func TestHibernationManager_CheckIdleServers(t *testing.T) {
 	ctx := context.Background()
 	freezer := newMockFreezer()
