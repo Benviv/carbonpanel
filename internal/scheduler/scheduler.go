@@ -2721,7 +2721,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			if err := writeRefusedModpack(cacheDir, task.ID, remoteHash); err != nil && !errors.Is(err, os.ErrNotExist) {
 				s.log.Warn("ModpackTask %s: the commit that was not copied may read as up to date: %v", task.Name, err)
 			}
-			return out, syncErr
+			// The error is in the output as well, here and below, because the record of a
+			// run that timed out or was cancelled says only that in place of its error.
+			return strings.TrimPrefix(fmt.Sprintf("%s\n%v", out, syncErr), "\n"), syncErr
 		}
 		// A run that stages reads this, after the task is switched to that, and a
 		// run that finds an old record of a copy that did not happen.
@@ -2786,7 +2788,7 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 					return notMade, nil
 				}
 				if bootErr := s.verifyBootAfterUpdate(ctx, server, task, cfg, createdSnapshot); bootErr != nil {
-					return fmt.Sprintf("%s\n%s", updateSummary, restartOut), bootErr
+					return fmt.Sprintf("%s\n%s\n%v", updateSummary, restartOut, bootErr), bootErr
 				}
 				return fmt.Sprintf("%s\n%s", updateSummary, restartOut), nil
 			}
@@ -2804,7 +2806,7 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 				return notMade, nil
 			}
 			if bootErr := s.verifyBootAfterUpdate(ctx, server, task, cfg, createdSnapshot); bootErr != nil {
-				return fmt.Sprintf("%s\n%s", updateSummary, restartOut), bootErr
+				return fmt.Sprintf("%s\n%s\n%v", updateSummary, restartOut, bootErr), bootErr
 			}
 			return fmt.Sprintf("%s\n%s", updateSummary, restartOut), nil
 		} else {

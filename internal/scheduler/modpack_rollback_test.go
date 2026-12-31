@@ -7,7 +7,9 @@ package scheduler
 
 import (
 	"context"
+	"net"
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/athNdev/carbon-panel/internal/command"
@@ -118,4 +120,95 @@ func TestModpackUpdate_RollbackThatIsMadeIsNotSaidToHaveFailed(t *testing.T) {
 	require.NotContains(t, failed.Error, "rollback")
 	require.False(t, f.logged(rollbackLogged))
 	require.NoDirExists(t, f.cacheDir)
+}
+
+// endedContext ends when the test says so, with the error that it is given.
+type endedContext struct {
+	context.Context
+	once sync.Once
+	done chan struct{}
+	err  error
+}
+
+func (c *endedContext) end() { c.once.Do(func() { close(c.done) }) }
+
+func (c *endedContext) Done() <-chan struct{} { return c.done }
+
+func (c *endedContext) Err() error {
+	select {
+	case <-c.done:
+		return c.err
+	default:
+		return nil
+	}
+}
+
+// The record of a run that timed out or was cancelled says so in place of the
+// error. The output still says that the rollback failed.
+func TestModpackUpdate_RollbackThatFailsIsSaidByARunThatEnded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ends   error
+		status storage.ExecutionStatus
+		says   string
+	}{
+		"timed out": {context.DeadlineExceeded, storage.ExecutionStatusTimeout, "execution timed out"},
+		"cancelled": {context.Canceled, storage.ExecutionStatusCancelled, "execution cancelled"},
+	} {
+		// ended runs the task and returns the output of its record.
+		ended := func(t *testing.T, f *modpackStageFixture, task *storage.ScheduledTask, ctx context.Context) string {
+			t.Helper()
+			execution, _ := f.s.executeTask(ctx, task, "scheduled", 0, nil)
+			require.NotNil(t, execution)
+			saved, err := f.store.GetTaskExecution(context.Background(), execution.ID)
+			require.NoError(t, err)
+			require.Equal(t, tc.status, saved.Status, saved.Output)
+			require.Equal(t, tc.says, saved.Error)
+			require.True(t, f.logged(rollbackLogged))
+			return saved.Output
+		}
+
+		t.Run(name+" in the copy", func(t *testing.T) {
+			f := newModpackStageFixture(t)
+			f.loseSnapshots()
+			task := f.copyTask("git-modpack-rollback", "main", true)
+			f.run(task, storage.ExecutionStatusCompleted, []string{})
+			f.push(`{"version": "1.1.0"}`)
+			f.inTheWay()
+			ctx := &endedContext{Context: context.Background(), done: make(chan struct{}), err: tc.ends}
+			// The rollback begins with a read of the snapshot.
+			require.NoError(t, f.store.DB().Callback().Query().Before("gorm:query").Register("test:end_run", func(tx *gorm.DB) {
+				if _, one := tx.Statement.Dest.(*storage.ServerSnapshot); one {
+					ctx.end()
+					<-tx.Statement.Context.Done()
+				}
+			}))
+
+			require.Regexp(t, `failed to copy modpack files: .*`+rollbackFailedToo+`failed to get snapshot `, ended(t, f, task, ctx))
+		})
+
+		for warned, seconds := range map[string]int{"": 0, " with a warning": 1} {
+			t.Run(name+" in the boot check after a restart"+warned, func(t *testing.T) {
+				f := newOwedRestartFixture(t)
+				f.snapshots()
+				ctx := &endedContext{Context: context.Background(), done: make(chan struct{}), err: tc.ends}
+				// The boot check is the first to connect to the server's port.
+				port, err := net.Listen("tcp", "127.0.0.1:0")
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = port.Close() })
+				go func() {
+					if conn, err := port.Accept(); err == nil {
+						ctx.end()
+						_ = conn.Close()
+					}
+				}()
+				f.set(map[string]any{"port": port.Addr().(*net.TCPAddr).Port})
+				task := f.configure(f.task("git-modpack-rollback"), ModpackUpdateTaskConfig{
+					RestartImmediately: true, GracefulCountdownSeconds: seconds, AutoRollbackOnFailure: true, BootGateTimeoutSecs: 60,
+				})
+
+				require.Regexp(t, `\nserver restarted successfully\nserver failed boot verification after update: `+tc.ends.Error()+rollbackFailedToo+`failed to get snapshot `, ended(t, f.modpackStageFixture, task, ctx))
+				require.Equal(t, []string{"stop", "start"}, f.docker.asked())
+			})
+		}
+	}
 }
