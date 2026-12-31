@@ -500,13 +500,12 @@ func (p *ClientPool) checkNode(ctx, callerCtx context.Context, nodeID string) (b
 		// Only the managed health reports own this node's status and daemon pin.
 		return false, errManagedAgentEndpoint
 	}
-	cli, err := p.GetClientStrict(nodeID)
+	cli, err := p.GetClientStrictContext(ctx, nodeID)
 	if errors.Is(err, errManagedAgentEndpoint) {
 		return false, err
 	}
 	if err != nil {
-		node.Status = models.NodeStatusOffline
-		_ = p.store.RecordNodeCheck(ctx, node)
+		p.saveNoAnswer(ctx, callerCtx, node)
 		return false, fmt.Errorf("failed to get client for node %s: %w", nodeID, err)
 	}
 

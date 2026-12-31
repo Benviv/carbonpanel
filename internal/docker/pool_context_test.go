@@ -72,8 +72,8 @@ func TestContainerNetworkRepairUsesOperationContext(t *testing.T) {
 }
 
 func TestColdNodeResolutionCancelsDuringVersionNegotiation(t *testing.T) {
-	for _, throughStorage := range []bool{false, true} {
-		t.Run(map[bool]string{false: "pool", true: "storage transport"}[throughStorage], func(t *testing.T) {
+	for _, path := range []string{"pool", "storage transport", "node ping"} {
+		t.Run(path, func(t *testing.T) {
 			entered := make(chan struct{})
 			var once sync.Once
 			var otherCalls atomic.Int32
@@ -96,9 +96,12 @@ func TestColdNodeResolutionCancelsDuringVersionNegotiation(t *testing.T) {
 			dataRoot := t.TempDir()
 			go func() {
 				var err error
-				if throughStorage {
+				switch path {
+				case "storage transport":
 					_, err = NewStorageTransport(pool, logger.New(), "fixture-worker").Open(ctx, nodestorage.NodeInfo{ID: "remote", Name: "Remote", StorageRoot: "/remote-world"}, dataRoot)
-				} else {
+				case "node ping":
+					_, err = pool.PingNode(ctx, "remote")
+				default:
 					_, err = pool.GetClientStrictContext(ctx, "remote")
 				}
 				done <- err
@@ -125,6 +128,68 @@ func TestColdNodeResolutionCancelsDuringVersionNegotiation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// slowFirstNodeCheckStore leaves part of the real scheduler budget for cold
+// Docker negotiation, using SQLite to persist and read back the observation.
+type slowFirstNodeCheckStore struct {
+	*models.Store
+	once sync.Once
+}
+
+func (s *slowFirstNodeCheckStore) GetNode(ctx context.Context, nodeID string) (*models.Node, error) {
+	s.once.Do(func() {
+		if deadline, ok := ctx.Deadline(); ok {
+			timer := time.NewTimer(time.Until(deadline) - 600*time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+			case <-timer.C:
+			}
+		}
+	})
+	return s.Store.GetNode(ctx, nodeID)
+}
+
+func TestScheduledColdNodeCheckUsesItsTimeout(t *testing.T) {
+	for _, key := range []string{"DOCKER_HOST", "DOCKER_API_VERSION", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH"} {
+		t.Setenv(key, "")
+	}
+	ctx := t.Context()
+	store := newNodeDB(t)
+	var negotiated atomic.Bool
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/_ping" {
+			t.Errorf("unexpected request after cold Docker negotiation: %s", r.URL.Path)
+			http.Error(w, "unexpected Docker request", http.StatusBadRequest)
+			return
+		}
+		negotiated.Store(true)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(api.Close)
+	heartbeat := time.Now().UTC().Add(-time.Minute)
+	node := &models.Node{ID: "scheduled", Name: "Scheduled", Host: fakeDockerHost(t, api), Enabled: true,
+		Status: models.NodeStatusOnline, LastHeartbeat: &heartbeat, DaemonID: "previous-daemon"}
+	if err := store.CreateNode(ctx, node); err != nil {
+		t.Fatal(err)
+	}
+	pool := NewClientPool(&slowFirstNodeCheckStore{Store: store}, nil, logger.New())
+	t.Cleanup(func() { _ = pool.Close() })
+	started := time.Now()
+	pool.checkAllNodes(ctx)
+	elapsed := time.Since(started)
+	if !negotiated.Load() || elapsed > 6500*time.Millisecond {
+		t.Fatalf("scheduler did not bound cold Docker negotiation: negotiated=%v elapsed=%v", negotiated.Load(), elapsed)
+	}
+	got, err := store.GetNode(ctx, node.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != models.NodeStatusOffline || got.DaemonID != node.DaemonID || got.LastHeartbeat == nil || !heartbeat.Equal(*got.LastHeartbeat) {
+		t.Fatalf("periodic timeout persisted status=%s daemon=%q heartbeat=%v", got.Status, got.DaemonID, got.LastHeartbeat)
+	}
+	t.Logf("scheduled cold negotiation ended in %v with Offline and the previous daemon ID and heartbeat", elapsed)
 }
 
 func TestStorageAllocationChecksTheResolvedDockerEndpoint(t *testing.T) {
