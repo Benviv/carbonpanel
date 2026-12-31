@@ -87,6 +87,11 @@ const (
 	// NewAPIClient. Kept short so a client built for an unresponsive node adds
 	// little latency before the caller's own bounded request runs.
 	negotiationTimeout = 3 * time.Second
+
+	// recreateRestoreTimeout bounds each step that puts the old container back
+	// after a failed recreation, or that removes the container that is not kept.
+	// These steps go on when the caller has left.
+	recreateRestoreTimeout = 90 * time.Second
 )
 
 // boundedCall applies defaultAPITimeout to ctx unless the caller already
@@ -1995,6 +2000,19 @@ func (c *Client) RecreateContainer(ctx context.Context, oldContainerID string, s
 		return result, recreatePreflightError("resolve image", err)
 	}
 
+	// restart starts the old container again if it was up. Its caller may have
+	// left while it stopped, and must not leave the server down.
+	restart := func() {
+		if !result.WasRunning {
+			return
+		}
+		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recreateRestoreTimeout)
+		defer cancel()
+		if serr := c.StartContainer(restoreCtx, oldContainerID); serr != nil {
+			c.log.Error("Failed to restart restored container %s: %v", oldContainerID, serr)
+		}
+	}
+
 	// rollback restores the retained old container's name and run state. It is
 	// a no-op until the old container has been retained.
 	rollback := func() {}
@@ -2020,13 +2038,17 @@ func (c *Client) RecreateContainer(ctx context.Context, oldContainerID string, s
 				// reconciliation. Nothing has been mutated yet.
 				return result, recreatePreflightError("inspect old container", errors.New("status is unknown"))
 			}
-			if status == models.StatusRunning || status == models.StatusUnhealthy || status == models.StatusPaused {
-				// A paused container cannot be retained reliably until
-				// StopContainer unpauses it. Preserve paused intent as
-				// not-running: its replacement should remain stopped rather
-				// than unexpectedly start.
-				result.WasRunning = status == models.StatusRunning || status == models.StatusUnhealthy
+			if status != models.StatusStopped {
+				// Every other known state is up, also one that is still starting
+				// or that Docker is restarting. A paused container cannot be
+				// retained reliably until StopContainer unpauses it. Preserve
+				// paused intent as not-running: its replacement should remain
+				// stopped rather than unexpectedly start.
+				result.WasRunning = status != models.StatusPaused
 				if _, err := c.StopContainer(ctx, oldContainerID); err != nil {
+					// It can have stopped all the same: Docker refuses to kill
+					// one that has just exited.
+					restart()
 					// The original container remains the only known identity
 					// when stop fails. Return it so callers do not drop a
 					// still-live container reference while recording the error.
@@ -2042,17 +2064,16 @@ func (c *Client) RecreateContainer(ctx context.Context, oldContainerID string, s
 				restoreName = fmt.Sprintf("carbon-panel-server-%s", server.ID)
 			}
 			if _, err := c.docker.ContainerRename(ctx, oldContainerID, client.ContainerRenameOptions{NewName: retainedContainerName(server.ID)}); err != nil {
+				restart()
 				return result, fmt.Errorf("failed to retain old container: %w", err)
 			}
 			rollback = func() {
-				if _, rerr := c.docker.ContainerRename(ctx, oldContainerID, client.ContainerRenameOptions{NewName: restoreName}); rerr != nil {
+				renameCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recreateRestoreTimeout)
+				defer cancel()
+				if _, rerr := c.docker.ContainerRename(renameCtx, oldContainerID, client.ContainerRenameOptions{NewName: restoreName}); rerr != nil {
 					c.log.Error("Failed to restore name of retained container %s: %v", oldContainerID, rerr)
 				}
-				if result.WasRunning {
-					if serr := c.StartContainer(ctx, oldContainerID); serr != nil {
-						c.log.Error("Failed to restart restored container %s: %v", oldContainerID, serr)
-					}
-				}
+				restart()
 			}
 		}
 	}
@@ -2064,12 +2085,23 @@ func (c *Client) RecreateContainer(ctx context.Context, oldContainerID string, s
 		return result, fmt.Errorf("failed to create container: %w", err)
 	}
 
+	// remove removes the container that is not kept, also when the caller has left.
+	remove := func(containerID string) error {
+		removeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recreateRestoreTimeout)
+		defer cancel()
+		_, rmErr := c.docker.ContainerRemove(removeCtx, containerID, client.ContainerRemoveOptions{Force: true})
+		if errdefs.IsNotFound(rmErr) {
+			return nil
+		}
+		return rmErr
+	}
+
 	// Start if it was running before
 	if result.WasRunning {
 		if err := c.StartContainer(ctx, newContainerID); err != nil {
 			// The replacement is unusable; roll back to the retained old
 			// identity instead of leaving a half-started container tracked.
-			if _, rmErr := c.docker.ContainerRemove(ctx, newContainerID, client.ContainerRemoveOptions{Force: true}); rmErr != nil && !errdefs.IsNotFound(rmErr) {
+			if rmErr := remove(newContainerID); rmErr != nil {
 				result.NewContainerID = newContainerID
 				return result, fmt.Errorf("failed to start new container: %w (removing the replacement also failed: %v; track the replacement identity)", err, rmErr)
 			}
@@ -2087,7 +2119,7 @@ func (c *Client) RecreateContainer(ctx context.Context, oldContainerID string, s
 	// removal keeps migrated log subscribers intact. A retained container
 	// that cannot be cleaned up is recoverable state, not data loss.
 	if oldContainerID != "" {
-		if _, rmErr := c.docker.ContainerRemove(ctx, oldContainerID, client.ContainerRemoveOptions{Force: true}); rmErr != nil && !errdefs.IsNotFound(rmErr) {
+		if rmErr := remove(oldContainerID); rmErr != nil {
 			c.log.Warn("Retained replaced container %s could not be cleaned up: %v", oldContainerID, rmErr)
 		}
 	}

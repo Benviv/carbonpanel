@@ -489,6 +489,42 @@ func TestBindStagesPublishesAndRestarts(t *testing.T) {
 	}
 }
 
+type quiesceSender struct{}
+
+func (quiesceSender) SendCommand(context.Context, string, string) (string, error) { return "", nil }
+
+// TestBindRecordsTheStopOfAnUnhealthyServer: a bind stops the server before it
+// swaps the world, so a server whose world was not flushed first is still
+// recorded as stopped.
+func TestBindRecordsTheStopOfAnUnhealthyServer(t *testing.T) {
+	for status, want := range map[storage.ServerStatus]string{
+		storage.StatusUnhealthy: "verified stopped",
+		storage.StatusRunning:   "verified quiesced",
+	} {
+		t.Run(string(status), func(t *testing.T) {
+			ctx := context.Background()
+			store := newWorldTestStore(t)
+			server, rev, _, libraryRoot := seedMultiFamilyFixture(t, store, []string{"world"})
+			server.Status, server.ContainerID = status, "c-1"
+			if err := store.UpdateServer(ctx, server); err != nil {
+				t.Fatal(err)
+			}
+			lifecycle := &fakeLifecycle{running: true}
+			binder := NewBinder(store, logger.New(), nodestorage.NewResolver(nil), quiesceSender{}, lifecycle, libraryRoot)
+			result, err := binder.Bind(ctx, BindRequest{
+				ServerID: server.ID, LevelName: "world", RevisionID: rev.ID, Window: "now",
+				NodeID: "local", Generation: 1, RequestID: "req-1",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if lifecycle.stops != 1 || result.Binding == nil || result.Binding.Consistency != want {
+				t.Fatalf("stops = %d, binding = %+v; want one stop, recorded as %s", lifecycle.stops, result.Binding, want)
+			}
+		})
+	}
+}
+
 func TestBindCancellationBeforeMutationCreatesNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	store := newWorldTestStore(t)

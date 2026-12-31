@@ -637,8 +637,9 @@ func (b *Binder) publish(ctx context.Context, acc nodestorage.Accessor, server *
 	// Quiesce BEFORE stopping the server: save-off/save-all flush need a live
 	// JVM. Resuming saves while it is still running avoids leaving a stopped
 	// server with saves off, and the flush is already on disk when we stop.
+	// A server that takes no commands is only stopped, and recorded as that.
 	consistency := snapshot.ConsistencyVerifiedStopped
-	if wasRunning && b.sender != nil {
+	if wasRunning && b.sender != nil && server.Status == storage.StatusRunning {
 		resume, level := snapshot.QuiesceWorld(ctx, b.sender, b.log, server)
 		consistency = level
 		if err := resume(); err != nil && b.log != nil {
