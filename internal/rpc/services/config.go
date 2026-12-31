@@ -166,20 +166,32 @@ func (s *ConfigService) UpdateServerConfig(ctx context.Context, req *connect.Req
 		return nil, err
 	}
 
-	// Get existing config
-	config, err := s.liveServerConfig(ctx, msg.ServerId)
-	if err != nil {
+	// Report a config that cannot be read as that, before anything is written.
+	if _, err := s.liveServerConfig(ctx, msg.ServerId); err != nil {
 		return nil, err
 	}
 
-	// Apply updates w/ reflection
-	if err := applyConfigUpdates(config, msg.Updates); err != nil {
-		s.log.Error("Failed to apply config updates: %v", err)
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
-	}
-
-	// Save updated config
-	if err := s.store.SaveServerConfig(ctx, config); err != nil {
+	// Apply the updates to the config as it is now, not to an earlier read.
+	// Take the server from the same moment, so that a recreation does not mix
+	// an earlier server with a later config.
+	var config *storage.ServerConfig
+	var updateErr error
+	if err := s.store.Transaction(ctx, func(tx *storage.Store) error {
+		var err error
+		config, err = tx.ChangeServerConfig(ctx, msg.ServerId, func(config *storage.ServerConfig) error {
+			updateErr = applyConfigUpdates(config, msg.Updates)
+			return updateErr
+		})
+		if err != nil {
+			return err
+		}
+		server, err = tx.GetServer(ctx, msg.ServerId)
+		return err
+	}); err != nil {
+		if updateErr != nil {
+			s.log.Error("Failed to apply config updates: %v", updateErr)
+			return nil, connect.NewError(connect.CodeInvalidArgument, updateErr)
+		}
 		s.log.Error("Failed to save server config: %v", err)
 		if errors.Is(err, storage.ErrStagedModVersionChange) {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err)

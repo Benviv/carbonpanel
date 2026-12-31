@@ -192,6 +192,160 @@ func TestScheduledColdNodeCheckUsesItsTimeout(t *testing.T) {
 	t.Logf("scheduled cold negotiation ended in %v with Offline and the previous daemon ID and heartbeat", elapsed)
 }
 
+func TestColdNodeResolutionRefusesUnexpectedDaemonBeforeNetworkSetup(t *testing.T) {
+	var identityReads atomic.Int32
+	networkCreated := make(chan int32, 1)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/_ping":
+			w.Header().Set("Api-Version", "1.45")
+			w.Header().Set("Ostype", "linux")
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/info"):
+			identityReads.Add(1)
+			_, _ = w.Write([]byte(`{"ID":"unexpected-engine"}`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/networks"):
+			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/networks/create"):
+			networkCreated <- identityReads.Load()
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"Id":"test-network"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer api.Close()
+	ctx := t.Context()
+	store := newNodeDB(t)
+	node := &models.Node{ID: "remote", Name: "Remote", Host: fakeDockerHost(t, api), DaemonID: "expected-engine"}
+	if err := store.CreateNode(ctx, node); err != nil {
+		t.Fatal(err)
+	}
+	pool := NewClientPool(store, nil, logger.New())
+	defer func() { _ = pool.Close() }()
+	cli, err := pool.GetClientStrictContext(ctx, node.ID)
+	if cli != nil || !errors.Is(err, ErrDaemonIdentity) {
+		select {
+		case <-networkCreated:
+			t.Fatalf("cold resolution returned %v and requested network creation on the unverified endpoint", err)
+		case <-time.After(time.Second):
+			t.Fatalf("cold resolution should refuse the unexpected daemon: client=%t err=%v", cli != nil, err)
+		}
+	}
+	if identityReads.Load() != 1 || len(networkCreated) != 0 {
+		t.Fatalf("expected one identity read and no network creation: reads=%d creates=%d", identityReads.Load(), len(networkCreated))
+	}
+	stored, err := store.GetNode(ctx, node.ID)
+	if err != nil || stored.DaemonID != node.DaemonID {
+		t.Fatalf("identity refusal changed the accepted pin: node=%+v err=%v", stored, err)
+	}
+	stored.DaemonID = "unexpected-engine"
+	if err := store.UpdateNode(ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	if cli, err := pool.GetClientStrictContext(ctx, node.ID); err != nil || cli == nil {
+		t.Fatalf("client did not accept the newly recorded daemon: %v", err)
+	}
+	select {
+	case reads := <-networkCreated:
+		if reads != 2 {
+			t.Fatal("reconfigured daemon started network setup without a new identity read")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("network setup did not run after the daemon matched the new pin")
+	}
+}
+
+func TestColdNodeResolutionHonorsCancellationWhileReadingDaemonIdentity(t *testing.T) {
+	for _, path := range []string{"strict resolution", "node ping", "scheduled check"} {
+		t.Run(path, func(t *testing.T) {
+			readingIdentity := make(chan struct{})
+			var startIdentity sync.Once
+			var networkCalls atomic.Int32
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/_ping":
+					w.Header().Set("Api-Version", "1.45")
+					w.Header().Set("Ostype", "linux")
+				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/info"):
+					startIdentity.Do(func() { close(readingIdentity) })
+					<-r.Context().Done()
+				default:
+					networkCalls.Add(1)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer api.Close()
+			store := newNodeDB(t)
+			heartbeat := time.Now().UTC().Add(-time.Minute)
+			node := &models.Node{
+				ID: "remote", Name: "Remote", Host: fakeDockerHost(t, api), Enabled: true,
+				DaemonID: "expected-engine", Status: models.NodeStatusOnline, LastHeartbeat: &heartbeat,
+			}
+			if err := store.CreateNode(t.Context(), node); err != nil {
+				t.Fatal(err)
+			}
+			var nodeStore NodeStore = store
+			if path == "scheduled check" {
+				nodeStore = &slowFirstNodeCheckStore{Store: store}
+			}
+			pool := NewClientPool(nodeStore, nil, logger.New())
+			defer func() { _ = pool.Close() }()
+			wantStatus := models.NodeStatusOnline
+			if path == "scheduled check" {
+				started := time.Now()
+				pool.checkAllNodes(t.Context())
+				elapsed := time.Since(started)
+				select {
+				case <-readingIdentity:
+				default:
+					t.Fatal("scheduled check never reached the pinned identity request")
+				}
+				if elapsed > 6500*time.Millisecond {
+					t.Fatalf("identity request outlasted the scheduled deadline: %v", elapsed)
+				}
+				wantStatus = models.NodeStatusOffline
+				t.Logf("scheduled identity lookup finished in %v", elapsed)
+			} else {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				done := make(chan error, 1)
+				go func() {
+					if path == "node ping" {
+						_, err := pool.PingNode(ctx, node.ID)
+						done <- err
+						return
+					}
+					_, err := pool.GetClientStrictContext(ctx, node.ID)
+					done <- err
+				}()
+				select {
+				case <-readingIdentity:
+				case <-time.After(time.Second):
+					t.Fatal("cold lookup did not start checking the daemon ID")
+				}
+				cancel()
+				select {
+				case err := <-done:
+					if !errors.Is(err, context.Canceled) {
+						t.Fatalf("canceled identity read returned %v", err)
+					}
+				case <-time.After(time.Second):
+					t.Fatal("daemon identity lookup ignored cancellation")
+				}
+			}
+			if networkCalls.Load() != 0 {
+				t.Fatalf("unconfirmed identity triggered %d network calls", networkCalls.Load())
+			}
+			stored, err := store.GetNode(t.Context(), node.ID)
+			if err != nil || stored.Status != wantStatus || stored.DaemonID != node.DaemonID ||
+				stored.LastHeartbeat == nil || !heartbeat.Equal(*stored.LastHeartbeat) {
+				t.Fatalf("identity deadline persisted unexpected state: node=%+v err=%v", stored, err)
+			}
+		})
+	}
+}
+
 func TestStorageAllocationChecksTheResolvedDockerEndpoint(t *testing.T) {
 	var workerCreates atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
