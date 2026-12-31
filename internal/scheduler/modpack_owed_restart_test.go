@@ -160,6 +160,63 @@ func (f *owedRestartFixture) owing(name string) *storage.ScheduledTask {
 	return f.reload(task)
 }
 
+// holdRecord makes Git wait with the record of a commit that a run of the task
+// copied, until the test has seen that the record is about to be written. It
+// returns a func that gives the time at which the test saw that. A time that the
+// run took before the record is not later than it, and one that the run took
+// after the record is later.
+func (f *owedRestartFixture) holdRecord(task *storage.ScheduledTask) (began func() time.Time) {
+	f.t.Helper()
+	dir := filepath.ToSlash(f.t.TempDir())
+	about, hold := dir+"/about", dir+"/hold"
+	require.NoError(f.t, os.WriteFile(hold, nil, 0o600))
+	// Git runs this once it holds the refs of an update and before it writes them.
+	// The update fails when nothing lets the record go on.
+	hook := fmt.Sprintf(`#!/bin/sh
+[ "$1" = prepared ] || exit 0
+while read -r old new ref; do
+	case "$ref $new" in
+	"%s "*[!0]*)
+		: >'%s'
+		n=0
+		while [ -e '%s' ]; do
+			[ "$n" -lt 6000 ] || exit 1
+			sleep 0.02
+			n=$((n + 1))
+		done
+		;;
+	esac
+done
+`, deliveredModpackRef(task.ID), about, hold)
+	require.NoError(f.t, os.WriteFile(dir+"/reference-transaction", []byte(hook), 0o700))
+	f.t.Setenv("GIT_CONFIG_COUNT", "1")
+	f.t.Setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
+	f.t.Setenv("GIT_CONFIG_VALUE_0", dir)
+
+	over, seen := make(chan struct{}), make(chan time.Time, 1)
+	go func() {
+		var at time.Time
+		for last := false; at.IsZero() && !last; time.Sleep(time.Millisecond) {
+			select {
+			case <-over:
+				last = true
+			default:
+			}
+			if _, err := os.Stat(about); err == nil {
+				at = time.Now()
+			}
+		}
+		if err := os.Remove(hold); err != nil {
+			f.t.Errorf("the record of the copied commit stays held: %v", err)
+		}
+		seen <- at
+	}()
+	return func() time.Time {
+		close(over)
+		return <-seen
+	}
+}
+
 func (f *owedRestartFixture) reload(task *storage.ScheduledTask) *storage.ScheduledTask {
 	f.t.Helper()
 	saved, err := f.store.GetScheduledTask(context.Background(), task.ID)
@@ -248,14 +305,21 @@ func (f *owedRestartFixture) failRows(update bool, table string) (on func(), off
 func TestModpackRunMakesTheRestartThatAnEarlierRunPutOff(t *testing.T) {
 	f := newOwedRestartFixture(t)
 	before := time.Now()
-	task := f.owing("git-modpack-window")
+	task := f.configure(f.task("git-modpack-window"), ModpackUpdateTaskConfig{MaintenanceWindowCron: dailyAt(time.Now().Add(4 * time.Hour))})
+	recordBegan := f.holdRecord(task)
+	execution := f.run(task, storage.ExecutionStatusCompleted, []string{})
+	require.Contains(t, execution.Output, "server restart deferred to scheduled maintenance")
+	require.Empty(t, f.docker.asked())
+	task = f.reload(task)
 	require.NotNil(t, task.RestartOwedSince)
 	require.False(t, task.RestartOwedSince.Before(before.Truncate(time.Second)))
 	// It is the time at which the copy ended. The run records the commit after it has
-	// let go of the server, and a restart from then on settles the owed one.
-	recorded, err := os.Stat(filepath.Join(f.cacheDir, ".git", filepath.FromSlash(deliveredModpackRef(task.ID))))
-	require.NoError(t, err)
-	require.True(t, task.RestartOwedSince.Before(recorded.ModTime()))
+	// let go of the server, and a restart from then on settles the owed one. The
+	// two times are from one clock: the time of the record's file can lag it.
+	began := recordBegan()
+	require.False(t, began.IsZero(), "Git did not hold the record of the copied commit")
+	require.False(t, task.RestartOwedSince.After(began))
+	require.FileExists(t, filepath.Join(f.cacheDir, ".git", filepath.FromSlash(deliveredModpackRef(task.ID))))
 
 	// While the window is shut the restart stays owed.
 	f.upToDate(task)
