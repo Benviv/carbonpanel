@@ -133,6 +133,25 @@ func (s *Store) CreateServer(ctx context.Context, server *Server) error {
 	return s.SyncServerConfigWithServer(ctx, server)
 }
 
+// CreateOnNode runs create in a transaction that holds the row of the node, so
+// that DeleteNode comes before all of it or after all of it. It returns
+// ErrNodeNotFound, and creates nothing, if the node was deleted before. A local
+// alias needs no node row.
+func (s *Store) CreateOnNode(ctx context.Context, nodeID string, create func(*Store) error) error {
+	return s.Transaction(ctx, func(tx *Store) error {
+		// A write that changes nothing takes SQLite's writer lock before create
+		// reads anything.
+		held := tx.db.Model(&Node{}).Where("id = ?", nodeID).UpdateColumn("id", gorm.Expr("id"))
+		if held.Error != nil {
+			return held.Error
+		}
+		if held.RowsAffected == 0 && !nodestorage.IsLegacyLocalNodeID(nodeID) {
+			return fmt.Errorf("%w: %s was deleted", ErrNodeNotFound, nodeID)
+		}
+		return create(tx)
+	})
+}
+
 // ErrServerNameInUse is returned when creation from an archive would obscure an
 // existing server that has the same display name.
 var ErrServerNameInUse = errors.New("a server already uses that name")
@@ -495,21 +514,21 @@ func (s *Store) SaveSyncedServerConfig(ctx context.Context, config *ServerConfig
 
 // UpdateServerConfigMemory updates memory settings in ServerConfig
 func (s *Store) UpdateServerConfigMemory(ctx context.Context, serverID string, memory int) error {
-	config, err := s.GetServerConfig(ctx, serverID)
-	if err != nil {
+	if _, err := s.GetServerConfig(ctx, serverID); err != nil {
 		return err
 	}
+	_, err := s.ChangeServerConfig(ctx, serverID, func(config *ServerConfig) error {
+		// Update memory and max memory dynamically with headroom (MINE-4)
+		alloc := utils.CalculateMemoryAllocation(memory)
+		config.MaxMemory = &alloc.MaxMemoryStr
+		config.InitMemory = &alloc.InitMemoryStr
 
-	// Update memory and max memory dynamically with headroom (MINE-4)
-	alloc := utils.CalculateMemoryAllocation(memory)
-	config.MaxMemory = &alloc.MaxMemoryStr
-	config.InitMemory = &alloc.InitMemoryStr
-
-	if config.Memory != nil {
-		config.Memory = &alloc.MaxMemoryStr
-	}
-
-	return s.SaveServerConfig(ctx, config)
+		if config.Memory != nil {
+			config.Memory = &alloc.MaxMemoryStr
+		}
+		return nil
+	})
+	return err
 }
 
 // ClearEphemeralConfigFields clears all ephemeral configuration fields
@@ -538,21 +557,56 @@ func applyServerFieldsToConfig(config *ServerConfig, server *Server) {
 	config.MaxPlayers = intPtr(server.MaxPlayers)
 }
 
-// SyncServerConfigWithServer updates system fields in ServerConfig based on Server settings
+// SyncServerConfigWithServer updates system fields in ServerConfig based on
+// Server settings, and creates the config if there is none. It writes nothing
+// when the config already has them. Before it writes it reads both rows again,
+// so that it keeps what was saved after the caller read the server.
 func (s *Store) SyncServerConfigWithServer(ctx context.Context, server *Server) error {
-	// Get or create config
 	config, err := s.GetServerConfig(ctx, server.ID)
-	if err != nil {
-		if err.Error() == "server config not found" {
-			config = s.CreateDefaultServerConfig(server.ID)
-		} else {
-			return err
+	if err != nil && !errors.Is(err, ErrServerConfigNotFound) {
+		return err
+	}
+	if err == nil {
+		synced := *config
+		applyServerFieldsToConfig(&synced, server)
+		if reflect.DeepEqual(*config, synced) {
+			return nil
 		}
 	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := takeServerConfigWriterLock(tx, server.ID); err != nil {
+			return err
+		}
+		current, err := (&Store{db: tx}).GetServer(ctx, server.ID)
+		if err != nil {
+			return err
+		}
+		return s.syncServerConfigWithServerTx(tx, current)
+	})
+}
 
-	applyServerFieldsToConfig(config, server)
-
-	return s.SaveServerConfig(ctx, config)
+// ChangeServerConfig applies change to the config as it is in the database at
+// that point, or to a default config if there is none, and saves the result.
+// An error from change is returned as it is, and nothing is saved.
+func (s *Store) ChangeServerConfig(ctx context.Context, serverID string, change func(*ServerConfig) error) (*ServerConfig, error) {
+	var config *ServerConfig
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := takeServerConfigWriterLock(tx, serverID); err != nil {
+			return err
+		}
+		var err error
+		if config, err = serverConfigTx(tx, serverID); err != nil {
+			return err
+		}
+		if config == nil {
+			config = createDefaultServerConfig(tx, serverID)
+		}
+		if err := change(config); err != nil {
+			return err
+		}
+		return saveServerConfigTx(tx, config)
+	})
+	return config, err
 }
 
 func (s *Store) CreateDefaultServerConfig(serverID string) *ServerConfig {

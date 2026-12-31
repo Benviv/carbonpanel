@@ -45,9 +45,14 @@ itself.
 - A change that depends on the current row reads and saves it in one
   transaction that takes the writer lock first. `EditNode` writes the changed
   settings and endpoint generation while leaving enrollment state to its owner.
-- A server moves to a node only while the node's row is there, and a node is
-  deleted only while no server and no module is on it. Each holds its condition
-  in the statement that writes, so one of two that overlap is refused.
+- `UpdateServer` saves only the fields it changes, on the rows as they are then.
+  It saves nothing and answers `aborted` if it sets the version, loader, loader
+  build or modpack and one of the first three has changed since it read the
+  server, or if it needs a recreation and the proxy was switched on or off.
+- `GetServerConfig` in the config service writes only to repair: when the config
+  is missing, or its type, version, port or player limit is not the server's.
+- A server is created on or moves to a node only while the node's row is there; a
+  node is deleted only while no server or module is on it. Overlaps are refused.
 
 # Read next
 
