@@ -36,15 +36,15 @@ Fail-closed authentication is part of the same boundary. A terminal
 spinner and manual reconnect affordance, and exposes a distinct signed-out
 label rather than presenting a rejected token as a transport outage.
 
-Docker follows the owning node with the same buffer and subscribers. A bounded
-finite `Since` read keeps 100 records and counts the prefix from the first highest
-timestamp, including later older timestamps. The numeric tail can omit the record
-that opens Docker's inclusive gate. A bootstrap timeout or three failures without
-a cursor may switch to ordinary `Tail=100`. Untimed history uses the same tail.
-Empty history follows from the beginning. An incomplete record can anchor replay.
-One stopped partial and predecessor fingerprints survive while the seam is in
-range. Its request may begin earlier than the logical skip cursor.
-Placement failures retry on the owning node. Availability stays separate from
+Docker follows its owning node. A finite `Since` read keeps 100 records and
+counts the prefix from the first highest timestamp, including later older ones.
+The numeric tail can omit Docker's inclusive gate opener. A bootstrap timeout
+or three failures without a cursor can switch to `Tail=100`. Degraded reconnects
+match fingerprint overlap. A bounded tail can miss displaced records, and
+identical repetitions can be indistinguishable. Incomplete records can anchor
+replay. Empty history follows from the beginning. A matching predecessor window
+or unique retained suffix can place one previously attested stopped partial. The
+request may start earlier than its skip cursor. Availability is separate from
 history. Stop cancels follow. A start during replay requests a fresh inspection.
 Watchers wake when a stopped stream returns.
 

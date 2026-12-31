@@ -48,6 +48,7 @@ type ContainerLogStream struct {
 	lastTimestampCount int
 	lastPartial        []byte
 	stoppedHistory     *stoppedDockerLogProbe
+	degradedTail       *degradedDockerTail
 }
 
 // LogStreamer manages log streaming for all containers
@@ -331,6 +332,9 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 		Timestamps: true,
 		Tail:       "100",
 	}
+	if stream.degradedTail != nil {
+		return ls.followDegradedTail(ctx, dock, stream, tty, options)
+	}
 	boundary, remaining := stream.lastTimestamp, stream.lastTimestampCount
 	reachedBoundary := boundary.IsZero()
 	requestSince := boundary
@@ -472,6 +476,116 @@ func logIdentity(record dockerLogRecord) dockerLogIdentity {
 
 func (identity dockerLogIdentity) matches(other dockerLogIdentity) bool {
 	return identity.timestamp.Equal(other.timestamp) && identity.message == other.message && identity.oversized == other.oversized
+}
+
+// A degraded numeric tail has no source offset. Reconnect with the same bounded
+// request and remember only the decoded identities we already processed.
+type degradedDockerTail struct {
+	records [dockerHistorySize]dockerLogIdentity
+	seen    int
+}
+
+func (tail *degradedDockerTail) oldest(index int) dockerLogIdentity {
+	return tail.records[(max(0, tail.seen-dockerHistorySize)+index)%dockerHistorySize]
+}
+
+func (ls *LogStreamer) followDegradedTail(ctx context.Context, dock *client.Client, stream *ContainerLogStream, tty bool, options client.ContainerLogsOptions) (bool, error) {
+	reader, err := dock.ContainerLogs(ctx, stream.containerID, options)
+	if err != nil {
+		return !errdefs.IsNotFound(err), err
+	}
+	defer func() { _ = reader.Close() }()
+	stream.setUnavailable(false)
+
+	tail := stream.degradedTail
+	previous := min(tail.seen, dockerHistorySize)
+	// Match the incoming prefix against the previous tail's suffixes. Until
+	// one is settled, keep the tentative records local to this request.
+	candidates := make([]int, previous)
+	for i := range candidates {
+		candidates[i] = i
+	}
+	var pending []dockerLogRecord
+	overlap := 0
+	replay := stoppedDockerLogReplay{probe: stream.stoppedHistory}
+	replayPartial := func() []byte {
+		if partial := replay.partial(); len(partial) > 0 {
+			return partial
+		}
+		if replay.probe == nil || replay.matched || len(pending) == 0 ||
+			len(candidates) != 1 || candidates[0] != previous-1 {
+			return nil
+		}
+		// A numeric tail can displace early predecessors but still contain
+		// the stopped partial. The unique matched suffix places it next.
+		known := replay.probe.records[len(replay.probe.records)-1]
+		if tail.oldest(previous - 1).matches(known) {
+			return replay.probe.partial
+		}
+		return nil
+	}
+	publish := func(record dockerLogRecord) error {
+		if err := ls.publishDockerRecord(ctx, stream, record); err != nil {
+			return err
+		}
+		tail.records[tail.seen%dockerHistorySize] = logIdentity(record)
+		tail.seen++
+		if len(record.partial) > 0 && (stream.stoppedHistory == nil || !bytes.Equal(record.partial, stream.stoppedHistory.partial)) {
+			witness := &stoppedDockerLogProbe{partial: record.partial, records: make([]dockerLogIdentity, min(tail.seen, dockerHistorySize))}
+			for i := range witness.records {
+				witness.records[i] = tail.oldest(i)
+			}
+			stream.stoppedHistory = witness
+		}
+		return nil
+	}
+	acceptPartial := func(line []byte) bool { return !options.Follow || bytes.Equal(line, replayPartial()) }
+	_, err = streamDockerLogRecords(reader, tty, acceptPartial, replayPartial, func(record dockerLogRecord) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if len(record.partial) > 0 && bytes.Equal(record.partial, replayPartial()) {
+			replay.matched = true
+		} else if len(record.partial) > 0 {
+			if err := confirmStoppedLogTail(ctx, dock, stream.containerID); err != nil {
+				return err
+			}
+		}
+		replay.observe(record)
+		if len(candidates) == 0 {
+			return publish(record)
+		}
+		pending = append(pending, record)
+		identity := logIdentity(record)
+		next := candidates[:0]
+		for _, at := range candidates {
+			if !identity.matches(tail.oldest(at)) {
+				continue
+			}
+			if at+1 == previous {
+				overlap = len(pending)
+			} else {
+				next = append(next, at+1)
+			}
+		}
+		candidates = next
+		if len(candidates) == 0 {
+			for _, fresh := range pending[overlap:] {
+				if err := publish(fresh); err != nil {
+					return err
+				}
+			}
+			pending = nil
+		}
+		return nil
+	})
+	if errors.Is(err, errDockerLogMayContinue) {
+		return true, io.EOF
+	}
+	if errors.Is(err, io.EOF) && !options.Follow {
+		return false, nil
+	}
+	return true, err
 }
 
 // A pending probe keeps one raw partial and fingerprints of its retained
@@ -642,6 +756,7 @@ func (ls *LogStreamer) loadLogHistory(ctx context.Context, dock *client.Client, 
 			// delivery. No history was published, so start with the bounded
 			// numeric tail and reuse the witness only if its overlap remains.
 			stream.stoppedHistory = stoppedProbe
+			stream.degradedTail = &degradedDockerTail{}
 			stream.historyReady = true
 		} else if calibrationFailed && stoppedProbe != nil {
 			// A failed response cannot publish or consume the witness.

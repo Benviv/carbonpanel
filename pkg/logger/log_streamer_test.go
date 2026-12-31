@@ -598,6 +598,136 @@ func TestLogStreamerUsesOrdinaryTailAfterBoundedBootstrapFailures(t *testing.T) 
 	}
 }
 
+func TestLogStreamerDegradedTailDoesNotInventAnInclusiveOffset(t *testing.T) {
+	const timestamp = "2026-01-01T12:00:00Z "
+	const higher = "2026-01-01T12:00:10Z "
+	for _, tty := range []bool{true, false} {
+		for _, excludedHigh := range []bool{false, true} {
+			t.Run(fmt.Sprintf("tty=%t/excludedHigh=%t", tty, excludedHigh), func(t *testing.T) {
+				var finite, follows atomic.Int32
+				ls := testDockerLogStreamer(t, tty, nil, func(w http.ResponseWriter, r *http.Request) {
+					q := r.URL.Query()
+					if q.Get("follow") == "" {
+						finite.Add(1)
+						http.Error(w, "finite history temporarily unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					attempt := follows.Add(1)
+					end := 101 + int(attempt)/2
+					if attempt == 5 {
+						// A full non-overlapping tail should still begin delivery.
+						end = 220
+					}
+					var wire []byte
+					start := 0
+					if q.Get("tail") == "100" {
+						start = end - 100
+					} else if q.Get("since") != "1767268800.000000000" {
+						t.Errorf("unexpected degraded follow query: %s", r.URL.RawQuery)
+					}
+					if attempt == 2 {
+						end = start + 30
+					}
+					for i := start; i < end; i++ {
+						stamp := timestamp
+						if i == 0 && excludedHigh {
+							stamp = higher
+						}
+						wire = append(wire, testDockerLogFrame(tty, stamp+fmt.Sprintf("record %d\n", i))...)
+					}
+					if attempt == 2 {
+						// Cut the replay while its overlap is still tentative.
+						w.Header().Set("Content-Length", strconv.Itoa(len(wire)+1))
+					}
+					_, _ = w.Write(wire)
+				})
+				stream := &ContainerLogStream{containerID: "game", maxEntries: 220}
+				for range 3 {
+					if retry, err := ls.followLogs(t.Context(), stream); !retry || err == nil || len(stream.logs) != 0 {
+						t.Fatalf("failed calibration: retry=%v, error=%v, entries=%d", retry, err, len(stream.logs))
+					}
+				}
+				want := make([]string, 0, 102)
+				for i := 1; i <= 100; i++ {
+					want = append(want, fmt.Sprintf("record %d", i))
+				}
+				for attempt := 1; attempt <= 5; attempt++ {
+					retry, err := ls.followLogs(t.Context(), stream)
+					if !retry || err == nil || (attempt != 2 && !errors.Is(err, io.EOF)) {
+						t.Fatalf("follow %d: retry=%v, error=%v", attempt, retry, err)
+					}
+					if attempt == 5 {
+						for i := 120; i < 220; i++ {
+							want = append(want, fmt.Sprintf("record %d", i))
+						}
+					} else if attempt >= 3 {
+						want = append(want, fmt.Sprintf("record %d", attempt+98))
+					}
+					if got := logMessages(stream.logs); !slices.Equal(got, want) {
+						t.Fatalf("follow %d produced %d entries, want %d and each record once", attempt, len(got), len(want))
+					}
+				}
+				if finite.Load() != 3 || follows.Load() != 5 {
+					t.Fatalf("finite=%d and follows=%d, want 3 and 5", finite.Load(), follows.Load())
+				}
+			})
+		}
+	}
+}
+
+func TestLogStreamerDegradedTailKeepsPartialAcrossShortenedOverlap(t *testing.T) {
+	const earlier = "2026-01-01T12:00:00Z "
+	const previous = "2026-01-01T12:00:01Z "
+	const next = "2026-01-01T12:00:02Z "
+	for _, tty := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tty=%t", tty), func(t *testing.T) {
+			var stopped atomic.Bool
+			stopped.Store(true)
+			var finite atomic.Int32
+			ls := testDockerLogStreamer(t, tty, &stopped, func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				if q.Get("tail") != "100" || q.Get("since") != "" {
+					t.Errorf("degraded request did not stay bounded: %s", r.URL.RawQuery)
+				}
+				if q.Get("follow") == "" && finite.Add(1) <= 3 {
+					http.Error(w, "finite history temporarily unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				start := 0
+				if q.Get("follow") == "1" {
+					// The appended record displaces only the oldest of the
+					// 99 predecessors from Docker's numeric tail.
+					start = 1
+				}
+				for i := start; i < 99; i++ {
+					writeTestDockerLog(t, w, tty, earlier+fmt.Sprintf("prior record %d\n", i))
+				}
+				writeTestDockerLog(t, w, tty, previous+"closed prior line")
+				if q.Get("follow") == "1" {
+					writeTestDockerLog(t, w, tty, next+"first restarted line\n")
+				}
+			})
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 220}
+			for range 3 {
+				if retry, err := ls.followLogs(t.Context(), stream); !retry || err == nil || len(stream.logs) != 0 {
+					t.Fatalf("failed bootstrap: retry=%v, error=%v, entries=%d", retry, err, len(stream.logs))
+				}
+			}
+			if retry, err := ls.followLogs(t.Context(), stream); retry || err != nil || len(stream.logs) != 100 {
+				t.Fatalf("stopped tail: retry=%v, error=%v, entries=%d", retry, err, len(stream.logs))
+			}
+			want := append(logMessages(stream.logs), "first restarted line")
+			stopped.Store(false)
+			if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) {
+				t.Fatalf("restarted follow: retry=%v, error=%v", retry, err)
+			}
+			if got := logMessages(stream.logs); !slices.Equal(got, want) {
+				t.Fatalf("got %d records, want %d with only the separate restarted line added", len(got), len(want))
+			}
+		})
+	}
+}
+
 func TestLogStreamerReplaysFirstTailTimestampWithoutDuplicatingItsSuffix(t *testing.T) {
 	const stamp = "2026-01-01T12:00:00.123456789Z "
 	const next = "2026-01-01T12:00:00.123456790Z "
