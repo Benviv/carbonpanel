@@ -4,7 +4,7 @@ title: Protected public demo Worker rollout
 description: Promote a specific successful Nightly demo package through a protected Worker rollout.
 status: stable
 owners: [oss-runtime]
-code_refs: [.github/workflows/public-demo-worker-rollout.yml, .github/workflows/public-demo-serialized-activation.yml, scripts/public_demo_requalification.py, scripts/public_demo_worker_rollout.py, scripts/public_demo_activation_intent.py, scripts/public_demo_pending_checkpoint.py, scripts/test_public_demo_worker_rollout.py, scripts/test_public_demo_activation_intent.py]
+code_refs: [.github/workflows/public-demo-checkpoint-recovery.yml, scripts/public_demo_checkpoint_recovery.py, .github/workflows/public-demo-worker-rollout.yml, .github/workflows/public-demo-serialized-activation.yml, scripts/public_demo_requalification.py, scripts/public_demo_worker_rollout.py, scripts/public_demo_activation_intent.py, scripts/public_demo_pending_checkpoint.py, scripts/test_public_demo_worker_rollout.py, scripts/test_public_demo_activation_intent.py]
 sources:
   - title: Interrupted activation recovery
     resource: ../../docs/public-demo-activation-recovery.md
@@ -37,6 +37,10 @@ approved receipts require a pin from the vetted set. The protected job
 re-resolves the selection and checks the Worker UUID, source and archive and
 manifest hashes against the retained receipt before upload. An absent or
 stale checkpoint holds the rollout.
+A manual, protected main recovery run may retain an explicitly approved seed
+from the original acknowledgement, exact GitHub artifacts and matching live
+Worker and public reads. It changes no traffic or rollout configuration.
+A later operator pin is separate from recovery and routine discovery.
 Initial CD packaging can briefly wait for a single approved activation already
 in progress when its retained intent identifies the exact public stamp. It
 rechecks the same Nightly publication and accepts only that producer's verified
