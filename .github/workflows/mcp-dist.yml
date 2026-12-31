@@ -48,8 +48,8 @@ concurrency:
 # the Dockerfile label and server.json name must equal this value on every
 # platform image. Never derive these from an operator input.
 env:
-  GHCR_IMAGE: ghcr.io/athndev/carbonpanel-mcp
-  MCP_SERVER_NAME: io.github.athNdev/carbon-panel
+  GHCR_IMAGE: ghcr.io/carbon-mine/carbonpanel-mcp
+  MCP_SERVER_NAME: io.github.carbon-mine/carbon-panel
   EXPECTED_REPO_ID: '1369132627'
   MCP_PUBLISHER_VERSION: v1.8.1
 
@@ -101,6 +101,14 @@ jobs:
           set -euo pipefail
           test "$PINNED_REF" = 'refs/heads/main'
           test "$CI_VERIFIED" = 'true' || { echo "::error::exact main CI not verified" >&2; exit 1; }
+      - name: Require package and registry coordinates owned by this repository's organization
+        run: |
+          set -euo pipefail
+          if [[ "$MCP_SERVER_NAME" != "io.github.${GITHUB_REPOSITORY_OWNER}/"* ||
+                "$GHCR_IMAGE" != "ghcr.io/${GITHUB_REPOSITORY_OWNER}/"* ]]; then
+            echo "::error::MCP publication coordinates must match the GitHub Actions repository owner"
+            exit 1
+          fi
       - name: Assert MCP generated artifacts are reproducible
         run: bash scripts/mcp-generated-artifacts-check.sh
       - name: STRICT full-coverage publication gate (must stay green to publish)
@@ -400,9 +408,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .mcp-publish
-          jq --arg v "$MCP_VERSION" --arg d "$IMAGE_DIGEST" \
+          jq --arg v "$MCP_VERSION" --arg d "$IMAGE_DIGEST" --arg image "$GHCR_IMAGE" \
             '.version = $v |
-             .packages[0].identifier = "ghcr.io/athndev/carbonpanel-mcp:" + $v + "@" + $d' \
+             .packages[0].identifier = $image + ":" + $v + "@" + $d' \
             docker/mcp.server.json > .mcp-publish/server.json
           python3 scripts/validate_mcp_server_json.py --file .mcp-publish/server.json --require-real-digest
           cp .mcp-publish/server.json mcp-registry-submitted.json

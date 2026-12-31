@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import release  # noqa: E402
+from validate_mcp_server_json import EXPECTED_IMAGE  # noqa: E402
 
 
 def github_package_state(image: str) -> tuple[str, str]:
@@ -34,10 +35,10 @@ def github_package_state(image: str) -> tuple[str, str]:
     definitive absence. The authenticated Packages API returns a definitive
     404 'Package not found.' instead. Anything else is unknown and refuses.
     """
-    parts = image.split("/")
-    if len(parts) != 3 or not parts[1] or not parts[2]:
-        return "unknown", "cannot derive owner/package from image"
-    path = f"/users/{parts[1]}/packages/container/{parts[2]}/versions"
+    if image != EXPECTED_IMAGE:
+        return "unknown", f"expected the canonical MCP image {EXPECTED_IMAGE}"
+    _, owner, package = image.split("/")
+    path = f"/orgs/{owner}/packages/container/{package}/versions"
     try:
         result = subprocess.run(
             ["gh", "api", path, "--include"],

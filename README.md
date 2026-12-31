@@ -231,7 +231,7 @@ Copy this into your assistant once the public package is available.
 Connect my assistant to an authentication-enabled Carbon Panel using the
 official Carbon Panel MCP image.
 
-1. Look up io.github.athNdev/carbon-panel in the official MCP Registry. Pin its
+1. Look up io.github.carbon-mine/carbon-panel in the official MCP Registry. Pin its
    exact version and GHCR sha256 digest. Stop if the listing or anonymous pull
    is unavailable. Follow the guide's Docker setup for my operating system
    (Windows, macOS or Linux).
