@@ -7,6 +7,7 @@ package operation
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -24,11 +25,14 @@ import (
 // first such request is answered. While infoFails is set it does not give its
 // ID. While listFails is set it cannot list containers.
 type fakeDaemon struct {
-	host           string
-	lists, infos   atomic.Int32
-	infoFails      atomic.Bool
-	listFails      atomic.Bool
-	onPing, onList func()
+	host                   string
+	lists, infos           atomic.Int32
+	infosBeforeFirstList   atomic.Int32
+	containerCalls, writes atomic.Int32
+	networkCalls           atomic.Int32
+	infoFails              atomic.Bool
+	listFails              atomic.Bool
+	onPing, onList         func()
 }
 
 func newFakeDaemon(t *testing.T, id, container string) *fakeDaemon {
@@ -36,6 +40,15 @@ func newFakeDaemon(t *testing.T, id, container string) *fakeDaemon {
 	d := &fakeDaemon{}
 	var ping, list sync.Once
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/containers/") {
+			d.containerCalls.Add(1)
+		}
+		if strings.Contains(r.URL.Path, "/networks") {
+			d.networkCalls.Add(1)
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			d.writes.Add(1)
+		}
 		w.Header().Set("Api-Version", "1.45")
 		w.Header().Set("Ostype", "linux")
 		w.Header().Set("Content-Type", "application/json")
@@ -54,9 +67,12 @@ func newFakeDaemon(t *testing.T, id, container string) *fakeDaemon {
 			}
 			_, _ = w.Write([]byte(`{"ID":"` + id + `"}`))
 		case strings.HasSuffix(r.URL.Path, "/containers/json"):
-			if d.onList != nil {
-				list.Do(d.onList)
-			}
+			list.Do(func() {
+				d.infosBeforeFirstList.Store(d.infos.Load())
+				if d.onList != nil {
+					d.onList()
+				}
+			})
 			d.lists.Add(1)
 			if d.listFails.Load() {
 				w.WriteHeader(http.StatusInternalServerError)
@@ -83,10 +99,12 @@ type retryStore struct {
 	*db.Store
 	once          sync.Once
 	beforeRelease func()
+	attempts      int
 	refused       int // releases the store did not write
 }
 
 func (s *retryStore) RecoverServerOperation(ctx context.Context, id, from, detail string, binding db.ServerBinding) error {
+	s.attempts++
 	if s.beforeRelease != nil {
 		s.once.Do(s.beforeRelease)
 	}
@@ -109,6 +127,7 @@ type retryFixture struct {
 	op                     db.ServerOperation
 	ids                    []string
 	beforeChoice           func() // runs once, after the binding check
+	resolveErr             error
 }
 
 // newRetryFixture records daemonID on the node, so also on the operation.
@@ -149,7 +168,9 @@ func newRetryFixture(t *testing.T, daemonID, otherContainer string) *retryFixtur
 		if err != nil {
 			return nil, err
 		}
-		return locator.For(ctx, server.NodeID)
+		client, err := locator.For(ctx, server.NodeID)
+		f.resolveErr = err
+		return client, err
 	})
 	return f
 }
@@ -214,21 +235,23 @@ const recordedAnswer = "container running (container-1)"
 
 func TestRetryOnceReleasesOnTheRecordedDaemon(t *testing.T) {
 	cases := []struct {
-		name  string
-		setup func(f *retryFixture)
-		infos int32 // how often a daemon is asked for its ID
+		name              string
+		setup             func(f *retryFixture)
+		moved             bool
+		unpinned          bool
+		identityRechecked bool
 	}{
-		{"nothing changes", func(*retryFixture) {}, 0},
-		{"same daemon at a new address", func(f *retryFixture) {
+		{name: "nothing changes"},
+		{name: "same daemon at a new address", moved: true, identityRechecked: true, setup: func(f *retryFixture) {
 			f.beforeChoice = func() { f.editHost(f.moved.host) }
-		}, 1},
-		{"node edited and changed back", func(f *retryFixture) {
+		}},
+		{name: "node edited and changed back", identityRechecked: true, setup: func(f *retryFixture) {
 			f.beforeChoice = func() { f.editHost(f.other.host); f.editHost(f.recorded.host) }
-		}, 1},
-		{"node renamed before the release is written", func(f *retryFixture) {
+		}},
+		{name: "node renamed before the release is written", setup: func(f *retryFixture) {
 			f.store.beforeRelease = func() { f.editNode(func(node *db.Node) { node.Name = "renamed" }) }
-		}, 0},
-		{"server moved to another node row for the same daemon", func(f *retryFixture) {
+		}},
+		{name: "server moved to another node row for the same daemon", moved: true, unpinned: true, identityRechecked: true, setup: func(f *retryFixture) {
 			f.beforeChoice = func() {
 				node := &db.Node{ID: "node-3", Name: "node-3", Host: f.moved.host, Enabled: true}
 				if err := f.store.CreateNode(context.Background(), node); err != nil {
@@ -236,61 +259,98 @@ func TestRetryOnceReleasesOnTheRecordedDaemon(t *testing.T) {
 				}
 				f.moveServer("node-3")
 			}
-		}, 1},
-		{"another caller caches the same daemon's new client first", func(f *retryFixture) {
-			f.recorded.onPing = func() { f.editHost(f.moved.host); f.cacheClient() }
-		}, 1},
+		}},
+		{name: "another caller caches the same daemon's new client first", moved: true, identityRechecked: true, setup: func(f *retryFixture) {
+			f.recorded.onPing = func() {
+				f.editHost(f.moved.host)
+				if err := f.cacheClient(); err != nil {
+					f.t.Errorf("GetClient: %v", err)
+				}
+			}
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRetryFixture(t, "daemon-1", "")
-			tc.setup(f)
+			if tc.setup != nil {
+				tc.setup(f)
+			}
 			f.wantReleased(f.pass(), recordedAnswer)
-			if n := f.recorded.infos.Load() + f.moved.infos.Load(); n != tc.infos {
-				t.Errorf("daemon asked for its ID %d times, want %d", n, tc.infos)
+			observed, unused := f.recorded, f.moved
+			if tc.moved {
+				observed, unused = unused, observed
+			}
+			if observed.lists.Load() != 1 || unused.containerCalls.Load() != 0 || f.other.containerCalls.Load() != 0 {
+				t.Fatal("recovery did not observe the expected endpoint exclusively")
+			}
+			beforeList := observed.infosBeforeFirstList.Load()
+			if !tc.unpinned && beforeList == 0 {
+				t.Error("the pinned daemon's identity was not checked before container observation")
+			}
+			if tc.identityRechecked && observed.infos.Load() <= beforeList {
+				t.Error("recovery did not verify the daemon that answered after the binding changed")
 			}
 		})
 	}
 }
 
 // cacheClient is another caller using node-1 while the retry connects to it.
-func (f *retryFixture) cacheClient() {
-	if _, err := f.pool.GetClient("node-1"); err != nil {
-		f.t.Errorf("GetClient: %v", err)
-	}
+func (f *retryFixture) cacheClient() error {
+	_, err := f.pool.GetClient("node-1")
+	return err
 }
 
-func TestRetryOnceKeepsTheLockWhenAnotherDaemonAnswers(t *testing.T) {
+func TestRetryOnceKeepsTheLockWhenThePinnedEndpointChangesDaemon(t *testing.T) {
 	cases := []struct {
 		name           string
 		otherContainer string
-		setup          func(f *retryFixture)
+		concurrent     bool
 	}{
-		{"node edited", "", func(f *retryFixture) {
-			f.beforeChoice = func() { f.editHost(f.other.host) }
-		}},
-		{"node edited to a daemon with its own container", "container-2", func(f *retryFixture) {
-			f.beforeChoice = func() { f.editHost(f.other.host) }
-		}},
-		{"server on another node", "", func(f *retryFixture) {
-			f.beforeChoice = func() { f.moveServer("node-2") }
-		}},
-		{"another caller caches the new daemon's client first", "", func(f *retryFixture) {
-			f.recorded.onPing = func() { f.editHost(f.other.host); f.cacheClient() }
-		}},
+		{name: "node edited"},
+		{name: "node edited to a daemon with its own container", otherContainer: "container-2"},
+		{name: "another caller attempts to cache the new daemon first", concurrent: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRetryFixture(t, "daemon-1", tc.otherContainer)
-			tc.setup(f)
+			if tc.concurrent {
+				f.recorded.onPing = func() {
+					f.editHost(f.other.host)
+					if err := f.cacheClient(); !errors.Is(err, docker.ErrDaemonIdentity) {
+						t.Errorf("concurrent lookup error = %v, want daemon identity refusal", err)
+					}
+				}
+			} else {
+				f.beforeChoice = func() { f.editHost(f.other.host) }
+			}
 			f.wantRetried(f.pass())
-			if f.other.lists.Load() == 0 {
-				t.Fatal("the other daemon was not asked, so this case does not reach the comparison")
+			if tc.concurrent {
+				if f.recorded.lists.Load() != 1 || f.store.attempts != 1 || f.store.refused != 1 {
+					t.Fatal("the recorded daemon's answer should reach the conditional release and be refused after the edit")
+				}
+			} else if !errors.Is(f.resolveErr, docker.ErrDaemonIdentity) || f.store.attempts != 0 {
+				t.Fatalf("resolution error = %v, release attempts = %d; want a typed identity refusal without a release", f.resolveErr, f.store.attempts)
 			}
 			// The next pass reads the changed binding and holds for review.
 			f.wantHeldForReview(f.pass())
+			if f.other.infos.Load() == 0 || f.other.containerCalls.Load() != 0 || f.other.networkCalls.Load() != 0 || f.other.writes.Load() != 0 {
+				t.Fatal("mismatched endpoint received a container, network, or write request, or never answered the identity check")
+			}
 		})
 	}
+}
+
+func TestRetryOnceKeepsTheLockWhenTheServerMovesToAnotherNode(t *testing.T) {
+	f := newRetryFixture(t, "daemon-1", "")
+	f.beforeChoice = func() { f.moveServer("node-2") }
+	f.wantRetried(f.pass())
+	// The new row has its own valid pin. Recovery still compares the answer
+	// against the operation's recorded daemon before it can release the lock.
+	beforeList := f.other.infosBeforeFirstList.Load()
+	if beforeList == 0 || f.other.lists.Load() != 1 || f.other.infos.Load() <= beforeList || f.store.attempts != 0 {
+		t.Fatal("expected an observed and rechecked new daemon with no release attempt")
+	}
+	f.wantHeldForReview(f.pass())
 }
 
 // The recorded daemon answered, but the server's node changed before the release

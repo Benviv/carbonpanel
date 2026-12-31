@@ -42,10 +42,11 @@ and a bake that changes the runtime, write the Minecraft version and mod loader
 of the server row in one transaction with the type and version in the server
 config. A sync also sets the packwiz URL there; a bake also copies the port and
 player limit from the server row. The deploy leaves every other setting as it is
-at that point. This does not protect the deploy: a request that read the server
-or its config earlier and saves that copy afterwards can still replace values the
-deploy wrote. If that transaction finds that the server was deleted after the
-deploy read it, it writes nothing and the deploy answers 404.
+at that point. Showing or saving the server configuration and updating the server
+settings keep what the deploy wrote. Another request, such as a start, can still
+replace it with a copy it read earlier. If that transaction finds that the
+server was deleted after the deploy read it, it writes nothing and the deploy
+answers 404.
 
 A bake that fails puts back the version and loader it replaced, but only if the
 server still has the ones it wrote, and copies the port and player limit again.

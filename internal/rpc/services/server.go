@@ -2006,15 +2006,17 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 	}
 
 	// Save to database
-	createRecord := s.store.CreateServer
-	if imported != nil {
-		createRecord = func(ctx context.Context, server *storage.Server) error {
-			return s.store.CreateArchiveServer(ctx, server, archiveGameplaySeed(imported.verified.Gameplay),
+	if err := s.store.CreateOnNode(ctx, server.NodeID, func(store *storage.Store) error {
+		if imported != nil {
+			return store.CreateArchiveServer(ctx, server, archiveGameplaySeed(imported.verified.Gameplay),
 				archiveIntent.RequestKey, imported.digest, imported.uploadID)
 		}
-	}
-	if err := createRecord(ctx, server); err != nil {
+		return store.CreateServer(ctx, server)
+	}); err != nil {
 		s.capacityMu.Unlock()
+		if errors.Is(err, storage.ErrNodeNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, err)
+		}
 		if imported != nil {
 			return nil, archiveNameError(err)
 		}
@@ -2228,7 +2230,7 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		cloned := *currentConfig
 		proposedConfig = &cloned
 	}
-	saveModpackConfig := false
+	var baseConfig *storage.ServerConfig
 
 	var modpack *storage.IndexedModpack
 	if msg.ModpackId != "" {
@@ -2596,6 +2598,8 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		if serverConfig == nil {
 			serverConfig = s.store.CreateDefaultServerConfig(server.ID)
 		}
+		withoutModpack := *serverConfig
+		baseConfig = &withoutModpack
 
 		modpackURL := modpack.WebsiteURL
 		// A re-attached pack replaces the previous display loader.
@@ -2621,7 +2625,6 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		}
 
 		proposedConfig = serverConfig
-		saveModpackConfig = true
 	}
 
 	if err := s.preflightReviewedModRuntimeTarget(ctx, &currentServer, currentConfig, server, proposedConfig); err != nil {
@@ -2631,21 +2634,28 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 	// Save server updates first, together with the container they still have to
 	// replace, and re-verify the reviewed-mod runtime target atomically with
 	// any modpack config update inside one writer transaction.
-	if needsRecreation {
-		server.PendingRecreationContainerID = server.ContainerID
-	}
-	if err := s.store.CommitServerSettings(ctx, storage.ServerSettingsCommit{
+	saved, err := s.store.CommitServerSettings(ctx, storage.ServerSettingsCommit{
 		ServerID:       server.ID,
+		Base:           &currentServer,
 		Proposed:       server,
+		BaseConfig:     baseConfig,
 		ProposedConfig: proposedConfig,
-		SaveConfig:     saveModpackConfig,
-	}); err != nil {
+		SaveConfig:     modpack != nil,
+		Recreate:       needsRecreation,
+	})
+	if err != nil {
 		s.log.Error("Failed to update server: %v", err)
 		if errors.Is(err, storage.ErrStagedModVersionChange) {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 		}
+		if errors.Is(err, storage.ErrServerSettingsMoved) {
+			return nil, connect.NewError(connect.CodeAborted, err)
+		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
 	}
+	// Go on with the row as it was saved. It can hold what another request
+	// wrote after this one read the server, the container included.
+	server, originalContainerID = saved, saved.ContainerID
 	if pendingConfigMemory > 0 {
 		if err := s.store.UpdateServerConfigMemory(ctx, server.ID, pendingConfigMemory); err != nil {
 			s.log.Error("Failed to update server config memory: %v", err)

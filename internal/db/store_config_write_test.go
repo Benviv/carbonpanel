@@ -236,9 +236,10 @@ func TestMissingServerConfigRespectsDockerOverridesAndNoDeadlock(t *testing.T) {
 	// Changing DockerOverrides.VERSION with no ServerConfig row must fail.
 	moved := *server
 	moved.DockerOverrides = &v1.DockerOverrides{Environment: map[string]string{"TYPE": "FABRIC", "VERSION": "1.21.4"}}
-	require.ErrorIs(t, store.CommitServerSettings(ctx, ServerSettingsCommit{
-		ServerID: server.ID, Proposed: &moved,
-	}), ErrStagedModVersionChange)
+	_, err = store.CommitServerSettings(ctx, ServerSettingsCommit{
+		ServerID: server.ID, Base: server, Proposed: &moved,
+	})
+	require.ErrorIs(t, err, ErrStagedModVersionChange)
 
 	// SaveServerConfig with a diverging version and no live row must fail when
 	// DockerOverrides does not pin VERSION (clear overrides on the server row
@@ -258,10 +259,24 @@ func TestMissingServerConfigRespectsDockerOverridesAndNoDeadlock(t *testing.T) {
 	// ServerConfig must succeed without deadlocking in createDefaultServerConfig.
 	renamed := *server
 	renamed.Name = "missing-cfg-renamed"
-	require.NoError(t, store.CommitServerSettings(ctx, ServerSettingsCommit{
-		ServerID: server.ID, Proposed: &renamed,
-	}))
+	saved, err := store.CommitServerSettings(ctx, ServerSettingsCommit{
+		ServerID: server.ID, Base: server, Proposed: &renamed,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "missing-cfg-renamed", saved.Name)
 	gotCfg, err := store.GetServerConfig(ctx, server.ID)
 	require.NoError(t, err)
 	require.NotNil(t, gotCfg)
+
+	// A request that does not say what it read, or what it proposes, is refused.
+	for _, commit := range []ServerSettingsCommit{
+		{ServerID: server.ID, Proposed: &renamed},
+		{ServerID: server.ID, Base: server},
+		{ServerID: "another", Base: server, Proposed: &renamed},
+		{ServerID: server.ID, Base: server, Proposed: &renamed, SaveConfig: true, ProposedConfig: gotCfg},
+		{ServerID: server.ID, Base: server, Proposed: &renamed, SaveConfig: true, BaseConfig: gotCfg},
+	} {
+		_, err := store.CommitServerSettings(ctx, commit)
+		require.ErrorContains(t, err, "requires")
+	}
 }

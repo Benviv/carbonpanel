@@ -814,6 +814,18 @@ func NewClientForNodeContext(ctx context.Context, node *models.Node, log *logger
 		endpointGeneration: node.EndpointGeneration,
 	}
 
+	// An already pinned remote endpoint must prove its identity before
+	// startup network setup or a caller can use the client.
+	if !node.IsLocal && node.DaemonID != "" {
+		observed, err := c.DaemonID(ctx)
+		if err != nil {
+			return nil, errors.Join(err, c.Close())
+		}
+		if observed != node.DaemonID {
+			return nil, errors.Join(fmt.Errorf("%w: node %q", ErrDaemonIdentity, node.ID), c.Close())
+		}
+	}
+
 	go func() {
 		_ = c.EnsureNetworkContext(ctx)
 	}()
