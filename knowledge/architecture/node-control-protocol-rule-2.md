@@ -15,3 +15,7 @@ sources:
   create or update permission. Bootstrap accepts only challenge and claim
   calls on their bound TLS connection. The main panel listener has no route
   for this handler. See [ADR 0019](../../docs/adr/0019-node-control-contract.md).
+- A health write requires the enrollment ID and credential generation from
+  the authenticated certificate grant, together with the enabled active
+  node and its pinned daemon. A renewal can invalidate a report before it
+  reaches the database.

@@ -173,12 +173,12 @@ func TestRuntimeHealthUsesManagedNodeReports(t *testing.T) {
 	assertRuntime(health.StateUnknown, time.Time{}, false)
 
 	stale := checkedAt.Add(-health.DefaultStaleAfter - time.Second)
-	require.NoError(t, store.RecordNodeHealth(ctx, id, daemon, false, stale, 0, "", ""))
+	require.NoError(t, store.RecordNodeHealth(ctx, id, enrollment, daemon, 1, false, stale, 0, "", ""))
 	assertRuntime(health.StateUnknown, stale, false)
 	fresh := checkedAt.Add(-time.Minute)
-	require.NoError(t, store.RecordNodeHealth(ctx, id, daemon, false, fresh, 0, "", ""))
+	require.NoError(t, store.RecordNodeHealth(ctx, id, enrollment, daemon, 1, false, fresh, 0, "", ""))
 	assertRuntime(health.StateUnavailable, fresh, true)
-	require.NoError(t, store.RecordNodeHealth(ctx, id, daemon, true, fresh, 0, "", ""))
+	require.NoError(t, store.RecordNodeHealth(ctx, id, enrollment, daemon, 1, true, fresh, 0, "", ""))
 	assertRuntime(health.StateOK, fresh, true)
 	staleEnrollment := store.RecordNodeEnrollmentPending(ctx, id, enrollment, 1, nil)
 	require.ErrorIs(t, staleEnrollment, storage.ErrNodeEnrollmentConflict)
@@ -190,6 +190,7 @@ func TestRuntimeHealthUsesManagedNodeReports(t *testing.T) {
 	require.NoError(t, store.RecordNodeEnrollmentPending(ctx, id, renewed, 1, nil))
 	_, err = store.ActivateNodeEnrollment(ctx, id, renewed, 1, 2, "renewed-fixture-key")
 	require.NoError(t, err)
+	require.ErrorIs(t, store.RecordNodeHealth(ctx, id, enrollment, daemon, 1, true, fresh, 0, "", ""), storage.ErrNodeDaemonMismatch)
 	assertRuntime(health.StateUnknown, time.Time{}, false)
 	require.Zero(t, defaultCalls.Load())
 
@@ -219,6 +220,13 @@ func TestRuntimeHealthUsesManagedNodeReports(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, storage.NodeStatusOnline, configured.Status)
 	require.Equal(t, "configured-daemon", configured.DaemonID)
+
+	require.NoError(t, store.RecordNodeHealth(ctx, id, renewed, daemon, 2, true, fresh, 0, "", ""))
+	input = health.Input{CheckedAt: checkedAt}
+	server.observeRuntime(ctx, &input)
+	mixed, _ = health.Compute(input).Component(health.LayerRuntime)
+	require.Equal(t, health.StateOK, mixed.State)
+	require.Equal(t, health.SourceDockerNodes, mixed.Source)
 
 	_, err = store.EditNode(ctx, id, func(node *storage.Node) ([]string, error) {
 		node.Enabled = false

@@ -323,6 +323,77 @@ func TestPinNodeDaemonAcceptsAnOlderRow(t *testing.T) {
 	}
 }
 
+func TestRecordNodeHealthFencesEnrollment(t *testing.T) {
+	ctx := t.Context()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	const nodeID, previousID, currentID, daemonID = "managed-node", "previous", "current", "private-engine"
+	if err := store.InNodeControlTx(ctx, func(txCtx context.Context) error {
+		if err := store.ReserveManagedEnrollmentNode(txCtx, nodeID, "Managed node"); err != nil {
+			return err
+		}
+		return store.RecordNodeEnrollmentPending(txCtx, nodeID, previousID, 1, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ActivateNodeEnrollment(ctx, nodeID, previousID, 1, 1, "previous-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PinNodeDaemon(ctx, nodeID, daemonID); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := store.GetNode(ctx, nodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RevokeNodeEnrollment(ctx, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordNodeEnrollmentPending(ctx, nodeID, currentID, 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ActivateNodeEnrollment(ctx, nodeID, currentID, 1, 2, "current-key"); err != nil {
+		t.Fatal(err)
+	}
+	read := func(t *testing.T) *Node {
+		t.Helper()
+		node, err := store.GetNode(ctx, nodeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return node
+	}
+	observed := time.Now().UTC().Truncate(time.Second)
+	for _, tc := range []struct {
+		name         string
+		enrollmentID string
+		generation   int64
+	}{
+		{"previous enrollment", previous.EnrollmentID, previous.CredentialGeneration},
+		{"different enrollment ID", previous.EnrollmentID, 2},
+		{"different credential generation", currentID, previous.CredentialGeneration},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := read(t)
+			if err := store.RecordNodeHealth(ctx, nodeID, tc.enrollmentID, daemonID, tc.generation, true, observed, 3, "{}", NodeTransportManagedAgent); !errors.Is(err, ErrNodeDaemonMismatch) {
+				t.Errorf("stale health write = %v, want ErrNodeDaemonMismatch", err)
+			}
+			if after := read(t); !reflect.DeepEqual(before, after) {
+				t.Error("stale health write changed the renewed node")
+			}
+		})
+	}
+	if err := store.RecordNodeHealth(ctx, nodeID, currentID, daemonID, 2, true, observed, 2, "{}", NodeTransportManagedAgent); err != nil {
+		t.Fatal(err)
+	}
+	current := read(t)
+	if current.Status != NodeStatusOnline || current.LastHeartbeat == nil || !current.LastHeartbeat.Equal(observed) ||
+		current.ProtocolVersion != 2 || current.CapabilityOwner != NodeTransportManagedAgent ||
+		current.EnrollmentID != currentID || current.CredentialGeneration != 2 || current.DaemonID != daemonID {
+		t.Fatal("current credential did not refresh health and retain the enrolled identity")
+	}
+}
+
 func TestManagedNodeSettingsKeepCurrentControlState(t *testing.T) {
 	ctx := t.Context()
 	store := newTestStore(t)
@@ -351,7 +422,7 @@ func TestManagedNodeSettingsKeepCurrentControlState(t *testing.T) {
 		t.Fatal(err)
 	}
 	heartbeat := time.Now().UTC().Truncate(time.Second)
-	if err := store.RecordNodeHealth(ctx, id, "private-engine", true, heartbeat, 2, "{}", "managed_agent"); err != nil {
+	if err := store.RecordNodeHealth(ctx, id, enrollment, "private-engine", 1, true, heartbeat, 2, "{}", "managed_agent"); err != nil {
 		t.Fatal(err)
 	}
 	pending.Name = "After claim"

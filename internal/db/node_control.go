@@ -270,8 +270,12 @@ func (s *Store) RecordNodePreflight(ctx context.Context, nodeID string, protocol
 }
 
 // RecordNodeHealth updates only heartbeat, status, and optional capabilities
-// for an active enabled managed node matching the pinned daemon_id.
-func (s *Store) RecordNodeHealth(ctx context.Context, nodeID, daemonID string, reachable bool, at time.Time, protocolVersion int32, capabilitiesJSON, owner string) error {
+// for an active enabled managed node matching the authenticated enrollment
+// and pinned daemon. A changed binding is refused with ErrNodeDaemonMismatch.
+func (s *Store) RecordNodeHealth(ctx context.Context, nodeID, enrollmentID, daemonID string, credentialGeneration int64, reachable bool, at time.Time, protocolVersion int32, capabilitiesJSON, owner string) error {
+	if enrollmentID == "" || credentialGeneration <= 0 {
+		return ErrNodeDaemonMismatch
+	}
 	status := NodeStatusOffline
 	if reachable {
 		status = NodeStatusOnline
@@ -286,8 +290,8 @@ func (s *Store) RecordNodeHealth(ctx context.Context, nodeID, daemonID string, r
 		updates["capability_owner"] = owner
 	}
 	res := s.db.WithContext(ctx).Model(&Node{}).
-		Where("id = ? AND enabled = ? AND transport = ? AND enrollment_state = ? AND daemon_id = ?",
-			nodeID, true, managedNodeTransport, "active", daemonID).
+		Where("id = ? AND enabled = ? AND transport = ? AND enrollment_state = ? AND daemon_id = ? AND enrollment_id = ? AND credential_generation = ?",
+			nodeID, true, managedNodeTransport, "active", daemonID, enrollmentID, credentialGeneration).
 		Updates(updates)
 	if res.Error != nil {
 		return res.Error

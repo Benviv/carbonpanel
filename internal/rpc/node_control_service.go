@@ -702,9 +702,9 @@ func (s *nodeControlService) ReportHealth(ctx context.Context, req *connect.Requ
 		capsJSON = string(raw)
 		capOwner = managedAgentTransport
 	}
-	if err := s.store.RecordNodeHealth(ctx, node.ID, daemonID, report.GetReachable(), time.Now().UTC(), protoVersion, capsJSON, capOwner); err != nil {
+	if err := s.store.RecordNodeHealth(ctx, cred.NodeID, cred.EnrollmentID, daemonID, cred.CredentialGeneration, report.GetReachable(), time.Now().UTC(), protoVersion, capsJSON, capOwner); err != nil {
 		if errors.Is(err, storage.ErrNodeDaemonMismatch) {
-			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("health report daemon or state mismatch"))
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("health report no longer matches the active node"))
 		}
 		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to persist node health"))
 	}
