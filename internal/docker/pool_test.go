@@ -70,6 +70,10 @@ func (m *mockNodeStore) RecordNodeCheck(ctx context.Context, node *models.Node) 
 	return nil
 }
 
+func (m *mockNodeStore) RecordNodeTimeout(ctx context.Context, node *models.Node) error {
+	return m.RecordNodeCheck(ctx, node)
+}
+
 func TestClientPool_DefaultClient(t *testing.T) {
 	log := logger.New()
 	mockClient := &Client{log: log}

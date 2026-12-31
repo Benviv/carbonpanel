@@ -3,13 +3,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package scheduler
 
 import (
 	"archive/zip"
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -267,6 +267,17 @@ func TestPruneServerBackups_S3Only_DeleteLocalCopy(t *testing.T) {
 	appCfg := &config.Config{}
 	s := NewScheduler(store, nil, nil, appCfg, nil, logger.New())
 
+	setPruneS3Endpoint(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead && r.URL.Path == "/backups/backups/"+serverID+"/srv_3.zip" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.Method != http.MethodDelete || r.URL.Path != "/backups/backups/"+serverID+"/srv_1.zip" {
+			t.Errorf("unexpected offsite request: %s %s", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
 	ctx := context.Background()
 	now := time.Now()
 
@@ -276,7 +287,7 @@ func TestPruneServerBackups_S3Only_DeleteLocalCopy(t *testing.T) {
 			ID: fmt.Sprintf("s3-b%d", i), ServerID: serverID,
 			Name: fmt.Sprintf("srv_%d.zip", i), Path: "",
 			RemoteKey: fmt.Sprintf("backups/%s/srv_%d.zip", serverID, i),
-			Status: "complete", Locked: false,
+			Status:    "complete", Locked: false,
 			CreatedAt: now.Add(time.Duration(-4+i) * time.Hour),
 		}
 		if err := store.CreateBackupRecord(ctx, r); err != nil {

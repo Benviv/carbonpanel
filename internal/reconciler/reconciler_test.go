@@ -519,6 +519,71 @@ func TestReconcileSelfHealsMissingContainer(t *testing.T) {
 	}
 }
 
+func TestReconcileDefersSelfHealUntilJournalClears(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		guard   error
+		wantErr bool
+	}{
+		{
+			name:  "retained migration",
+			guard: fmt.Errorf("migration requires recovery: %w", db.ErrServerOperationActive),
+		},
+		{
+			name:    "unreadable journal",
+			guard:   errors.New("journal unavailable"),
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			server := &db.Server{
+				ID: "held-world", Name: "Survival", NodeID: "node-b", ContainerID: "removed-target",
+				Status: db.StatusRunning, StatusReason: "verify world ownership", ProxyHostname: "mc.example.com",
+			}
+			store := &fakeJournalStore{fakeStore: newFakeStore(server), assertErr: tc.guard}
+			cli := &fakeClient{resolveErr: docker.ErrContainerNotResolved}
+			proxy := &fakeProxy{}
+			bus := &fakeBus{}
+			r := newTestReconciler(t, store, cli, proxy, bus)
+
+			err := r.ReconcileServer(ctx, server.ID)
+			if cli.recreations != 0 || len(cli.started) != 0 {
+				t.Fatalf("guarded reconcile recreated %d containers and started %v", cli.recreations, cli.started)
+			}
+			if tc.wantErr && !errors.Is(err, tc.guard) || !tc.wantErr && err != nil {
+				t.Fatalf("guarded reconcile error = %v, want a retry error: %t", err, tc.wantErr)
+			}
+			got, err := store.GetServer(ctx, server.ID)
+			if err != nil {
+				t.Fatalf("read held server: %v", err)
+			}
+			if got.Status != db.StatusRunning || got.StatusReason != "verify world ownership" ||
+				got.ContainerID != "removed-target" || len(store.statuses) != 0 || len(store.containers) != 0 {
+				t.Fatalf("held server changed: %q, %q, %q, status writes %v, container writes %v",
+					got.Status, got.StatusReason, got.ContainerID, store.statuses, store.containers)
+			}
+			if proxy.count() != 0 || len(bus.types()) != 0 {
+				t.Fatalf("guarded reconcile refreshed %d proxy routes and emitted %v", proxy.count(), bus.types())
+			}
+
+			store.assertErr = nil
+			if err := r.ReconcileServer(ctx, server.ID); err != nil {
+				t.Fatalf("reconcile after operation release: %v", err)
+			}
+			got, err = store.GetServer(ctx, server.ID)
+			if err != nil {
+				t.Fatalf("read repaired server: %v", err)
+			}
+			if cli.recreations != 1 || len(cli.started) != 1 || cli.started[0] != "recreated-container" ||
+				got.Status != db.StatusStarting || got.ContainerID != "recreated-container" {
+				t.Fatalf("after release: recreations %d, started %v, status %q, container %q",
+					cli.recreations, cli.started, got.Status, got.ContainerID)
+			}
+		})
+	}
+}
+
 func TestReconcileStartTransitionEmitsServerStartOnce(t *testing.T) {
 	for _, from := range []db.ServerStatus{db.StatusStarting, db.StatusCreating} {
 		t.Run(string(from), func(t *testing.T) {

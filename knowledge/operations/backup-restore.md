@@ -4,7 +4,7 @@ title: Backup and restore
 description: Where panel database snapshot, backup storage, restore and retention are specified.
 status: stable
 owners: [oss-runtime]
-code_refs: [internal/s3, internal/snapshot, internal/scheduler, internal/worldstore, scripts/snapshot-panel-db.sh, scripts/compose-upgrade.sh, scripts/compose-upgrade-rollback.sh, scripts/qualify_packaged_panel_restore.py, .github/workflows/panel-restore-qualification.yml, docker-compose.yml]
+code_refs: [internal/s3, internal/snapshot, internal/scheduler, internal/worldstore, scripts/snapshot-panel-db.sh, scripts/compose-upgrade.sh, scripts/compose-upgrade-rollback.sh, scripts/qualify_packaged_panel_restore.py, .github/workflows/panel-restore-qualification.yml, docker-compose.yml, web/carbon-panel/src/lib/components/server-backups.svelte]
 sources:
   - title: Streaming limits and recovery
     resource: ../../docs/storage-streaming.md
@@ -41,6 +41,7 @@ sources:
 - verify, encrypt, upload, retain). The retired builtin-mc-backup sidecar is
 - S3 credentials and any backup keys come from configuration, never from
 - A restore must not overwrite a live world without an explicit confirmation.
+- The delete confirmation keeps the table mounted behind the loading state so keyboard focus returns to the matching Retry delete button if deletion remains pending.
 - RestoreBackup writes an Activity row for some outcomes, not for every attempt.
   It writes `backup.restore` after a restore completes. It writes
   `backup.restore.refused` with a stable reason when its own authorization check

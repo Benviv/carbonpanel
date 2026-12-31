@@ -42,6 +42,7 @@ func allModels() []any {
 		&ServerSubuser{},
 		&ServerBlueprint{},
 		&BackupRecord{},
+		&BackupUploadAttempt{},
 		&ModuleTemplate{},
 		&Module{},
 		&SystemSetting{},

@@ -236,6 +236,10 @@ func TestPruneDeletesTheS3CopyOnlyOfABackupItRemoves(t *testing.T) {
 	bucket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		if r.Method == http.MethodHead && r.URL.Path == "/backups/offsite/srv_000.zip" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		if r.Method != http.MethodDelete {
 			other = append(other, r.Method+" "+r.URL.Path)
 			return
