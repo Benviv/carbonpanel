@@ -42,9 +42,9 @@ The numeric tail can omit Docker's inclusive gate opener. A bootstrap timeout
 or three failures without a cursor can switch to `Tail=100`. Degraded reconnects
 match fingerprint overlap. A bounded tail can miss displaced records, and
 identical repetitions can be indistinguishable. Incomplete records can anchor
-replay. Empty history follows from the beginning. A matching predecessor window
-or unique retained suffix can place one previously attested stopped partial. The
-request may start earlier than its skip cursor. Availability is separate from
+replay. Empty history follows from the beginning. A predecessor match or unique
+retained overlap can place one attested partial before later delivered records.
+The request may start before its skip cursor. Availability is separate from
 history. Stop cancels follow. A start during replay requests a fresh inspection.
 Watchers wake when a stopped stream returns.
 

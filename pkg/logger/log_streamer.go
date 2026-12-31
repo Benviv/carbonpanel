@@ -513,13 +513,14 @@ func (ls *LogStreamer) followDegradedTail(ctx context.Context, dock *client.Clie
 			return partial
 		}
 		if replay.probe == nil || replay.matched || len(pending) == 0 ||
-			len(candidates) != 1 || candidates[0] != previous-1 {
+			len(candidates) != 1 || overlap != 0 {
 			return nil
 		}
 		// A numeric tail can displace early predecessors but still contain
-		// the stopped partial. The unique matched suffix places it next.
+		// the stopped partial. The unique matched prefix of the old suffix
+		// can place it next even if the prior read continued past it.
 		known := replay.probe.records[len(replay.probe.records)-1]
-		if tail.oldest(previous - 1).matches(known) {
+		if tail.oldest(candidates[0]).matches(known) {
 			return replay.probe.partial
 		}
 		return nil

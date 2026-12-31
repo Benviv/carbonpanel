@@ -718,11 +718,15 @@ func TestLogStreamerDegradedTailKeepsPartialAcrossShortenedOverlap(t *testing.T)
 			}
 			want := append(logMessages(stream.logs), "first restarted line")
 			stopped.Store(false)
-			if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) {
-				t.Fatalf("restarted follow: retry=%v, error=%v", retry, err)
-			}
-			if got := logMessages(stream.logs); !slices.Equal(got, want) {
-				t.Fatalf("got %d records, want %d with only the separate restarted line added", len(got), len(want))
+			// The same numeric tail now contains the stopped partial before
+			// the restarted line, including on the next connection.
+			for attempt := 1; attempt <= 2; attempt++ {
+				if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) {
+					t.Fatalf("restarted follow %d: retry=%v, error=%v", attempt, retry, err)
+				}
+				if got := logMessages(stream.logs); !slices.Equal(got, want) {
+					t.Fatalf("restarted follow %d got %d records, want %d with only the separate restarted line added", attempt, len(got), len(want))
+				}
 			}
 		})
 	}
