@@ -21,6 +21,13 @@ refuses them in Docker overrides, as does an update that changes the overrides,
 and configuration loading refuses them in `docker.labels`. Container creation
 leaves out one already stored on a server, so the panel's own values stay.
 
+Recreating a server's container stops the old one first if it is up, which
+includes one that is still starting or that Docker is restarting, and starts
+the replacement if the old one was up. The replacement of a paused container
+stays stopped. A recreation that fails starts the old container again if it was
+up, also when the caller has left. The exception is a replacement that did not
+start and cannot be removed.
+
 A Minecraft server image is a tag on `itzg/minecraft-server`, or a full
 reference to `itzg/minecraft-server` or `itzg/minecraft-bedrock-server`.
 Other repositories are rejected. A tag stays a tag in the database so the

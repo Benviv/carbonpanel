@@ -427,7 +427,7 @@ func hasStagedModuleRecreate(ctx context.Context, store *storage.Store, server *
 // any partial preparation directory is discarded and the batch can retry.
 func restoreBatchRecovery(ctx context.Context, acc nodestorage.Accessor, batchID string) error {
 	recovery := path.Join(undoRoot, batchID)
-	data, err := acc.ReadFile(path.Join(recovery, "manifest.json"))
+	data, err := readUndoManifest(ctx, acc, path.Join(recovery, "manifest.json"))
 	if err != nil {
 		if os.IsNotExist(err) {
 			if _, statErr := acc.Stat(recovery); statErr == nil {

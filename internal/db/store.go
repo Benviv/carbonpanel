@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1686,8 +1687,10 @@ func (s *Store) ListDueScheduledTasks(ctx context.Context, before time.Time) ([]
 	return tasks, err
 }
 
+// UpdateScheduledTask saves an edit of a task. It leaves restart_owed_since as it
+// is: a run writes that by itself, maybe after the caller read the task.
 func (s *Store) UpdateScheduledTask(ctx context.Context, task *ScheduledTask) error {
-	return s.db.WithContext(ctx).Save(task).Error
+	return s.db.WithContext(ctx).Omit("RestartOwedSince").Save(task).Error
 }
 
 // ErrModUpdateScheduleChanged indicates the scheduling state observed by a
@@ -1725,7 +1728,7 @@ func matchingTaskDefinition(tx *gorm.DB, task *ScheduledTask) *gorm.DB {
 // including non-config fields such as retry_delay. Policy-only changes preserve
 // scheduler deadlines.
 func (s *Store) UpdateModUpdatePolicy(ctx context.Context, previous, task *ScheduledTask, scheduleChanged bool) (bool, error) {
-	omit := []string{"ID", "Status", "CreatedAt", "LastRun"}
+	omit := []string{"ID", "Status", "CreatedAt", "LastRun", "RestartOwedSince"}
 	if !scheduleChanged {
 		omit = append(omit, "NextRun")
 	}
@@ -1803,6 +1806,12 @@ func (s *Store) UpdateTaskNextRun(ctx context.Context, taskID string, nextRun *t
 		updates["last_run"] = lastRun
 	}
 	return s.db.WithContext(ctx).Model(&ScheduledTask{}).Where("id = ?", taskID).Updates(updates).Error
+}
+
+// SetTaskRestartOwedSince records when the copy ended whose restart a modpack run of
+// the task put off.
+func (s *Store) SetTaskRestartOwedSince(ctx context.Context, taskID string, at time.Time) error {
+	return s.db.WithContext(ctx).Model(&ScheduledTask{}).Where("id = ?", taskID).Update("restart_owed_since", at).Error
 }
 
 // TaskExecution operations
@@ -1964,6 +1973,9 @@ func (s *Store) CreateNode(ctx context.Context, node *Node) error {
 // ErrNodeNotFound indicates that no node exists with the requested ID.
 var ErrNodeNotFound = errors.New("node not found")
 
+// ErrNodeUpdateConflict means a concurrent change replaced the node binding.
+var ErrNodeUpdateConflict = errors.New("node changed during update")
+
 func (s *Store) GetNode(ctx context.Context, id string) (*Node, error) {
 	var node Node
 	err := s.db.WithContext(ctx).First(&node, "id = ?", id).Error
@@ -1982,27 +1994,102 @@ func (s *Store) ListNodes(ctx context.Context) ([]*Node, error) {
 	return nodes, err
 }
 
-// UpdateNode saves every column of a node that exists. It does not create one:
-// a node that was deleted since the caller read it stays deleted.
+// lockNode reads a node for a change, inside a transaction of the caller. The
+// UPDATE changes nothing but takes SQLite's writer lock, as
+// takeServerConfigWriterLock does, so the row stays as it was read until the
+// transaction ends.
+func (s *Store) lockNode(ctx context.Context, id string) (*Node, error) {
+	err := s.db.WithContext(ctx).Model(&Node{}).Where("id = ?", id).UpdateColumn("id", gorm.Expr("id")).Error
+	if err != nil {
+		return nil, err
+	}
+	return s.GetNode(ctx, id)
+}
+
+// UpdateNode saves an existing node. Managed-only nodes keep control-plane
+// state under the claim, revocation and heartbeat writers.
 func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 	if node == nil || node.ID == "" {
 		return errors.New("node id is required")
 	}
-	current, err := s.GetNode(ctx, node.ID)
-	if err != nil {
-		return err
+	return s.Transaction(ctx, func(tx *Store) error {
+		current, err := tx.lockNode(ctx, node.ID)
+		if err != nil {
+			return err
+		}
+		return tx.saveNodeUpdate(ctx, current, node, nil)
+	})
+}
+
+// EditNode applies the columns changed by an operator settings edit to the
+// locked row. The callback must not call Docker or the network.
+func (s *Store) EditNode(ctx context.Context, id string, edit func(*Node) ([]string, error)) (*Node, error) {
+	var node *Node
+	err := s.Transaction(ctx, func(tx *Store) error {
+		var err error
+		if node, err = tx.lockNode(ctx, id); err != nil {
+			return err
+		}
+		current := *node
+		fields, err := edit(node)
+		if err != nil {
+			return err
+		}
+		if len(fields) == 0 {
+			return nil
+		}
+		return tx.saveNodeUpdate(ctx, &current, node, fields)
+	})
+	return node, err
+}
+
+// saveNodeUpdate uses the current node read under the transaction's writer lock.
+func (s *Store) saveNodeUpdate(ctx context.Context, current, node *Node, fields []string) error {
+	managedOnly := strings.HasPrefix(current.Host, NodeAgentEndpointPrefix)
+	if managedOnly {
+		if !node.CreatedAt.Equal(current.CreatedAt) {
+			return ErrNodeUpdateConflict
+		}
+		if !current.SameEndpoint(node) {
+			return ErrManagedNodeEndpointReadOnly
+		}
+	} else if strings.HasPrefix(node.Host, NodeAgentEndpointPrefix) {
+		return ErrManagedNodeEndpointReadOnly
 	}
 	if !current.SameEndpoint(node) {
 		node.EndpointGeneration = current.EndpointGeneration + 1
+		if fields != nil {
+			fields = append(slices.Clone(fields), "endpoint_generation")
+		}
 	} else {
 		node.EndpointGeneration = current.EndpointGeneration
 	}
-	// Without a Select, Save inserts the row when the update matches none.
-	res := s.db.WithContext(ctx).Select("*").Save(node)
-	if res.Error == nil && res.RowsAffected == 0 {
+	row := s.db.WithContext(ctx).Where("id = ?", current.ID)
+	if managedOnly {
+		settings := []string{"name", "advertised_ip", "max_memory_mb", "max_servers", "enabled", "storage_root", "controller_storage_root"}
+		if fields == nil {
+			fields = settings
+		}
+		for _, field := range fields {
+			if !slices.Contains(settings, field) {
+				return fmt.Errorf("managed node setting is read-only: %s", field)
+			}
+		}
+	}
+	var res *gorm.DB
+	if fields == nil {
+		res = row.Model(&Node{}).Select("*").Updates(node)
+	} else {
+		// Return the current control-plane state along with the edited settings.
+		res = row.Model(node).Clauses(clause.Returning{}).Select(fields).Updates(node)
+	}
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
 		return ErrNodeNotFound
 	}
-	return res.Error
+	return nil
 }
 
 // ErrNodeCheckSuperseded is returned when a node was removed, or got another
@@ -2016,7 +2103,7 @@ var ErrNodeCheckSuperseded = errors.New("the node was removed or changed during 
 // the row is still there with the endpoint that was checked.
 func (s *Store) RecordNodeCheck(ctx context.Context, checked *Node) error {
 	row := s.db.WithContext(ctx).Model(&Node{}).
-		Where("id = ? AND COALESCE(endpoint_generation, 0) = ?", checked.ID, checked.EndpointGeneration)
+		Where("id = ? AND host = ? AND COALESCE(endpoint_generation, 0) = ?", checked.ID, checked.Host, checked.EndpointGeneration)
 	found := map[string]any{"status": checked.Status}
 	if checked.Status == NodeStatusOnline {
 		// Another check may have accepted a daemon in the meantime.
@@ -2028,6 +2115,17 @@ func (s *Store) RecordNodeCheck(ctx context.Context, checked *Node) error {
 		return ErrNodeCheckSuperseded
 	}
 	return res.Error
+}
+
+// RecordNodeTimeout saves a node as offline because its daemon did not answer a
+// check in time. That is weaker than an answer, so it changes nothing when the
+// node got a heartbeat or another endpoint since the check read checked. It also
+// leaves a managed node to its agent: the panel may not reach that daemon.
+func (s *Store) RecordNodeTimeout(ctx context.Context, checked *Node) error {
+	return s.db.WithContext(ctx).Model(&Node{}).
+		Where("id = ? AND COALESCE(endpoint_generation, 0) = ? AND last_heartbeat IS ? AND COALESCE(transport, '') <> ?",
+			checked.ID, checked.EndpointGeneration, checked.LastHeartbeat, NodeTransportManagedAgent).
+		Update("status", NodeStatusOffline).Error
 }
 
 func (s *Store) DeleteNode(ctx context.Context, id string) error {

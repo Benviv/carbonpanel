@@ -31,6 +31,10 @@ sources:
   deliberate no-op passes use `ReleaseQuiet`. A transient failure releases
   normally on the first episode failure and quietly afterwards; the sweep covers
   persistent faults.
+- A retained lifecycle journal prevents missing-container self-heal even after
+  the transition releases. An unreadable journal also defers repair while
+  preserving the current status and container ID. The sweep retries after the
+  journal clears.
 
 # Version-change gate
 

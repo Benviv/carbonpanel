@@ -11,7 +11,10 @@ package scheduler
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -168,7 +171,9 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 	}
 
 	prefix := files.SanitizePathName(displayName)
-	destPath := filepath.Join(destDir, fmt.Sprintf("%s_%s.zip", prefix, time.Now().UTC().Format("20060102-150405")))
+	archivePrefix := boundedBackupPrefix(prefix)
+	backupID := uuid.NewString()
+	destPath := filepath.Join(destDir, fmt.Sprintf("%s_%s_%s.zip", archivePrefix, time.Now().UTC().Format("20060102-150405"), backupID))
 
 	transition, terr := docker.TryBeginServerTransition(server.ID)
 	if terr != nil {
@@ -186,6 +191,9 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 				return hookErr
 			}
 		}
+		// Recover older accepted uploads before quiescing the game. The same
+		// server transition also admits backup deletion and world restore.
+		recoveryNote := s.recoverBackupOffsite(ctx, server.ID)
 
 		restart := false
 		resumeSaves, consistency := s.pauseWorldSaves(ctx, server)
@@ -202,14 +210,20 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 		}()
 
 		if config.StopForBackup {
+			var down bool
 			var stopErr error
-			restart, stopErr = s.stopServerForBackup(ctx, server)
+			restart, down, stopErr = s.stopServerForBackup(ctx, server)
 			if stopErr != nil {
 				return stopErr
 			}
-			// Stopped for the archive: a stopped server is the strongest
-			// consistency claim an archive can make.
-			consistency = snapshot.ConsistencyVerifiedStopped
+			if down {
+				// A stopped server is the strongest consistency claim an
+				// archive can make.
+				consistency = snapshot.ConsistencyVerifiedStopped
+			} else if consistency == snapshot.ConsistencyVerifiedStopped {
+				// That was the recorded status. The container says otherwise.
+				consistency = snapshot.ConsistencyCrashConsistent
+			}
 		}
 		if restart {
 			defer func() {
@@ -328,30 +342,37 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 			return fmt.Errorf("failed to write backup checksum: %w", err)
 		}
 
-		// Track the archive in the database (MINE-138). A missing record must
-		// never fail the backup itself.
+		// A verified archive survives even if the catalog is unavailable.
+		// Publication and retention need a recorded archive to proceed.
 		rec := &storage.BackupRecord{
-			ID: uuid.New().String(), ServerID: server.ID,
+			ID: backupID, ServerID: server.ID,
 			Name: filepath.Base(destPath), Path: destPath,
 			SizeBytes: size, SHA256: sum, Status: "complete",
 			Encrypted: encrypted, EncryptionKeyID: keyID,
 		}
-		created = rec
 		recordCtx, recorded := recordContext(ctx)
-		if recErr := s.store.CreateBackupRecord(recordCtx, rec); recErr != nil {
-			s.log.Error("Backup: failed to record backup %s: %v", destPath, recErr)
-		}
+		catalogErr := s.store.CreateBackupRecord(recordCtx, rec)
 		recorded()
 
-		// Offsite upload (MINE-138 slice 2). Upload failures are reported in
-		// the output but never fail the local backup.
+		// Offsite failures are reported without failing the local backup.
 		remoteNote := ""
-		if s3uploader.Enabled(s.appConfig.Storage.S3) {
-			if key, uerr := s.uploadBackupToS3(ctx, server, rec, destPath); uerr != nil {
-				remoteNote = fmt.Sprintf("; offsite: FAILED (S3 upload: %v) — backup is local-only", uerr)
-				s.log.Error("Backup %s: %v", destPath, uerr)
-			} else {
+		offsiteCatalogIncomplete := false
+		if catalogErr != nil {
+			s.log.Error("Backup: failed to record backup %s: %v", destPath, catalogErr)
+			remoteNote = "; catalog: FAILED (verified local archive kept); offsite: skipped (backup is local-only)"
+		} else if s3uploader.Enabled(s.appConfig.Storage.S3) {
+			key, uploadErr := s.uploadBackupToS3(ctx, server, rec, destPath)
+			switch {
+			case uploadErr == nil:
 				remoteNote = fmt.Sprintf("; offsite: S3 (%s)", key)
+			case key != "":
+				offsiteCatalogIncomplete = true
+				remoteNote = fmt.Sprintf("; offsite: catalog update FAILED after S3 upload (%s). Only the local copy is cataloged", key)
+			default:
+				remoteNote = fmt.Sprintf("; offsite: FAILED (%v). Backup is local-only", uploadErr)
+			}
+			if uploadErr != nil {
+				s.log.Error("Backup %s: %v", destPath, uploadErr)
 			}
 		} else {
 			remoteNote = "; offsite: disabled (backup is local-only)"
@@ -360,10 +381,17 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 			remoteNote += fmt.Sprintf("; encrypted (key %s)", keyID)
 		}
 
-		pruned, pruneErr := s.pruneServerBackups(ctx, server, destDir, prefix+"_", config.RetentionDays, config.MinBackups, config.MaxBackups)
+		var pruned int
+		var pruneErr error
+		if catalogErr == nil {
+			created = rec
+			if !offsiteCatalogIncomplete {
+				pruned, pruneErr = s.pruneServerBackups(ctx, server, destDir, prefix+"_", config.RetentionDays, config.MinBackups, config.MaxBackups, archivePrefix+"_")
+			}
+		}
 
-		output = fmt.Sprintf("backup created: %s (%d files, %s, sha256:%s, took %s, consistency: %s)%s",
-			filepath.Base(destPath), count, formatBytes(size), sum[:12], time.Since(start).Round(time.Millisecond), consistency, remoteNote)
+		output = fmt.Sprintf("backup created: %s (%d files, %s, sha256:%s, took %s, consistency: %s)%s%s",
+			filepath.Base(destPath), count, formatBytes(size), sum[:12], time.Since(start).Round(time.Millisecond), consistency, remoteNote, recoveryNote)
 		if len(missing) > 0 {
 			output += fmt.Sprintf("; skipped missing paths: %s", strings.Join(missing, ", "))
 		}
@@ -523,11 +551,25 @@ func (s *Scheduler) backupKey() (*backupcrypt.Key, error) {
 // restarted, so a long backlog is removed over several runs.
 const maxBackupsPrunedPerRun = 100
 
+// The prefix is already sanitized to ASCII. Reserve filename bytes for the
+// timestamp, UUID and the longest suffix (.partial or .enc-tmp).
+func boundedBackupPrefix(prefix string) string {
+	const maxPrefix = 255 - len("_20060102-150405_12345678-1234-1234-1234-123456789abc.zip.partial")
+	if len(prefix) <= maxPrefix {
+		return prefix
+	}
+	sum := sha256.Sum256([]byte(prefix))
+	// '~' cannot appear in the sanitized task prefix, so this namespace does
+	// not overlap with ordinary names. Keep the full prefix for legacy reads.
+	suffix := "~" + hex.EncodeToString(sum[:16])
+	return prefix[:maxPrefix-len(suffix)] + suffix
+}
+
 // pruneServerBackups enforces backup retention rules (retentionDays, minBackups, maxBackups)
 // across both database records (including remote S3 copies) and local disk files.
 // Files and records marked locked or ending in .locked.zip are sticky and never pruned.
 // One run removes at most maxBackupsPrunedPerRun records, the oldest first.
-func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Server, destDir, prefix string, retentionDays, minBackups, maxBackups int) (int, error) {
+func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Server, destDir, prefix string, retentionDays, minBackups, maxBackups int, alternatePrefixes ...string) (int, error) {
 	if retentionDays <= 0 && maxBackups <= 0 {
 		return 0, nil
 	}
@@ -535,6 +577,17 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 	var lockedNames, keptNames map[string]bool
 	totalPruned := 0
 	var firstErr error
+	matches := func(name string) bool {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+		for _, alternate := range alternatePrefixes {
+			if strings.HasPrefix(name, alternate) {
+				return true
+			}
+		}
+		return false
+	}
 
 	if s.store != nil && server != nil {
 		// The backup is finished, so its caller may have left.
@@ -557,43 +610,59 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 					lockedNames[filepath.Base(r.Path)] = true
 				}
 			}
-			var eligible []*storage.BackupRecord
+			var eligible, retained []*storage.BackupRecord
+			toDelete := make(map[string]*storage.BackupRecord)
 
 			for _, r := range recs {
 				isLocked := r.Locked || lockedNames[r.Name]
-				if isLocked {
+				if isLocked || r.Status == storage.BackupStatusRestoring {
 					continue
 				}
-				if prefix != "" && !strings.HasPrefix(r.Name, prefix) && (r.Path == "" || !strings.HasPrefix(filepath.Base(r.Path), prefix)) {
+				if !matches(r.Name) && (r.Path == "" || !matches(filepath.Base(r.Path))) {
 					continue
 				}
 				eligible = append(eligible, r)
+				if r.Status == storage.BackupStatusDeleting {
+					toDelete[r.ID] = r
+				} else {
+					retained = append(retained, r)
+				}
 			}
 
 			// ListAllBackupRecords is newest-first (Order("created_at DESC")).
-			toDelete := make(map[string]*storage.BackupRecord)
-			if maxBackups > 0 && len(eligible) > maxBackups {
-				for _, r := range eligible[maxBackups:] {
+			if maxBackups > 0 && len(retained) > maxBackups {
+				for _, r := range retained[maxBackups:] {
 					toDelete[r.ID] = r
 				}
 			}
 			if retentionDays > 0 {
 				cutoff := time.Now().AddDate(0, 0, -retentionDays)
 				protected := max(minBackups, 1)
-				if len(eligible) > protected {
-					for _, r := range eligible[protected:] {
+				if len(retained) > protected {
+					for _, r := range retained[protected:] {
 						if r.CreatedAt.Before(cutoff) {
 							toDelete[r.ID] = r
 						}
 					}
 				}
 			}
-			// Retention must never remove the last verified copy (OSS-236):
-			// the newest complete record is protected regardless of age or
-			// count limits.
-			for _, r := range eligible {
-				if r.Status == "complete" {
+			// Preserve both the newest complete backup and the newest complete
+			// offsite copy. A newer local-only backup cannot replace the latter.
+			keptComplete := false
+			var offsiteWitness *storage.BackupRecord
+			for _, r := range retained {
+				if r.Status != "complete" {
+					continue
+				}
+				if !keptComplete {
 					delete(toDelete, r.ID)
+					keptComplete = true
+				}
+				if offsiteWitness == nil && r.RemoteKey != "" {
+					delete(toDelete, r.ID)
+					offsiteWitness = r
+				}
+				if keptComplete && offsiteWitness != nil {
 					break
 				}
 			}
@@ -612,15 +681,11 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 					}
 				}
 			}
-			// The disk pass below chooses again from the files alone: by file
-			// time, counting archives without a record, and without the
-			// exception above. It must not remove the archive of a record
-			// this pass keeps.
+			// The disk pass only removes unrecorded archives. Protect every
+			// catalog-owned name, including a candidate whose delete fails or
+			// cannot start before the deadline.
 			keptNames = make(map[string]bool)
-			for _, r := range eligible {
-				if _, going := toDelete[r.ID]; going {
-					continue
-				}
+			for _, r := range recs {
 				keptNames[r.Name] = true
 				if r.Path != "" {
 					keptNames[filepath.Base(r.Path)] = true
@@ -628,8 +693,29 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 			}
 
 			var up *s3uploader.Uploader
+			var backendErr error
 			if s3uploader.Enabled(s.appConfig.Storage.S3) {
-				up, _ = s3uploader.NewUploader(s.appConfig.Storage.S3)
+				up, backendErr = s3uploader.NewUploader(s.appConfig.Storage.S3)
+			} else {
+				backendErr = errors.New("offsite storage is not configured")
+			}
+			if backendErr == nil {
+				for _, r := range toDelete {
+					if r.RemoteKey == "" {
+						continue
+					}
+					if offsiteWitness == nil {
+						backendErr = errors.New("the catalog has no complete offsite copy to verify")
+					} else {
+						verifyCtx, verified := context.WithTimeout(ctx, 5*time.Second)
+						backendErr = up.CheckObjectSize(verifyCtx, offsiteWitness.RemoteKey, offsiteWitness.SizeBytes)
+						verified()
+					}
+					if backendErr != nil {
+						backendErr = fmt.Errorf("the protected copy could not be verified: %w", backendErr)
+					}
+					break
+				}
 			}
 
 			deadline, limited := ctx.Deadline()
@@ -642,29 +728,47 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 					}
 					break
 				}
+				if r.RemoteKey != "" && backendErr != nil {
+					if firstErr == nil {
+						firstErr = fmt.Errorf("failed to delete remote backup %s: %w", r.Name, backendErr)
+					}
+					continue
+				}
+				beginCtx, begun := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				started, err := s.store.BeginBackupDeletion(beginCtx, r.ID, server.ID)
+				begun()
+				if err != nil {
+					if firstErr == nil {
+						firstErr = fmt.Errorf("failed to mark backup %s for deletion: %w", r.Name, err)
+					}
+					continue
+				}
+				if !started {
+					continue
+				}
 				// Delete remote S3 backup first: a failed remote delete must not
 				// orphan the object, so the record stays and a later prune
 				// retries (OSS-236). Locked and sole verified copies never
 				// reach this loop.
-				if r.RemoteKey != "" && up != nil {
-					if err := up.Delete(ctx, r.RemoteKey); err != nil {
-						s.log.Warn("Failed to delete remote S3 backup %s during pruning (keeping the record to retry): %v", r.RemoteKey, err)
+				if r.RemoteKey != "" {
+					if remoteErr := up.Delete(ctx, r.RemoteKey); remoteErr != nil {
+						s.log.Warn("Failed to delete remote S3 backup %s during pruning (keeping the record to retry): %v", r.RemoteKey, remoteErr)
+						if firstErr == nil {
+							firstErr = fmt.Errorf("failed to delete remote backup %s: %w", r.Name, remoteErr)
+						}
 						continue
 					}
 				}
-				// Delete local archive and sha256 sidecar if present
-				if r.Path != "" {
-					_ = os.Remove(r.Path)
-					_ = os.Remove(r.Path + ".sha256")
+				if err := removeRecordedBackupFiles(r, destDir); err != nil {
+					if firstErr == nil {
+						firstErr = err
+					}
+					continue
 				}
-				if destDir != "" && r.Name != "" {
-					p := filepath.Join(destDir, r.Name)
-					_ = os.Remove(p)
-					_ = os.Remove(p + ".sha256")
-				}
+
 				// Delete database record
 				deleteCtx, deleted := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				err := s.store.DeleteBackupRecord(deleteCtx, r.ID)
+				err = s.store.DeleteBackupRecord(deleteCtx, r.ID)
 				deleted()
 				if err != nil {
 					if firstErr == nil {
@@ -678,7 +782,7 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 	}
 
 	// Clean up any unrecorded or legacy files on disk matching the prefix
-	diskPruned, diskErr := pruneBackupsKeeping(destDir, prefix, retentionDays, minBackups, maxBackups, keptNames, lockedNames)
+	diskPruned, diskErr := pruneBackupsKeeping(destDir, matches, retentionDays, minBackups, maxBackups, keptNames, lockedNames)
 	if diskErr != nil && firstErr == nil {
 		firstErr = diskErr
 	}
@@ -689,20 +793,41 @@ func (s *Scheduler) pruneServerBackups(ctx context.Context, server *storage.Serv
 	return totalPruned, firstErr
 }
 
+// removeRecordedBackupFiles removes archives and sidecars associated with a
+// catalog row. A failure leaves the row available for a later retry.
+func removeRecordedBackupFiles(record *storage.BackupRecord, destDir string) error {
+	paths := []string{record.Path}
+	if destDir != "" && record.Name != "" {
+		paths = append(paths, filepath.Join(destDir, record.Name))
+	}
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		for _, file := range []string{path, path + ".sha256"} {
+			if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("failed to remove local backup artifact: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
 // Removes old backups matching prefix in dir, keeping at most maxBackups (0 = unlimited) and dropping any older than retentionDays.
 // Age-based expiry never reduces the backup count below minBackups (at minimum the most recent backup is always kept),
 // while maxBackups is a hard cap that takes precedence over minBackups.
 // Files ending in .locked.zip are sticky: never pruned (MINE-146).
 // Returns the number of backups removed.
 func pruneBackups(dir, prefix string, retentionDays, minBackups, maxBackups int, lockedNames ...map[string]bool) (int, error) {
-	return pruneBackupsKeeping(dir, prefix, retentionDays, minBackups, maxBackups, nil, lockedNames...)
+	matches := func(name string) bool { return strings.HasPrefix(name, prefix) }
+	return pruneBackupsKeeping(dir, matches, retentionDays, minBackups, maxBackups, nil, lockedNames...)
 }
 
 // pruneBackupsKeeping is pruneBackups for a caller that has already chosen
 // which recorded backups to keep. An archive named in keptNames, with or
 // without its extension as for lockedNames, is counted in its place among the
 // others, newest first, and is never removed.
-func pruneBackupsKeeping(dir, prefix string, retentionDays, minBackups, maxBackups int, keptNames map[string]bool, lockedNames ...map[string]bool) (int, error) {
+func pruneBackupsKeeping(dir string, matches func(string) bool, retentionDays, minBackups, maxBackups int, keptNames map[string]bool, lockedNames ...map[string]bool) (int, error) {
 	if retentionDays <= 0 && maxBackups <= 0 {
 		return 0, nil
 	}
@@ -718,7 +843,7 @@ func pruneBackupsKeeping(dir, prefix string, retentionDays, minBackups, maxBacku
 	}
 	var backups []backupFile
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) || !strings.HasSuffix(entry.Name(), ".zip") {
+		if entry.IsDir() || !matches(entry.Name()) || !strings.HasSuffix(entry.Name(), ".zip") {
 			continue
 		}
 		if strings.HasSuffix(entry.Name(), ".locked.zip") {
@@ -786,21 +911,39 @@ func pruneBackupsKeeping(dir, prefix string, retentionDays, minBackups, maxBacku
 }
 
 // uploadBackupToS3 offloads a finished archive and records the object key.
-// With DeleteLocalCopy it removes the local files after a verified upload.
+// It returns the object key if upload succeeds, even when cataloging fails.
+// DeleteLocalCopy removes local files only after the catalog update succeeds.
 func (s *Scheduler) uploadBackupToS3(ctx context.Context, server *storage.Server, rec *storage.BackupRecord, destPath string) (string, error) {
 	cfg := s.appConfig.Storage.S3
 	up, err := s3uploader.NewUploader(cfg)
 	if err != nil {
 		return "", err
 	}
-	key, err := up.Upload(ctx, server.ID, destPath)
+	key := up.Key(server.ID, filepath.Base(destPath))
+	attempt := storage.BackupUploadAttempt{
+		BackupID: rec.ID, ServerID: rec.ServerID, Backend: up.BackendID(),
+		ObjectKey: key, SizeBytes: rec.SizeBytes, SHA256: rec.SHA256,
+	}
+	if err := s.store.BeginBackupRemoteUpload(ctx, attempt); err != nil {
+		return "", fmt.Errorf("could not record offsite upload intent: %w", err)
+	}
+	_, err = up.Upload(ctx, server.ID, destPath)
+	// Settle the recorded intent even if the caller left.
+	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	if err != nil {
-		return "", err
+		if errors.Is(err, s3uploader.ErrUploadBeforeCommit) {
+			if clearErr := s.store.ClearUncommittedBackupRemoteUpload(commitCtx, attempt); clearErr != nil {
+				return "", fmt.Errorf("could not clear the uncommitted offsite upload at %s: %w", key, errors.Join(err, clearErr))
+			}
+			return "", err
+		}
+		return "", fmt.Errorf("offsite upload at %s remains pending: %w", key, err)
+	}
+	if err := s.store.ConfirmBackupRemoteUpload(commitCtx, attempt, cfg.DeleteLocalCopy); err != nil {
+		return key, fmt.Errorf("S3 object %s uploaded but its catalog update failed: %w", key, err)
 	}
 	rec.RemoteKey = key
-	if err := s.store.CommitBackupRemote(ctx, rec.ID, key, cfg.DeleteLocalCopy); err != nil {
-		return "", fmt.Errorf("s3 object %s stored but the backup row was not updated; local copy kept: %w", key, err)
-	}
 	if cfg.DeleteLocalCopy {
 		_ = os.Remove(destPath)
 		_ = os.Remove(destPath + ".sha256")
@@ -809,24 +952,71 @@ func (s *Scheduler) uploadBackupToS3(ctx context.Context, server *storage.Server
 	return key, nil
 }
 
+// recoverBackupOffsite promotes only remotely verified bytes. It leaves the
+// local archive intact and does not rewrite or delete an uncertain object.
+func (s *Scheduler) recoverBackupOffsite(ctx context.Context, serverID string) string {
+	cfg := s.appConfig.Storage.S3
+	if !s3uploader.Enabled(cfg) {
+		return ""
+	}
+	up, err := s3uploader.NewUploader(cfg)
+	if err != nil {
+		s.log.Warn("Could not prepare offsite backup recovery: %v", err)
+		return ""
+	}
+	verifyCtx, verified := context.WithTimeout(ctx, 15*time.Second)
+	defer verified()
+	attempts, err := s.store.PendingBackupRemoteUploads(verifyCtx, serverID, up.BackendID())
+	if err != nil {
+		s.log.Warn("Could not read pending offsite backups for server %s: %v", serverID, err)
+		return "; offsite recovery: catalog read failed"
+	}
+	if len(attempts) == 0 {
+		return ""
+	}
+	for _, attempt := range attempts {
+		if verifyCtx.Err() != nil {
+			break
+		}
+		if err := s.store.MarkBackupRemoteUploadChecked(verifyCtx, attempt); err != nil {
+			s.log.Warn("Could not record the offsite check for backup %s: %v", attempt.BackupID, err)
+			continue
+		}
+		if err := up.VerifyObject(verifyCtx, attempt.ObjectKey, attempt.SizeBytes, attempt.SHA256); err != nil {
+			s.log.Warn("Offsite backup %s remains pending: %v", attempt.BackupID, err)
+			continue
+		}
+		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		err := s.store.ConfirmBackupRemoteUpload(commitCtx, attempt, false)
+		cancel()
+		if err != nil {
+			s.log.Warn("Could not catalog verified offsite backup %s: %v", attempt.BackupID, err)
+			return "; offsite recovery: catalog write failed"
+		}
+		return fmt.Sprintf("; offsite recovery: verified (%s)", attempt.ObjectKey)
+	}
+	return "; offsite recovery pending"
+}
+
 // stopServerForBackup stops a running, starting or unhealthy container. A stopped
 // or paused server is left alone, and so is one that the panel has marked as
-// failed while Docker still tries to start it. The caller starts the ones stopped here
-// again after the archive, including on failure.
-func (s *Scheduler) stopServerForBackup(ctx context.Context, server *storage.Server) (bool, error) {
+// failed while Docker still tries to start it, or whose state the panel does not
+// know. The caller starts the ones stopped here again after the archive, including
+// on failure. down says whether the server is known to be down for the archive.
+func (s *Scheduler) stopServerForBackup(ctx context.Context, server *storage.Server) (stopped, down bool, err error) {
 	if server.ContainerID == "" {
-		return false, nil
+		return false, true, nil
 	}
 	dockerCli, err := s.dockerForNode(server.NodeID)
 	if err != nil {
-		return false, fmt.Errorf("stop_for_backup: %w", err)
+		return false, false, fmt.Errorf("stop_for_backup: %w", err)
 	}
 	if dockerCli == nil {
-		return false, fmt.Errorf("stop_for_backup: docker is unavailable")
+		return false, false, fmt.Errorf("stop_for_backup: docker is unavailable")
 	}
 	status, err := dockerCli.GetContainerStatus(ctx, server.ContainerID)
 	if err != nil {
-		return false, fmt.Errorf("stop_for_backup: %w", err)
+		return false, false, fmt.Errorf("stop_for_backup: %w", err)
 	}
 	switch status {
 	case storage.StatusRunning, storage.StatusUnhealthy:
@@ -835,10 +1025,10 @@ func (s *Scheduler) stopServerForBackup(ctx context.Context, server *storage.Ser
 			// The panel has marked it as failed, usually because it keeps
 			// crashing. A new start would give it new attempts, and each time
 			// it gives up can trigger the next backup.
-			return false, nil
+			return false, false, nil
 		}
 	default:
-		return false, nil
+		return false, status == storage.StatusStopped, nil
 	}
 	if _, err := dockerCli.StopContainer(ctx, server.ContainerID); err != nil {
 		// The server can have stopped all the same: Docker refuses to kill one
@@ -847,10 +1037,10 @@ func (s *Scheduler) stopServerForBackup(ctx context.Context, server *storage.Ser
 		defer checked()
 		status, statusErr := dockerCli.GetContainerStatus(checkCtx, server.ContainerID)
 		if statusErr != nil || status != storage.StatusStopped {
-			return false, fmt.Errorf("stop_for_backup: %w", err)
+			return false, false, fmt.Errorf("stop_for_backup: %w", err)
 		}
 	}
-	return true, nil
+	return true, true, nil
 }
 
 // restartLimit is how long the restart after a backup goes on without its caller.

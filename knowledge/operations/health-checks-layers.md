@@ -18,15 +18,18 @@ is that reason; unknown is never rewritten as stopped or missing.
 | --- | --- | --- |
 | `process` | the API is serving | no |
 | `database` | the database ping succeeded | yes, `503` |
-| `runtime` | each enabled Docker node answered within 2s | no |
+| `runtime` | enabled nodes have a Docker ping within 2s or a fresh managed health report | no |
 | `game` | stored status plus fresh SLP or RCON join evidence | no |
 | `route` | the proxy is running when it is enabled | no |
 
-The runtime layer fans out `ClientPool.ProbeNodes`. One unreachable node is
-`degraded` (or `unavailable` when every enabled node fails). The JSON stays an
-unauthenticated aggregate: counts and reasons, no hostnames or secrets. When
-the node inventory cannot be listed the layer is `unknown`, not down. When no
-enabled nodes are registered the default Docker client is pinged instead.
+The runtime layer uses `ClientPool.ProbeNodes` for configured Docker endpoints
+and stored authenticated reports for managed-only nodes. Pending, missing and
+stale managed reports are unknown. A fresh unreachable report counts as an
+unavailable node. A node that is down degrades the layer, and the layer is
+unavailable when every enabled node is down. The unauthenticated aggregate
+reports counts and observation sources without node identities. A failed
+inventory read is unknown. The default client is pinged only when there are
+no enabled nodes.
 
 A server's stored status is evidence only while it is fresh (two minutes). An
 older status counts as `stale`, and a game layer where every status is stale is

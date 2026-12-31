@@ -4,7 +4,7 @@ title: "Node control protocol — Rule"
 description: "Managed-node control uses the separate versioned contract in"
 status: stable
 owners: [oss-runtime]
-code_refs: [proto/carbonpanel/v1/node_control.proto, pkg/proto/carbonpanel/v1/carbonpanelv1connect/node_control.connect.go, internal/db/models.go, internal/db/migrations.go, internal/rpc/node_control_contract_test.go]
+code_refs: [proto/carbonpanel/v1/node_control.proto, pkg/proto/carbonpanel/v1/carbonpanelv1connect/node_control.connect.go, internal/db/models.go, internal/db/migrations.go, internal/docker/pool.go, internal/rpc/node_control_contract_test.go]
 sources:
   - title: Parent concept
     resource: node-control-protocol.md
@@ -43,10 +43,11 @@ and dispatch outcomes are defined for the agent path.
   (mTLS certificate with per-node scopes on its own object). A bootstrap secret
   is not a node credential; an operator cannot act as a node. Rotation and
   revocation are durable across restart.
-- Existing and new nodes stay `legacy` and unenrolled until an operator
-  explicitly opts in. No success evidence may be claimed from an unimplemented
-  stub; P0/P1 fixtures prove denial, contract shape and the enrollment state
-  machine only.
+- `CreateEnrollment` normally requires an existing node. An operator can set
+  `register_new_node` to atomically reserve the retained first-boot ID and
+  unique label with the pending enrollment. Direct Docker excludes `agent://`
+  and pending managed rows without prior claim metadata. Configured Docker
+  endpoints remain usable. Settings and TLS clears preserve enrollment state.
 - Capability negotiation and an explicit supported-version range gate
   operations. Version skew is an `UPGRADE_REQUIRED` outcome, not silent
   degradation.

@@ -62,7 +62,7 @@ func TestModpackSyncRefusesWhileALifecycleTransitionOwnsTheServer(t *testing.T) 
 	}
 	t.Cleanup(held.Release)
 
-	_, err = s.syncModpackFiles(context.Background(), server, src, dest)
+	_, _, err = s.syncModpackFiles(context.Background(), server, src, dest)
 	if !errors.Is(err, docker.ErrTransitionInFlight) {
 		t.Fatalf("sync error = %v, want the lifecycle transition", err)
 	}
@@ -71,7 +71,7 @@ func TestModpackSyncRefusesWhileALifecycleTransitionOwnsTheServer(t *testing.T) 
 	}
 
 	held.Release()
-	if _, err := s.syncModpackFiles(context.Background(), server, src, dest); err != nil {
+	if _, _, err := s.syncModpackFiles(context.Background(), server, src, dest); err != nil {
 		t.Fatalf("sync after release: %v", err)
 	}
 	body, err := os.ReadFile(filepath.Join(dest, "level.dat"))

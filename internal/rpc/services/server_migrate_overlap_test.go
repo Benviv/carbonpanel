@@ -8,6 +8,7 @@ package services
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -208,6 +209,7 @@ func TestMigrateServerDoesNotBringBackADeletedServer(t *testing.T) {
 	_, err = f.store.GetServer(ctx, "server-1")
 	require.ErrorIs(t, err, db.ErrServerNotFound)
 	require.True(t, f.target.has("DELETE /containers/new-2"), "the target container was left behind")
+	require.False(t, f.source.has("POST /containers/old-1/start"), "the deleted server's source was restarted")
 }
 
 // refusingRouter refuses every route and records the hostname it was given.
@@ -271,7 +273,32 @@ func TestMigrateServerRouteFailure(t *testing.T) {
 		f, _ := start(t, func(f *runningMigrationFixture) { deleteNode(t, f.store, "node-1") })
 		require.ErrorContains(t, f.migrate(t), `stays on node "node-2"`)
 		requireOn(t, f, "node-2", "new-2")
+		require.False(t, f.target.has("POST /containers/new-2/stop"), "the committed target was stopped after discovering its source is gone")
 		require.False(t, f.target.has("DELETE /containers/new-2"), "the container that the row names was removed")
 		require.False(t, f.source.has("POST /containers/old-1/start"), "two copies of the world run")
+	})
+
+	t.Run("restarts retained target if source disappears during rollback", func(t *testing.T) {
+		f, _ := start(t, func(*runningMigrationFixture) {})
+		deletion := make(chan error, 1)
+		var once sync.Once
+		f.target.onTargetStop = func() {
+			once.Do(func() {
+				service := NewNodeService(f.store, nil, logger.New())
+				_, err := service.DeleteNode(ctx, connect.NewRequest(&v1.DeleteNodeRequest{Id: "node-1"}))
+				deletion <- err
+			})
+		}
+		require.ErrorContains(t, f.migrate(t), `stays on node "node-2"`)
+		select {
+		case err := <-deletion:
+			require.NoError(t, err)
+		default:
+			t.Fatal("fixture did not delete the source during the target stop")
+		}
+		requireOn(t, f, "node-2", "new-2")
+		require.Equal(t, 2, f.target.count("POST /containers/new-2/start"))
+		require.False(t, f.target.has("DELETE /containers/new-2"))
+		require.False(t, f.source.has("POST /containers/old-1/start"))
 	})
 }

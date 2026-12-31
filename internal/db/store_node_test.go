@@ -10,8 +10,11 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 
 	"github.com/athNdev/carbon-panel/internal/config"
 )
@@ -243,6 +246,8 @@ func TestRecordNodeCheckMatchesTheRowThatWasChecked(t *testing.T) {
 		{name: "another daemon accepted meanwhile", found: Node{Status: NodeStatusOnline, DaemonID: "a"}, between: map[string]any{"daemon_id": "b"}, dropped: true},
 		{name: "offline, daemon accepted meanwhile", found: Node{Status: NodeStatusOffline}, between: map[string]any{"daemon_id": "b"}},
 		{name: "another endpoint", found: Node{Status: NodeStatusOffline}, between: map[string]any{"endpoint_generation": 2}, dropped: true},
+		{name: "fresh managed endpoint at the same generation", found: Node{Status: NodeStatusOnline, DaemonID: "a"},
+			between: map[string]any{"host": NodeAgentEndpointPrefix + "n", "transport": NodeTransportManagedAgent, "enrollment_state": NodeEnrollmentStatePending}, dropped: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -315,5 +320,287 @@ func TestPinNodeDaemonAcceptsAnOlderRow(t *testing.T) {
 	}
 	if err := store.PinNodeDaemon(ctx, "n", "b"); !errors.Is(err, ErrNodeDaemonMismatch) {
 		t.Fatalf("another daemon = %v, want ErrNodeDaemonMismatch", err)
+	}
+}
+
+func TestRecordNodeHealthFencesEnrollment(t *testing.T) {
+	ctx := t.Context()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	const nodeID, previousID, currentID, daemonID = "managed-node", "previous", "current", "private-engine"
+	if err := store.InNodeControlTx(ctx, func(txCtx context.Context) error {
+		if err := store.ReserveManagedEnrollmentNode(txCtx, nodeID, "Managed node"); err != nil {
+			return err
+		}
+		return store.RecordNodeEnrollmentPending(txCtx, nodeID, previousID, 1, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ActivateNodeEnrollment(ctx, nodeID, previousID, 1, 1, "previous-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PinNodeDaemon(ctx, nodeID, daemonID); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := store.GetNode(ctx, nodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RevokeNodeEnrollment(ctx, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordNodeEnrollmentPending(ctx, nodeID, currentID, 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ActivateNodeEnrollment(ctx, nodeID, currentID, 1, 2, "current-key"); err != nil {
+		t.Fatal(err)
+	}
+	read := func(t *testing.T) *Node {
+		t.Helper()
+		node, err := store.GetNode(ctx, nodeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return node
+	}
+	observed := time.Now().UTC().Truncate(time.Second)
+	for _, tc := range []struct {
+		name         string
+		enrollmentID string
+		generation   int64
+	}{
+		{"previous enrollment", previous.EnrollmentID, previous.CredentialGeneration},
+		{"different enrollment ID", previous.EnrollmentID, 2},
+		{"different credential generation", currentID, previous.CredentialGeneration},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := read(t)
+			if err := store.RecordNodeHealth(ctx, nodeID, tc.enrollmentID, daemonID, tc.generation, true, observed, 3, "{}", NodeTransportManagedAgent); !errors.Is(err, ErrNodeDaemonMismatch) {
+				t.Errorf("stale health write = %v, want ErrNodeDaemonMismatch", err)
+			}
+			if after := read(t); !reflect.DeepEqual(before, after) {
+				t.Error("stale health write changed the renewed node")
+			}
+		})
+	}
+	if err := store.RecordNodeHealth(ctx, nodeID, currentID, daemonID, 2, true, observed, 2, "{}", NodeTransportManagedAgent); err != nil {
+		t.Fatal(err)
+	}
+	current := read(t)
+	if current.Status != NodeStatusOnline || current.LastHeartbeat == nil || !current.LastHeartbeat.Equal(observed) ||
+		current.ProtocolVersion != 2 || current.CapabilityOwner != NodeTransportManagedAgent ||
+		current.EnrollmentID != currentID || current.CredentialGeneration != 2 || current.DaemonID != daemonID {
+		t.Fatal("current credential did not refresh health and retain the enrolled identity")
+	}
+}
+
+func TestManagedNodeSettingsKeepCurrentControlState(t *testing.T) {
+	ctx := t.Context()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	const id, enrollment = "new-managed-node", "pending-enrollment"
+	if err := store.InNodeControlTx(ctx, func(txCtx context.Context) error {
+		if err := store.ReserveManagedEnrollmentNode(txCtx, id, "Before edit"); err != nil {
+			return err
+		}
+		expires := time.Now().Add(time.Hour)
+		return store.RecordNodeEnrollmentPending(txCtx, id, enrollment, 1, &expires)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The operator reads a pending row. The claim and heartbeat finish before
+	// the request saves the proposed settings.
+	pending, err := store.GetNode(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ActivateNodeEnrollment(ctx, id, enrollment, 1, 1, "approved-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PinNodeDaemon(ctx, id, "private-engine"); err != nil {
+		t.Fatal(err)
+	}
+	heartbeat := time.Now().UTC().Truncate(time.Second)
+	if err := store.RecordNodeHealth(ctx, id, enrollment, "private-engine", 1, true, heartbeat, 2, "{}", "managed_agent"); err != nil {
+		t.Fatal(err)
+	}
+	pending.Name = "After claim"
+	pending.MaxServers = 11
+	if err := store.UpdateNode(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	active, err := store.GetNode(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active.Name != "After claim" || active.MaxServers != 11 ||
+		active.EnrollmentState != NodeEnrollmentStateActive || active.EnrollmentExpiresAt != nil ||
+		active.EnrollmentID != enrollment || active.KeyFingerprint != "approved-key" || active.CredentialGeneration != 1 ||
+		active.ProtocolVersion != 2 || active.CapabilityOwner != "managed_agent" || active.DaemonID != "private-engine" ||
+		active.Status != NodeStatusOnline || active.LastHeartbeat == nil || !active.LastHeartbeat.Equal(heartbeat) {
+		t.Fatalf("settings edit lost claimed identity or heartbeat: %+v", active)
+	}
+	if pending.EnrollmentState != active.EnrollmentState || pending.Status != active.Status {
+		t.Fatal("settings response retained a stale node projection")
+	}
+	if err := store.RevokeNodeEnrollment(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	active.Name = "After revocation"
+	if err := store.UpdateNode(ctx, active); err != nil {
+		t.Fatal(err)
+	}
+	revoked, err := store.GetNode(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revoked.Name != "After revocation" || revoked.EnrollmentState != NodeEnrollmentStateRevoked || revoked.Status != NodeStatusOffline {
+		t.Fatalf("settings edit lost revoked state: %+v", revoked)
+	}
+}
+
+func TestManagedNodeSettingsRejectReplacementWithSameID(t *testing.T) {
+	ctx := t.Context()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	const id = "reused-managed-node"
+	if err := store.CreateNode(ctx, &Node{
+		ID: id, Name: "Original", Host: NodeAgentEndpointPrefix + id, Enabled: true,
+		Transport: NodeTransportManagedAgent, EnrollmentState: NodeEnrollmentStatePending,
+		CreatedAt: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := store.GetNode(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteNode(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InNodeControlTx(ctx, func(txCtx context.Context) error {
+		if err := store.ReserveManagedEnrollmentNode(txCtx, id, "Replacement"); err != nil {
+			return err
+		}
+		return store.RecordNodeEnrollmentPending(txCtx, id, "replacement-enrollment", 1, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stale.Name = "Stale settings"
+	if err := store.UpdateNode(ctx, stale); !errors.Is(err, ErrNodeUpdateConflict) {
+		t.Fatalf("stale settings = %v, want conflict", err)
+	}
+	replacement, err := store.GetNode(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replacement.Name != "Replacement" || replacement.EnrollmentID != "replacement-enrollment" {
+		t.Fatalf("stale update changed the replacement: %+v", replacement)
+	}
+}
+
+// TestUpdateNodeGivesEachEndpointItsOwnGeneration lets a second change of the
+// address start after the first one read the row.
+func TestUpdateNodeGivesEachEndpointItsOwnGeneration(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	defer func() { _ = store.Close() }()
+	if err := store.CreateNode(ctx, &Node{ID: "n", Name: "n", Host: "tcp://10.0.0.1:2375"}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() *Node {
+		node, err := store.GetNode(ctx, "n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return node
+	}
+	first, second := read(), read()
+	first.Host, second.Host = "tcp://10.0.0.2:2375", "tcp://10.0.0.3:2375"
+
+	var started atomic.Bool
+	secondDone := make(chan error, 1)
+	if err := store.DB().Callback().Query().After("gorm:query").Register("test:overlap", func(tx *gorm.DB) {
+		if tx.Statement.Table != "nodes" || !started.CompareAndSwap(false, true) {
+			return
+		}
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			secondDone <- store.UpdateNode(ctx, second)
+		}()
+		select {
+		case <-finished:
+		case <-time.After(300 * time.Millisecond): // it waits for the first one
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateNode(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-secondDone; err != nil {
+		t.Fatal(err)
+	}
+	if first.EndpointGeneration == second.EndpointGeneration {
+		t.Fatalf("both endpoints have generation %d", first.EndpointGeneration)
+	}
+	if got := read(); got.EndpointGeneration != 3 {
+		t.Fatalf("generation after two changes = %d, want 3", got.EndpointGeneration)
+	}
+	if err := store.DeleteNode(ctx, "n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateNode(ctx, first); !errors.Is(err, ErrNodeNotFound) {
+		t.Fatalf("update of a deleted node = %v, want ErrNodeNotFound", err)
+	}
+	if _, err := store.GetNode(ctx, "n"); !errors.Is(err, ErrNodeNotFound) {
+		t.Fatalf("read after the update = %v, want ErrNodeNotFound", err)
+	}
+}
+
+// TestRecordNodeTimeout: one node timed out, and another is next to it. A row
+// from an older version has no generation and no transport.
+func TestRecordNodeTimeout(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, meanwhile string
+		want            NodeStatus
+	}{
+		{"same node", "SELECT 1", NodeStatusOffline},
+		{"row of an older version", "UPDATE nodes SET endpoint_generation = NULL, transport = NULL", NodeStatusOffline},
+		{"deleted", "DELETE FROM nodes WHERE id = 'n'", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newTestStore(t)
+			defer func() { _ = store.Close() }()
+			for _, id := range []string{"m", "n", "o"} {
+				if err := store.CreateNode(ctx, &Node{ID: id, Name: id, Host: "tcp://10.0.0.1:2375", Status: NodeStatusOnline}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := store.DB().Exec(tc.meanwhile).Error; err != nil {
+				t.Fatal(err)
+			}
+			checked, err := store.GetNode(ctx, "n")
+			if err != nil {
+				checked = &Node{ID: "n", EndpointGeneration: 1}
+			}
+			if err := store.RecordNodeTimeout(ctx, checked); err != nil {
+				t.Fatal(err)
+			}
+			nodes, err := store.ListNodes(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]NodeStatus{}
+			for _, node := range nodes {
+				got[node.ID] = node.Status
+			}
+			if got["n"] != tc.want || got["m"] != NodeStatusOnline || got["o"] != NodeStatusOnline {
+				t.Fatalf("status after the timeout = %v, want %q for n and online for the others", got, tc.want)
+			}
+		})
 	}
 }

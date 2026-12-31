@@ -238,28 +238,14 @@ func (s *NodeService) CreateNode(ctx context.Context, req *connect.Request[v1.Cr
 	}), nil
 }
 
-// UpdateNode updates an existing node's configuration
-func (s *NodeService) UpdateNode(ctx context.Context, req *connect.Request[v1.UpdateNodeRequest]) (*connect.Response[v1.UpdateNodeResponse], error) {
-	msg := req.Msg
-	if msg.Id == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("node ID is required"))
-	}
-
-	node, err := s.store.GetNode(ctx, msg.Id)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("node not found"))
-	}
-
-	hostOrTLSChanged := false
-	changed := make([]string, 0, 12)
+// applyNodeEdit sets what the request asks for on the node and returns the
+// names of the fields that it changed.
+func applyNodeEdit(node *storage.Node, msg *v1.UpdateNodeRequest) (changed []string, hostOrTLSChanged, tlsCredentialChanged, storageChanged bool) {
 	if msg.Name != nil && *msg.Name != node.Name {
 		node.Name = *msg.Name
 		changed = append(changed, "name")
 	}
 	if msg.Host != nil && *msg.Host != node.Host {
-		if err := validateNodeHost(*msg.Host); err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err)
-		}
 		node.Host = *msg.Host
 		hostOrTLSChanged = true
 		changed = append(changed, "host")
@@ -273,7 +259,6 @@ func (s *NodeService) UpdateNode(ctx context.Context, req *connect.Request[v1.Up
 	// and key fields; treating those as a clear would silently destroy stored
 	// credentials and invalidate every cached pool client. A non-empty value is
 	// required to replace credentials. See docs/adr/0018-node-response-redaction.md.
-	tlsCredentialChanged := false
 	if msg.TlsCaCert != nil && *msg.TlsCaCert != "" && *msg.TlsCaCert != node.TLSCACert {
 		node.TLSCACert = *msg.TlsCaCert
 		hostOrTLSChanged, tlsCredentialChanged = true, true
@@ -311,7 +296,6 @@ func (s *NodeService) UpdateNode(ctx context.Context, req *connect.Request[v1.Up
 		node.Enabled = *msg.Enabled
 		changed = append(changed, "enabled")
 	}
-	storageChanged := false
 	if msg.StorageRoot != nil && *msg.StorageRoot != node.StorageRoot {
 		node.StorageRoot = *msg.StorageRoot
 		storageChanged = true
@@ -323,15 +307,53 @@ func (s *NodeService) UpdateNode(ctx context.Context, req *connect.Request[v1.Up
 		changed = append(changed, "controller_storage_root")
 	}
 
-	if err := s.store.UpdateNode(ctx, node); err != nil {
+	sort.Strings(changed)
+	return changed, hostOrTLSChanged, tlsCredentialChanged, storageChanged
+}
+
+// UpdateNode updates an existing node's configuration
+func (s *NodeService) UpdateNode(ctx context.Context, req *connect.Request[v1.UpdateNodeRequest]) (*connect.Response[v1.UpdateNodeResponse], error) {
+	msg := req.Msg
+	if msg.Id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("node ID is required"))
+	}
+
+	node, err := s.store.GetNode(ctx, msg.Id)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("node not found"))
+	}
+
+	// This can ask a name server, so it cannot wait until the row is locked.
+	if msg.Host != nil && *msg.Host != node.Host {
+		if err := validateNodeHost(*msg.Host); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+	}
+
+	var changed []string
+	var hostOrTLSChanged, tlsCredentialChanged, storageChanged bool
+	observedCreation := node.CreatedAt
+	node, err = s.store.EditNode(ctx, msg.Id, func(node *storage.Node) ([]string, error) {
+		if !node.CreatedAt.Equal(observedCreation) {
+			return nil, storage.ErrNodeUpdateConflict
+		}
+		changed, hostOrTLSChanged, tlsCredentialChanged, storageChanged = applyNodeEdit(node, msg)
+		return changed, nil
+	})
+	if err != nil {
 		if errors.Is(err, storage.ErrNodeNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("node not found"))
+		}
+		if errors.Is(err, storage.ErrManagedNodeEndpointReadOnly) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
+		if errors.Is(err, storage.ErrNodeUpdateConflict) {
+			return nil, connect.NewError(connect.CodeAborted, err)
 		}
 		s.log.Error("Failed to update node: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update node: %w", err))
 	}
 
-	sort.Strings(changed)
 	writeAudit(ctx, s.store, s.log, auditFields{
 		Event:      activity.EventNodeUpdate,
 		SubjectTyp: "node",

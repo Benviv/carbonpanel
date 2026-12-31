@@ -88,6 +88,12 @@ key, and a **fresh claim signature made after the server issues a challenge**.
    capabilities and protocol version. The server stores the approved SPKI,
    fingerprint, salt, digest and metadata only — never `S`. The approved key is
    operator-sanctioned identity material, not a caller assertion.
+   For a fresh node, the operator can set `register_new_node` to reserve the
+   bundle's retained first-boot ID and label and create the pending enrollment
+   in a single transaction. This mode refuses an existing ID or label. The
+   new record uses managed control, has no legacy Docker endpoint, and
+   becomes active only after its verified claim. The default enrollment path
+   still requires an existing node record.
 3. **Bounded challenge step (how the node obtains the nonce):** after operator
    registration, the node calls a new **unauthenticated but bounded**
    `BeginEnrollmentChallenge(enrollment_id)` RPC. The server rate-limits it,

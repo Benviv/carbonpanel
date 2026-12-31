@@ -16,9 +16,9 @@ sources:
 - A cached Docker client is dropped when that node's host, TLS material, or
   endpoint generation changes. The next lookup builds a client for the current
   endpoint. A client registered without a recorded endpoint is left in place.
-- Creating a node starts its endpoint generation at 1. Changing the host or
-  TLS material increases that generation. A lifecycle operation records the
-  generation and the accepted Docker daemon id it observed.
+- Creating a node starts its endpoint generation at 1. Each change of the host
+  or TLS material increases it, also when two changes overlap. A lifecycle
+  operation records it and the accepted Docker daemon id it observed.
 - The first successful daemon observation stores that daemon id. A later
   observation with a different id is refused, the cached client is dropped,
   and the accepted id stays in place until an operator update replaces it.
@@ -28,7 +28,7 @@ sources:
 - `GetClientStrictContext` carries operation cancellation through node lookup,
   cached endpoint validation and eager API-version negotiation. Canceled cold
   construction closes its client instead of caching it or starting network
-  setup. Node connectivity checks use the caller's context for that lookup.
+  setup. Node connectivity checks use the check context for that lookup.
   Legacy wrappers keep their bounded background lifetime.
   Missing-network create/start retries use the same operation context and
   retain both the original daemon failure and a failed network repair.

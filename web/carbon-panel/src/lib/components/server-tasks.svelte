@@ -1316,7 +1316,8 @@ one at https://mozilla.org/MPL/2.0/.
 											class="h-11"
 										/>
 										<p class="text-sm text-muted-foreground">
-											Hard cap, oldest deleted first. 0 = unlimited
+											Target count. Locked backups and the newest complete backup and offsite copy
+											are kept. 0 = unlimited.
 										</p>
 									</div>
 								</div>
