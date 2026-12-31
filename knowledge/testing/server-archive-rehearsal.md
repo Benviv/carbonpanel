@@ -27,9 +27,9 @@ Each job checks out the PR head it exports as `STAGED_SHA`, shares
 Docker-in-Docker engine on an owned bridge with separate `/storage`, no host
 networking and no published management port; its digest is pinned from Docker
 Hub metadata. The controller reaches the non-loopback bridge address, which also
-probes nested game ports. The Python harness requires the hosted caller, a fresh
-`RUNNER_TEMP` and an exclusive fixture record tying the clean checkout to both
-containers.
+probes nested game ports. Python verifies the hosted caller, fresh `RUNNER_TEMP`,
+and the exclusive fixture record binding both containers to the checkout. After
+registration it marks the shared export with the remote node ID for preview.
 
 The RPC job creates a managed Vanilla source, confirms the running export
 refusal, saves, exports both formats, checks source and destination bytes, and

@@ -7,10 +7,10 @@ package docker
 
 import (
 	"context"
-
-	"github.com/moby/moby/client"
+	"errors"
 
 	models "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/moby/moby/client"
 )
 
 // ContainerLookup resolves a server by the Docker container ID that backs it.
@@ -44,8 +44,11 @@ func (r *ContainerLogClientResolver) ResolveLogClient(ctx context.Context, conta
 	}
 
 	server, err := r.store.GetServerByContainerID(ctx, containerID)
-	if err != nil || server == nil {
+	if errors.Is(err, models.ErrServerNotFound) {
 		return nil, nil
+	}
+	if err != nil || server == nil {
+		return nil, err
 	}
 
 	cli, err := NewLocator(r.pool, nil, nil).For(ctx, server.NodeID)

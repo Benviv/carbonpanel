@@ -332,3 +332,100 @@ test('a stopped server hands serverRunning=false to the native viewport', async 
 		host.remove();
 	}
 });
+
+test('a stopped World View offers renewed consent only for a scoped unfinished setup', async () => {
+	const { PermissionSchema } = await import('$lib/proto/carbonpanel/v1/common_pb');
+	const { ModuleSchema } = await import('$lib/proto/carbonpanel/v1/module_pb');
+	const { NodeSchema } = await import('$lib/proto/carbonpanel/v1/node_pb');
+	const clients = rpcClient as unknown as Record<string, unknown>;
+	const existing = { module: clients.module, node: clients.node, worldView: clients.worldView };
+	const initialAuth = get(authStore);
+	const stopped = create(WorldViewTargetSchema, {
+		...target,
+		nodeId: 'default',
+		rendererState: RendererState.STOPPED
+	});
+	let requests = 0;
+	let phase = '';
+	let createCalls = 0;
+	clients.worldView = {
+		...(clients.worldView as object),
+		getWorldViewStatus: async () => ({ target: stopped })
+	};
+	clients.module = {
+		listModules: async (request: { serverId: string; templateId: string }) => {
+			assert.equal(request.serverId, 'native-server');
+			assert.equal(request.templateId, 'builtin-bluemap');
+			requests++;
+			return {
+				modules: [
+					create(ModuleSchema, {
+						id: 'first-blue',
+						serverId: 'native-server',
+						templateId: 'builtin-bluemap',
+						metadata: { bluemap_webapp: phase }
+					})
+				]
+			};
+		},
+		createModule: async () => {
+			createCalls++;
+		}
+	};
+	clients.node = {
+		listNodes: async () => ({ nodes: [create(NodeSchema, { id: 'default', isLocal: true })] })
+	};
+	authStore.restoreState({
+		...initialAuth,
+		permissions: [
+			...initialAuth.permissions,
+			...['read', 'create', 'start'].map((action) =>
+				create(PermissionSchema, { resource: 'modules', action, objectId: 'native-server' })
+			)
+		]
+	});
+	try {
+		for (const setup of ['', 'start-pending-v5.29-jit']) {
+			phase = setup;
+			const host = document.createElement('div');
+			document.body.appendChild(host);
+			const instance = mount(Workspace as never, {
+				target: host,
+				props: { serverId: 'native-server', worldKey }
+			});
+			const finish = () =>
+				[...host.querySelectorAll('button')].find(
+					(button) =>
+						button.textContent?.trim() === 'Finish BlueMap setup' && !button.closest('[hidden]')
+				);
+			try {
+				await waitFor(
+					() => host.textContent?.includes('Renderer stopped') === true,
+					'the stopped renderer state is shown'
+				);
+				if (setup) {
+					await waitFor(() => !!finish(), 'the scoped first-start recovery action is visible');
+					finish()?.click();
+					await waitFor(
+						() => host.textContent?.includes('Before installing BlueMap') === true,
+						'recovery opens the existing consent form'
+					);
+					const submit = [...host.querySelectorAll('button')].find(
+						(button) => button.textContent?.trim() === 'Accept and install'
+					);
+					assert.ok(submit?.disabled, 'consent must be renewed before retrying setup');
+				} else {
+					await waitFor(() => requests > 0, 'the scoped module state was checked');
+					assert.equal(finish(), undefined);
+				}
+			} finally {
+				unmount(instance);
+				host.remove();
+			}
+		}
+		assert.equal(createCalls, 0);
+	} finally {
+		Object.assign(clients, existing);
+		authStore.restoreState(initialAuth);
+	}
+});

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -20,10 +21,10 @@ import mcp_ghcr_preflight as preflight  # noqa: E402
 
 DIGEST = "sha256:" + "a" * 64
 OTHER = "sha256:" + "b" * 64
-IMAGE = "ghcr.io/athndev/carbonpanel-mcp"
+IMAGE = "ghcr.io/carbon-mine/carbonpanel-mcp"
 REVISION = "f" * 40
 VERSION = "v0.1.0"
-NAME = "io.github.athNdev/carbon-panel"
+NAME = "io.github.carbon-mine/carbon-panel"
 
 
 def labels(revision: str = REVISION, version: str = VERSION, name: str = NAME):
@@ -83,6 +84,19 @@ class StrictObservationTests(unittest.TestCase):
         unknown = preflight.decide(IMAGE, VERSION, "", "unknown")
         self.assertEqual(unknown["action"], "refuse")
         self.assertIn("unknown", unknown["reason"])
+
+    def test_first_publication_uses_organization_package_endpoint(self):
+        with patch.object(preflight.subprocess, "run") as api:
+            api.return_value.stdout = (
+                'HTTP/2.0 404 Not Found\n\n{"message":"Package not found.","status":"404"}'
+            )
+            self.assertEqual(preflight.github_package_state(IMAGE)[0], "absent")
+            api.assert_called_once_with(
+                ["gh", "api", "/orgs/carbon-mine/packages/container/carbonpanel-mcp/versions", "--include"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(preflight.github_package_state("ghcr.io/athndev/carbonpanel-mcp")[0], "unknown")
+            api.assert_called_once()
 
     def test_package_state_parser_uses_definitive_404(self):
         original = preflight.subprocess.run

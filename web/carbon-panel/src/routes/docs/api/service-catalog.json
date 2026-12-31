@@ -69,7 +69,7 @@
 		{
 			"name": "NodeControlService",
 			"methods": 10,
-			"blurb": "Node enrollment and control"
+			"blurb": "Node registration, enrollment and control"
 		},
 		{
 			"name": "NodeService",

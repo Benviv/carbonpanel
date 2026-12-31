@@ -5,12 +5,19 @@ description: A delayed log listing or WebSocket snapshot can only write the view
 status: stable
 owners: [oss-runtime]
 code_refs:
+  - pkg/logger/log_streamer.go
+  - pkg/logger/docker_log_records.go
+  - internal/ws/hub.go
+  - internal/ws/console_node_test.go
+  - internal/docker/log_resolver.go
   - web/carbon-panel/src/lib/components/server-console.svelte
   - web/carbon-panel/src/lib/utils/request-sequence.ts
   - web/carbon-panel/src/lib/components/server-console.test.ts
   - web/carbon-panel/e2e/oss-245-diagnostics-reconnect.spec.ts
   - scripts/review/oss-245-diagnostics-reconnect-check.mjs
 sources:
+  - title: Console overhaul remote-node acceptance
+    resource: https://carbonpanel.atlassian.net/browse/OSS-318
   - title: Frontend resilience
     resource: https://carbonpanel.atlassian.net/browse/OSS-185
   - title: Diagnostics and recovery
@@ -19,19 +26,27 @@ sources:
 
 # Choice
 
-The console owns its viewed log buffer with two independent request sequences:
-one for RPC log listings and one for live subscription generations. Every
-producer captures the owner and a sequence before it starts and must prove both
-are still current after it resolves. Navigation and container recreation rotate
-the owner and re-register the WebSocket handlers, so a delayed full snapshot or
-listing for a previous server cannot render or persist into a newer view. A
-same-server round trip is also fenced: identity alone is insufficient because
-the earlier and later requests may carry the same server ID.
+Separate RPC listing and live subscription sequences protect the viewed buffer.
+Each producer checks its owner and sequence before writing. Navigation and
+container recreation rotate the owner and re-register WebSocket handlers.
+Even a same-server round trip invalidates older requests.
 
 Fail-closed authentication is part of the same boundary. A terminal
 `signed-out` websocket state stops fallback log polling, hides the reconnect
 spinner and manual reconnect affordance, and exposes a distinct signed-out
 label rather than presenting a rejected token as a transport outage.
+
+Docker follows its owning node. A finite `Since` read keeps 100 records and
+counts the prefix from the first highest timestamp, including later older ones.
+The numeric tail can omit Docker's inclusive gate opener. A bootstrap timeout
+or three failures without a cursor can switch to `Tail=100`. Degraded reconnects
+match fingerprint overlap. A bounded tail can miss displaced records, and
+identical repetitions can be indistinguishable. Incomplete records can anchor
+replay. Empty history follows from the beginning. A predecessor match or unique
+retained overlap can place one attested partial before later delivered records.
+The request may start before its skip cursor. Availability is separate from
+history. Stop cancels follow. A start during replay requests a fresh inspection.
+Watchers wake when a stopped stream returns.
 
 # Verification
 

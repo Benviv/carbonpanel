@@ -51,6 +51,10 @@ func TestMoveServerToNodeWritesOnlyWhatAMoveChanges(t *testing.T) {
 		"name": "after", "mc_version": "1.21.4", "status_reason": "stopped for the move",
 	}))
 
+	// Two writes can fall on one tick of the clock, so the row is made older.
+	saved := time.Now().Add(-time.Hour)
+	require.NoError(t, store.DB().Model(&Server{}).Where("id = ?", server.ID).UpdateColumn("updated_at", saved).Error)
+
 	started := time.Now().UTC().Truncate(time.Second)
 	moved := *server
 	moved.NodeID, moved.ContainerID, moved.Status, moved.StatusReason, moved.LastStarted = "node-b", "", StatusRunning, "", &started
@@ -67,7 +71,7 @@ func TestMoveServerToNodeWritesOnlyWhatAMoveChanges(t *testing.T) {
 	require.True(t, started.Equal(*row.LastStarted))
 	require.Equal(t, "after", row.Name)
 	require.Equal(t, "1.21.4", row.MCVersion)
-	require.True(t, row.UpdatedAt.After(server.UpdatedAt))
+	require.True(t, row.UpdatedAt.After(saved))
 	config, err := store.GetServerConfig(ctx, server.ID)
 	require.NoError(t, err)
 	require.Equal(t, "1.21.4", *config.Version)

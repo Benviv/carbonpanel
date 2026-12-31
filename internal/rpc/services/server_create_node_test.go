@@ -12,6 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/stretchr/testify/require"
 )
@@ -32,7 +33,9 @@ func requireNothingCreated(t *testing.T, store *db.Store) {
 
 func TestCreateServerRefusesANodeDeletedMeanwhile(t *testing.T) {
 	svc, _ := newDockerPrivilegeTestService(t)
-	registerRemoteCreateNode(t, svc, "node-2", t.TempDir())
+	mount := t.TempDir()
+	testmount.Mark(t, mount, "node-2")
+	registerRemoteCreateNode(t, svc, "node-2", mount)
 	beforeFirstWrite(t, svc.store, func() { deleteNode(t, svc.store, "node-2") }, "nodes", "servers")
 	req := &v1.CreateServerRequest{
 		Name: "New", McVersion: "1.20.1", DockerImage: "java21", NodeId: "node-2", Port: 25581, Memory: 1024, RequestId: "create-1",

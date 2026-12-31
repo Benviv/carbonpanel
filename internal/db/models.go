@@ -866,6 +866,10 @@ type ScheduledTask struct {
 	TimeOffsetSecs    int     `json:"time_offset_secs" gorm:"default:0;column:time_offset_secs"`
 	ContinueOnFailure bool    `json:"continue_on_failure" gorm:"default:false;column:continue_on_failure"`
 
+	// RestartOwedSince is when a modpack run of this task ended a copy whose restart
+	// it put off. The restart is owed while the server has not started since.
+	RestartOwedSince *time.Time `json:"restart_owed_since" gorm:"column:restart_owed_since"`
+
 	CreatedAt time.Time `json:"created_at" gorm:"autoCreateTime"`
 	UpdatedAt time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 
@@ -1070,6 +1074,9 @@ type Module struct {
 	// clears it for a stop. ClearModulePendingStart clears it once the start is
 	// finished, and RecordModuleStopped for a stop whose caller has left.
 	PendingStartContainerID string `json:"-" gorm:"column:pending_start_container_id"`
+	// ManagedBlueMapWebapp is server-owned install provenance. An empty value
+	// keeps the original template and renderer behavior for historical rows.
+	ManagedBlueMapWebapp string `json:"-" gorm:"column:managed_bluemap_webapp;not null;default:''"`
 
 	// Instance configuration (JSON - merged with template defaults)
 	Config          string `json:"config" gorm:"type:text"`

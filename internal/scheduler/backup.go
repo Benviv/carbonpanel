@@ -210,14 +210,20 @@ func (s *Scheduler) runBackupArchive(ctx context.Context, server *storage.Server
 		}()
 
 		if config.StopForBackup {
+			var down bool
 			var stopErr error
-			restart, stopErr = s.stopServerForBackup(ctx, server)
+			restart, down, stopErr = s.stopServerForBackup(ctx, server)
 			if stopErr != nil {
 				return stopErr
 			}
-			// Stopped for the archive: a stopped server is the strongest
-			// consistency claim an archive can make.
-			consistency = snapshot.ConsistencyVerifiedStopped
+			if down {
+				// A stopped server is the strongest consistency claim an
+				// archive can make.
+				consistency = snapshot.ConsistencyVerifiedStopped
+			} else if consistency == snapshot.ConsistencyVerifiedStopped {
+				// That was the recorded status. The container says otherwise.
+				consistency = snapshot.ConsistencyCrashConsistent
+			}
 		}
 		if restart {
 			defer func() {
@@ -994,22 +1000,23 @@ func (s *Scheduler) recoverBackupOffsite(ctx context.Context, serverID string) s
 
 // stopServerForBackup stops a running, starting or unhealthy container. A stopped
 // or paused server is left alone, and so is one that the panel has marked as
-// failed while Docker still tries to start it. The caller starts the ones stopped here
-// again after the archive, including on failure.
-func (s *Scheduler) stopServerForBackup(ctx context.Context, server *storage.Server) (bool, error) {
+// failed while Docker still tries to start it, or whose state the panel does not
+// know. The caller starts the ones stopped here again after the archive, including
+// on failure. down says whether the server is known to be down for the archive.
+func (s *Scheduler) stopServerForBackup(ctx context.Context, server *storage.Server) (stopped, down bool, err error) {
 	if server.ContainerID == "" {
-		return false, nil
+		return false, true, nil
 	}
 	dockerCli, err := s.dockerForNode(server.NodeID)
 	if err != nil {
-		return false, fmt.Errorf("stop_for_backup: %w", err)
+		return false, false, fmt.Errorf("stop_for_backup: %w", err)
 	}
 	if dockerCli == nil {
-		return false, fmt.Errorf("stop_for_backup: docker is unavailable")
+		return false, false, fmt.Errorf("stop_for_backup: docker is unavailable")
 	}
 	status, err := dockerCli.GetContainerStatus(ctx, server.ContainerID)
 	if err != nil {
-		return false, fmt.Errorf("stop_for_backup: %w", err)
+		return false, false, fmt.Errorf("stop_for_backup: %w", err)
 	}
 	switch status {
 	case storage.StatusRunning, storage.StatusUnhealthy:
@@ -1018,10 +1025,10 @@ func (s *Scheduler) stopServerForBackup(ctx context.Context, server *storage.Ser
 			// The panel has marked it as failed, usually because it keeps
 			// crashing. A new start would give it new attempts, and each time
 			// it gives up can trigger the next backup.
-			return false, nil
+			return false, false, nil
 		}
 	default:
-		return false, nil
+		return false, status == storage.StatusStopped, nil
 	}
 	if _, err := dockerCli.StopContainer(ctx, server.ContainerID); err != nil {
 		// The server can have stopped all the same: Docker refuses to kill one
@@ -1030,10 +1037,10 @@ func (s *Scheduler) stopServerForBackup(ctx context.Context, server *storage.Ser
 		defer checked()
 		status, statusErr := dockerCli.GetContainerStatus(checkCtx, server.ContainerID)
 		if statusErr != nil || status != storage.StatusStopped {
-			return false, fmt.Errorf("stop_for_backup: %w", err)
+			return false, false, fmt.Errorf("stop_for_backup: %w", err)
 		}
 	}
-	return true, nil
+	return true, true, nil
 }
 
 // restartLimit is how long the restart after a backup goes on without its caller.

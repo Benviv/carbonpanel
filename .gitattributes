@@ -7,3 +7,9 @@ web/carbon-panel/src/lib/design-system/tokens.css text eol=lf
 internal/mcp/family_content_descriptors.json text eol=lf
 # The public demo copies this SVG into its byte-attested build output.
 web/carbon-panel/src/lib/public-demo/content/assets/demo-world-map.svg text eol=lf
+# These upstream BlueMap files and notices are verified byte-for-byte.
+third_party/bluemapweb/assets/** -text
+third_party/bluemapweb/lang/** -text
+third_party/bluemapweb/index.html -text
+third_party/bluemapweb/THIRD-PARTY-NOTICES.txt -text
+third_party/bluemapweb/manifest.sha256 text eol=lf

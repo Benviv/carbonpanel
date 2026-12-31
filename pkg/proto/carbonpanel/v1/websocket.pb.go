@@ -877,13 +877,15 @@ func (x *LogsMessage) GetLogs() []*LogEntry {
 	return nil
 }
 
-// Single new log entry
+// Individual log entries and server-scoped stream availability updates.
 type LogMessage struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ServerId      string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
-	Log           *LogEntry              `protobuf:"bytes,2,opt,name=log,proto3" json:"log,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	ServerId string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	Log      *LogEntry              `protobuf:"bytes,2,opt,name=log,proto3" json:"log,omitempty"`
+	// Availability updates omit log, so existing clients can ignore them.
+	StreamUnavailable *bool `protobuf:"varint,3,opt,name=stream_unavailable,json=streamUnavailable,proto3,oneof" json:"stream_unavailable,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *LogMessage) Reset() {
@@ -928,6 +930,13 @@ func (x *LogMessage) GetLog() *LogEntry {
 		return x.Log
 	}
 	return nil
+}
+
+func (x *LogMessage) GetStreamUnavailable() bool {
+	if x != nil && x.StreamUnavailable != nil {
+		return *x.StreamUnavailable
+	}
+	return false
 }
 
 // Command execution result
@@ -1092,11 +1101,13 @@ const file_carbonpanel_v1_websocket_proto_rawDesc = "" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\"X\n" +
 	"\vLogsMessage\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12,\n" +
-	"\x04logs\x18\x02 \x03(\v2\x18.carbonpanel.v1.LogEntryR\x04logs\"U\n" +
+	"\x04logs\x18\x02 \x03(\v2\x18.carbonpanel.v1.LogEntryR\x04logs\"\xa0\x01\n" +
 	"\n" +
 	"LogMessage\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12*\n" +
-	"\x03log\x18\x02 \x01(\v2\x18.carbonpanel.v1.LogEntryR\x03log\"{\n" +
+	"\x03log\x18\x02 \x01(\v2\x18.carbonpanel.v1.LogEntryR\x03log\x122\n" +
+	"\x12stream_unavailable\x18\x03 \x01(\bH\x00R\x11streamUnavailable\x88\x01\x01B\x15\n" +
+	"\x13_stream_unavailable\"{\n" +
 	"\x14CommandResultMessage\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x18\n" +
 	"\asuccess\x18\x02 \x01(\bR\asuccess\x12\x16\n" +
@@ -1201,6 +1212,7 @@ func file_carbonpanel_v1_websocket_proto_init() {
 		(*WebSocketServerMessage_Error)(nil),
 	}
 	file_carbonpanel_v1_websocket_proto_msgTypes[5].OneofWrappers = []any{}
+	file_carbonpanel_v1_websocket_proto_msgTypes[11].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

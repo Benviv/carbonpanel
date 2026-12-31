@@ -6,9 +6,8 @@
  * normal modules/create + modules/start authorization and operation journal
  * apply. There is no parallel unguarded path and no public renderer URL.
  *
- * Adoption is read-only: if the exact server already has a builtin-bluemap
- * module, nothing is created, started, reconfigured or restarted; the existing
- * module's config is authoritative. Private discovery then observes it.
+ * Adoption leaves the existing container and config alone. For an unfinished
+ * managed install, the backend rechecks consent and authorization before retry.
  */
 
 import { create } from '@bufbuild/protobuf';
@@ -26,6 +25,15 @@ import type { ListNodesRequest, ListNodesResponse, Node } from '$lib/proto/carbo
 import type { WorldViewTarget } from '$lib/proto/carbonpanel/v1/worldview_pb';
 
 export const BLUEMAP_TEMPLATE_ID = 'builtin-bluemap';
+
+export function canResumeBlueMapInstall(module: Module): boolean {
+	const setupState = module.metadata.bluemap_webapp;
+	return (
+		setupState === 'pending-v5.29-jit' ||
+		setupState === 'start-pending-v5.29-jit' ||
+		(setupState === 'ready-v5.29-jit' && !module.containerId)
+	);
+}
 
 /** Consent is an explicit operator action, never a default. The actor and
  * time are added by the backend, not supplied by the browser. */
@@ -132,9 +140,8 @@ export interface InstallResult {
 }
 
 /**
- * Idempotent by exact server/template identity. An existing module is adopted
- * without any mutation; a new module is created with the managed signal and
- * explicit consent. The BACKEND derives the private port, read-only level bind,
+ * Idempotent by exact server/template identity. A new or unfinished install
+ * uses the managed signal and explicit consent. The backend derives the private port, read-only level bind,
  * pinned image and per-world config (including accept-download) from the real
  * world; no client-side init command or URL is trusted.
  */
@@ -152,7 +159,7 @@ export async function installBlueMap(
 	const adopted = existing.modules.find(
 		(m) => m && m.serverId === serverId && m.templateId === BLUEMAP_TEMPLATE_ID
 	);
-	if (adopted) {
+	if (adopted && !canResumeBlueMapInstall(adopted)) {
 		// Never overwrite config, reconfigure, restart or duplicate. The
 		// existing container and its config remain authoritative.
 		return { outcome: 'adopted', module: adopted };

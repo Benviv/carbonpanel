@@ -7,12 +7,14 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/config"
@@ -20,6 +22,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"gorm.io/gorm"
 )
 
 func setupTestStore(t *testing.T) *db.Store {
@@ -384,6 +387,82 @@ func TestIsLocalDockerHost(t *testing.T) {
 			t.Errorf("isLocalDockerHost(%q) = true, want false", host)
 		}
 	}
+}
+
+func TestNodeEditsKeepTheirConfirmedTarget(t *testing.T) {
+	afterPreflightRead := func(t *testing.T, store *db.Store, change func() error) {
+		t.Helper()
+		changed := false
+		if err := store.DB().Callback().Query().After("gorm:query").Register("test:change_node_target", func(tx *gorm.DB) {
+			if changed || tx.Statement.Table != "nodes" {
+				return
+			}
+			changed = true
+			if err := change(); err != nil {
+				t.Errorf("change the node after the preflight read: %v", err)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("managed replacement reuses ID", func(t *testing.T) {
+		ctx := t.Context()
+		store := newNodeFileStore(t)
+		svc := NewNodeService(store, nil, logger.New())
+		const id = "managed-edit-target"
+		if err := store.CreateNode(ctx, &db.Node{
+			ID: id, Name: "Original node", Host: db.NodeAgentEndpointPrefix + id, Enabled: true,
+			Transport: db.NodeTransportManagedAgent, EnrollmentState: db.NodeEnrollmentStatePending,
+			CreatedAt: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		afterPreflightRead(t, store, func() error {
+			if err := store.DeleteNode(ctx, id); err != nil {
+				return err
+			}
+			return store.InNodeControlTx(ctx, func(txCtx context.Context) error {
+				return store.ReserveManagedEnrollmentNode(txCtx, id, "Replacement node")
+			})
+		})
+		_, err := svc.UpdateNode(ctx, connect.NewRequest(&v1.UpdateNodeRequest{Id: id, MaxServers: int32Ptr(7)}))
+		if connect.CodeOf(err) != connect.CodeAborted {
+			t.Fatalf("edit of a replacement node = %v, want aborted", err)
+		}
+		node, err := store.GetNode(ctx, id)
+		if err != nil || node.Name != "Replacement node" || node.MaxServers != 0 {
+			t.Fatalf("replacement node settings changed: %v", err)
+		}
+	})
+	t.Run("TLS clear confirmation predates rename", func(t *testing.T) {
+		ctx := t.Context()
+		store := newNodeFileStore(t)
+		svc := NewNodeService(store, nil, logger.New())
+		node := createTLSNodeFixture(t, svc)
+		before, err := store.GetNode(ctx, node.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		afterPreflightRead(t, store, func() error {
+			_, err := store.EditNode(ctx, node.Id, func(current *db.Node) ([]string, error) {
+				current.Name = "Renamed node"
+				return []string{"name"}, nil
+			})
+			return err
+		})
+		err = svc.ClearNodeTLSCredentials(ctx, node.Id, NodeTLSClearAction{
+			OperatorID: "op", OperatorCanUpdateNode: true, TargetNodeName: node.Name,
+			ConfirmationPhrase: NodeTLSClearConfirmationPhrase,
+		})
+		if !errors.Is(err, ErrNodeTLSClearRefused) {
+			t.Fatalf("TLS clear of a renamed node = %v, want refusal", err)
+		}
+		after, err := store.GetNode(ctx, node.Id)
+		if err != nil || after.Name != "Renamed node" || after.EndpointGeneration != before.EndpointGeneration ||
+			after.TLSCACert != before.TLSCACert || after.TLSCert != before.TLSCert || after.TLSKey != before.TLSKey {
+			t.Fatalf("TLS state changed after a refused clear: %v", err)
+		}
+	})
 }
 
 // TestNodeMovedDuringItsCheckIsNotReportedOnline moves a node to another

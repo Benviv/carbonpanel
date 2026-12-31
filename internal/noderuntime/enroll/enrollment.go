@@ -79,6 +79,7 @@ const (
 type Credential struct {
 	Kind                 CredentialKind
 	NodeID               string
+	EnrollmentID         string
 	Serial               string
 	Scopes               []string
 	ObjectID             string

@@ -36,6 +36,10 @@ These paths are not MPL-2.0:
   Third-party modules keep their own licenses.
 - vendor/, third_party/, and node_modules/
 
+The BlueMap webapp, bundled dependencies and Quicksand font retain their
+upstream licenses. Their redistribution notices are in
+[the BlueMap package](third_party/bluemapweb/THIRD-PARTY-NOTICES.txt).
+
 ## MPL-2.0
 
 LICENSE.MPL-2.0 is the Mozilla Public License, v. 2.0.

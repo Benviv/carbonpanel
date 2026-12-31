@@ -12,6 +12,7 @@ import (
 	models "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/hostmount"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 )
 
 // TestCreateContainerWorldQuotaMeasuresControllerVisibleWorld pins that a set
@@ -112,6 +113,7 @@ func TestWorldQuotaRootFollowsControllerVisibleStorage(t *testing.T) {
 	if err := os.MkdirAll(wantShared, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	testmount.Mark(t, controllerRoot, "r1")
 
 	cases := []struct {
 		name   string
@@ -137,6 +139,7 @@ func TestWorldQuotaRootFollowsControllerVisibleStorage(t *testing.T) {
 		{
 			name: "shared-storage node measures the controller mount",
 			client: &Client{nodeStorage: nodestorage.NodeInfo{
+				ID:                    "r1",
 				Name:                  "r1",
 				StorageRoot:           nodeRoot,
 				ControllerStorageRoot: controllerRoot,

@@ -43,8 +43,8 @@ itself.
   Save only the columns that the step changed, as `UpdateServerFields` and
   `MoveServerToNode` do.
 - A change that depends on the current row reads and saves it in one
-  transaction that takes the writer lock first. `EditNode` does this for a node,
-  so an edit, a TLS clear and a revoked enrollment that overlap all stay.
+  transaction that takes the writer lock first. `EditNode` writes the changed
+  settings and endpoint generation while leaving enrollment state to its owner.
 - `UpdateServer` saves only the fields it changes, on the rows as they are then.
   It saves nothing and answers `aborted` if it sets the version, loader, loader
   build or modpack and one of the first three has changed since it read the

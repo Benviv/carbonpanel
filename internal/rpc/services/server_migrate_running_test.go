@@ -282,6 +282,7 @@ func newRunningMigrationFixture(t *testing.T) *runningMigrationFixture {
 	if err := store.CreateNode(ctx, node2); err != nil {
 		t.Fatal(err)
 	}
+	markMigrationTestMounts(t, node1, node2)
 
 	dataPath := filepath.Join(base, "logical", "servers", "srv-data")
 	server := &db.Server{

@@ -67,9 +67,9 @@ func TestNodeEditChecksTheAddressWithoutTheLock(t *testing.T) {
 	}
 }
 
-// TestNodeWritesThatOverlapKeepEachOther starts a second write of a node after
-// each read that the first one makes of the row. Whether the second write goes
-// first or has to wait, both have to be in the row at the end.
+// TestNodeWritesThatOverlapKeepEachOther starts a second write after the
+// preflight read or after the locked read. Whether it goes first or waits,
+// both writes have to be in the row at the end.
 func TestNodeWritesThatOverlapKeepEachOther(t *testing.T) {
 	const newHost = "tcp://192.0.2.20:2376"
 	type write struct {
@@ -104,7 +104,7 @@ func TestNodeWritesThatOverlapKeepEachOther(t *testing.T) {
 			if first.name == second.name {
 				continue
 			}
-			for afterRead := int32(1); afterRead <= 3; afterRead++ {
+			for afterRead := int32(1); afterRead <= 2; afterRead++ {
 				t.Run(fmt.Sprintf("%s, %s after read %d", first.name, second.name, afterRead), func(t *testing.T) {
 					ctx := context.Background()
 					store := newNodeFileStore(t)

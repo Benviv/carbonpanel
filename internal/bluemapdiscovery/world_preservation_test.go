@@ -18,9 +18,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athNdev/carbon-panel/internal/docker"
 	storage "github.com/athNdev/carbon-panel/internal/db"
-	"github.com/athNdev/carbon-panel/internal/hostmount"
+	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 )
 
@@ -30,14 +29,14 @@ import (
 func fixtureWorld(t *testing.T, root, level string) {
 	t.Helper()
 	files := map[string]string{
-		level + "/level.dat":                                  "level-binary-sentinel",
-		level + "/region/r.0.0.mca":                           "overworld-region-sentinel",
-		level + "/DIM-1/region/r.0.0.mca":                     "nether-region-sentinel",
-		level + "/DIM1/region/r.0.0.mca":                      "end-region-sentinel",
-		level + "/dimensions/custom/space/region/r.0.0.mca":   "custom-dimension-sentinel",
-		level + "/datapacks/my-pack.zip":                      "datapack-sentinel",
-		"server.properties":                                   "level-name=" + level + "\n",
-		"world_db/carbonpanel.db":                             "sqlite-sentinel",
+		level + "/level.dat":                                "level-binary-sentinel",
+		level + "/region/r.0.0.mca":                         "overworld-region-sentinel",
+		level + "/DIM-1/region/r.0.0.mca":                   "nether-region-sentinel",
+		level + "/DIM1/region/r.0.0.mca":                    "end-region-sentinel",
+		level + "/dimensions/custom/space/region/r.0.0.mca": "custom-dimension-sentinel",
+		level + "/datapacks/my-pack.zip":                    "datapack-sentinel",
+		"server.properties":                                 "level-name=" + level + "\n",
+		"world_db/carbonpanel.db":                           "sqlite-sentinel",
 	}
 	for rel, content := range files {
 		full := filepath.Join(root, filepath.FromSlash(rel))
@@ -128,7 +127,7 @@ func TestManagedVolumesIncludesWritableBlueMapResourceCache(t *testing.T) {
 	if err := json.Unmarshal([]byte(rawVols), &vols); err != nil {
 		t.Fatal(err)
 	}
-	data := strings.TrimRight(strings.ReplaceAll(hostmount.Translate(dataRoot), `\`, "/"), "/")
+	data := strings.TrimRight(strings.ReplaceAll(dataRoot, `\`, "/"), "/")
 
 	var world, resources *docker.ModuleVolumeMount
 	for i := range vols {
@@ -191,7 +190,7 @@ func TestManagedRendererInstallPreservesWorldDataFixture(t *testing.T) {
 	for _, v := range vols {
 		if v.Target == "/app/world" {
 			worldReadOnly = v.ReadOnly
-			wantSource := strings.TrimRight(strings.ReplaceAll(hostmount.Translate(filepath.Join(dataRoot, level)), `\`, "/"), "/")
+			wantSource := strings.TrimRight(strings.ReplaceAll(filepath.Join(dataRoot, level), `\`, "/"), "/")
 			if filepath.ToSlash(v.Source) != wantSource {
 				t.Fatalf("world bind source = %q, want %q", v.Source, wantSource)
 			}
@@ -205,7 +204,7 @@ func TestManagedRendererInstallPreservesWorldDataFixture(t *testing.T) {
 	// relative to its working directory. The module root is read-only, so the
 	// managed volume set must provide that writable directory from the panel
 	// module tree.
-	data := strings.TrimRight(strings.ReplaceAll(hostmount.Translate(dataRoot), `\`, "/"), "/")
+	data := strings.TrimRight(strings.ReplaceAll(dataRoot, `\`, "/"), "/")
 	wantResources := data + "/modules/bluemap/resources"
 	var resourcesFound bool
 	for _, v := range vols {
@@ -280,7 +279,9 @@ func TestManagedConfigPreservesLegacyDimensionConfig(t *testing.T) {
 	}
 	stager, err := StageManagedConfig(ctx, resolver, node, server, facts)
 	if stager != nil {
-		stager.Cleanup()
+		if err := stager.Cleanup(); err != nil {
+			t.Fatal(err)
+		}
 		_ = stager.Close()
 	}
 	if !errors.Is(err, ErrManagedConfigExists) {

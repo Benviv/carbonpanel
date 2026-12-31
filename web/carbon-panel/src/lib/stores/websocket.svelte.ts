@@ -331,6 +331,8 @@ class WebSocketClient {
 				case WSMessageType.WS_MESSAGE_TYPE_LOGS:
 					if (msg.payload.case === 'logs') {
 						const logsMsg = msg.payload.value as LogsMessage;
+						// The snapshot supersedes this server's pre-snapshot batch.
+						this.logBuffer.delete(logsMsg.serverId);
 						this.logHandlers.forEach((handler) => handler(logsMsg.serverId, logsMsg.logs));
 					}
 					break;

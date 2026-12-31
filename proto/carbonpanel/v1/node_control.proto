@@ -253,7 +253,8 @@ message CreateEnrollmentRequest {
   google.protobuf.Duration ttl = 2;
   repeated NodeCapability required_capabilities = 3;
   int32 protocol_version = 4;
-  // Controller-assigned stable node ID bound into the fresh claim signature.
+  // Stable ID bound into the fresh claim signature. Registering a new node
+  // retains the ID that came from its approved first-boot identity.
   string node_id = 5;
   // DER SPKI of the operator-approved node public key. Proof must come from
   // this exact key; a signature from any other key is refused.
@@ -267,6 +268,9 @@ message CreateEnrollmentRequest {
   // Pre-registration CSR signed by the approved key. Registration material
   // only; it is not the claim proof.
   bytes csr_pre = 10;
+  // Explicitly register a new managed-only node and its pending enrollment
+  // together. Without this flag the target node must already exist.
+  bool register_new_node = 11;
 }
 
 // CreateEnrollmentResponse returns enrollment metadata without secret material.

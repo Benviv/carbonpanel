@@ -37,14 +37,17 @@ func (r *Resolver) ForAllocation(ctx context.Context, node NodeInfo, localParent
 		}
 		return transport.OpenStorageRoot(ctx, node)
 	}
-	root := localParent
 	if !node.IsLocal {
-		root = sharedStorageRoot(node)
+		root, err := openVerifiedSharedStorage(node)
+		if err != nil {
+			return nil, err
+		}
+		return &local{root: root, dir: "."}, nil
 	}
-	if root == "" {
+	if localParent == "" {
 		return nil, ErrUnavailable
 	}
-	abs, err := filepath.Abs(root)
+	abs, err := filepath.Abs(localParent)
 	if err != nil {
 		return nil, err
 	}
@@ -99,22 +102,28 @@ func (r *Resolver) ForExisting(ctx context.Context, node NodeInfo, dataRoot stri
 		}
 		return transport.OpenExisting(ctx, node, dataRoot)
 	}
-	root, err := MapDataPath(node, dataRoot)
+	if !node.IsLocal {
+		return openSharedDataRoot(node, dataRoot, false)
+	}
+	acc, err := NewLocal(dataRoot)
 	if err != nil {
 		return nil, err
 	}
-	acc, err := NewLocal(root)
-	if err != nil {
+	root := acc.(*local)
+	if err := root.requireDirectory(); err != nil {
+		_ = root.Close()
 		return nil, err
 	}
-	local := acc.(*local)
-	info, err := local.root.Lstat(local.dir)
-	if err != nil || !info.IsDir() {
-		_ = local.Close()
-		if err != nil {
-			return nil, err
-		}
-		return nil, ErrUnavailable
+	return root, nil
+}
+
+func (l *local) requireDirectory() error {
+	info, err := l.root.Lstat(l.dir)
+	if err != nil {
+		return err
 	}
-	return local, nil
+	if !info.IsDir() {
+		return ErrUnavailable
+	}
+	return nil
 }

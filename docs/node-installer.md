@@ -76,6 +76,25 @@ Sentinel errors (`ErrIntegrity`, `ErrPlatform`, `ErrConsumed`,
 `ErrUnresolvedRecovery`, `ErrSecretLeak`, ...) are stable refusal codes for
 callers and fixtures; none carries secret material.
 
+## Register a fresh managed node
+
+Run `bundle --apply` in the guest's installer state directory. Give the
+operator only the generated `create_enrollment_request.json`. For a fresh
+node, the operator adds `"registerNewNode": true` and submits the request to
+`NodeControlService.CreateEnrollment` on the controller's dedicated TLS
+listener using a session authorized for `nodes:create` on the bundle's exact
+node ID.
+
+The controller reserves the approved ID and label together with its pending
+enrollment. It rejects an ID or label that already belongs to another record.
+A managed-only node keeps its endpoint and enrollment state during settings
+edits. After receiving the enrollment ID, use the same guest state directory with
+`carbon-node run` to complete the claim.
+
+Keep `registerNewNode` unset when enrolling a node whose controller record
+already exists. Leave the guest identity and secret in their original state
+directory.
+
 ## Observed behavior
 
 ### Unique first-boot identity

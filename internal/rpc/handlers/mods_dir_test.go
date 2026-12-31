@@ -19,6 +19,7 @@ import (
 
 	"github.com/athNdev/carbon-panel/internal/activity"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 	"github.com/athNdev/carbon-panel/internal/packwiz"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 )
@@ -26,6 +27,11 @@ import (
 func seedRemoteModServer(t *testing.T, store *storage.Store, id, dataPath, storageRoot string) *storage.Server {
 	t.Helper()
 	ctx := context.Background()
+	// A fixture directory represents a mounted export. Empty or absent roots
+	// are reserved for the remote-only and unavailable storage cases.
+	if info, err := os.Stat(storageRoot); err == nil && info.IsDir() {
+		testmount.Mark(t, storageRoot, id+"-node")
+	}
 	if err := store.CreateNode(ctx, &storage.Node{
 		ID: id + "-node", Name: id + "-node", Host: "tcp://10.3.0.4:2375", Enabled: true,
 		StorageRoot: storageRoot,

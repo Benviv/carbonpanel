@@ -21,7 +21,7 @@ import (
 type Consistency string
 
 const (
-	// ConsistencyVerifiedStopped: the server was stopped for the archive.
+	// ConsistencyVerifiedStopped: the server was down while it was archived.
 	ConsistencyVerifiedStopped Consistency = "verified stopped"
 	// ConsistencyVerifiedQuiesced: world saves were frozen and flushed before
 	// archiving.
@@ -42,9 +42,16 @@ type CommandSender interface {
 // independent context and reports failure, so a world left in save-off is
 // never silent (OSS-235). Every scheduler, snapshot and pre-update path
 // shares these rules.
+//
+// Only a running server is sent commands. One that is starting, unhealthy or
+// paused is up without a flush, and one that the panel has marked as failed may
+// be, so neither is claimed as stopped.
 func QuiesceWorld(ctx context.Context, sender CommandSender, log *logger.Logger, server *storage.Server) (resume func() error, level Consistency) {
-	if sender == nil || server.Status != storage.StatusRunning || server.ContainerID == "" {
+	if server.ContainerID == "" || server.Status == storage.StatusStopped || server.Status == storage.StatusDeepSleep {
 		return func() error { return nil }, ConsistencyVerifiedStopped
+	}
+	if sender == nil || server.Status != storage.StatusRunning {
+		return func() error { return nil }, ConsistencyCrashConsistent
 	}
 
 	pauseCtx, pauseCancel := context.WithTimeout(ctx, 30*time.Second)

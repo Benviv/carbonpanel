@@ -49,6 +49,9 @@ credential type, TLS stack or publication workflow.
 - First-boot identity and the ADR0019 digest-only enrollment bundle are created
   on the persistent volume; no secret, private key or credential appears in the
   template or provisioning metadata.
+- Native AMD64 Proxmox imports use the separately signed [v2 tar
+  format](../decisions/proxmox-managed-template-format.md). The v1 directory
+  bundle remains the format for the existing volume and upgrade workflows.
 - Persistent worlds and identity are imported, backed up and restored with
   integrity checks and data-preserving refusals. Upgrade/rollback uses verified
   staged slots.

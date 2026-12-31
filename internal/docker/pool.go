@@ -27,6 +27,20 @@ import (
 // daemon than the one already accepted for that endpoint.
 var ErrDaemonIdentity = errors.New("docker: daemon identity mismatch")
 
+var errManagedAgentEndpoint = errors.New("node requires managed agent control")
+
+func requiresManagedAgent(node *models.Node) bool {
+	host := strings.TrimSpace(node.Host)
+	if strings.HasPrefix(host, models.NodeAgentEndpointPrefix) {
+		return true
+	}
+	// A fresh pending reservation cannot use stale endpoint metadata. A
+	// configured Docker endpoint remains usable during re-enrollment after a claim.
+	missingEndpoint := host == "" && !node.IsLocal
+	return node.Transport == models.NodeTransportManagedAgent && node.EnrollmentState == models.NodeEnrollmentStatePending &&
+		(missingEndpoint || node.CredentialGeneration <= 0 || strings.TrimSpace(node.KeyFingerprint) == "")
+}
+
 // pingDocker and readDaemonIdentity are the live daemon calls PingNode makes.
 // Tests replace them so identity behavior does not require a running daemon.
 var pingDocker = func(ctx context.Context, cli *Client) error {
@@ -247,6 +261,9 @@ func (p *ClientPool) getClientStrictContext(ctx context.Context, nodeID, allocat
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if requiresManagedAgent(node) {
+		return nil, errManagedAgentEndpoint
+	}
 	if allocationHost != "" && nodeDockerHost(node.Host, node.IsLocal) != allocationHost {
 		return nil, errStorageAllocationEndpointChanged
 	}
@@ -314,6 +331,10 @@ func (p *ClientPool) lookupCachedClient(ctx context.Context, nodeID string) (*Cl
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
+	}
+	if requiresManagedAgent(node) {
+		p.dropCachedClient(nodeID)
+		return nil, false, errManagedAgentEndpoint
 	}
 	if !endpointChanged(cached, node) {
 		return cli, true, nil
@@ -405,12 +426,14 @@ func (p *ClientPool) RemoveNode(nodeID string) error {
 // secret: health aggregates these into counts.
 type NodeProbe struct {
 	Reachable bool
+	// ManagedOnly observations come from the stored authenticated health report.
+	ManagedOnly bool
+	ObservedAt  time.Time
 }
 
-// ProbeNodes pings every enabled node in parallel. An empty result means the
-// pool has no node inventory to fan out to; callers should fall back to the
-// default client. Listing the inventory is an observation: a list error is
-// returned so health can report unknown rather than inventing an outage.
+// ProbeNodes pings configured Docker endpoints in parallel and reads the
+// persisted observation for each managed-only node. An empty result means no
+// enabled inventory; a list error leaves reachability unknown.
 func (p *ClientPool) ProbeNodes(ctx context.Context) ([]NodeProbe, error) {
 	if p == nil || p.store == nil {
 		return nil, nil
@@ -433,6 +456,15 @@ func (p *ClientPool) ProbeNodes(ctx context.Context) ([]NodeProbe, error) {
 	out := make([]NodeProbe, len(enabled))
 	var wg sync.WaitGroup
 	for i, node := range enabled {
+		if requiresManagedAgent(node) {
+			out[i].ManagedOnly = true
+			if node.Transport == models.NodeTransportManagedAgent && node.EnrollmentState == models.NodeEnrollmentStateActive &&
+				node.LastHeartbeat != nil && (node.Status == models.NodeStatusOnline || node.Status == models.NodeStatusOffline) {
+				out[i].ObservedAt = *node.LastHeartbeat
+				out[i].Reachable = node.Status == models.NodeStatusOnline
+			}
+			continue
+		}
 		wg.Add(1)
 		go func(i int, id string) {
 			defer wg.Done()
@@ -464,10 +496,16 @@ func (p *ClientPool) checkNode(ctx, callerCtx context.Context, nodeID string) (b
 		return false, fmt.Errorf("failed to get node %s: %w", nodeID, err)
 	}
 
-	cli, err := p.GetClientStrict(nodeID)
+	if requiresManagedAgent(node) {
+		// Only the managed health reports own this node's status and daemon pin.
+		return false, errManagedAgentEndpoint
+	}
+	cli, err := p.GetClientStrictContext(ctx, nodeID)
+	if errors.Is(err, errManagedAgentEndpoint) {
+		return false, err
+	}
 	if err != nil {
-		node.Status = models.NodeStatusOffline
-		_ = p.store.RecordNodeCheck(ctx, node)
+		p.saveNoAnswer(ctx, callerCtx, node)
 		return false, fmt.Errorf("failed to get client for node %s: %w", nodeID, err)
 	}
 
@@ -710,6 +748,9 @@ func nodeDockerHost(endpoint string, local bool) string {
 func NewClientForNodeContext(ctx context.Context, node *models.Node, log *logger.Logger, baseConfig ClientConfig) (*Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if requiresManagedAgent(node) {
+		return nil, errManagedAgentEndpoint
 	}
 	opts := []client.Opt{
 		client.FromEnv,

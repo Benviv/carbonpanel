@@ -2,7 +2,12 @@
 // Bun supplies this module at test time; the frontend does not include Bun types.
 // @ts-expect-error Bun's test module is provided by the runner
 import { test, expect, mock } from 'bun:test';
-import { create, fromBinary, toBinary } from '../../../../web/carbon-panel/node_modules/@bufbuild/protobuf';
+import {
+	create,
+	fromBinary,
+	toBinary,
+	type MessageInitShape
+} from '../../../../web/carbon-panel/node_modules/@bufbuild/protobuf';
 import {
 	WSMessageType,
 	WebSocketClientMessageSchema,
@@ -26,7 +31,8 @@ mock.module('$lib/stores/auth', () => ({
 }));
 // Bun does not compile Svelte runes; browser smoke exercises the compiled state.
 (globalThis as unknown as { $state: <T>(v: T) => T }).$state = (v) => v;
-const { createWebSocketClient } = await import('../../../../web/carbon-panel/src/lib/stores/websocket.svelte');
+const { createWebSocketClient } =
+	await import('../../../../web/carbon-panel/src/lib/stores/websocket.svelte');
 
 test('stale sockets and timers cannot change a replacement and tail survives reconnect', () => {
 	const sockets: FakeSocket[] = [];
@@ -68,6 +74,29 @@ test('stale sockets and timers cannot change a replacement and tail survives rec
 		.map((bytes) => fromBinary(WebSocketClientMessageSchema, bytes))
 		.find((msg) => msg.payload.case === 'subscribe');
 	expect(subscription?.payload.case === 'subscribe' && subscription.payload.value.tail).toBe(37);
+	const received: string[] = [];
+	client.onLogs((id, entries) => {
+		received.push(`${id} snapshot: ${entries.map((entry) => entry.message).join(', ')}`);
+	});
+	client.onLogEntry((id, entries) => {
+		for (const entry of entries) received.push(`${id} live: ${entry.message}`);
+	});
+	b.log('server', 'already covered');
+	b.log('other', 'independent');
+	b.receive({
+		type: WSMessageType.WS_MESSAGE_TYPE_LOGS,
+		payload: {
+			case: 'logs',
+			value: { serverId: 'server', logs: [{ message: 'already covered' }] }
+		}
+	});
+	b.log('server', 'after the snapshot');
+	for (const tick of timers.values()) tick();
+	expect(received).toEqual([
+		'server snapshot: already covered',
+		'other live: independent',
+		'server live: after the snapshot'
+	]);
 	let messages = 0;
 	client.onMessage(() => messages++);
 	a.open();
@@ -168,6 +197,19 @@ class FakeSocket {
 	}
 	error() {
 		this.onerror?.({});
+	}
+	receive(message: MessageInitShape<typeof WebSocketServerMessageSchema>) {
+		const data = toBinary(
+			WebSocketServerMessageSchema,
+			create(WebSocketServerMessageSchema, message)
+		);
+		this.onmessage?.({ data: data.slice().buffer as ArrayBuffer });
+	}
+	log(serverId: string, message: string) {
+		this.receive({
+			type: WSMessageType.WS_MESSAGE_TYPE_LOG,
+			payload: { case: 'log', value: { serverId, log: { message } } }
+		});
 	}
 	auth() {
 		const data = toBinary(

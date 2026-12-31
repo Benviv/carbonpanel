@@ -10,9 +10,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/athNdev/carbon-panel/internal/auth"
 	storage "github.com/athNdev/carbon-panel/internal/db"
@@ -48,15 +50,17 @@ type Logger interface {
 
 // ProxyDeps are the dependencies of the same-origin renderer proxy.
 type ProxyDeps struct {
-	Auth       Authenticator
-	Authorizer Authorizer
-	Subusers   SubuserStore
-	Servers    ServerGetter
-	Resolver   *Resolver
-	Sessions   *SessionRegistry
-	Native     *NativeMap
-	Log        Logger
-	Client     HTTPDoer
+	// ServerWriteTimeout is the downstream write allowance owned by net/http.
+	ServerWriteTimeout time.Duration
+	Auth               Authenticator
+	Authorizer         Authorizer
+	Subusers           SubuserStore
+	Servers            ServerGetter
+	Resolver           *Resolver
+	Sessions           *SessionRegistry
+	Native             *NativeMap
+	Log                Logger
+	Client             HTTPDoer
 }
 
 // defaultRendererDocument is the prepared upstream document served for the
@@ -105,6 +109,7 @@ func setProxyCachePolicy(header http.Header) {
 }
 
 func (h *proxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	setProxyCachePolicy(w.Header())
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
@@ -156,7 +161,7 @@ func (h *proxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "map session is not valid for this user", http.StatusForbidden)
 		return
 	}
-	if !h.authorized(r.Context(), user, sess.ServerID) {
+	if !h.authorized(r.Context(), user, sess.ServerID, rbac.ActionRead) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -180,30 +185,48 @@ func (h *proxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "renderer unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if sess.discovered {
-		discovered, ok := renderer.(*discoveredRenderer)
-		if !ok || !discovered.matchesSessionWorld(sess.WorldKey) {
-			http.Error(w, "renderer no longer serves the selected world", http.StatusServiceUnavailable)
+	discovered, installed := renderer.(*discoveredRenderer)
+	if sess.discovered && (!installed || !discovered.matchesSessionWorld(sess.WorldKey)) {
+		http.Error(w, "renderer no longer serves the selected world", http.StatusServiceUnavailable)
+		return
+	}
+
+	blueMap := renderer.Type() == v1.RendererType_RENDERER_TYPE_BLUEMAP
+	if blueMap {
+		switch classifyBlueMapLiveRoute(upstreamAsset) {
+		case blueMapPlayerData:
+			configured, explicit := renderer.(*httpRenderer)
+			if !explicit || !configured.ep.PlayerFeed ||
+				!h.authorized(r.Context(), user, sess.ServerID, rbac.ActionObservePlayers) {
+				http.NotFound(w, r)
+				return
+			}
+		case blueMapTileEvents:
+			if !sess.discovered || !discovered.facts.ManagedMapEvents {
+				// BlueMap falls back to normal JSON marker polling.
+				http.NotFound(w, r)
+				return
+			}
+			h.proxyManagedBlueMapEvents(w, r, renderer.ProxyBaseURL(), upstreamAsset, started, sess.Expires)
 			return
 		}
 	}
-
-	h.proxyAsset(w, r, renderer.ProxyBaseURL(), upstreamAsset, renderer.Type() == v1.RendererType_RENDERER_TYPE_BLUEMAP)
+	h.proxyAsset(w, r, renderer.ProxyBaseURL(), upstreamAsset, blueMap)
 }
 
 // authorized mirrors the RPC interceptor: role grant first, then the
 // server-scoped subuser grant fallback. Missing dependencies fail closed.
-func (h *proxyHandler) authorized(ctx context.Context, user *auth.AuthenticatedUser, serverID string) bool {
+func (h *proxyHandler) authorized(ctx context.Context, user *auth.AuthenticatedUser, serverID, action string) bool {
 	if h.deps.Authorizer == nil || serverID == "" {
 		return false
 	}
-	allowed, err := h.deps.Authorizer.Enforce(user.Roles, rbac.ResourceWorldView, rbac.ActionRead, serverID)
+	allowed, err := h.deps.Authorizer.Enforce(user.Roles, rbac.ResourceWorldView, action, serverID)
 	if err != nil {
 		h.logError("worldview proxy: RBAC error: %v", err)
 		return false
 	}
 	if !allowed && h.deps.Subusers != nil {
-		want := rbac.ResourceWorldView + "." + rbac.ActionRead
+		want := rbac.ResourceWorldView + "." + action
 		for _, p := range h.deps.Subusers.SubuserPermissions(ctx, serverID, user.ID) {
 			if p == want {
 				allowed = true
@@ -355,11 +378,16 @@ func blueMapContentType(asset string) string {
 // Conditional validators are never sent: every asset is private and must be
 // re-authenticated, so a cached 304 must never be part of this path.
 func (h *proxyHandler) upstreamRequest(r *http.Request, baseURL, upstreamPath string) (*http.Request, error) {
-	target := strings.TrimRight(baseURL, "/") + "/" + upstreamPath
-	if r.URL.RawQuery != "" {
-		target += "?" + r.URL.RawQuery
+	target, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, err
 	}
-	upstream, err := http.NewRequestWithContext(r.Context(), r.Method, target, nil)
+	// Encode the validated path once. Keep path characters separate from
+	// delimiters even when an upstream map identifier contains them.
+	target.Path = strings.TrimRight(target.Path, "/") + "/" + upstreamPath
+	target.RawPath = ""
+	target.RawQuery = r.URL.RawQuery
+	upstream, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -436,6 +464,10 @@ func (h *proxyHandler) proxyAsset(w http.ResponseWriter, r *http.Request, baseUR
 	}
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		http.Error(w, "renderer upgrade refused", http.StatusBadGateway)
+		return
+	}
+	if blueMap && isEventStream(resp.Header.Get("Content-Type")) {
+		http.Error(w, "renderer event stream refused", http.StatusBadGateway)
 		return
 	}
 

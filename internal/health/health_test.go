@@ -358,6 +358,42 @@ func TestAllDownNodesLeaveRuntimeUnavailableAndAPIReady(t *testing.T) {
 	}
 }
 
+func TestMixedRuntimeHealthUsesEvidenceForItsReportedState(t *testing.T) {
+	in := baseInput()
+	in.Runtime = Observation{Source: SourceDockerPing, ObservedAt: in.CheckedAt}
+	fresh := in.CheckedAt.Add(-time.Minute)
+	stale := in.CheckedAt.Add(-DefaultStaleAfter - time.Second)
+	for _, tc := range []struct {
+		name       string
+		legacy     State
+		managed    State
+		report     time.Time
+		want       State
+		observedAt time.Time
+	}{
+		{"healthy", StateOK, StateOK, fresh, StateOK, fresh},
+		{"missing managed", StateOK, StateUnavailable, time.Time{}, StateUnknown, time.Time{}},
+		{"stale managed", StateOK, StateUnavailable, stale, StateUnknown, stale},
+		{"fresh legacy failure", StateUnavailable, StateOK, stale, StateDegraded, in.CheckedAt},
+		{"fresh managed failure", StateOK, StateUnavailable, fresh, StateDegraded, fresh},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in.Nodes = []NodeObservation{
+				{State: tc.legacy},
+				{State: tc.managed, Source: SourceManagedNodeReport, ObservedAt: tc.report},
+			}
+			runtime, _ := Compute(in).Component(LayerRuntime)
+			if runtime.State != tc.want || runtime.Source != SourceDockerNodes || !runtime.ObservedAt.Equal(tc.observedAt) {
+				t.Fatalf("runtime = %+v, want %s from %s observed at %s", runtime, tc.want, SourceDockerNodes, tc.observedAt)
+			}
+			readiness := ComputeReadiness(in)
+			if readiness.Checks[2].Status != tc.want || readiness.RuntimeReady != (tc.want == StateOK) {
+				t.Fatalf("readiness = %+v", readiness)
+			}
+		})
+	}
+}
+
 func TestComputeLayers(t *testing.T) {
 	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 	tests := []struct {

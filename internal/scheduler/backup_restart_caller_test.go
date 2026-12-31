@@ -33,11 +33,14 @@ func TestServerStoppedForABackupStartsAgain(t *testing.T) {
 		restarting = `{"Status":"restarting","Running":true,"Restarting":true}`
 		paused     = `{"Status":"paused","Running":true,"Paused":true}`
 		down       = `{"Status":"exited"}`
+		unknown    = `{"Status":"not-a-docker-state"}`
 	)
 	for _, tc := range []struct {
 		name         string
-		before       string // the container's state before the backup, if not running
-		failed       bool   // the panel has marked the server as failed
+		before       string               // the container's state before the backup, if not running
+		failed       bool                 // the panel has marked the server as failed
+		row          storage.ServerStatus // the status the panel has recorded, if not unhealthy
+		noContainer  bool
 		leaveAt      string // the Docker call during which the caller leaves
 		leaveAtSave  bool   // the caller leaves when the archive is recorded
 		cancelAt     string // the Docker call during which the run is cancelled
@@ -68,7 +71,12 @@ func TestServerStoppedForABackupStartsAgain(t *testing.T) {
 		{name: "scheduler stops during the stop", stopAt: "stop"},
 		{name: "scheduler stops during the restart", stopAt: "start", startHangs: true},
 		{name: "server was not running", before: down, leaveAtSave: true},
+		{name: "server has no container", before: down, noContainer: true},
 		{name: "server is paused", before: paused, running: true},
+		{name: "server is paused, recorded as stopped", before: paused, row: storage.StatusStopped, running: true},
+		{name: "server is in a state the panel does not know", before: unknown, running: true},
+		{name: "server is in a state the panel does not know, recorded as stopped", before: unknown, row: storage.StatusStopped, running: true},
+		{name: "server is in a state the panel does not know, world was flushed", before: unknown, row: storage.StatusRunning, running: true},
 		{name: "server is unhealthy", before: unhealthy, running: true},
 		{name: "server is still starting", before: starting, running: true},
 		{name: "server is between two attempts to start", before: restarting, running: true},
@@ -167,12 +175,19 @@ func TestServerStoppedForABackupStartsAgain(t *testing.T) {
 			if tc.failed {
 				server.Status = storage.StatusError
 			}
+			if tc.noContainer {
+				server.ContainerID = ""
+			}
+			if tc.row != "" {
+				server.Status = tc.row
+				s.sender = &fakeWorldSender{}
+			}
 			requireNoErr(t, store.CreateServer(ctx, server))
 			requireNoErr(t, store.CreateScheduledTask(ctx, &storage.ScheduledTask{
 				ID: "task", Name: "task", ServerID: server.ID, TaskType: storage.TaskTypeBackup, Config: `{"stop_for_backup":true}`,
 				Status: storage.TaskStatusEnabled, Schedule: storage.ScheduleTypeOnce, Timeout: tc.timeout,
 			}))
-			leftAlone := tc.before == down || tc.before == paused || tc.failed
+			leftAlone := tc.before == down || tc.before == paused || tc.before == unknown || tc.failed
 			archived := false
 			leaveOn(t, store, "backup_records", func() {
 				if now := state.Load(); !archived && !leftAlone && now != down {
@@ -205,6 +220,16 @@ func TestServerStoppedForABackupStartsAgain(t *testing.T) {
 			}
 			if want := !tc.archiveFails && !tc.stopFails; archived != want {
 				t.Errorf("an archive was recorded = %v, want %v; the run: %v", archived, want, runErr)
+			}
+			level := "verified stopped"
+			if leftAlone && tc.before != down {
+				level = "crash-consistent"
+				if tc.row == storage.StatusRunning {
+					level = "verified quiesced"
+				}
+			}
+			if runErr == nil && !strings.Contains(run.Output, "consistency: "+level) {
+				t.Errorf("output = %q, want the archive recorded as %s", run.Output, level)
 			}
 			wantStarts := int32(1)
 			if leftAlone || tc.stopFails || tc.shutDownAt == "stop" || tc.stopAt == "stop" {

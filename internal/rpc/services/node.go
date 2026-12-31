@@ -332,12 +332,23 @@ func (s *NodeService) UpdateNode(ctx context.Context, req *connect.Request[v1.Up
 
 	var changed []string
 	var hostOrTLSChanged, tlsCredentialChanged, storageChanged bool
-	node, err = s.store.EditNode(ctx, msg.Id, func(node *storage.Node) {
+	observedCreation := node.CreatedAt
+	node, err = s.store.EditNode(ctx, msg.Id, func(node *storage.Node) ([]string, error) {
+		if !node.CreatedAt.Equal(observedCreation) {
+			return nil, storage.ErrNodeUpdateConflict
+		}
 		changed, hostOrTLSChanged, tlsCredentialChanged, storageChanged = applyNodeEdit(node, msg)
+		return changed, nil
 	})
 	if err != nil {
 		if errors.Is(err, storage.ErrNodeNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("node not found"))
+		}
+		if errors.Is(err, storage.ErrManagedNodeEndpointReadOnly) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
+		if errors.Is(err, storage.ErrNodeUpdateConflict) {
+			return nil, connect.NewError(connect.CodeAborted, err)
 		}
 		s.log.Error("Failed to update node: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update node: %w", err))

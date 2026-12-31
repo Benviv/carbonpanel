@@ -117,6 +117,12 @@ type OperationJournal interface {
 	AssertNoServerOperation(ctx context.Context, serverID string) error
 }
 
+// ServerRemovalStore exposes durable removals whose server row remains.
+// *db.Store implements it.
+type ServerRemovalStore interface {
+	HasDataSettledServerRemoval(ctx context.Context, serverID string) (bool, error)
+}
+
 // Client is the slice of *docker.Client the Reconciler drives.
 type Client interface {
 	ResolveContainer(ctx context.Context, serverID string) (*container.Summary, error)
@@ -840,6 +846,21 @@ func (r *Reconciler) ReconcileServer(ctx context.Context, serverID string) error
 		r.loops.reset(serverID)
 		r.clearPendingStop(serverID)
 		return nil
+	}
+
+	// A delete can already have removed the container and route even when
+	// deleting the server row failed. Leave that disposition to delete recovery.
+	if removals, ok := r.store.(ServerRemovalStore); ok {
+		removed, err := removals.HasDataSettledServerRemoval(ctx, serverID)
+		if err != nil {
+			retry = true
+			return fmt.Errorf("check server removal: %w", err)
+		}
+		if removed {
+			r.loops.reset(serverID)
+			r.clearPendingStop(serverID)
+			return nil
+		}
 	}
 
 	cli, err := r.clients.GetClientStrict(server.NodeID)

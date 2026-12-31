@@ -74,7 +74,7 @@ ARG MCP_ARTIFACT_BUILDDATE=unknown
 
 # Ownership label must equal the official registry server.json "name" on every
 # platform image. Do not change one without the other.
-LABEL io.modelcontextprotocol.server.name="io.github.athNdev/carbon-panel" \
+LABEL io.modelcontextprotocol.server.name="io.github.carbon-mine/carbon-panel" \
       org.opencontainers.image.title="Carbon Panel MCP Server" \
       org.opencontainers.image.description="Read-first stdio MCP access to Carbon Panel Minecraft server management." \
       org.opencontainers.image.version="${MCP_ARTIFACT_VERSION}" \
