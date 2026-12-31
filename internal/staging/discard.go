@@ -246,6 +246,8 @@ func discardRecordedRows(ctx context.Context, store *storage.Store, op storage.S
 		if routing.Status == storage.StagedStatusDiscarded {
 			return nil, store.CloseUpdateBatchIfEmpty(ctx, routing.BatchID)
 		}
+		// This takes an applied item too, as the request does. The item is only
+		// marked: the server keeps the routing that was applied.
 		return nil, store.DiscardStagedRoutingChange(ctx, id)
 	default:
 		return nil, nil

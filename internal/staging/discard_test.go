@@ -379,6 +379,7 @@ func TestRecoverInterruptedRoutingItemDiscard(t *testing.T) {
 		stopped    func(t *testing.T, ctx context.Context, store *storage.Store, routingID string)
 		withConfig bool
 		wantStatus string
+		applied    bool // the server has the item's hostname
 	}{
 		{name: "before the row was discarded", wantStatus: storage.UpdateBatchDiscarded},
 		{
@@ -397,6 +398,16 @@ func TestRecoverInterruptedRoutingItemDiscard(t *testing.T) {
 			wantStatus: storage.UpdateBatchDiscarded,
 		},
 		{name: "with another item in the batch", withConfig: true, wantStatus: storage.UpdateBatchOpen},
+		{
+			// The request discards an applied item as well.
+			name: "of an applied row",
+			stopped: func(t *testing.T, ctx context.Context, store *storage.Store, routingID string) {
+				_, _, err := store.ApplyStagedRoutingChange(ctx, routingID)
+				require.NoError(t, err)
+			},
+			wantStatus: storage.UpdateBatchDiscarded,
+			applied:    true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -430,7 +441,11 @@ func TestRecoverInterruptedRoutingItemDiscard(t *testing.T) {
 			require.Nil(t, finished.ActiveServer)
 			live, err := store.GetServer(ctx, server.ID)
 			require.NoError(t, err)
-			require.Equal(t, "old.example.com", live.ProxyHostname)
+			if tc.applied {
+				require.Equal(t, "new.example.com", live.ProxyHostname)
+			} else {
+				require.Equal(t, "old.example.com", live.ProxyHostname)
+			}
 		})
 	}
 }
@@ -476,7 +491,7 @@ func batchRevision(t *testing.T, ctx context.Context, store *storage.Store, batc
 func stageHostname(t *testing.T, ctx context.Context, store *storage.Store, server *storage.Server, batchID string) string {
 	t.Helper()
 	row, err := store.StageServerRoutingUpdateExpectingRevision(ctx, server.ID, map[string]any{
-		"proxy_hostname": "new.example.com",
+		"proxy_hostname": "new.example.com", "proxy_listener_id": "primary",
 	}, storage.UpdateWindowNextRestart, nil, 0, batchID, batchRevision(t, ctx, store, batchID))
 	require.NoError(t, err)
 	return row.ID
