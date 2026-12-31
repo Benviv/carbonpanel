@@ -1687,8 +1687,10 @@ func (s *Store) ListDueScheduledTasks(ctx context.Context, before time.Time) ([]
 	return tasks, err
 }
 
+// UpdateScheduledTask saves an edit of a task. It leaves restart_owed_since as it
+// is: a run writes that by itself, maybe after the caller read the task.
 func (s *Store) UpdateScheduledTask(ctx context.Context, task *ScheduledTask) error {
-	return s.db.WithContext(ctx).Save(task).Error
+	return s.db.WithContext(ctx).Omit("RestartOwedSince").Save(task).Error
 }
 
 // ErrModUpdateScheduleChanged indicates the scheduling state observed by a
@@ -1726,7 +1728,7 @@ func matchingTaskDefinition(tx *gorm.DB, task *ScheduledTask) *gorm.DB {
 // including non-config fields such as retry_delay. Policy-only changes preserve
 // scheduler deadlines.
 func (s *Store) UpdateModUpdatePolicy(ctx context.Context, previous, task *ScheduledTask, scheduleChanged bool) (bool, error) {
-	omit := []string{"ID", "Status", "CreatedAt", "LastRun"}
+	omit := []string{"ID", "Status", "CreatedAt", "LastRun", "RestartOwedSince"}
 	if !scheduleChanged {
 		omit = append(omit, "NextRun")
 	}
@@ -1804,6 +1806,12 @@ func (s *Store) UpdateTaskNextRun(ctx context.Context, taskID string, nextRun *t
 		updates["last_run"] = lastRun
 	}
 	return s.db.WithContext(ctx).Model(&ScheduledTask{}).Where("id = ?", taskID).Updates(updates).Error
+}
+
+// SetTaskRestartOwedSince records when the copy ended whose restart a modpack run of
+// the task put off.
+func (s *Store) SetTaskRestartOwedSince(ctx context.Context, taskID string, at time.Time) error {
+	return s.db.WithContext(ctx).Model(&ScheduledTask{}).Where("id = ?", taskID).Update("restart_owed_since", at).Error
 }
 
 // TaskExecution operations
