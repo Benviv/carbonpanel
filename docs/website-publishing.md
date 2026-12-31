@@ -456,8 +456,23 @@ The baseline starts HSTS at one day on this host. The homepage also embeds
 a resource CSP in its HTML and uses same-origin scripts, fonts and images.
 The HTTP policy adds the framing directive because browsers ignore
 `frame-ancestors` in a meta policy. Docs pages have their own generated
-scripts. Inventory and browser-test those scripts against a report-only
-policy before extending the enforcing homepage CSP to those pages.
+scripts. The disabled [docs CSP pilot](../packaging/website/cloudflare-docs-csp-report-only.json)
+is a separate response transform for eight exact Stable and Nightly HTML
+routes. It stages `Content-Security-Policy-Report-Only`. It allows same-origin
+scripts, hashes the approved inline script blocks and permits WebAssembly
+for Pagefind. Inline event handlers and external script sources remain outside
+the candidate policy. The pilot excludes archived version routes, the homepage,
+API documents and the demo origin.
+
+Before enabling the pilot, compare the listed hashes with the inline script
+bytes in the current approved Pages artifact for all eight paths. Refresh the
+candidate when those bytes change. After approving the exact pilot, enable
+only its named rule and check for one report-only header on the configured
+docs paths. Exercise search, keyboard navigation and version switching on
+both channels and inspect the browser's CSP violations. Keep the baseline
+probe below and confirm other routes retain their existing responses.
+Disable the pilot by its reference to roll it back. Expanding coverage or
+switching to enforcement requires qualifying the expanded policy separately.
 
 The website and documentation are public static content. Preserve anonymous
 cross-origin reads of public artifacts such as the OpenAPI documents. The

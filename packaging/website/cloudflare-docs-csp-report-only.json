@@ -1,0 +1,20 @@
+{
+  "phase": "http_response_headers_transform",
+  "rules": [
+    {
+      "ref": "carbonpanel-docs-csp-report-only-pilot",
+      "description": "Carbon Panel Stable and Nightly docs CSP report-only pilot",
+      "expression": "(http.host eq \"carbonpanel.dev\" and ssl and http.request.uri.path in {\"/docs/\" \"/docs/getting-started/docker-compose/\" \"/docs/guides/backups/\" \"/docs/faq/\" \"/docs/nightly/\" \"/docs/nightly/getting-started/docker-compose/\" \"/docs/nightly/guides/backups/\" \"/docs/nightly/faq/\"})",
+      "action": "rewrite",
+      "enabled": false,
+      "action_parameters": {
+        "headers": {
+          "content-security-policy-report-only": {
+            "operation": "set",
+            "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-7eCV4jtsr4t4knb3c4FCRPeu7GGZeOUGE3XvWix0XOQ=' 'sha256-CucRf0bf0xYD/oKdMuRRn1yhi9AJeUlkP4LSbkp47Ls=' 'sha256-VgrgcKBvIM3XpiLJ6fEv1Vy6YHBwlKLkYtFdfBMouTo=' 'sha256-f/zAUE74ucc3JYp4r4QQvkJofoQdkOIhHYK+jeZ6eko=' 'sha256-hP48sUywTAXyg22qvpdOC/cYIA8MfPdKEbPC/mvGk4M=' 'sha256-ouQU14NtEb8CeI9AWOob7LOC+0guh4HHNPUznftIIRg=' 'sha256-ucPfdYc9FPIvbmnn9ECv3eLKYLt8/heMPFQ+hNTn6jY=' 'sha256-wX2yOADeV+NMngflD5uYi3vl50SHC4sfM1EmylVjlX4=' 'sha256-yiTapURQAzVYqJIJXL03Gepg/022hHZUVvS4f8isCN8='; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'self'"
+          }
+        }
+      }
+    }
+  ]
+}
