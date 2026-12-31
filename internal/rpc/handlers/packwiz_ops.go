@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1338,6 +1339,9 @@ func (o *PackwizOperations) Deploy(ctx context.Context, packID, serverID, mode s
 		}
 	}
 
+	if len(result.Missing) > 0 {
+		return DeployPackResult{}, o.incompleteBake(ctx, server.ID, result, deployed, previous)
+	}
 	note, err := o.checkBakedRuntime(ctx, server.ID, deployed)
 	if err != nil {
 		return DeployPackResult{}, err
@@ -1350,6 +1354,9 @@ func (o *PackwizOperations) Deploy(ctx context.Context, packID, serverID, mode s
 	message := fmt.Sprintf("Baked %s into %s", strings.Join(installed, " and "), dataRoot)
 	if result.ClientOnly > 0 {
 		message += fmt.Sprintf("; %d client-side item(s) ship through packwiz sync or an export", result.ClientOnly)
+	}
+	if n := len(result.MissingOptional); n > 0 {
+		message += fmt.Sprintf("; %d optional item(s) were not installed: %s", n, firstMissing(result.MissingOptional))
 	}
 	message += note
 
@@ -1396,6 +1403,46 @@ func runtimeWritePackwizError(err error) error {
 	return packwizError(http.StatusInternalServerError, "failed to update server: %v", err)
 }
 
+// incompleteBake reports a bake that could not install every required item. If
+// it changed no file, the version and loader it replaced are put back. If it
+// did, the server keeps the ones that the installed files need.
+func (o *PackwizOperations) incompleteBake(ctx context.Context, serverID string, result packwiz.BakeResult, deployed, previous storage.ServerRuntime) error {
+	installed := result.Mods + result.Datapacks
+	missing := append(slices.Clone(result.Missing), result.MissingOptional...)
+	reason := fmt.Sprintf("%d of %d server-side item(s) were not installed: %s", len(missing), installed+len(missing), firstMissing(missing))
+	if o.log != nil {
+		o.log.Warn("packwiz bake: server %s, %d item(s) installed, not installed: %q", serverID, installed, missing)
+	}
+	if result.Changed {
+		note, err := o.checkBakedRuntime(ctx, serverID, deployed)
+		var opErr *PackwizError
+		if errors.As(err, &opErr) {
+			if opErr.Status == http.StatusNotFound {
+				return err
+			}
+			reason += "; " + opErr.Message
+		} else {
+			reason += fmt.Sprintf("; %d were, and the server stays on Minecraft %s and the %s loader%s", installed, deployed.MCVersion, deployed.ModLoader, note)
+		}
+	} else {
+		reason += "; no file on the server was changed"
+		if !previous.SameAs(deployed) {
+			reason += o.restoreRuntime(ctx, serverID, deployed, previous, errors.New("no item was installed"))
+		}
+	}
+	return packwizError(http.StatusInternalServerError, "failed to bake to server: %s. Deploy again, or in Modpack Studio replace or remove "+
+		"what is missing, or set its side to client if the server does not need it", reason)
+}
+
+// firstMissing lists the first items of missing for an answer.
+func firstMissing(missing []string) string {
+	const most = 5
+	if len(missing) <= most {
+		return strings.Join(missing, ", ")
+	}
+	return fmt.Sprintf("%s and %d more, which the panel log names", strings.Join(missing[:most], ", "), len(missing)-most)
+}
+
 // checkBakedRuntime reports a server that another request changed or deleted
 // while the pack was installed. A newer version and loader are kept. If the
 // server cannot be read, the bake still succeeded and note asks for the check.
@@ -1420,7 +1467,7 @@ func (o *PackwizOperations) checkBakedRuntime(ctx context.Context, serverID stri
 		o.log.Warn("packwiz bake: server %s was changed to %q %q while a pack for %q %q was installed",
 			serverID, now.MCVersion, now.ModLoader, deployed.MCVersion, deployed.ModLoader)
 	}
-	return "", packwizError(http.StatusConflict, "the pack was installed, but the server was changed to Minecraft %s and the %s loader meanwhile, "+
+	return "", packwizError(http.StatusConflict, "the server was changed to Minecraft %s and the %s loader while the pack was installed, "+
 		"and the pack is for Minecraft %s and %s; deploy again to use the pack's", now.MCVersion, now.ModLoader, deployed.MCVersion, deployed.ModLoader)
 }
 

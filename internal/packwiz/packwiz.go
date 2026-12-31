@@ -7,15 +7,20 @@ package packwiz
 
 import (
 	"archive/zip"
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -1435,6 +1440,12 @@ type BakeResult struct {
 	Mods       int `json:"mods"`
 	Datapacks  int `json:"datapacks"`
 	ClientOnly int `json:"client_only"`
+	// Missing names each required server-side entry that was not installed, with
+	// the reason. MissingOptional does so for the optional ones.
+	Missing         []string `json:"missing,omitempty"`
+	MissingOptional []string `json:"missing_optional,omitempty"`
+	// Changed is false only if no file of the server was written or removed.
+	Changed bool `json:"changed"`
 }
 
 // ValidateServerBake checks whether the server bake can use the pack's CurseForge entries.
@@ -1470,19 +1481,20 @@ func (m *Manager) BakeToServerContent(packID, modsDir, datapacksDir string) (Bak
 		}
 	}
 
-	mods, clientMods, err := m.installArchives(pack.Mods, modsDir)
+	// This bake runs to its end even if the caller's request does not.
+	ctx := context.Background()
+	// Both directories exist before the first file is written, because the
+	// caller takes an error here for a server whose files are as before.
+	mods, err := newDirSink(modsDir)
 	if err != nil {
 		return res, err
 	}
-	res.Mods = mods
-	res.ClientOnly = clientMods
-
-	datapacks, clientDatapacks, err := m.installArchives(pack.Datapacks, datapacksDir)
+	datapacks, err := newDirSink(datapacksDir)
 	if err != nil {
 		return res, err
 	}
-	res.Datapacks = datapacks
-	res.ClientOnly += clientDatapacks
+	res.Mods = m.installArchives(ctx, pack, ContentKindMod, mods, &res)
+	res.Datapacks = m.installArchives(ctx, pack, ContentKindDatapack, datapacks, &res)
 
 	// A dedicated server never loads resource or shader packs.
 	res.ClientOnly += len(pack.ResourcePacks) + len(pack.ShaderPacks)
@@ -1490,13 +1502,13 @@ func (m *Manager) BakeToServerContent(packID, modsDir, datapacksDir string) (Bak
 }
 
 // ArchiveSink publishes one baked server archive. Implementations must not
-// report success until the whole archive is stored.
+// report success until the whole archive is stored. With an error, changed
+// reports whether the server's files may still be different from before.
 type ArchiveSink interface {
-	WriteArchive(ctx context.Context, name string, body io.Reader, limit int64) error
+	WriteArchive(ctx context.Context, name string, body io.Reader, limit int64) (changed bool, err error)
 }
 
-// bakeArchiveLimit caps one baked archive. It matches the legacy directory
-// bake path.
+// bakeArchiveLimit caps one baked archive.
 const bakeArchiveLimit int64 = 500 * 1024 * 1024
 
 // BakeToServerContentThrough installs the server-side parts of a pack through
@@ -1516,137 +1528,215 @@ func (m *Manager) BakeToServerContentThrough(ctx context.Context, packID string,
 		}
 	}
 
-	installedMods, clientMods, err := m.installArchivesThrough(ctx, pack.Mods, mods)
-	if err != nil {
-		return res, err
-	}
-	res.Mods = installedMods
-	res.ClientOnly = clientMods
-
-	installedDatapacks, clientDatapacks, err := m.installArchivesThrough(ctx, pack.Datapacks, datapacks)
-	if err != nil {
-		return res, err
-	}
-	res.Datapacks = installedDatapacks
-	res.ClientOnly += clientDatapacks
+	res.Mods = m.installArchives(ctx, pack, ContentKindMod, mods, &res)
+	res.Datapacks = m.installArchives(ctx, pack, ContentKindDatapack, datapacks, &res)
 
 	// A dedicated server never loads resource or shader packs.
 	res.ClientOnly += len(pack.ResourcePacks) + len(pack.ShaderPacks)
 	return res, nil
 }
 
-// installArchivesThrough downloads each item into sink, skipping client-side
-// entries, and reports how many archives were written and how many were
-// skipped as client-only. A nil sink installs nothing.
-func (m *Manager) installArchivesThrough(ctx context.Context, items []ModItem, sink ArchiveSink) (installed, clientOnly int, err error) {
-	if sink == nil {
-		for _, item := range items {
-			if item.Side == "client" {
-				clientOnly++
-			}
-		}
-		return 0, clientOnly, nil
-	}
+// dirSink writes archives into a directory that the panel can reach itself.
+type dirSink struct{ dir string }
 
-	for _, item := range items {
-		if item.Side == "client" {
-			clientOnly++
-			continue
-		}
-		if item.DownloadURL == "" || item.FileName == "" {
-			continue
-		}
-
-		cleanFileName := filepath.Base(filepath.Clean(item.FileName))
-		if cleanFileName == "." || cleanFileName == "/" || strings.Contains(cleanFileName, "..") {
-			continue
-		}
-
-		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, item.DownloadURL, nil)
-		if reqErr != nil {
-			continue
-		}
-		resp, reqErr := m.httpClient.Do(req)
-		if reqErr != nil || resp.StatusCode != http.StatusOK {
-			if resp != nil {
-				_ = resp.Body.Close()
-			}
-			continue
-		}
-
-		writeErr := sink.WriteArchive(ctx, cleanFileName, io.LimitReader(resp.Body, bakeArchiveLimit), bakeArchiveLimit)
-		_ = resp.Body.Close()
-		if writeErr == nil {
-			installed++
-		}
-	}
-
-	return installed, clientOnly, nil
-}
-
-// installArchives downloads each item into dir, skipping client-side entries,
-// and reports how many archives were written and how many were skipped as
-// client-only. An empty dir installs nothing.
-func (m *Manager) installArchives(items []ModItem, dir string) (installed, clientOnly int, err error) {
+// newDirSink creates dir. It returns no sink for an empty dir.
+func newDirSink(dir string) (ArchiveSink, error) {
 	if dir == "" {
-		for _, item := range items {
-			if item.Side == "client" {
-				clientOnly++
-			}
-		}
-		return 0, clientOnly, nil
+		return nil, nil
 	}
-
 	cleanDir := filepath.Clean(dir)
 	if err := os.MkdirAll(cleanDir, 0755); err != nil {
-		return 0, 0, fmt.Errorf("failed to create content directory: %w", err)
+		return nil, fmt.Errorf("failed to create content directory: %w", err)
 	}
+	return dirSink{dir: cleanDir}, nil
+}
 
-	for _, item := range items {
+func (s dirSink) WriteArchive(_ context.Context, name string, body io.Reader, _ int64) (changed bool, err error) {
+	target := filepath.Join(s.dir, name)
+	_, statErr := os.Lstat(target)
+	out, err := os.Create(target)
+	if err != nil {
+		return false, err
+	}
+	_, err = io.Copy(out, body)
+	if err = errors.Join(err, out.Close()); err == nil {
+		return true, nil
+	}
+	// The file that was there before, if any, is lost.
+	removeErr := os.Remove(target)
+	return removeErr != nil || !errors.Is(statErr, os.ErrNotExist), err
+}
+
+// installArchives writes each item of one kind into sink and returns how many
+// it wrote. It counts client-side entries, and names the ones it could not
+// install, in res. A nil sink installs nothing.
+func (m *Manager) installArchives(ctx context.Context, pack *Pack, kind string, sink ArchiveSink, res *BakeResult) (installed int) {
+	folder := filepath.FromSlash(contentFolderFor(pack, kind))
+	for _, item := range contentList(pack, kind) {
 		if item.Side == "client" {
-			clientOnly++
+			res.ClientOnly++
 			continue
 		}
-		if item.DownloadURL == "" || item.FileName == "" {
+		if sink == nil {
 			continue
 		}
-
-		cleanFileName := filepath.Base(filepath.Clean(item.FileName))
-		if cleanFileName == "." || cleanFileName == "/" || strings.Contains(cleanFileName, "..") {
-			continue
-		}
-		targetFile := filepath.Join(cleanDir, cleanFileName)
-		if !strings.HasPrefix(filepath.Clean(targetFile), cleanDir+string(filepath.Separator)) {
-			continue
-		}
-
-		// Download directly
-		resp, err := m.httpClient.Get(item.DownloadURL)
-		if err != nil || resp.StatusCode != http.StatusOK {
-			if resp != nil {
-				_ = resp.Body.Close()
-			}
-			continue
-		}
-
-		out, err := os.Create(targetFile)
-		if err != nil {
-			_ = resp.Body.Close()
-			continue
-		}
-
-		_, copyErr := io.Copy(out, io.LimitReader(resp.Body, 500*1024*1024))
-		_ = resp.Body.Close()
-		_ = out.Close()
-
-		if copyErr == nil {
+		changed, reason, cause := m.installArchive(ctx, pack.ID, folder, item, sink)
+		res.Changed = res.Changed || changed
+		if reason == "" {
 			installed++
+			continue
+		}
+		name := cmp.Or(item.Name, item.FileName, item.Slug)
+		// Once the request is over, every item that is left fails the same way.
+		if m.log != nil && ctx.Err() == nil {
+			detail := reason
+			if cause != nil {
+				detail += ": " + cause.Error()
+			}
+			m.log.Warn("packwiz bake: %q from %s: %s", name, utils.RedactURL(item.DownloadURL), detail)
+		}
+		entry := fmt.Sprintf("%s (%s)", name, reason)
+		if item.Optional {
+			res.MissingOptional = append(res.MissingOptional, entry)
 		} else {
-			_ = os.Remove(targetFile)
+			res.Missing = append(res.Missing, entry)
 		}
 	}
+	return installed
+}
 
-	return installed, clientOnly, nil
+// installArchive writes item into sink, from the pack's own folder if its file
+// is stored there, or else from its download URL. If it cannot, it returns a
+// reason that can be shown, and the cause for the log if there is more to say.
+func (m *Manager) installArchive(ctx context.Context, packID, folder string, item ModItem, sink ArchiveSink) (changed bool, reason string, cause error) {
+	fileName := filepath.Base(filepath.Clean(item.FileName))
+	if fileName == "." || fileName == "/" || strings.Contains(fileName, "..") {
+		return false, "its file name cannot be used", nil
+	}
+	if stored := m.openStoredArchive(ctx, packID, folder, fileName, item); stored != nil {
+		defer func() { _ = stored.file.Close() }()
+		changed, err := sink.WriteArchive(ctx, fileName, stored, max(stored.size, 1))
+		if err != nil {
+			return changed, "its file in the pack could not be read or saved", err
+		}
+		return true, "", nil
+	}
+	if item.DownloadURL == "" {
+		return false, "it has no download URL", nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, item.DownloadURL, nil)
+	if err != nil {
+		return false, "its download URL is not valid", nil
+	}
+	resp, err := m.httpClient.Do(req)
+	if err != nil {
+		// The text of a url.Error repeats the whole URL.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return false, "it could not be downloaded", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Sprintf("the download answered %d", resp.StatusCode), nil
+	}
+	changed, err = sink.WriteArchive(ctx, fileName, io.LimitReader(resp.Body, bakeArchiveLimit), bakeArchiveLimit)
+	if err != nil {
+		return changed, "it could not be downloaded in full or saved", err
+	}
+	return true, "", nil
+}
+
+// storedArchive reads a file of the pack. It ends in an error instead of
+// io.EOF if what it read does not have the expected hash, and stops when ctx is
+// done.
+type storedArchive struct {
+	ctx  context.Context
+	file *os.File
+	size int64
+	hash hash.Hash
+	want string
+}
+
+var errStoredHash = errors.New("the file does not have the hash of its entry")
+
+func (a *storedArchive) Read(p []byte) (int, error) {
+	if err := a.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := a.file.Read(p)
+	a.hash.Write(p[:n])
+	if err == io.EOF && !strings.EqualFold(hex.EncodeToString(a.hash.Sum(nil)), a.want) {
+		return n, errStoredHash
+	}
+	return n, err
+}
+
+// openStoredArchive opens the file that an upload stored in the pack for item,
+// and returns nil if there is none. A URL of the panel's own is refused as a
+// download if its address is private, and is wrong once the address changes, so
+// the hash decides. An entry without a SHA-256 or SHA-512 is downloaded.
+func (m *Manager) openStoredArchive(ctx context.Context, packID, folder, fileName string, item ModItem) *storedArchive {
+	archive := &storedArchive{ctx: ctx, want: item.Hash}
+	switch item.HashFormat {
+	case "sha256":
+		archive.hash = sha256.New()
+	case "sha512":
+		archive.hash = sha512.New()
+	default:
+		return nil
+	}
+	names := []string{fileName}
+	// An entry that was renamed still has the name of its file in its URL.
+	if u, err := url.Parse(item.DownloadURL); err == nil {
+		if last := path.Base(u.Path); last != fileName && last != "." && last != "/" {
+			names = append(names, last)
+		}
+	}
+	for _, name := range names {
+		err := archive.open(m, packID, filepath.Join(folder, name))
+		if err == nil {
+			return archive
+		}
+		if m.log != nil && ctx.Err() == nil && !errors.Is(err, os.ErrNotExist) {
+			m.log.Warn("packwiz bake: %q in pack %s is not used: %v", filepath.Join(folder, name), packID, err)
+		}
+	}
+	return nil
+}
+
+// open opens rel in the pack, reads it once to check its hash, and goes back to
+// its start.
+func (a *storedArchive) open(m *Manager, packID, rel string) (err error) {
+	root, _, err := m.openPackRoot(packID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Lstat(rel)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("it is not a regular file")
+	}
+	if a.file, err = root.Open(rel); err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = a.file.Close()
+		}
+	}()
+	a.size = info.Size()
+	a.hash.Reset()
+	if _, err = io.Copy(io.Discard, a); err != nil {
+		return err
+	}
+	a.hash.Reset()
+	_, err = a.file.Seek(0, io.SeekStart)
+	return err
 }
 
 // SanitizeSlug converts a display name into a Packwiz-safe slug.

@@ -21,14 +21,15 @@ type nodeArchiveSink struct {
 	dir      string
 }
 
-func (s nodeArchiveSink) WriteArchive(ctx context.Context, name string, body io.Reader, limit int64) error {
+func (s nodeArchiveSink) WriteArchive(ctx context.Context, name string, body io.Reader, limit int64) (changed bool, err error) {
 	out, err := s.accessor.BeginWrite(ctx, filepath.Join(s.dir, name), limit)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, err := io.Copy(out, body); err != nil {
 		_ = out.Close()
-		return err
+		return false, err
 	}
-	return out.Commit()
+	// The archive can be in place even if the commit reports an error.
+	return true, out.Commit()
 }

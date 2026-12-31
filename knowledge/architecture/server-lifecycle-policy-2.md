@@ -53,7 +53,7 @@ It does so even if its client has left by then. If that write fails, it is not
 tried again and the store's error is logged. Unless the server is found gone, or
 is read as having another version or loader, the answer adds that they could not
 be put back and what the deploy set them to. A later deploy does not repeat
-this. On a transport node, a bake whose client leaves during the downloads skips
-the ones that are left and does not count as failed, so it puts nothing back.
+this. A bake that misses an entry follows
+[Packwiz bakes that miss an entry](../decisions/packwiz-incomplete-bake.md).
 A bake that succeeds reads the server again. If another request changed the
 version or loader since, that change stays and the answer is 409.

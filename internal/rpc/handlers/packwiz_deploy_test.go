@@ -6,7 +6,10 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha512"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +34,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/packwiz"
 	"github.com/athNdev/carbon-panel/internal/rbac"
+	"github.com/athNdev/carbon-panel/internal/storageworker"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 )
 
@@ -43,6 +48,7 @@ type deployFixture struct {
 
 	dataRoot   string // the server's data directory for a mapped bake
 	onDownload func() // runs when the bake downloads the pack's mod
+	noDownload bool   // every download ends in a 404
 }
 
 func newTestDeployEnforcer(t *testing.T, store *storage.Store) *rbac.Enforcer {
@@ -92,7 +98,7 @@ func newDeployFixture(t *testing.T, transport bool) *deployFixture {
 		if f.onDownload != nil {
 			f.onDownload()
 		}
-		_, _ = w.Write([]byte("jar"))
+		f.answer(w)
 	}))
 	t.Cleanup(download.Close)
 	mgr := packwiz.NewManager(t.TempDir(), logger.New())
@@ -191,12 +197,13 @@ func (f *deployFixture) deployPack(ctx context.Context, serverID, mode, packID s
 	return rec
 }
 
-// failBakes makes every mapped bake fail after it has downloaded its mods: a
-// file is where the world directory goes.
-func (f *deployFixture) failBakes(t *testing.T) {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(f.dataRoot, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(f.dataRoot, "world"), nil, 0o600))
+// answer sends the pack's mod, or a 404 with noDownload, which makes every bake
+// fail without a change to the server's files.
+func (f *deployFixture) answer(w http.ResponseWriter) {
+	if f.noDownload {
+		w.WriteHeader(http.StatusNotFound)
+	}
+	_, _ = w.Write([]byte("jar"))
 }
 
 // blockingPack is a pack whose mod download reports that it started and then
@@ -209,7 +216,7 @@ func (f *deployFixture) blockingPack(t *testing.T, version, loader string) (pack
 	download := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		beginOnce.Do(func() { close(begun) })
 		<-done
-		_, _ = w.Write([]byte("jar"))
+		f.answer(w)
 	}))
 	t.Cleanup(download.Close)
 	t.Cleanup(release)
@@ -476,7 +483,7 @@ func TestPackwizBakeThatFailsOnAServerThatMatches(t *testing.T) {
 // that cannot be read after the bake does not make the bake a failure.
 func TestPackwizBakeReadsTheServerAgainWhenItEnds(t *testing.T) {
 	ctx := context.Background()
-	const changed = "the pack was installed, but the server was changed to Minecraft %s and the %s loader meanwhile, " +
+	const changed = "the server was changed to Minecraft %s and the %s loader while the pack was installed, " +
 		"and the pack is for Minecraft 1.21.1 and neoforge; deploy again to use the pack's"
 	setRuntime := func(version, loader string) func(*testing.T, *deployFixture, *atomic.Bool) {
 		return func(t *testing.T, f *deployFixture, _ *atomic.Bool) {
@@ -534,13 +541,346 @@ func TestPackwizBakeReadsTheServerAgainAfterTheClientLeaves(t *testing.T) {
 	require.Contains(t, strings.Join(f.handler.log.GetRecentLogs(), "\n"), `was changed to "1.21.1" "quilt"`)
 }
 
+// packWith is a pack of the fixture's version and loader with the fixture's
+// working download under each name in found, and a refused one under each name
+// in gone. The names in optional are of optional ones. The first download of a
+// found one runs onDownload.
+func (f *deployFixture) packWith(t *testing.T, found, gone []string, optional ...string) *packwiz.Pack {
+	t.Helper()
+	none := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(none.Close)
+	var mods []packwiz.ModItem
+	for _, name := range found {
+		mods = append(mods, packwiz.ModItem{Name: name, FileName: name + ".jar", Side: "server", DownloadURL: f.pack.Mods[0].DownloadURL})
+	}
+	for _, name := range gone {
+		mods = append(mods, packwiz.ModItem{Name: name, FileName: name + ".jar", Side: "server", DownloadURL: none.URL, Optional: slices.Contains(optional, name)})
+	}
+	pack, err := f.mgr.CreatePack(&packwiz.Pack{Name: "Parts", MCVersion: "1.21.1", ModLoader: "neoforge", Mods: mods})
+	require.NoError(t, err)
+	return pack
+}
+
+const whatToDo = ". Deploy again, or in Modpack Studio replace or remove what is missing, " +
+	"or set its side to client if the server does not need it\n"
+
+// A bake that could not install a required mod says which and why. The server
+// keeps the pack's version and loader if a file was installed for them, and
+// gets its own back if not.
+func TestPackwizBakeThatMissesAMod(t *testing.T) {
+	ctx := context.Background()
+	const pin = "0.16.10"
+	newer := func(t *testing.T, f *deployFixture) {
+		require.NoError(t, f.store.UpdateServerFields(ctx, f.server.ID, map[string]any{"mc_version": "1.21.4", "mod_loader": "quilt"}))
+	}
+	for _, tc := range []struct {
+		name        string
+		found, gone []string
+		optional    []string // of the ones in gone
+		matches     bool     // the server already has the pack's version and loader
+		during      func(t *testing.T, f *deployFixture)
+		locked      bool // the rollback finds the database locked
+		code        int
+		body        string
+		version     string
+		loader      storage.ModLoader
+		pin         string
+	}{
+		{
+			name: "some installed", found: []string{"A", "B"}, gone: []string{"C"}, code: http.StatusInternalServerError,
+			body: "failed to bake to server: 1 of 3 server-side item(s) were not installed: C (the download answered 404)" +
+				"; 2 were, and the server stays on Minecraft 1.21.1 and the neoforge loader" + whatToDo,
+			version: "1.21.1", loader: storage.ModLoaderNeoForge,
+		},
+		{
+			name: "none installed", gone: []string{"C", "D"}, code: http.StatusInternalServerError,
+			body: "failed to bake to server: 2 of 2 server-side item(s) were not installed: C (the download answered 404), D (the download answered 404)" +
+				"; no file on the server was changed" + whatToDo,
+			version: "1.20.1", loader: storage.ModLoaderFabric, pin: pin,
+		},
+		{
+			name: "none installed on a server that matches", gone: []string{"C"}, matches: true, code: http.StatusInternalServerError,
+			body:    "; no file on the server was changed" + whatToDo,
+			version: "1.21.1", loader: storage.ModLoaderNeoForge, pin: pin,
+		},
+		{
+			name: "none installed and nothing to put back", gone: []string{"C"}, matches: true, locked: true, code: http.StatusInternalServerError,
+			body:    "; no file on the server was changed" + whatToDo,
+			version: "1.21.1", loader: storage.ModLoaderNeoForge, pin: pin,
+		},
+		{
+			name: "none installed and not put back", gone: []string{"C"}, locked: true, code: http.StatusInternalServerError,
+			body:    "; no file on the server was changed" + notPutBack + `, and it cleared the pinned loader build "0.16.10"` + whatToDo,
+			version: "1.21.1", loader: storage.ModLoaderNeoForge,
+		},
+		{
+			name: "more than an answer lists", gone: []string{"C", "D", "E", "F", "G", "H", "I"}, code: http.StatusInternalServerError,
+			body:    "G (the download answered 404) and 2 more, which the panel log names; no file",
+			version: "1.20.1", loader: storage.ModLoaderFabric, pin: pin,
+		},
+		{
+			name: "a required and an optional one missing", gone: []string{"C", "D"}, optional: []string{"C"}, code: http.StatusInternalServerError,
+			body:    "2 of 2 server-side item(s) were not installed: D (the download answered 404), C (the download answered 404); no file",
+			version: "1.20.1", loader: storage.ModLoaderFabric, pin: pin,
+		},
+		{
+			name: "server changed meanwhile", found: []string{"A"}, gone: []string{"C"}, during: newer, code: http.StatusInternalServerError,
+			body: "1 of 2 server-side item(s) were not installed: C (the download answered 404); the server was changed to Minecraft 1.21.4 " +
+				"and the quilt loader while the pack was installed, and the pack is for Minecraft 1.21.1 and neoforge; deploy again to use the pack's" + whatToDo,
+			version: "1.21.4", loader: storage.ModLoaderQuilt,
+		},
+		{
+			name: "server deleted meanwhile", found: []string{"A"}, gone: []string{"C"}, code: http.StatusNotFound, body: "server not found\n",
+			during: func(t *testing.T, f *deployFixture) { require.NoError(t, f.store.DeleteServer(ctx, f.server.ID)) },
+		},
+		{
+			name: "only an optional one missing", found: []string{"A"}, gone: []string{"C"}, optional: []string{"C"}, code: http.StatusOK,
+			body:    "; 1 optional item(s) were not installed: C (the download answered 404)\"",
+			version: "1.21.1", loader: storage.ModLoaderNeoForge,
+		},
+	} {
+		for _, transport := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, transport %v", tc.name, transport), func(t *testing.T) {
+				f := newDeployFixture(t, transport)
+				require.NoError(t, f.store.UpdateServerFields(ctx, f.server.ID, map[string]any{"loader_version": pin}))
+				if tc.matches {
+					require.NoError(t, f.store.UpdateServerFields(ctx, f.server.ID, map[string]any{"mc_version": "1.21.1", "mod_loader": "neoforge"}))
+				}
+				pack := f.packWith(t, tc.found, tc.gone, tc.optional...)
+				f.onDownload = func() {
+					if tc.during != nil {
+						tc.during(t, f)
+					}
+				}
+				locked, _ := f.refuseWrites(t)
+				if tc.locked {
+					// The first write to the config is the bake's own. If the server
+					// matches, there is only the write that takes the lock.
+					require.NoError(t, f.store.DB().Callback().Update().After("gorm:commit_or_rollback_transaction").Register("test:lock_after_bake_write", func(tx *gorm.DB) {
+						if tx.Statement.Table == "server_configs" || tc.matches && tx.Statement.Table == "servers" {
+							locked.Store(true)
+						}
+					}))
+				}
+
+				rec := f.deployPack(ctx, f.server.ID, "bake", pack.ID)
+				locked.Store(false)
+				require.Equal(t, tc.code, rec.Code, rec.Body.String())
+				require.Contains(t, rec.Body.String(), tc.body)
+				logs := strings.Join(f.handler.log.GetRecentLogs(), "\n")
+				for _, name := range tc.gone {
+					if tc.code != http.StatusOK {
+						require.Contains(t, logs, `"`+name+` (the download answered 404)"`)
+					}
+				}
+				if tc.version == "" {
+					return
+				}
+				got, cfg := f.read(t)
+				require.Equal(t, tc.version, got.MCVersion)
+				require.Equal(t, tc.loader, got.ModLoader)
+				require.Equal(t, tc.pin, got.LoaderVersion)
+				if tc.during == nil && !tc.matches {
+					require.Equal(t, tc.version, *cfg.Version)
+				}
+			})
+		}
+	}
+}
+
+// On a transport node the bake ends when its client leaves. The items that are
+// left were not installed, so it does not count as done.
+func TestPackwizTransportBakeWhoseClientLeaves(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		leaveAt int32 // the download during which the client leaves
+		version string
+		loader  storage.ModLoader
+	}{
+		{"before anything is installed", 1, "1.20.1", storage.ModLoaderFabric},
+		{"after one mod", 2, "1.21.1", storage.ModLoaderNeoForge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDeployFixture(t, true)
+			ctx, leave := context.WithCancel(context.Background())
+			defer leave()
+			var downloads atomic.Int32
+			download := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if downloads.Add(1) == tc.leaveAt {
+					leave()
+					<-r.Context().Done() // the bake gave this download up
+				}
+				_, _ = w.Write([]byte("jar"))
+			}))
+			t.Cleanup(download.Close)
+			f.pack.Mods[0].DownloadURL = download.URL
+			rec := f.deployPack(ctx, f.server.ID, "bake", f.packWith(t, []string{"A", "B", "C"}, nil).ID)
+			require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+			require.Equal(t, tc.leaveAt, downloads.Load())
+			got, _ := f.read(t)
+			require.Equal(t, tc.version, got.MCVersion)
+			require.Equal(t, tc.loader, got.ModLoader)
+		})
+	}
+}
+
+// storedPack is a pack with a mod and a datapack that are stored in it, as after
+// an upload. Their URLs are at an address that a download is refused for, as on
+// a panel in a home network.
+func (f *deployFixture) storedPack(t *testing.T) (pack *packwiz.Pack, mod, datapack []byte) {
+	t.Helper()
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "")
+	const panel = "http://192.168.1.10:8080/api/v1/packwiz/"
+	mod = bytes.Repeat([]byte("stored mod"), 10_000) // more than one read
+	sum := sha512.Sum512(mod)
+	pack, err := f.mgr.CreatePack(&packwiz.Pack{Name: "Stored", MCVersion: "1.21.1", ModLoader: "neoforge", Mods: []packwiz.ModItem{{
+		Name: "Mod", FileName: "mod.jar", Side: "server", DownloadURL: panel + "stored/mods/mod.jar",
+		HashFormat: "sha512", Hash: hex.EncodeToString(sum[:]),
+	}}})
+	require.NoError(t, err)
+	require.NoError(t, f.mgr.SavePackFile(pack.ID, "mods/mod.jar", bytes.NewReader(mod)))
+
+	datapack = testZipBytes(t, map[string]string{"pack.mcmeta": `{"pack":{"pack_format":48,"description":"stored"}}`})
+	_, err = f.mgr.AddContentFile(pack.ID, packwiz.ContentKindDatapack, "data.zip", packwiz.ContentUploadMetadata{Name: "Data"},
+		panel+pack.ID+"/datapacks/data.zip", bytes.NewReader(datapack))
+	require.NoError(t, err)
+	return pack, mod, datapack
+}
+
+// Files that are stored in the pack are installed from there. The panel cannot
+// download them from itself if it has a private address.
+func TestPackwizBakeInstallsTheFilesStoredInThePack(t *testing.T) {
+	for _, transport := range []bool{false, true} {
+		t.Run(fmt.Sprintf("transport %v", transport), func(t *testing.T) {
+			f := newDeployFixture(t, transport)
+			pack, mod, datapack := f.storedPack(t)
+
+			rec := f.deployPack(context.Background(), f.server.ID, "bake", pack.ID)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), "Baked 1 mod(s) and 1 datapack(s)")
+			root := f.dataRoot
+			if transport {
+				root = filepath.Dir(root) // what the fake transport opens
+			}
+			for name, want := range map[string][]byte{"mods/mod.jar": mod, "world/datapacks/data.zip": datapack} {
+				got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+				require.NoError(t, err)
+				require.True(t, bytes.Equal(want, got), name)
+			}
+		})
+	}
+}
+
+// leavingTransport is a node whose client leaves at the first write to it.
+type leavingTransport struct {
+	fakeNodeTransport
+	leave func()
+}
+
+func (l *leavingTransport) Open(ctx context.Context, node nodestorage.NodeInfo, path string) (nodestorage.Accessor, error) {
+	accessor, err := l.fakeNodeTransport.Open(ctx, node, path)
+	return leavingAccessor{accessor, l.leave}, err
+}
+
+type leavingAccessor struct {
+	nodestorage.Accessor
+	leave func()
+}
+
+func (a leavingAccessor) BeginWrite(ctx context.Context, rel string, limit int64) (storageworker.AtomicWriter, error) {
+	w, err := a.Accessor.BeginWrite(ctx, rel, limit)
+	return leavingWriter{w, a.leave}, err
+}
+
+type leavingWriter struct {
+	storageworker.AtomicWriter
+	leave func()
+}
+
+func (w leavingWriter) Write(p []byte) (int, error) {
+	w.leave()
+	return w.AtomicWriter.Write(p)
+}
+
+// The client leaves while a stored file is copied to a transport node. The copy
+// stops there, nothing is installed, and the server gets its runtime back.
+func TestPackwizTransportBakeWhoseClientLeavesDuringACopy(t *testing.T) {
+	f := newDeployFixture(t, true)
+	pack, _, _ := f.storedPack(t)
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	root := filepath.Dir(f.dataRoot)
+	f.handler.SetStorageResolver(nodestorage.NewResolver(&leavingTransport{fakeNodeTransport{root: root}, leave}))
+
+	rec := f.deployPack(ctx, f.server.ID, "bake", pack.ID)
+	require.ErrorIs(t, ctx.Err(), context.Canceled, "nothing was copied")
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "2 of 2 server-side item(s) were not installed")
+	require.Contains(t, rec.Body.String(), "; no file on the server was changed")
+	require.NoFileExists(t, filepath.Join(root, "mods", "mod.jar"))
+	require.NoFileExists(t, filepath.Join(root, "world", "datapacks", "data.zip"))
+	got, _ := f.read(t)
+	require.Equal(t, "1.20.1", got.MCVersion)
+	require.Equal(t, storage.ModLoaderFabric, got.ModLoader)
+}
+
+// A bake whose datapack directory cannot be made fails before it writes a mod,
+// so that the server gets its runtime back without the pack's mods.
+func TestPackwizBakeWithoutADatapackDirectoryWritesNoMod(t *testing.T) {
+	f := newDeployFixture(t, false)
+	f.onDownload = func() { t.Error("a mod was downloaded") }
+	require.NoError(t, os.MkdirAll(f.dataRoot, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(f.dataRoot, "world"), nil, 0o600))
+
+	rec := f.deploy(t, "bake")
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "failed to create content directory")
+	require.NoFileExists(t, filepath.Join(f.dataRoot, "mods", "example.jar"))
+	got, _ := f.read(t)
+	require.Equal(t, "1.20.1", got.MCVersion)
+	require.Equal(t, storage.ModLoaderFabric, got.ModLoader)
+}
+
+// failingNodeWrites is a node storage whose writes fail at one step.
+type failingNodeWrites struct {
+	nodestorage.Accessor
+	step string
+}
+
+func (a failingNodeWrites) BeginWrite(context.Context, string, int64) (storageworker.AtomicWriter, error) {
+	if a.step == "begin" {
+		return nil, errors.New("begin failed")
+	}
+	return failingNodeWriter{a.step}, nil
+}
+
+type failingNodeWriter struct{ step string }
+
+func (w failingNodeWriter) Write(p []byte) (int, error) {
+	if w.step == "write" {
+		return 0, errors.New("write failed")
+	}
+	return len(p), nil
+}
+func (w failingNodeWriter) Close() error  { return nil }
+func (w failingNodeWriter) Commit() error { return errors.New("commit failed") }
+
+// Only a commit that failed can have left the archive in place.
+func TestNodeArchiveSinkSaysWhatMayHaveChanged(t *testing.T) {
+	for step, want := range map[string]bool{"begin": false, "write": false, "commit": true} {
+		changed, err := nodeArchiveSink{accessor: failingNodeWrites{step: step}, dir: "mods"}.WriteArchive(context.Background(), "a.jar", strings.NewReader("jar"), 10)
+		require.EqualError(t, err, step+" failed")
+		require.Equal(t, want, changed, step)
+	}
+}
+
 func TestPackwizBakeRollsBackAfterTheClientLeaves(t *testing.T) {
 	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	f := newDeployFixture(t, false)
 	ctx, leave := context.WithCancel(context.Background())
 	defer leave()
 	f.onDownload = leave
-	f.failBakes(t)
+	f.noDownload = true
 
 	rec := f.deployWith(t, ctx, "bake")
 	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
@@ -797,14 +1137,14 @@ func TestPackwizBakeLogsAFailedRollbackAfterTheClientLeaves(t *testing.T) {
 		leave()
 		locked.Store(true)
 	}
-	f.failBakes(t)
+	f.noDownload = true
 
 	rec := f.deployWith(t, ctx, "bake")
 	locked.Store(false)
 	require.ErrorIs(t, ctx.Err(), context.Canceled, "the mod was not downloaded")
 	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	require.True(t, strings.HasPrefix(rec.Body.String(), "failed to bake to server: "), rec.Body.String())
-	require.True(t, strings.HasSuffix(rec.Body.String(), notPutBack+"\n"), rec.Body.String())
+	require.True(t, strings.HasSuffix(rec.Body.String(), notPutBack+whatToDo), rec.Body.String())
 	require.Contains(t, strings.Join(f.handler.log.GetRecentLogs(), "\n"),
 		"ERROR: packwiz bake rollback failed after bake error: database is locked (original: ")
 
@@ -818,7 +1158,7 @@ func TestPackwizBakeLogsAFailedRollbackAfterTheClientLeaves(t *testing.T) {
 func TestPackwizOverlappingBakesThatFailKeepTheOriginalRuntime(t *testing.T) {
 	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
 	f := newDeployFixture(t, false)
-	f.failBakes(t)
+	f.noDownload = true
 	want, wantCfg := f.read(t)
 	first, firstStarted, releaseFirst := f.blockingPack(t, "1.21.1", "neoforge")
 	second, secondStarted, releaseSecond := f.blockingPack(t, "1.21.4", "quilt")
@@ -909,7 +1249,7 @@ func TestPackwizDeployCanRunAgain(t *testing.T) {
 		{"sync", "sync", nil, http.StatusOK},
 		{"failed sync", "sync", func(t *testing.T, f *deployFixture) { f.failDeploy(t, "sync", nil) }, http.StatusInternalServerError},
 		{"bake", "bake", nil, http.StatusOK},
-		{"failed bake", "bake", func(t *testing.T, f *deployFixture) { f.failBakes(t) }, http.StatusInternalServerError},
+		{"failed bake", "bake", func(_ *testing.T, f *deployFixture) { f.noDownload = true }, http.StatusInternalServerError},
 		{"missing server", "bake", func(t *testing.T, f *deployFixture) {
 			require.NoError(t, f.store.DeleteServer(context.Background(), f.server.ID))
 		}, http.StatusNotFound},

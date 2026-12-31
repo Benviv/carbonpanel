@@ -104,7 +104,8 @@ the required entries are at the root. Uploads are capped at 512 MiB.
 
 Optional entries are installer metadata. A server bake has no installer UI, so
 it installs the server-side entries as configured; use sync mode or an export
-when players should choose.
+when players should choose. A bake that cannot download an optional entry still
+succeeds, and names it.
 
 ### Datapack install folder
 
@@ -190,6 +191,16 @@ Bake resolves the world folder from `level-name` in `server.properties`
 (`world` when unset). Resource packs and shader packs are client-side content,
 so bake reports them as client-only instead of writing them to the server; use
 sync mode or an export to deliver them.
+
+Files that you uploaded are installed from the pack itself, so the panel does
+not have to reach its own address.
+
+If a mod or datapack that is not optional cannot be downloaded or saved, the
+bake installs the others, then fails and names what is missing and why. The
+server stays on the pack's Minecraft version and mod loader, unless the bake
+changed no file: then it goes back to the ones it had. Deploy again, or replace
+or remove the entry in Studio, or set its side to `client` if the server does
+not need it.
 
 If the server's Minecraft version or mod loader is changed while a bake runs,
 the change stays and the bake reports it. The pack's files are in the server by
