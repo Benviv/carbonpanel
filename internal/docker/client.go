@@ -88,8 +88,9 @@ const (
 	// little latency before the caller's own bounded request runs.
 	negotiationTimeout = 3 * time.Second
 
-	// recreateRestoreTimeout bounds putting the old container back after a
-	// failed recreation, which goes on when the caller has left.
+	// recreateRestoreTimeout bounds each step that puts the old container back
+	// after a failed recreation, or that removes the container that is not kept.
+	// These steps go on when the caller has left.
 	recreateRestoreTimeout = 90 * time.Second
 )
 
@@ -2084,12 +2085,23 @@ func (c *Client) RecreateContainer(ctx context.Context, oldContainerID string, s
 		return result, fmt.Errorf("failed to create container: %w", err)
 	}
 
+	// remove removes the container that is not kept, also when the caller has left.
+	remove := func(containerID string) error {
+		removeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recreateRestoreTimeout)
+		defer cancel()
+		_, rmErr := c.docker.ContainerRemove(removeCtx, containerID, client.ContainerRemoveOptions{Force: true})
+		if errdefs.IsNotFound(rmErr) {
+			return nil
+		}
+		return rmErr
+	}
+
 	// Start if it was running before
 	if result.WasRunning {
 		if err := c.StartContainer(ctx, newContainerID); err != nil {
 			// The replacement is unusable; roll back to the retained old
 			// identity instead of leaving a half-started container tracked.
-			if _, rmErr := c.docker.ContainerRemove(ctx, newContainerID, client.ContainerRemoveOptions{Force: true}); rmErr != nil && !errdefs.IsNotFound(rmErr) {
+			if rmErr := remove(newContainerID); rmErr != nil {
 				result.NewContainerID = newContainerID
 				return result, fmt.Errorf("failed to start new container: %w (removing the replacement also failed: %v; track the replacement identity)", err, rmErr)
 			}
@@ -2107,7 +2119,7 @@ func (c *Client) RecreateContainer(ctx context.Context, oldContainerID string, s
 	// removal keeps migrated log subscribers intact. A retained container
 	// that cannot be cleaned up is recoverable state, not data loss.
 	if oldContainerID != "" {
-		if _, rmErr := c.docker.ContainerRemove(ctx, oldContainerID, client.ContainerRemoveOptions{Force: true}); rmErr != nil && !errdefs.IsNotFound(rmErr) {
+		if rmErr := remove(oldContainerID); rmErr != nil {
 			c.log.Warn("Retained replaced container %s could not be cleaned up: %v", oldContainerID, rmErr)
 		}
 	}

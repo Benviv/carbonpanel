@@ -42,7 +42,7 @@ world, world_nether, world_the_end, server.properties, config
 Paths that don't exist yet (for example, a dimension that hasn't generated) are skipped and noted in the task output rather than failing the backup.
 
 <Aside type="note">
-For a running server, the task reports **verified quiesced** when it confirms both save pause and flush, or **crash-consistent** when it cannot. It reports failures to resume saving. A server that is starting, unhealthy, paused or marked as failed is archived without a flush and reported as **crash-consistent**. **Verified stopped** means that the server was down. Turn off **Require Server Online** to back up an offline server.
+For a running server, the task reports **verified quiesced** when it confirms both save pause and flush, or **crash-consistent** when it cannot. It reports failures to resume saving. A server that is starting, unhealthy, paused or marked as failed is archived without a flush and reported as **crash-consistent**. **Verified stopped** means that the server was down for the backup. With `stop_for_backup` set in the task configuration, a running, starting or unhealthy server is stopped first and reported as **verified stopped**; one that is paused, or marked as failed while Docker still tries to start it, is left alone. Turn off **Require Server Online** to back up an offline server.
 </Aside>
 
 ## Backup options

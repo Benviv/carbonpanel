@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	models "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/pkg/logger"
@@ -27,6 +28,7 @@ const (
 	stateUnhealthy  = `{"Status":"running","Running":true,"Health":{"Status":"unhealthy"}}`
 	statePaused     = `{"Status":"paused","Running":true,"Paused":true}`
 	stateDown       = `{"Status":"exited"}`
+	stateCreated    = `{"Status":"created"}`
 )
 
 // TestRecreateContainerGoesByTheContainersState replaces a container in each
@@ -59,6 +61,9 @@ func TestRecreateContainerGoesByTheContainersState(t *testing.T) {
 		{name: "still starting, caller leaves during the stop", before: stateStarting, leaveAt: "stop", wantErr: true, wantStop: true, running: "original"},
 		{name: "still starting, caller leaves as the server exits", before: stateStarting, leaveAt: "stop", exits: true, wantErr: true, wantStop: true, running: "original"},
 		{name: "still starting, caller leaves during the create", before: stateStarting, leaveAt: "create", wantErr: true, wantStop: true, running: "original"},
+		{name: "still starting, replacement does not start", before: stateStarting, failAt: "start", wantErr: true, wantStop: true, running: "original"},
+		{name: "still starting, caller leaves during the start", before: stateStarting, leaveAt: "start", wantErr: true, wantStop: true, running: "original"},
+		{name: "still starting, caller leaves during the removal", before: stateStarting, leaveAt: "remove", wantStop: true, running: "replacement"},
 		{name: "paused, retention fails", before: statePaused, failAt: "rename", wantErr: true, wantStop: true},
 		{name: "stopped, create fails", before: stateDown, failAt: "create", wantErr: true},
 	} {
@@ -78,15 +83,21 @@ func TestRecreateContainerGoesByTheContainersState(t *testing.T) {
 				if strings.Contains(r.URL.Path, "/images/") {
 					call = "image"
 				}
-				if call == tc.leaveAt {
+				if call == tc.leaveAt && ctx.Err() == nil {
 					_, _ = io.Copy(io.Discard, r.Body) // The end of the request is noticed after its body.
 					leave()
-					<-r.Context().Done()
+					select {
+					case <-r.Context().Done():
+						if call == "start" || call == "remove" {
+							return // Docker never got to it.
+						}
+					case <-time.After(5 * time.Second): // The call goes on without the caller.
+					}
 				}
 				mu.Lock()
 				defer mu.Unlock()
 				w.Header().Set("Content-Type", "application/json")
-				if call == tc.failAt {
+				if call == tc.failAt && !(call == "start" && id == "original") {
 					stopped = stopped || call == "stop"
 					http.Error(w, `{"message":"refused"}`, http.StatusInternalServerError)
 					return
@@ -123,19 +134,19 @@ func TestRecreateContainerGoesByTheContainersState(t *testing.T) {
 					name = r.URL.Query().Get("name")
 					w.WriteHeader(http.StatusNoContent)
 				case "create":
-					states["replacement"] = `{"Status":"created"}`
+					states["replacement"] = stateCreated
 					w.WriteHeader(http.StatusCreated)
 					_, _ = w.Write([]byte(`{"Id":"replacement"}`))
 				case "start":
 					for other, state := range states {
-						if other != id && state != stateDown && state != `{"Status":"created"}` {
+						if other != id && state != stateDown && state != stateCreated {
 							t.Errorf("%s was started while %s was up", id, other)
 						}
 					}
 					states[id] = stateUp
 					w.WriteHeader(http.StatusNoContent)
 				case "remove":
-					if states[id] != stateDown {
+					if states[id] != stateDown && states[id] != stateCreated {
 						t.Errorf("%s was removed while it was %s", id, states[id])
 					}
 					delete(states, id)
@@ -175,6 +186,9 @@ func TestRecreateContainerGoesByTheContainersState(t *testing.T) {
 			}
 			if tc.wantErr && name != "original" {
 				t.Errorf("the old container is called %s afterwards, want its own name back", name)
+			}
+			if _, kept := states["original"]; kept != tc.wantErr {
+				t.Errorf("the old container was kept = %v, want %v", kept, tc.wantErr)
 			}
 			for _, id := range []string{"original", "replacement"} {
 				state := states[id]
