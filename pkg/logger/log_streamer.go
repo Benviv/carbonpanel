@@ -43,6 +43,7 @@ type ContainerLogStream struct {
 	// complete records consumed from its first position in source order.
 	historyReady       bool
 	historyWasEmpty    bool
+	historyFailures    int
 	lastTimestamp      time.Time
 	lastTimestampCount int
 	lastPartial        []byte
@@ -265,7 +266,11 @@ func (ls *LogStreamer) streamLogs(ctx context.Context, stream *ContainerLogStrea
 // request. A stopped container's finite replay ends the follow normally.
 func (ls *LogStreamer) followUntilIdle(ctx context.Context, stream *ContainerLogStream) {
 	const retryDelay = 2 * time.Second
-	defer func() { stream.stoppedHistory = nil }()
+	defer func() {
+		if !stream.historyReady || ctx.Err() != nil {
+			stream.stoppedHistory = nil
+		}
+	}()
 	for ctx.Err() == nil {
 		retry, err := ls.followLogs(ctx, stream)
 		if ctx.Err() != nil {
@@ -273,6 +278,7 @@ func (ls *LogStreamer) followUntilIdle(ctx context.Context, stream *ContainerLog
 		}
 		if !retry {
 			if err != nil {
+				stream.stoppedHistory = nil
 				stream.setUnavailable(true)
 			}
 			return
@@ -327,8 +333,16 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 	}
 	boundary, remaining := stream.lastTimestamp, stream.lastTimestampCount
 	reachedBoundary := boundary.IsZero()
-	if !boundary.IsZero() {
-		options.Since = boundary.Format(time.RFC3339Nano)
+	requestSince := boundary
+	replay := stoppedDockerLogReplay{probe: stream.stoppedHistory}
+	if replay.probe != nil && !boundary.IsZero() && replay.probe.first.Before(boundary) &&
+		!bytes.Equal(stream.lastPartial, replay.probe.partial) {
+		// See the stopped predecessor records even when the logical skip
+		// cursor starts at a higher, earlier-in-source record.
+		requestSince = replay.probe.first
+	}
+	if !requestSince.IsZero() {
+		options.Since = requestSince.Format(time.RFC3339Nano)
 	}
 	if !boundary.IsZero() || stream.historyWasEmpty {
 		options.Tail = "all"
@@ -341,7 +355,10 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 	stream.setUnavailable(false)
 
 	replayPartial := func() []byte {
-		if remaining == 1 {
+		if partial := replay.partial(); len(partial) > 0 {
+			return partial
+		}
+		if remaining == 1 && (reachedBoundary || requestSince.Equal(boundary)) {
 			return stream.lastPartial
 		}
 		return nil
@@ -352,13 +369,22 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 		}
 		stream.historyWasEmpty = false
 		timestamp := record.timestamp
-		if len(record.partial) != 0 {
+		attested := len(record.partial) > 0 && bytes.Equal(record.partial, replayPartial())
+		if len(record.partial) != 0 && !attested {
 			if err := confirmStoppedLogTail(ctx, dock, stream.containerID); err != nil {
 				if stream.lastTimestamp.IsZero() && ctx.Err() == nil {
 					stream.lastTimestamp = timestamp
 				}
 				return err
 			}
+		}
+		seamPassed := replay.matched
+		if attested && replay.probe != nil && bytes.Equal(record.partial, replay.probe.partial) {
+			// The final cursor can attest the same boundary without the earlier
+			// predecessor window in this request.
+			replay.matched = true
+		} else {
+			replay.observe(record)
 		}
 		if !reachedBoundary {
 			if timestamp.Before(boundary) {
@@ -374,6 +400,9 @@ func (ls *LogStreamer) followLogs(ctx context.Context, stream *ContainerLogStrea
 		}
 		remaining = 0
 		if timestamp.After(stream.lastTimestamp) {
+			if seamPassed {
+				stream.stoppedHistory = nil
+			}
 			stream.lastTimestamp = timestamp
 			stream.lastTimestampCount = 0
 		}
@@ -428,6 +457,7 @@ type dockerLogHistory struct {
 	incomplete time.Time
 	consumed   int
 	partial    []byte
+	stopped    *stoppedDockerLogProbe
 }
 
 type dockerLogIdentity struct {
@@ -464,22 +494,40 @@ func (history *dockerLogHistory) stoppedProbe() *stoppedDockerLogProbe {
 	return &stoppedDockerLogProbe{first: history.first, seen: history.seen, partial: history.partial, records: records}
 }
 
-// partialAfterOverlap locates the stopped partial in the second read, which
-// may begin earlier than the probe did.
-func (probe *stoppedDockerLogProbe) partialAfterOverlap(observed *[dockerHistorySize]dockerLogIdentity, seen int) []byte {
-	if probe == nil {
+// A read can see a known seam again on each inclusive replay. Observation is
+// local to that read, while the original witness is immutable.
+type stoppedDockerLogReplay struct {
+	probe    *stoppedDockerLogProbe
+	observed [dockerHistorySize]dockerLogIdentity
+	seen     int
+	matched  bool
+}
+
+func (replay *stoppedDockerLogReplay) partial() []byte {
+	if replay.probe == nil || replay.matched {
 		return nil
 	}
-	preceding := len(probe.records) - 1
-	if seen < preceding {
+	preceding := len(replay.probe.records) - 1
+	if replay.seen < preceding {
 		return nil
 	}
 	for i := range preceding {
-		if !observed[(seen-1-i)%dockerHistorySize].matches(probe.records[preceding-1-i]) {
+		if !replay.observed[(replay.seen-1-i)%dockerHistorySize].matches(replay.probe.records[preceding-1-i]) {
 			return nil
 		}
 	}
-	return probe.partial
+	return replay.probe.partial
+}
+
+func (replay *stoppedDockerLogReplay) observe(record dockerLogRecord) {
+	if replay.probe == nil || replay.matched {
+		return
+	}
+	identity := logIdentity(record)
+	replay.matched = bytes.Equal(record.partial, replay.partial()) && len(record.partial) > 0 &&
+		identity.matches(replay.probe.records[len(replay.probe.records)-1])
+	replay.observed[replay.seen%dockerHistorySize] = identity
+	replay.seen++
 }
 
 func readDockerLogHistory(ctx context.Context, dock *client.Client, containerID string, tty, running bool, since time.Time, stoppedProbe *stoppedDockerLogProbe) (*dockerLogHistory, error) {
@@ -493,33 +541,26 @@ func readDockerLogHistory(ctx context.Context, dock *client.Client, containerID 
 		return nil, err
 	}
 	defer func() { _ = reader.Close() }()
-	var history dockerLogHistory
-	var observed [dockerHistorySize]dockerLogIdentity
-	replayPartial := stoppedProbe.partialAfterOverlap(&observed, history.seen)
+	history := dockerLogHistory{stopped: stoppedProbe}
+	replay := stoppedDockerLogReplay{probe: stoppedProbe}
 	// The Docker request is finite, but a running producer can still append
 	// fragments after EOF. Only the previously attested bytes are already
 	// complete if the producer has since restarted.
-	acceptPartial := func(line []byte) bool { return !running || bytes.Equal(line, replayPartial) }
-	incomplete, err := streamDockerLogRecords(reader, tty, acceptPartial, func() []byte { return replayPartial }, func(record dockerLogRecord) error {
+	acceptPartial := func(line []byte) bool { return !running || bytes.Equal(line, replay.partial()) }
+	incomplete, err := streamDockerLogRecords(reader, tty, acceptPartial, replay.partial, func(record dockerLogRecord) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if len(record.partial) != 0 && !bytes.Equal(record.partial, replayPartial) {
+		if len(record.partial) != 0 && !bytes.Equal(record.partial, replay.partial()) {
 			if err := confirmStoppedLogTail(ctx, dock, containerID); err != nil {
 				history.incomplete = record.timestamp
 				return err
 			}
 		}
-		if stoppedProbe != nil {
-			identity := logIdentity(record)
-			if len(replayPartial) != 0 && identity.matches(stoppedProbe.records[len(stoppedProbe.records)-1]) {
-				stoppedProbe = nil
-			}
-			observed[history.seen%dockerHistorySize] = identity
-		}
+		seamPassed := replay.matched
+		replay.observe(record)
 		history.records[history.seen%dockerHistorySize] = record
 		history.seen++
-		replayPartial = stoppedProbe.partialAfterOverlap(&observed, history.seen)
 		if record.timestamp.IsZero() {
 			history.untimed = true
 			return nil
@@ -528,6 +569,9 @@ func readDockerLogHistory(ctx context.Context, dock *client.Client, containerID 
 			history.first = record.timestamp
 		}
 		if record.timestamp.After(history.boundary) {
+			if seamPassed {
+				history.stopped = nil
+			}
 			history.boundary = record.timestamp
 			history.consumed = 0
 		}
@@ -545,6 +589,9 @@ func readDockerLogHistory(ctx context.Context, dock *client.Client, containerID 
 	}
 	if err := ctx.Err(); err != nil {
 		return &history, err
+	}
+	if !replay.matched {
+		history.stopped = nil
 	}
 	return &history, nil
 }
@@ -575,28 +622,43 @@ func (ls *LogStreamer) loadLogHistory(ctx context.Context, dock *client.Client, 
 			probeCount, stoppedProbe = history.seen, history.stoppedProbe()
 		}
 	}
+	calibrationFailed := false
 	if probeCount > 0 {
 		history, err = readDockerLogHistory(historyCtx, dock, stream.containerID, tty, follow, resume, stoppedProbe)
-		if err != nil && stoppedProbe != nil && ctx.Err() == nil {
-			// The failed response cannot publish or consume the witness. Retry
-			// the finite read with the original probe after another inspect.
-			stream.stoppedHistory = stoppedProbe
-			return err
-		}
+		calibrationFailed = err != nil
 		if err == nil && history.seen < probeCount {
 			err = errors.New("log history changed during the initial Docker replay")
 		}
 	}
-	defer func() { stream.stoppedHistory = nil }()
 	if err != nil {
-		if ctx.Err() == nil && !resume.IsZero() {
+		if ctx.Err() != nil {
+			stream.stoppedHistory = nil
+			return err
+		}
+		stream.historyFailures++
+		if (calibrationFailed && stoppedProbe != nil || resume.IsZero()) &&
+			(errors.Is(historyCtx.Err(), context.DeadlineExceeded) || stream.historyFailures >= 3) {
+			// A slow or repeatedly failed snapshot must not prevent ordinary
+			// delivery. No history was published, so start with the bounded
+			// numeric tail and reuse the witness only if its overlap remains.
+			stream.stoppedHistory = stoppedProbe
+			stream.historyReady = true
+		} else if calibrationFailed && stoppedProbe != nil {
+			// A failed response cannot publish or consume the witness.
+			stream.stoppedHistory = stoppedProbe
+		} else {
+			stream.stoppedHistory = nil
 			// No snapshot has been published. Resume from the earliest known
 			// timestamp without claiming any records from the cut response.
-			stream.lastTimestamp = resume
-			stream.historyReady = true
+			if !resume.IsZero() {
+				stream.lastTimestamp = resume
+				stream.historyReady = true
+			}
 		}
 		return err
 	}
+	stream.historyFailures = 0
+	stream.stoppedHistory = nil
 	if history.untimed && follow {
 		// Without usable timestamps, let the original Tail=100 live request
 		// supply history once instead of publishing an unseekable snapshot.
@@ -614,6 +676,7 @@ func (ls *LogStreamer) loadLogHistory(ctx context.Context, dock *client.Client, 
 	stream.historyReady = true
 	stream.historyWasEmpty = history.seen == 0
 	if !history.untimed {
+		stream.stoppedHistory = history.stopped
 		stream.lastTimestamp = history.boundary
 		stream.lastTimestampCount = history.consumed
 		stream.lastPartial = history.partial

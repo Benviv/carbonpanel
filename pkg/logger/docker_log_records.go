@@ -66,7 +66,7 @@ func readDockerLogRecords(src io.Reader, acceptPartialAtEOF func([]byte) bool, r
 				_, previous := dockerLogTimestamp(prefix)
 				_, next := dockerLogTimestamp(line[len(prefix):])
 				if next.After(previous) {
-					if err := emit(line[:len(prefix)], false, false); err != nil {
+					if err := emit(line[:len(prefix)], false, true); err != nil {
 						return time.Time{}, err
 					}
 					line = append(line[:0], line[len(prefix):]...)

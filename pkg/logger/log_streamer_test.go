@@ -464,6 +464,140 @@ func TestLogStreamerSettlesPendingStoppedHistory(t *testing.T) {
 	}
 }
 
+func TestLogStreamerReplaysStoppedSeamAcrossFiniteAndLiveReads(t *testing.T) {
+	const first = "2026-01-01T12:00:00Z "
+	const previous = "2026-01-01T12:00:01Z "
+	const next = "2026-01-01T12:00:02Z "
+	const high = "2026-01-01T12:00:10Z "
+	for _, tty := range []bool{true, false} {
+		for _, interior := range []bool{false, true} {
+			t.Run(fmt.Sprintf("tty=%t/interior=%t", tty, interior), func(t *testing.T) {
+				var stopped, failed atomic.Bool
+				stopped.Store(true)
+				var follows atomic.Int32
+				fragment := strings.Repeat("x", dockerLogFragment)
+				ls := testDockerLogStreamer(t, tty, &stopped, func(w http.ResponseWriter, r *http.Request) {
+					q := r.URL.Query()
+					follow := q.Get("follow") == "1"
+					since := q.Get("since")
+					if since != "" && !follow && !failed.Swap(true) {
+						http.Error(w, "temporary finite-read failure", http.StatusServiceUnavailable)
+						return
+					}
+					nextOnly := since == "1767268802.000000000"
+					if !nextOnly && since != "1767268801.000000000" && since != "1767268810.000000000" {
+						writeTestDockerLog(t, w, tty, first+"prior complete\n")
+					}
+					if interior {
+						writeTestDockerLog(t, w, tty, high+"early high timestamp\n")
+					}
+					if !nextOnly {
+						writeTestDockerLog(t, w, tty, previous+"closed old line")
+					}
+					if since != "" || follow {
+						writeTestDockerLog(t, w, tty, next+fragment)
+						if interior || follow {
+							writeTestDockerLog(t, w, tty, next+" completed\n")
+						}
+					}
+					if follow {
+						writeTestDockerLog(t, w, tty, next+"live one\n")
+						if follows.Add(1) == 2 {
+							writeTestDockerLog(t, w, tty, next+"live two\n")
+						}
+					}
+				})
+				stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+				if retry, err := ls.followLogs(t.Context(), stream); !retry || err == nil || len(stream.logs) != 0 {
+					t.Fatalf("failed calibration: retry=%v, error=%v, entries=%d", retry, err, len(stream.logs))
+				}
+				stopped.Store(false)
+				for range 2 {
+					if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) {
+						t.Fatalf("history and follow: retry=%v, error=%v", retry, err)
+					}
+				}
+				want := []string{"prior complete"}
+				if interior {
+					want = append(want, "early high timestamp")
+				}
+				want = append(want, "closed old line", fragment+" completed", "live one", "live two")
+				if got := logMessages(stream.logs); !slices.Equal(got, want) {
+					var lengths []int
+					for _, message := range got {
+						lengths = append(lengths, len(message))
+					}
+					t.Fatalf("got %d log records with lengths %v, want all %d records once, including the complete restarted line", len(got), lengths, len(want))
+				}
+			})
+		}
+	}
+}
+
+func TestLogStreamerUsesOrdinaryTailAfterBoundedBootstrapFailures(t *testing.T) {
+	const first = "2026-01-01T12:00:00Z "
+	const previous = "2026-01-01T12:00:01Z "
+	const next = "2026-01-01T12:00:02Z "
+	for _, kind := range []string{"deadline-without-timestamp", "deadline-with-witness", "repeated-fast-failures"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			witness := kind != "deadline-without-timestamp"
+			fast := kind == "repeated-fast-failures"
+			failures := 1
+			if fast {
+				failures = 3
+			}
+			var stopped atomic.Bool
+			stopped.Store(witness)
+			var finiteAttempts atomic.Int32
+			ls := testDockerLogStreamer(t, true, &stopped, func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				if q.Get("follow") == "1" {
+					if q.Get("tail") != "100" || q.Get("since") != "" {
+						t.Errorf("ordinary startup query must be a bounded tail: %s", r.URL.RawQuery)
+					}
+					if witness {
+						writeTestDockerLog(t, w, true, first+"old complete\n")
+						writeTestDockerLog(t, w, true, previous+"closed old line")
+					}
+					writeTestDockerLog(t, w, true, next+"first live line\n")
+					return
+				}
+				if witness && q.Get("since") == "" && stopped.Load() {
+					writeTestDockerLog(t, w, true, first+"old complete\n")
+					writeTestDockerLog(t, w, true, previous+"closed old line")
+					return
+				}
+				finiteAttempts.Add(1)
+				stopped.Store(false)
+				if fast {
+					http.Error(w, "temporary finite-request failure", http.StatusServiceUnavailable)
+					return
+				}
+				// The endpoint serves ordinary requests promptly, but finite
+				// bootstrap requests never finish before their real deadline.
+				<-r.Context().Done()
+			})
+			stream := &ContainerLogStream{containerID: "game", maxEntries: 10}
+			for range failures {
+				if retry, err := ls.followLogs(t.Context(), stream); !retry || err == nil || len(stream.logs) != 0 {
+					t.Fatalf("failed bootstrap: retry=%v, error=%v, entries=%d", retry, err, len(stream.logs))
+				}
+			}
+			if retry, err := ls.followLogs(t.Context(), stream); !retry || !errors.Is(err, io.EOF) {
+				t.Fatalf("bounded bootstrap did not permit ordinary delivery: retry=%v, error=%v", retry, err)
+			}
+			want := []string{"old complete", "closed old line", "first live line"}
+			if !witness {
+				want = want[2:]
+			}
+			if got := logMessages(stream.logs); !slices.Equal(got, want) || finiteAttempts.Load() != int32(failures) {
+				t.Fatalf("received %q after %d finite failures, want %q after %d", got, finiteAttempts.Load(), want, failures)
+			}
+		})
+	}
+}
+
 func TestLogStreamerReplaysFirstTailTimestampWithoutDuplicatingItsSuffix(t *testing.T) {
 	const stamp = "2026-01-01T12:00:00.123456789Z "
 	const next = "2026-01-01T12:00:00.123456790Z "
