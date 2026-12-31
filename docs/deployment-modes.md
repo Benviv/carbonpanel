@@ -45,6 +45,19 @@ That copies the snapshot onto `carbon-panel.db` and drops WAL sidecars. It does
 not prune Docker volumes and does not delete world or backups directories.
 See `docs/runbook-panel-db-restore.md`.
 
+## Legacy remote Docker daemon identity
+
+Carbon Panel records the Docker daemon ID for a legacy remote node and keeps
+that identity pin when you edit the host or TLS settings. If a connection
+check reports an identity mismatch, use **Edit node** to restore the address
+and TLS settings for the original daemon, then use **Ping** to check the
+connection.
+
+For a permanently different daemon, use **Add node** to register it separately.
+There is no in-place pin reset. Existing workloads and their operation records
+remain bound to the original node. Use a supported migration while the
+original node is available, or restore a verified backup on the replacement.
+
 ## Status sidecar module
 
 The built-in Status Panel module runs `cmd/status`, whose `/`, `/api/status`

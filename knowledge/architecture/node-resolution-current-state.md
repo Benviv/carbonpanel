@@ -19,9 +19,9 @@ sources:
 - Creating a node starts its endpoint generation at 1. Each change of the host
   or TLS material increases it, also when two changes overlap. A lifecycle
   operation records it and the accepted Docker daemon id it observed.
-- The first successful daemon observation stores that daemon id. A later
-  observation with a different id is refused, the cached client is dropped,
-  and the accepted id stays in place until an operator update replaces it.
+- The first successful observation pins the daemon ID across host and TLS edits.
+  A mismatch drops the client. Cold pinned remote clients check identity under the
+  caller's context before network setup or use. See [operator recovery](../../docs/deployment-modes.md#legacy-remote-docker-daemon-identity).
 - `GetClient` does not serve a named node from the local daemon, including
   when the historical fallback flag is set. Local aliases still use the
   controller client.
