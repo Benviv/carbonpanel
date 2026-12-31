@@ -299,7 +299,9 @@ func newModpackStageFixture(t *testing.T) *modpackStageFixture {
 	t.Helper()
 	remoteRepo := createGitRepo(t)
 	t.Cleanup(func() { _ = os.RemoveAll(remoteRepo) })
-	store := setupTestStore(t)
+	// On disk: a caller that leaves during a transaction can cost the store its
+	// connection, and a database in memory goes with it.
+	store := setupTestStoreAt(t, filepath.Join(t.TempDir(), "panel.db"))
 	t.Cleanup(func() { _ = store.Close() })
 	server := &storage.Server{ID: uuid.NewString(), Name: "modpack-retry", DataPath: t.TempDir(), Status: storage.StatusRunning}
 	require.NoError(t, store.CreateServer(context.Background(), server))

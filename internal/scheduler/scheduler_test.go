@@ -21,9 +21,13 @@ import (
 )
 
 func setupTestStore(t *testing.T) *storage.Store {
+	return setupTestStoreAt(t, ":memory:")
+}
+
+func setupTestStoreAt(t *testing.T, path string) *storage.Store {
 	cfg := &config.Config{
 		Database: config.DatabaseConfig{
-			Path:           ":memory:",
+			Path:           path,
 			AutoMigrate:    true,
 			MaxConnections: 1,
 		},
