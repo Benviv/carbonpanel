@@ -396,7 +396,7 @@ func (s *Server) registerServices(mux connectHandlerMux, opts []connect.HandlerO
 	}
 	// The generated RPC and the legacy JSON adapter share one operation
 	// instance so provider, credential and audit policy cannot diverge.
-	modBrowseService := services.NewModBrowseService(s.store, s.modBrowseManager)
+	modBrowseService := services.NewModBrowseService(s.store, s.modBrowseManager, s.log)
 	stagedConfigService := services.NewStagedConfigService(s.store, s.stagedConfigOps, s.enforcer)
 	packwizService := services.NewPackwizService(s.packwizOps)
 	modpackService := services.NewModpackService(s.store, s.config, s.uploadManager, s.log)
@@ -508,6 +508,7 @@ func (s *Server) registerServices(mux connectHandlerMux, opts []connect.HandlerO
 	s.worldViewProxy = worldview.NewProxyHandler(worldview.ProxyDeps{
 		Auth: s.authManager, Authorizer: s.enforcer, Subusers: s.store, Servers: s.store,
 		Resolver: worldViewResolver, Sessions: worldViewService.SessionRegistry(), Native: nativeMap, Log: s.log,
+		ServerWriteTimeout: time.Duration(s.config.Server.WriteTimeout) * time.Second,
 	})
 
 	// World Library (OSS-347). Its binder takes explicit lifecycle, resolver
@@ -952,9 +953,8 @@ func (s *Server) healthReadiness(ctx context.Context) health.Readiness {
 	return health.ComputeReadiness(s.healthInput(ctx))
 }
 
-// observeRuntime fans out Docker pings across enabled nodes. One down node is
-// a degraded/unavailable node in the aggregate; the default client is only
-// probed when there is no node inventory.
+// observeRuntime collects Docker pings or stored managed health reports for
+// enabled nodes. The default client is only probed without node inventory.
 func (s *Server) observeRuntime(ctx context.Context, in *health.Input) {
 	checkedAt := in.CheckedAt
 	if s.clientPool != nil {
@@ -975,7 +975,12 @@ func (s *Server) observeRuntime(ctx context.Context, in *health.Input) {
 				if !probe.Reachable {
 					state = health.StateUnavailable
 				}
-				in.Nodes = append(in.Nodes, health.NodeObservation{State: state})
+				observation := health.NodeObservation{State: state}
+				if probe.ManagedOnly {
+					observation.Source = health.SourceManagedNodeReport
+					observation.ObservedAt = probe.ObservedAt
+				}
+				in.Nodes = append(in.Nodes, observation)
 			}
 			return
 		}

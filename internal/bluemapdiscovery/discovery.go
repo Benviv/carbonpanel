@@ -23,11 +23,13 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/hostmount"
@@ -48,7 +50,7 @@ const (
 // Store is the narrow persisted-data seam used by discovery. *storage.Store
 // satisfies it; no new global state is introduced.
 type Store interface {
-	nodeStore
+	bluemapsetup.NodeStore
 	ListModulesByTemplate(ctx context.Context, templateID string) ([]*storage.Module, error)
 	GetServer(ctx context.Context, id string) (*storage.Server, error)
 	GetServerConfig(ctx context.Context, id string) (*storage.ServerConfig, error)
@@ -91,14 +93,14 @@ func (d *Discovery) FindRenderer(ctx context.Context, nodeID, serverID string) (
 	if d == nil || d.store == nil || d.pool == nil || d.resolver == nil || serverID == "" {
 		return nil, nil
 	}
-	nodeID = canonicalNode(nodeID)
+	nodeID = bluemapsetup.CanonicalNode(nodeID)
 	modules, err := d.store.ListModulesByTemplate(ctx, worldview.BuiltinBlueMapTemplateID)
 	if err != nil {
 		return nil, fmt.Errorf("list bluemap modules: %w", err)
 	}
 	var chosen *storage.Module
 	for _, m := range modules {
-		if m == nil || m.ServerID != serverID || !SameRendererNode(m.NodeID, nodeID) {
+		if m == nil || m.ServerID != serverID || !bluemapsetup.SameRendererNode(m.NodeID, nodeID) {
 			continue
 		}
 		// Idempotent installs mean one module per server; if an operator has
@@ -107,7 +109,7 @@ func (d *Discovery) FindRenderer(ctx context.Context, nodeID, serverID string) (
 			chosen = m
 		}
 	}
-	if chosen == nil {
+	if chosen == nil || chosen.ManagedBlueMapWebapp == storage.BlueMapWebappPending {
 		return nil, nil
 	}
 
@@ -115,10 +117,10 @@ func (d *Discovery) FindRenderer(ctx context.Context, nodeID, serverID string) (
 	if err != nil || server == nil || server.DataPath == "" {
 		return nil, fmt.Errorf("renderer server has no data path: %w", err)
 	}
-	if !SameRendererNode(server.NodeID, nodeID) {
+	if !bluemapsetup.SameRendererNode(server.NodeID, nodeID) {
 		return nil, nil
 	}
-	node, err := PrivateRendererNode(ctx, d.store, server.NodeID)
+	node, err := bluemapsetup.PrivateRendererNode(ctx, d.store, server.NodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -147,14 +149,19 @@ func (d *Discovery) FindRenderer(ctx context.Context, nodeID, serverID string) (
 		return facts, nil
 	}
 	identity, inspectErr := runtime.InspectModuleRuntime(ctx, chosen.ID, chosen.ContainerID, d.networkName)
+	firstProvision := chosen.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingContainer || chosen.ManagedBlueMapWebapp == storage.BlueMapWebappAwaitingStart
+	firstProvisionIdle := firstProvision && !docker.ServerTransitionInFlight(serverID)
 	if inspectErr != nil || identity == nil {
 		facts.Lifecycle = worldview.ModuleFailed
-		if chosen.ContainerID == "" && (chosen.Status == storage.ModuleStatusCreating || chosen.Status == storage.ModuleStatusStarting) {
+		if !firstProvisionIdle && chosen.ContainerID == "" && (chosen.Status == storage.ModuleStatusCreating || chosen.Status == storage.ModuleStatusStarting) {
 			facts.Lifecycle = worldview.ModulePending
 		}
 		return facts, nil
 	}
 	facts.Lifecycle = lifecycleFromState(identity.State)
+	if firstProvisionIdle && identity.State == "created" {
+		facts.Lifecycle = worldview.ModuleStopped
+	}
 	facts.IdentityVerified = identityMatchesRuntime(chosen, serverID, nodeID, identity)
 	facts.NetworkVerified = identity.OnOwnedNetwork
 	// Dial the inspected owned-network IP. Docker DNS names are NOT resolvable
@@ -171,6 +178,10 @@ func (d *Discovery) FindRenderer(ctx context.Context, nodeID, serverID string) (
 	if hasWorldMount && levelName != "" {
 		facts.ReadOnlyWorldMount = mount.ReadOnly
 		facts.MountVerified = mountMatches(identity, expectedWorldSource)
+	}
+	if bluemapsetup.UsesManagedWebapp(chosen) {
+		facts.MountVerified = facts.MountVerified && docker.ManagedBlueMapWebMountMatches(identity.Mounts, docker.ManagedBlueMapWebSource(server.DataPath))
+		facts.ManagedMapEvents = facts.IdentityVerified && facts.NetworkVerified && facts.MountVerified && managedStandaloneCLI(identity, chosen, server)
 	}
 
 	if !facts.IdentityVerified || !facts.NetworkVerified || !facts.MountVerified || !hasWorldMount || facts.Lifecycle != worldview.ModuleRunning {
@@ -224,20 +235,6 @@ func rendererBaseURL(identity *docker.ModuleRuntimeIdentity) string {
 	return "http://" + net.JoinHostPort(ip.String(), strconv.Itoa(bluemapWebPort))
 }
 
-// SameRendererNode compares recorded renderer owners. The legacy aliases
-// designate the same default controller daemon.
-func SameRendererNode(a, b string) bool {
-	a, b = canonicalNode(a), canonicalNode(b)
-	return a == b || (nodestorage.IsLegacyLocalNodeID(a) && nodestorage.IsLegacyLocalNodeID(b))
-}
-
-func canonicalNode(nodeID string) string {
-	if strings.TrimSpace(nodeID) == "" {
-		return "default"
-	}
-	return nodeID
-}
-
 func lifecycleFromState(state string) worldview.ModuleLifecycle {
 	switch strings.ToLower(state) {
 	case "running":
@@ -254,13 +251,56 @@ func lifecycleFromState(state string) worldview.ModuleLifecycle {
 // identityMatchesRuntime binds panel state to the exact container: module,
 // server, node and template labels plus the pinned, unprivileged image.
 func identityMatchesRuntime(module *storage.Module, serverID, nodeID string, runtime *docker.ModuleRuntimeIdentity) bool {
+	if bluemapsetup.ManagedWebappProvisionError(module) != nil {
+		return false
+	}
 	imageOK := runtime.Image == bluemapImageTag || runtime.Image == bluemapLegacyImageTag
+	if bluemapsetup.UsesManagedWebapp(module) {
+		imageOK = runtime.Image == bluemapsetup.ManagedWebappImage
+	}
 	return imageOK &&
 		runtime.ModuleID == module.ID &&
 		runtime.ServerID == serverID &&
-		SameRendererNode(runtime.NodeID, nodeID) &&
+		bluemapsetup.SameRendererNode(runtime.NodeID, nodeID) &&
 		runtime.TemplateID == worldview.BuiltinBlueMapTemplateID &&
 		!runtime.Privileged
+}
+
+// managedCLIEnvironment is the public image config of the pinned standalone
+// CLI. Unqualified image variants and effective launch overrides keep polling.
+var managedCLIEnvironment = []string{
+	"PATH=/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+	"JAVA_HOME=/opt/java/openjdk",
+	"LANG=en_US.UTF-8",
+	"LANGUAGE=en_US:en",
+	"LC_ALL=en_US.UTF-8",
+	"JAVA_VERSION=jdk-25.0.4.1+1",
+	"BLUEMAP_COMMAND=docker run --rm -it ghcr.io/bluemap-minecraft/bluemap",
+}
+
+// managedStandaloneCLI uses observed settings. A bind over the jar or its
+// working directory can replace the CLI even with the pinned image.
+func managedStandaloneCLI(runtime *docker.ModuleRuntimeIdentity, module *storage.Module, server *storage.Server) bool {
+	if !runtime.ReadOnlyRoot || runtime.WorkingDir != "/app" || !slices.Equal(runtime.Entrypoint, []string{"java", "-jar", "cli.jar"}) ||
+		!slices.Equal(runtime.Command, []string{"-r", "-u", "-w"}) ||
+		!docker.MatchesModuleLaunchEnvironment(runtime.Environment, managedCLIEnvironment, module, server) {
+		return false
+	}
+	for _, mount := range runtime.Mounts {
+		switch path.Clean(mount.Target) {
+		case "/app/config", "/app/world", "/app/data", "/app/bluemap", "/app/web":
+			if mount.Type != "bind" {
+				return false
+			}
+		case "/tmp":
+			if mount.Type != "tmpfs" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // legacyProvenanceOK is the strict gate for adopting the previously shipped

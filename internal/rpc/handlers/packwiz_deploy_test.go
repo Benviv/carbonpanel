@@ -728,6 +728,56 @@ func TestPackwizDeployCanRunAgain(t *testing.T) {
 	}
 }
 
+// A deploy whose read of the server fails does not say that the server is
+// missing: for the server, only a row that is gone is 404. The cause goes to
+// the log and not to the caller, and a request that is over is not logged as
+// a fault.
+func TestPackwizDeployReportsAFailedServerRead(t *testing.T) {
+	const cause = "database is locked"
+	for _, tc := range []struct {
+		name   string
+		err    error
+		over   bool // the request ends while the read runs
+		code   int
+		body   string
+		logged bool
+	}{
+		{name: "database error", err: errors.New(cause), code: http.StatusInternalServerError, body: "failed to get server\n", logged: true},
+		{name: "request over", err: errors.New("interrupted (9)"), over: true, code: http.StatusInternalServerError, body: "failed to get server\n"},
+		{name: "row gone", err: gorm.ErrRecordNotFound, code: http.StatusNotFound, body: "server not found\n"},
+	} {
+		for _, mode := range []string{"sync", "bake"} {
+			t.Run(tc.name+", "+mode, func(t *testing.T) {
+				f := newDeployFixture(t, false)
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				reads := 0
+				require.NoError(t, f.store.DB().Callback().Query().Before("gorm:query").Register("test:fail_deploy_server_read", func(tx *gorm.DB) {
+					if tx.Statement.Table != "servers" {
+						return
+					}
+					reads++
+					if tc.over {
+						cancel()
+					}
+					_ = tx.AddError(tc.err)
+				}))
+
+				rec := f.deployWith(t, ctx, mode)
+				require.Equal(t, tc.code, rec.Code, rec.Body.String())
+				require.Equal(t, tc.body, rec.Body.String())
+				require.Equal(t, 1, reads, "the deploy stops at the read that failed")
+				logs := strings.Join(f.handler.log.GetRecentLogs(), "\n")
+				if tc.logged {
+					require.Contains(t, logs, "ERROR: Failed to get server: "+cause)
+				} else {
+					require.NotContains(t, logs, "Failed to get server")
+				}
+			})
+		}
+	}
+}
+
 // A deploy to a server deleted between the deploy's read of the server and its
 // read of the config answers as for a server that was never there. A server
 // that is still there without a config row is an internal error, as before.

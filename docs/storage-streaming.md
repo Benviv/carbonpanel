@@ -15,10 +15,10 @@ an older worker returns an explicit upgrade error for bulk operations.
 | Open stream handles | 16 per worker session |
 | Explicit stream write limit | Caller-supplied, at most 64 GiB |
 | Worldstore backup / restore | 4 GiB per file, 64 GiB expanded total |
-| Worldstore metadata | 500,000 files and a 1 MiB serialized manifest; both apply |
+| Worldstore metadata | 500,000 files and a 128 MB serialized manifest, which is 256 bytes for each of those files; both apply |
 | Generic ZIP extraction | 20 GiB expanded total |
 | On-node ZIP creation | 64 GiB output |
-| Staged batch file publication / undo | 64 GiB each, 500,000 files, 8 MiB undo manifest |
+| Staged batch file publication / undo | 64 GiB each, 500,000 files and a 512 MB undo manifest, which is 1,024 bytes for each of those files |
 
 Small-file helpers refuse larger content and direct callers to streams. UI
 operations still using those helpers inherit their limit; streaming backup and
@@ -74,7 +74,9 @@ reports its path. Source-world data is never removed by archive cleanup.
 Staged batch publication stores old file contents under
 `.carbon-panel/undo/<batch-id>/` with a versioned manifest containing target
 paths, prior existence, sizes and SHA-256. All snapshots and the manifest are
-committed before any live file is changed. Rollback verifies each backup before
+committed before any live file is changed. A manifest over 8 MiB is written and
+read as a stream. A panel from before that cannot read one: it refuses to
+recover that batch and keeps its undo directory. Rollback verifies each backup before
 promoting it. Successful rollback or finalized publication removes only that
 batch's owned undo directory. A failed rollback or interrupted publish retains
 it and blocks a new apply. Inspect its manifest and recover deliberately before

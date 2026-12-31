@@ -54,3 +54,7 @@ through a controller mount of a remote node's shared storage. A remote daemon
 whose storage the panel cannot see creates the same directory from the
 container bind, on the node that holds the world. `TMPDIR` and
 `-Djava.io.tmpdir` both point there. Scheduled world backups skip `.tmp`.
+
+Migration publishes both world archives to absent paths in a private controller
+temporary directory. Cleanup removes the final archives and an empty directory,
+preserving recovery `.partial` files after failed publication.

@@ -1,8 +1,7 @@
-# Pinned CSP-safe BlueMap webapp (disposable showcase fixture only)
+# Pinned CSP-compatible BlueMap webapp
 
-This directory is a **real** build of the upstream BlueMap webapp used only by
-the disposable showcase review fixture. It is not a mock, placeholder or
-repainted UI. It exists because Carbon Panel's panel-wide CSP
+The managed installer and disposable showcase use the same upstream BlueMap
+webapp build. Carbon Panel's panel-wide CSP
 (`script-src 'self' 'unsafe-inline'`, no `unsafe-eval`) is deliberately
 unchanged (ADR 0048): the pristine BlueMap v5.29 webapp calls `new Function()`
 during vue-i18n locale compilation and the map fails to load inside the
@@ -26,7 +25,19 @@ authenticated iframe.
   from the handoff artifact is intentionally omitted: it is not served at
   runtime and would add 4.9 MB without changing behavior.
 
-## Use
+## Redistribution and use
+
+The upstream MIT notice, the production lockfile dependency notices, and the
+notice for the embedded Quicksand font are in `THIRD-PARTY-NOTICES.txt`.
+The notices are included with the webapp wherever it is installed. The
+Go embed and manifest tests also check that every shipped byte has a manifest
+entry. Build source uses the pinned upstream revision and its own lockfile.
+
+The fresh managed installer stages the verified bundle before starting the
+renderer and publishes `index.html` last. With the normal rendering command,
+BlueMap preserves the preseeded webapp and still generates `settings.json`
+and map assets. Existing webroots and adopted or reused installations keep
+their operator-managed assets.
 
 `scripts/review/devstack.sh` overlays `index.html`, `assets/` and `lang/` over
 the rendered BlueMap web root **after** BlueMap has generated its own web

@@ -13,6 +13,7 @@ import (
 
 	appconfig "github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 	"github.com/athNdev/carbon-panel/internal/worldstore"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	"github.com/stretchr/testify/require"
@@ -151,6 +152,7 @@ func TestBackupTaskRemoteSharedStorageMapsControllerPath(t *testing.T) {
 
 	mount := filepath.Join(s.appConfig.Storage.DataDir, "shared-mount")
 	require.NoError(t, os.MkdirAll(mount, 0o755))
+	testmount.Mark(t, mount, "node-1")
 	require.NoError(t, os.Rename(server.DataPath, filepath.Join(mount, "srv-data")))
 
 	node, err := s.store.GetNode(ctx, "node-1")

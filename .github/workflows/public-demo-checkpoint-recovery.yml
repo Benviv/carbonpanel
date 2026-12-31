@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Retain acknowledged public demo checkpoint
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full source SHA of the demo currently served
+        required: true
+        type: string
+      package_run_id:
+        description: Trusted main packaging run ID
+        required: true
+        type: string
+      package_artifact_id:
+        description: Immutable demo package artifact ID
+        required: true
+        type: string
+      channel_run_id:
+        description: Historical trusted main CD run ID
+        required: true
+        type: string
+      channel_artifact_id:
+        description: Immutable Nightly channel receipt artifact ID
+        required: true
+        type: string
+      promotion_record_sha256:
+        description: SHA-256 of the original acknowledged promotion record (sha256:<hex>)
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  retain:
+    name: Verify and retain evidence
+    if: >-
+      github.repository == 'carbon-mine/carbonpanel' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: public-demo
+    steps:
+      - name: Check out trusted evidence verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Confirm specific evidence inputs and explicit approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRUSTED_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PACKAGE_RUN: ${{ inputs.package_run_id }}
+          PACKAGE_ARTIFACT: ${{ inputs.package_artifact_id }}
+          CHANNEL_RUN: ${{ inputs.channel_run_id }}
+          CHANNEL_ARTIFACT: ${{ inputs.channel_artifact_id }}
+          RECORD_SHA: ${{ inputs.promotion_record_sha256 }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$TRUSTED_WORKFLOW_SHA"
+          test "$GITHUB_SHA" = "$TRUSTED_WORKFLOW_SHA"
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$RECORD_SHA" =~ ^sha256:[0-9a-f]{64}$ ]]
+          for identifier in "$PACKAGE_RUN" "$PACKAGE_ARTIFACT" "$CHANNEL_RUN" "$CHANNEL_ARTIFACT"; do
+            [[ "$identifier" =~ ^[1-9][0-9]*$ ]]
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" | \
+            jq -e 'any(.[]; .state=="approved" and any(.environments[]; .name=="public-demo"))' > /dev/null
+      - name: Download the approved historical package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.package_artifact_id }}
+          run-id: ${{ inputs.package_run_id }}
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/checkpoint-package
+      - name: Download the original Nightly publication receipt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.channel_artifact_id }}
+          run-id: ${{ inputs.channel_run_id }}
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/checkpoint-channel
+      - name: Verify trusted provenance and read live Workers and public evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLIC_DEMO_WORKERS_ACCOUNT_ID: ${{ vars.PUBLIC_DEMO_WORKERS_ACCOUNT_ID }}
+          PUBLIC_DEMO_WORKERS_READ_TOKEN: ${{ secrets.PUBLIC_DEMO_WORKERS_READ_TOKEN }}
+          PUBLIC_DEMO_ACKNOWLEDGED_RECOVERY_RECORD: ${{ secrets.PUBLIC_DEMO_ACKNOWLEDGED_RECOVERY_RECORD }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PACKAGE_RUN: ${{ inputs.package_run_id }}
+          PACKAGE_ARTIFACT: ${{ inputs.package_artifact_id }}
+          CHANNEL_RUN: ${{ inputs.channel_run_id }}
+          CHANNEL_ARTIFACT: ${{ inputs.channel_artifact_id }}
+          RECORD_SHA: ${{ inputs.promotion_record_sha256 }}
+        run: |
+          python3 -m scripts.public_demo_checkpoint_recovery \
+            --source "$SOURCE_SHA" --record-sha256 "$RECORD_SHA" \
+            --package-run "$PACKAGE_RUN" --package-artifact "$PACKAGE_ARTIFACT" \
+            --channel-run "$CHANNEL_RUN" --channel-artifact "$CHANNEL_ARTIFACT" \
+            --package "$RUNNER_TEMP/checkpoint-package" \
+            --channel-receipt "$RUNNER_TEMP/checkpoint-channel/channel-receipt.json" \
+            --output "$RUNNER_TEMP/checkpoint-output"
+      - name: Retain the exact acknowledged checkpoint
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-demo-last-good-${{ inputs.source_sha }}
+          path: ${{ runner.temp }}/checkpoint-output/
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90

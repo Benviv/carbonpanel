@@ -46,6 +46,13 @@ func BackupToAccessorContext(ctx context.Context, acc nodestorage.Accessor, dest
 		return "", err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+	// The listing gives the manifest's size. A tree that the manifest cannot
+	// describe is refused here, before any file is read.
+	if size, err := manifestBytesFor(entries); err != nil {
+		return "", err
+	} else if size > streamMaxManifestBytes {
+		return "", errManifestLimit
+	}
 
 	partial := destPath + ".partial"
 	out, err := os.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -98,7 +105,7 @@ func BackupToAccessorContext(ctx context.Context, acc nodestorage.Accessor, dest
 		return failed(err)
 	}
 	if len(mb) > streamMaxManifestBytes {
-		return failed(errors.New("worldstore: manifest exceeds streaming limit"))
+		return failed(errManifestLimit)
 	}
 	mh := &zip.FileHeader{Name: manifestName, Method: zip.Deflate}
 	mh.SetMode(0600)
@@ -223,6 +230,25 @@ func (sx *zipArchive) extractAccessor(ctx context.Context, acc nodestorage.Acces
 		}
 	}
 	return nil
+}
+
+// manifestBytesFor returns the size of the manifest of these entries once each
+// has its hash. A file that changes size before it is read can change it by
+// the digits of the size.
+func manifestBytesFor(entries []Entry) (int, error) {
+	total := len(`{"version":1,"files":[]}`)
+	for i, e := range entries {
+		e.SHA256 = strings.Repeat("0", 2*sha256.Size)
+		entry, err := json.Marshal(e)
+		if err != nil {
+			return 0, err
+		}
+		total += len(entry)
+		if i > 0 {
+			total++
+		}
+	}
+	return total, nil
 }
 
 // listAccessor gathers metadata only. Excluded paths are never statted or read;

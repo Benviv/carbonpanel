@@ -25,7 +25,7 @@ Binary staging and publication use bounded streams. Uploaded mod, plugin and
 datapack bytes stream from the completed session into the staged writer; an
 over-limit, failed or canceled stage removes the partial, temp and session. Before any live file
 mutation, old contents and a versioned SHA-256 manifest are committed under
-`.carbon-panel/undo/<batch-id>/` on the owning node. Rollback verifies those
+`.carbon-panel/undo/<batch-id>/` on the owning node. The manifest may take 1,024 bytes for each of the 500,000 files of a batch; over 8 MiB it is streamed. Rollback verifies those
 copies before promoting them; a failed rollback or interruption retains recovery,
 blocks a fresh apply and never lets publication overwrite its own manifest. Only a
 successful rollback or finalized publication cleans that directory; staging and

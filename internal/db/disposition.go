@@ -119,6 +119,32 @@ func (s *Store) RecordServerDispositionData(ctx context.Context, id string, worl
 	return nil
 }
 
+// ListServersForStartup returns candidates for boot auto-start and routing.
+// A delete that settled its data already removed its container and route,
+// even when row deletion failed. Detach leaves the runtime in place.
+func (s *Store) ListServersForStartup(ctx context.Context) ([]*Server, error) {
+	removed := s.dataSettledServerRemovals().Where("server_dispositions.server_id = servers.id")
+	var servers []*Server
+	if err := s.db.WithContext(ctx).Where("NOT EXISTS (?)", removed).Order("created_at DESC").Find(&servers).Error; err != nil {
+		return nil, err
+	}
+	return servers, nil
+}
+
+// HasDataSettledServerRemoval reports whether an unfinished disposition
+// already removed the runtime and only needs to finish deleting the row.
+func (s *Store) HasDataSettledServerRemoval(ctx context.Context, serverID string) (bool, error) {
+	removed := s.dataSettledServerRemovals().Where("server_id = ?", serverID)
+	var exists bool
+	err := s.db.WithContext(ctx).Raw("SELECT EXISTS (?)", removed).Scan(&exists).Error
+	return exists, err
+}
+
+func (s *Store) dataSettledServerRemovals() *gorm.DB {
+	return s.db.Model(&ServerDisposition{}).Select("1").
+		Where("phase = ? AND mode IN ?", DispositionDataSettled, []string{DispositionDelete, DispositionKeepData})
+}
+
 func (s *Store) ListUnsettledDispositions(ctx context.Context) ([]ServerDisposition, error) {
 	var rows []ServerDisposition
 	err := s.db.WithContext(ctx).Where("phase <> ?", DispositionSettled).Order("created_at asc").Find(&rows).Error

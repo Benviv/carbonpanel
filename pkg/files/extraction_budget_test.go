@@ -8,6 +8,7 @@ package files
 import (
 	"archive/zip"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,5 +114,97 @@ func TestExtractArchiveLimitNonPositiveUsesDefault(t *testing.T) {
 	n, err := ExtractArchiveLimit(context.Background(), zipPath, dest, nil, 0)
 	if err != nil || n != 1 {
 		t.Fatalf("ExtractArchiveLimit(0) = %d, %v; want 1, nil", n, err)
+	}
+}
+
+// zipEntry is one stored entry of a test archive. An entry with declared set is
+// written with that size in its header, whatever its body holds.
+type zipEntry struct {
+	name, body string
+	declared   *uint64
+}
+
+// writeZipEntries builds a zip that holds the entries in the order given.
+func writeZipEntries(t *testing.T, path string, entries ...zipEntry) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create zip: %v", err)
+	}
+	defer func() { _ = f.Close() }()
+
+	zw := zip.NewWriter(f)
+	for _, e := range entries {
+		header := &zip.FileHeader{Name: e.name, Method: zip.Store}
+		create := zw.CreateHeader
+		if e.declared != nil {
+			header.CompressedSize64, header.UncompressedSize64 = uint64(len(e.body)), *e.declared
+			create = zw.CreateRaw
+		}
+		w, err := create(header)
+		if err != nil {
+			t.Fatalf("zip create entry %s: %v", e.name, err)
+		}
+		if _, err := w.Write([]byte(e.body)); err != nil {
+			t.Fatalf("zip write %s: %v", e.name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zip close: %v", err)
+	}
+}
+
+// TestExtractArchiveLimitAtTheLimit pins what fits once an archive has used its
+// whole budget: an empty file does, and nothing else. An archive that unpacks to
+// exactly the budget is extracted wherever its empty files are.
+func TestExtractArchiveLimitAtTheLimit(t *testing.T) {
+	const budget = 8
+	full := zipEntry{name: "full.bin", body: "12345678"}
+	empty := zipEntry{name: "empty.txt"}
+	var none uint64
+	for _, tc := range []struct {
+		name    string
+		last    zipEntry
+		refused bool
+	}{
+		{"nothing more", zipEntry{name: "also-empty.txt"}, false},
+		{"one more byte", zipEntry{name: "one.bin", body: "x"}, true},
+		{"one more byte in an entry that declares none", zipEntry{name: "liar.bin", body: "x", declared: &none}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			zipPath := filepath.Join(dir, "exact.zip")
+			writeZipEntries(t, zipPath, full, empty, tc.last)
+
+			dest := filepath.Join(dir, "out")
+			n, err := ExtractArchiveLimit(context.Background(), zipPath, dest, nil, budget)
+
+			var written int64
+			if walkErr := filepath.Walk(dest, func(_ string, info os.FileInfo, err error) error {
+				if err == nil && !info.IsDir() {
+					written += info.Size()
+				}
+				return err
+			}); walkErr != nil {
+				t.Fatalf("walk: %v", walkErr)
+			}
+			if written != budget {
+				t.Fatalf("%d bytes on disk, want the %d of the budget", written, budget)
+			}
+			if info, statErr := os.Stat(filepath.Join(dest, empty.name)); statErr != nil || info.Size() != 0 {
+				t.Fatalf("the empty file after the last byte: %v, %v", info, statErr)
+			}
+
+			if !tc.refused {
+				if err != nil || n != 3 {
+					t.Fatalf("an archive of exactly the budget: %d files, %v", n, err)
+				}
+				return
+			}
+			want := fmt.Sprintf("archive exceeds maximum extracted size of %d bytes", budget)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("err = %v, want %q", err, want)
+			}
+		})
 	}
 }

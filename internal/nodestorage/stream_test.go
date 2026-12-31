@@ -184,7 +184,8 @@ func TestStreamLargeProcessAndLocalParity(t *testing.T) {
 				acc, err = NewLocal(t.TempDir())
 			case "shared":
 				root := t.TempDir()
-				acc, err = NewResolver(nil).ForNode(ctx, NodeInfo{StorageRoot: "/remote-root", ControllerStorageRoot: root}, filepath.Join("controller", "srv"))
+				writeStorageMarker(t, root, "shared-node\n")
+				acc, err = NewResolver(nil).ForNode(ctx, NodeInfo{ID: "shared-node", StorageRoot: "/remote-root", ControllerStorageRoot: root}, filepath.Join("controller", "srv"))
 			default:
 				node := NodeInfo{Name: "worker", StorageRoot: t.TempDir()}
 				_ = os.MkdirAll(nodeDataRoot(node, "srv"), 0700)

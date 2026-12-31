@@ -163,6 +163,8 @@ func TestMapDataPath(t *testing.T) {
 	if err := os.MkdirAll(ctrl, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeStorageMarker(t, shared, "r1\n")
+	writeStorageMarker(t, ctrl, "r2\r\nr3\r\n")
 	tests := []struct {
 		name string
 		node NodeInfo
@@ -176,17 +178,17 @@ func TestMapDataPath(t *testing.T) {
 		},
 		{
 			name: "remote shared storage defaults to the node-side root",
-			node: NodeInfo{Name: "r1", StorageRoot: shared},
+			node: NodeInfo{ID: "r1", Name: "r1", StorageRoot: shared},
 			want: filepath.Join(shared, "mc"),
 		},
 		{
 			name: "controller mount wins when set",
-			node: NodeInfo{Name: "r2", StorageRoot: "/srv/nfs", ControllerStorageRoot: ctrl},
+			node: NodeInfo{ID: "r2", Name: "r2", StorageRoot: "/srv/nfs", ControllerStorageRoot: ctrl},
 			want: filepath.Join(ctrl, "mc"),
 		},
 		{
 			name: "controller mount alone is enough to serve files",
-			node: NodeInfo{Name: "r3", ControllerStorageRoot: ctrl},
+			node: NodeInfo{ID: "r3", Name: "r3", ControllerStorageRoot: ctrl},
 			want: filepath.Join(ctrl, "mc"),
 		},
 		{
@@ -264,7 +266,8 @@ func TestForNodeMapsRemoteSharedStorage(t *testing.T) {
 	if err := os.MkdirAll(mount, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	node := NodeInfo{Name: "r1", StorageRoot: mount}
+	node := NodeInfo{ID: "r1", Name: "r1", StorageRoot: mount}
+	writeStorageMarker(t, mount, "r1\n")
 	dataRoot := filepath.Join("var", "data", "servers", "mc")
 
 	acc, err := NewResolver(nil).ForNode(context.Background(), node, dataRoot)
@@ -288,7 +291,7 @@ func TestForNodeMapsRemoteSharedStorage(t *testing.T) {
 func TestEnsureDataRootRequiresExistingMount(t *testing.T) {
 	base := t.TempDir()
 	controllerMount := filepath.Join(base, "not-mounted")
-	node := NodeInfo{Name: "r1", StorageRoot: "/srv/nfs", ControllerStorageRoot: controllerMount}
+	node := NodeInfo{ID: "r1", Name: "r1", StorageRoot: "/srv/nfs", ControllerStorageRoot: controllerMount}
 
 	if _, err := EnsureDataRoot(node, filepath.Join("var", "data", "servers", "mc")); err == nil || !IsUnavailable(err) {
 		t.Fatalf("missing controller mount must be refused with ErrUnavailable, got %v", err)
@@ -300,6 +303,7 @@ func TestEnsureDataRootRequiresExistingMount(t *testing.T) {
 	if err := os.MkdirAll(controllerMount, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeStorageMarker(t, controllerMount, "r1\n")
 	got, err := EnsureDataRoot(node, filepath.Join("var", "data", "servers", "mc"))
 	if err != nil {
 		t.Fatalf("EnsureDataRoot with mounted root: %v", err)

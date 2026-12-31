@@ -7,11 +7,16 @@ package s3
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -23,9 +28,29 @@ import (
 
 // Uploader uploads backup archives to S3-compatible storage (MINE-138).
 type Uploader struct {
-	client *s3.Client
-	bucket string
-	prefix string
+	client    *s3.Client
+	bucket    string
+	prefix    string
+	backendID string
+}
+
+// ErrUploadBeforeCommit means the transfer never invoked a call that could
+// publish the object. Errors returned after either publishing call are unknown.
+var ErrUploadBeforeCommit = errors.New("offsite upload stopped before object publication")
+
+type uploadCommitTracker struct {
+	*s3.Client
+	attempted atomic.Bool
+}
+
+func (c *uploadCommitTracker) PutObject(ctx context.Context, in *s3.PutObjectInput, opts ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	c.attempted.Store(true)
+	return c.Client.PutObject(ctx, in, opts...)
+}
+
+func (c *uploadCommitTracker) CompleteMultipartUpload(ctx context.Context, in *s3.CompleteMultipartUploadInput, opts ...func(*s3.Options)) (*s3.CompleteMultipartUploadOutput, error) {
+	c.attempted.Store(true)
+	return c.Client.CompleteMultipartUpload(ctx, in, opts...)
 }
 
 // Enabled reports whether offsite upload is configured.
@@ -47,14 +72,20 @@ func NewUploader(cfg appconfig.S3Config) (*Uploader, error) {
 		Region:      region,
 		Credentials: credentials.NewStaticCredentialsProvider(cfg.AccessKey, cfg.SecretKey, ""),
 	}
+	endpoint := strings.TrimRight(cfg.Endpoint, "/")
 	client := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
 		if cfg.Endpoint != "" {
-			o.BaseEndpoint = aws.String(strings.TrimRight(cfg.Endpoint, "/"))
+			o.BaseEndpoint = aws.String(endpoint)
 		}
 		o.UsePathStyle = cfg.ForcePathStyle
 	})
-	return &Uploader{client: client, bucket: cfg.Bucket, prefix: strings.Trim(cfg.Prefix, "/")}, nil
+	// Bind pending intents to the addressed backend, excluding credentials and
+	// prefix. The persisted, fully qualified object key includes the latter.
+	identity := sha256.Sum256([]byte(fmt.Sprintf("%t %q %q %q %t", cfg.Endpoint != "", endpoint, region, cfg.Bucket, cfg.ForcePathStyle)))
+	return &Uploader{client: client, bucket: cfg.Bucket, prefix: strings.Trim(cfg.Prefix, "/"), backendID: fmt.Sprintf("s3-v1:%x", identity)}, nil
 }
+
+func (u *Uploader) BackendID() string { return u.backendID }
 
 // Key returns the object key for a backup archive.
 func (u *Uploader) Key(serverID, filename string) string {
@@ -68,16 +99,20 @@ func (u *Uploader) Key(serverID, filename string) string {
 func (u *Uploader) Upload(ctx context.Context, serverID, localPath string) (string, error) {
 	f, err := os.Open(localPath)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", ErrUploadBeforeCommit, err)
 	}
 	defer func() { _ = f.Close() }()
 	key := u.Key(serverID, filepath.Base(localPath))
-	tm := transfermanager.New(u.client)
+	tracked := &uploadCommitTracker{Client: u.client}
+	tm := transfermanager.New(tracked)
 	if _, err := tm.UploadObject(ctx, &transfermanager.UploadObjectInput{
 		Bucket: &u.bucket,
 		Key:    &key,
 		Body:   f,
 	}); err != nil {
+		if !tracked.attempted.Load() {
+			return "", fmt.Errorf("%w: %w", ErrUploadBeforeCommit, err)
+		}
 		return "", fmt.Errorf("s3 upload: %w", err)
 	}
 	return key, nil
@@ -102,6 +137,44 @@ func (u *Uploader) Download(ctx context.Context, key, localPath string) error {
 		_ = f.Close()
 		_ = os.Remove(localPath)
 		return fmt.Errorf("s3 download: %w", err)
+	}
+	return nil
+}
+
+// CheckObjectSize confirms that an object is accessible. Older catalog rows
+// without a recorded size only require a successful metadata read.
+func (u *Uploader) CheckObjectSize(ctx context.Context, key string, size int64) error {
+	object, err := u.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &u.bucket, Key: &key})
+	if err != nil {
+		return fmt.Errorf("s3 read object metadata: %w", err)
+	}
+	if size > 0 && (object.ContentLength == nil || *object.ContentLength != size) {
+		return fmt.Errorf("offsite backup size does not match the catalog")
+	}
+	return nil
+}
+
+// VerifyObject reads the exact stored bytes, without creating a local file or
+// relying on metadata supplied by the uploader. The caller bounds its time.
+func (u *Uploader) VerifyObject(ctx context.Context, key string, size int64, digest string) error {
+	if size <= 0 || size == math.MaxInt64 || len(digest) != sha256.Size*2 {
+		return fmt.Errorf("unsettled offsite backup has no valid catalog size and checksum")
+	}
+	object, err := u.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &u.bucket, Key: &key})
+	if err != nil {
+		return fmt.Errorf("s3 read unsettled object: %w", err)
+	}
+	defer func() { _ = object.Body.Close() }()
+	if object.ContentLength != nil && *object.ContentLength != size {
+		return fmt.Errorf("unsettled offsite backup size does not match the catalog")
+	}
+	stream := sha256.New()
+	n, err := io.Copy(stream, io.LimitReader(object.Body, size+1))
+	if err != nil {
+		return fmt.Errorf("s3 read unsettled object bytes: %w", err)
+	}
+	if n != size || !strings.EqualFold(fmt.Sprintf("%x", stream.Sum(nil)), digest) {
+		return fmt.Errorf("unsettled offsite backup checksum does not match the catalog")
 	}
 	return nil
 }

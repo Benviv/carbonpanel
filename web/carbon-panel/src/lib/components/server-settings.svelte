@@ -393,7 +393,7 @@ one at https://mozilla.org/MPL/2.0/.
 	let confirmOpen = $state(false);
 	let confirmTitle = $state('');
 	let confirmMessage = $state('');
-	let pendingMigrate = $state<{ targetNodeId: string; isLive: boolean } | null>(null);
+	let pendingMigrate = $state<{ targetNodeId: string } | null>(null);
 
 	let portsCount = $derived(formData.additionalPorts?.length ?? 0);
 	let overridesCount = $derived.by(() => {
@@ -425,26 +425,20 @@ one at https://mozilla.org/MPL/2.0/.
 			return;
 		}
 		const target = nodes.find((n) => n.id === targetNodeId);
-		const isLive = server.status === ServerStatus.RUNNING;
 		confirmTitle = `Migrate "${server.name}"?`;
 		confirmMessage =
 			(target?.name || targetNodeId) +
-			(isLive
-				? ' — world state is flushed, the container transitions cleanly, proxy routing updates with zero player disconnection.'
-				: ' — the container is recreated on the target node.');
+			' — If the server is running, players will disconnect while the server stops, its world is copied and verified, and it starts on the target node. A stopped server stays stopped.';
 		confirmOpen = true;
-		pendingMigrate = { targetNodeId, isLive };
+		pendingMigrate = { targetNodeId };
 	}
 
 	async function confirmMigrate() {
 		const pending = pendingMigrate;
 		if (!pending) return;
 		const target = nodes.find((n) => n.id === pending.targetNodeId);
-		const isLive = pending.isLive;
 		migrating = true;
-		migrationStep = isLive
-			? 'Flushing world chunks and migrating container...'
-			: 'Recreating container on target node...';
+		migrationStep = 'Migrating server and verifying the world transfer...';
 		const attempt = beginLifecycleRequest(server.id, 'migrate');
 		try {
 			const req = create(MigrateServerRequestSchema, {
@@ -462,7 +456,7 @@ one at https://mozilla.org/MPL/2.0/.
 				toast.error(res.message || 'Migration did not succeed');
 			}
 		} catch (err) {
-			console.error('Live migration failed:', err);
+			console.error('Migration failed:', err);
 			toast.error(
 				`Migration failed: ${(err instanceof Error ? err.message : undefined) || 'Unknown error'}`
 			);
@@ -1170,12 +1164,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<!-- Migration Helper & Force Bypass -->
 				<div class="flex flex-col justify-between gap-2 pt-1 sm:flex-row sm:items-center">
 					<p class="text-xs text-muted-foreground">
-						{#if server.status === ServerStatus.RUNNING}
-							<b>Live zero-downtime migration</b>: Memory & world state are synced before proxy
-							rerouting.
-						{:else}
-							<b>Offline migration</b>: Container will be initialized on the selected node.
-						{/if}
+						<b>If the server is running, players will disconnect.</b> A stopped server stays stopped.
 					</p>
 					<div class="flex items-center gap-2 text-xs text-muted-foreground">
 						<input

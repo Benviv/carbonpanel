@@ -2,6 +2,7 @@
 package staging
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -22,6 +23,60 @@ import (
 )
 
 const undoRoot = ".carbon-panel/undo"
+
+// undoMaxFiles is how many files one batch may publish.
+const undoMaxFiles = 500_000
+
+// undoManifestMaxBytes bounds the recovery manifest of a batch. An entry takes
+// about 340 bytes besides the path of its file, which it holds twice, so a
+// batch of undoMaxFiles files fits while its paths average under 340 bytes. It
+// is a variable so that a test can reach it.
+var undoManifestMaxBytes int64 = undoMaxFiles * 1024
+
+// writeUndoManifest commits a batch's recovery manifest. One that a small-file
+// write takes is written as before. A larger one is streamed.
+func writeUndoManifest(ctx context.Context, acc nodestorage.Accessor, rel string, body []byte) error {
+	if int64(len(body)) <= storageworker.SmallFileBytes {
+		return acc.WriteFile(rel, body)
+	}
+	if int64(len(body)) > undoManifestMaxBytes {
+		return fmt.Errorf("staged undo manifest of %d bytes exceeds the %d byte limit", len(body), undoManifestMaxBytes)
+	}
+	_, err := nodestorage.WriteFrom(ctx, acc, rel, bytes.NewReader(body), undoManifestMaxBytes)
+	return err
+}
+
+// readUndoManifest reads a batch's recovery manifest. One that is missing,
+// cannot be examined or fits a small-file read is read as before, with the
+// same errors. A larger one is streamed, up to undoManifestMaxBytes. It was
+// there when it was examined, so no failure to read it says that it is missing:
+// a recovery discards the tree of a batch that has no manifest.
+func readUndoManifest(ctx context.Context, acc nodestorage.Accessor, rel string) ([]byte, error) {
+	info, err := acc.Stat(rel)
+	if err != nil || info.Size() <= storageworker.SmallFileBytes {
+		return acc.ReadFile(rel)
+	}
+	if info.Size() > undoManifestMaxBytes {
+		return nil, fmt.Errorf("staged recovery manifest %q of %d bytes exceeds the %d byte limit", rel, info.Size(), undoManifestMaxBytes)
+	}
+	unread := func(err error) ([]byte, error) {
+		return nil, fmt.Errorf("staged recovery manifest %q was found and could not be read: %s", rel, err.Error())
+	}
+	r, err := acc.OpenRead(ctx, rel)
+	if err != nil {
+		return unread(err)
+	}
+	// The buffer has the size that the manifest had, so reading it grows nothing.
+	data := bytes.NewBuffer(make([]byte, 0, info.Size()+bytes.MinRead))
+	_, err = data.ReadFrom(io.LimitReader(r, undoManifestMaxBytes+1))
+	if err = errors.Join(err, r.Close()); err != nil {
+		return unread(err)
+	}
+	if int64(data.Len()) > undoManifestMaxBytes {
+		return nil, fmt.Errorf("staged recovery manifest %q exceeds the %d byte limit", rel, undoManifestMaxBytes)
+	}
+	return data.Bytes(), nil
+}
 
 type undoEntry struct {
 	RowID   string `json:"row_id,omitempty"`
@@ -277,7 +332,7 @@ func commitStreamingFiles(ctx context.Context, acc nodestorage.Accessor, rows []
 		}
 		return nil, nil
 	}
-	if len(files) > 500000 {
+	if len(files) > undoMaxFiles {
 		return nil, errors.New("staged batch has too many files")
 	}
 	batchID := rows[0].BatchID
@@ -373,7 +428,7 @@ func commitStreamingFiles(ctx context.Context, acc nodestorage.Accessor, rows []
 		if err != nil {
 			return abortPreparation(err)
 		}
-		if err := acc.WriteFile(path.Join(recovery, "manifest.json"), body); err != nil {
+		if err := writeUndoManifest(ctx, acc, path.Join(recovery, "manifest.json"), body); err != nil {
 			return abortPreparation(err)
 		}
 	}

@@ -137,6 +137,43 @@ test('new install records consent and uses existing ModuleService create flow', 
 	assert.equal(req?.restartAfterInit, false);
 });
 
+test('retries setup with renewed consent when the managed renderer is still pending', async () => {
+	const rpc = new FakeRpc();
+	rpc.modules = [
+		create(ModuleSchema, {
+			id: 'pending-mod',
+			serverId: 'srv-blue',
+			templateId: BLUEMAP_TEMPLATE_ID,
+			metadata: { bluemap_webapp: 'pending-v5.29-jit' }
+		})
+	];
+	const result = await installBlueMap(rpc, 'srv-blue', consent);
+	assert.equal(result.outcome, 'installed');
+	assert.equal(rpc.createCalls.length, 1);
+	assert.equal(rpc.createCalls[0]?.metadata.bluemap_consent_accepted, 'true');
+});
+
+test('resumes ready files only while the managed renderer awaits its first container', async () => {
+	const rpc = new FakeRpc();
+	const mod = create(ModuleSchema, {
+		id: 'unfinished-mod',
+		serverId: 'srv-blue',
+		templateId: BLUEMAP_TEMPLATE_ID,
+		metadata: { bluemap_webapp: 'ready-v5.29-jit' }
+	});
+	rpc.modules = [mod];
+	assert.equal((await installBlueMap(rpc, 'srv-blue', consent)).outcome, 'installed');
+	assert.equal(rpc.createCalls.length, 1);
+	mod.containerId = 'recorded-container';
+	assert.equal((await installBlueMap(rpc, 'srv-blue', consent)).outcome, 'adopted');
+	mod.metadata.bluemap_webapp = 'start-pending-v5.29-jit';
+	assert.equal((await installBlueMap(rpc, 'srv-blue', consent)).outcome, 'installed');
+	mod.containerId = '';
+	mod.metadata.bluemap_webapp = 'v5.29-jit';
+	assert.equal((await installBlueMap(rpc, 'srv-blue', consent)).outcome, 'adopted');
+	assert.equal(rpc.createCalls.length, 2);
+});
+
 test('consent is non-bypassable and performs no RPC', async () => {
 	const rpc = new FakeRpc();
 	let threw = false;

@@ -19,6 +19,12 @@ instance-owned resolver is passed explicitly by callers that may map a path with
 a configured transport (RPC services, mod/packwiz handlers, scheduler, snapshot
 engine, metrics collector). No process-global transport or context value is
 consulted, and nil-receiver `ForNode` still serves local/shared nodes.
+Shared storage also requires the node ID in the mounted export's
+`.carbonpanel-shared-storage` file before the mapped root is returned.
+An existing but unmounted directory cannot satisfy that check by existing.
+When creating a missing server directory, reuse the verified open root.
+Interactive and scheduled restarts verify the mount before staged changes or a container stop.
+See the [operator setup](../../docs/runbook-server-operations.md#verify-a-remote-shared-storage-mount).
 
 # File RPC coverage
 

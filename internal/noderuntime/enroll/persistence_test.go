@@ -219,7 +219,7 @@ func TestProductionAuthorityCommitAndRestart(t *testing.T) {
 		t.Fatal("restart allowed the same enrollment to be consumed again")
 	}
 	node, err := boundary.Authority.NodeCredentialForCertificate(cert)
-	if err != nil || node.NodeID != nodeID || node.CredentialGeneration != 1 || node.ObjectID != nodeID ||
+	if err != nil || node.NodeID != nodeID || node.EnrollmentID != id || node.CredentialGeneration != 1 || node.ObjectID != nodeID ||
 		boundary.AuthorizeNodeOperation(node, nodeID, "node:heartbeat") != nil {
 		t.Fatalf("restart lost the enrolled node grant: %v", err)
 	}

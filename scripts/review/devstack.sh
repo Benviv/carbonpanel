@@ -595,7 +595,7 @@ remove_owned_sidecar() {
 # settings.json and real rendered maps/ tiles are never touched. Fail closed on
 # digest drift so a stale or substituted bundle cannot qualify a capture.
 overlay_csp_safe_webapp() {
-	local mapdir="$1" fixture="${REPO}/scripts/review/fixtures/bluemap-webapp-jit"
+	local mapdir="$1" fixture="${REPO}/third_party/bluemapweb"
 	local web="${mapdir}/web" i
 	[ -f "${fixture}/manifest.sha256" ] || {
 		echo "review BlueMap CSP-safe fixture is absent; cannot qualify map capture" >&2
@@ -619,6 +619,7 @@ overlay_csp_safe_webapp() {
 	# docker cp (not the host filesystem) so the runner does not need write
 	# permission on container-owned files; only the owned sidecar is touched.
 	docker cp "${fixture}/index.html" "${NAME}-bluemap:/app/web/index.html" >/dev/null || return 1
+	docker cp "${fixture}/THIRD-PARTY-NOTICES.txt" "${NAME}-bluemap:/app/web/THIRD-PARTY-NOTICES.txt" >/dev/null || return 1
 	docker cp "${fixture}/assets/." "${NAME}-bluemap:/app/web/assets/" >/dev/null || return 1
 	docker cp "${fixture}/lang/." "${NAME}-bluemap:/app/web/lang/" >/dev/null || return 1
 	local digest

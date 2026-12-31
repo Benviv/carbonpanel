@@ -21,6 +21,9 @@ import (
 	"github.com/athNdev/carbon-panel/internal/auth"
 	appconfig "github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/internal/module"
+	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/pkg/download"
 	"github.com/athNdev/carbon-panel/pkg/logger"
@@ -367,6 +370,87 @@ func lifecycleReaders() []serverReader {
 	}
 }
 
+// moduleReaders are the handlers of ModuleService that answer for a read of
+// the server. Those that take the server from a module have modules of their
+// own for each server ID.
+func moduleReaders() []serverReader {
+	module := func(name string, call func(svc *ModuleService) func(context.Context, string) error) serverReader {
+		return serverReader{name: "ModuleService." + name, afterOtherRead: true, build: func(t *testing.T, f serverReadFixture) func(context.Context, string) error {
+			for _, template := range []string{"tpl", blueMapTemplateID} {
+				require.NoError(t, f.store.CreateModuleTemplate(context.Background(), &storage.ModuleTemplate{ID: template, Name: template, DockerImage: "alpine:latest"}))
+			}
+			for _, id := range []string{storedServerID, "absent"} {
+				require.NoError(t, f.store.DB().Create(&storage.Module{
+					ID: "renderer-of-" + id, Name: "renderer", ServerID: id, TemplateID: blueMapTemplateID, Status: "stopped",
+					Metadata: map[string]string{blueMapManagedSignalKey: "true"},
+				}).Error)
+				require.NoError(t, f.store.DB().Create(&storage.Module{ID: "plain-of-" + id, Name: "plain", ServerID: id, TemplateID: "tpl", Status: "stopped"}).Error)
+			}
+			return call(NewModuleService(f.store, nil, nil, nil, nil, nil, nil, f.log))
+		}}
+	}
+	create := module("CreateModule", func(svc *ModuleService) func(context.Context, string) error {
+		return handler(svc.CreateModule, func(id string) *v1.CreateModuleRequest {
+			return &v1.CreateModuleRequest{Name: "new", ServerId: id, TemplateId: "tpl"}
+		})
+	})
+	create.afterOtherRead = false
+	// A managed renderer is updated, started, restarted and recreated behind
+	// one guard, which reads the renderer's server.
+	guarded := func(name string, call func(svc *ModuleService) func(context.Context, string) error) serverReader {
+		r := module(name+" of a managed renderer", call)
+		r.missing = "renderer server not found"
+		return r
+	}
+	memory := int32(2048)
+	return []serverReader{
+		create,
+		guarded("UpdateModule", func(svc *ModuleService) func(context.Context, string) error {
+			return handler(svc.UpdateModule, func(id string) *v1.UpdateModuleRequest { return &v1.UpdateModuleRequest{Id: "renderer-of-" + id} })
+		}),
+		guarded("StartModule", func(svc *ModuleService) func(context.Context, string) error {
+			return handler(svc.StartModule, func(id string) *v1.StartModuleRequest { return &v1.StartModuleRequest{Id: "renderer-of-" + id} })
+		}),
+		guarded("RestartModule", func(svc *ModuleService) func(context.Context, string) error {
+			return handler(svc.RestartModule, func(id string) *v1.RestartModuleRequest { return &v1.RestartModuleRequest{Id: "renderer-of-" + id} })
+		}),
+		guarded("RecreateModule", func(svc *ModuleService) func(context.Context, string) error {
+			return handler(svc.RecreateModule, func(id string) *v1.RecreateModuleRequest { return &v1.RecreateModuleRequest{Id: "renderer-of-" + id} })
+		}),
+		module("UpdateModule with ports", func(svc *ModuleService) func(context.Context, string) error {
+			return handler(svc.UpdateModule, func(id string) *v1.UpdateModuleRequest {
+				return &v1.UpdateModuleRequest{Id: "plain-of-" + id, Ports: []*v1.ModulePort{{Name: "web", ContainerPort: 8100, HostPort: 18100}}}
+			})
+		}),
+		module("UpdateModule staged", func(svc *ModuleService) func(context.Context, string) error {
+			return handler(svc.UpdateModule, func(id string) *v1.UpdateModuleRequest {
+				return &v1.UpdateModuleRequest{Id: "plain-of-" + id, Memory: &memory, Stage: true}
+			})
+		}),
+	}
+}
+
+// modBrowseReaders are the three handlers of ModBrowseService. Each resolves
+// the server before it asks the manager for anything, so none is given one.
+func modBrowseReaders() []serverReader {
+	browse := func(name string, call func(svc *ModBrowseService) func(context.Context, string) error) serverReader {
+		return serverReader{name: "ModBrowseService." + name, build: func(_ *testing.T, f serverReadFixture) func(context.Context, string) error {
+			return call(NewModBrowseService(f.store, nil, f.log))
+		}}
+	}
+	return []serverReader{
+		browse("SearchMods", func(svc *ModBrowseService) func(context.Context, string) error {
+			return handler(svc.SearchMods, func(id string) *v1.SearchModsRequest { return &v1.SearchModsRequest{ServerId: id} })
+		}),
+		browse("GetModVersions", func(svc *ModBrowseService) func(context.Context, string) error {
+			return handler(svc.GetModVersions, func(id string) *v1.GetModVersionsRequest { return &v1.GetModVersionsRequest{ServerId: id} })
+		}),
+		browse("InstallMods", func(svc *ModBrowseService) func(context.Context, string) error {
+			return handler(svc.InstallMods, func(id string) *v1.InstallModsRequest { return &v1.InstallModsRequest{ServerId: id} })
+		}),
+	}
+}
+
 func taskAndPlayerReaders() []serverReader {
 	return []serverReader{
 		{name: "TaskService.CreateTask", build: func(_ *testing.T, f serverReadFixture) func(context.Context, string) error {
@@ -388,16 +472,17 @@ func taskAndPlayerReaders() []serverReader {
 	}
 }
 
-// TestHandlersReportAFailedServerReadByItsCause covers every read of the
-// server row that is answered through serverReadError. A read that fails says
-// nothing about whether the server exists: only a missing row is NotFound, a
-// finished context keeps its own code, and an error of the store is logged
-// and reported as a failed read without its cause.
+// TestHandlersReportAFailedServerReadByItsCause runs the readers of the groups
+// below. Each answers a read of the server row through serverReadError, or
+// through rowReadError with a text of its own for a missing server. A read
+// that fails says nothing about whether the server exists: only a missing row
+// is NotFound, a finished context keeps its own code, and an error of the
+// store is logged and reported as a failed read without its cause.
 func TestHandlersReportAFailedServerReadByItsCause(t *testing.T) {
 	var readers []serverReader
 	for _, group := range [][]serverReader{
 		backupReaders(), configReaders(), datapackReaders(), fileReaders(), modReaders(), taskAndPlayerReaders(),
-		lifecycleReaders(),
+		lifecycleReaders(), moduleReaders(), modBrowseReaders(),
 	} {
 		readers = append(readers, group...)
 	}
@@ -513,6 +598,72 @@ func TestHandlersReportAFailedServerReadByItsCause(t *testing.T) {
 			logged := f.failedServerReadLogs()
 			require.Len(t, logged, 1, "log: %v", f.log.GetRecentLogs())
 			assert.True(t, strings.HasSuffix(logged[0], "ERROR: Failed to get server: "+cause.Error()), "log: %s", logged[0])
+		})
+	}
+}
+
+// TestManagedBlueMapInstallReportsAFailedServerRead covers the read that a
+// managed install makes after CreateModule's own, once it holds the server's
+// transition. Only a row that is gone means the server no longer exists. A
+// request that fails at this read holds nothing afterwards, so the same
+// request sent again installs the renderer. Each case has a server of its
+// own, and waits for the worker that the install leaves holding the
+// transition.
+func TestManagedBlueMapInstallReportsAFailedServerRead(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  error
+		over bool // the request ends while the read runs
+		code connect.Code
+		text string
+		logs int
+	}{
+		{name: "database error", err: errors.New("database is locked"), code: connect.CodeInternal, text: "failed to get server", logs: 1},
+		{name: "cancelled while the read runs", err: errors.New("interrupted (9)"), over: true, code: connect.CodeCanceled, text: "context canceled"},
+		{name: "row gone", err: gorm.ErrRecordNotFound, code: connect.CodeNotFound, text: "the server no longer exists"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			admin := auth.WithUser(context.Background(), &auth.AuthenticatedUser{ID: "admin-1", Roles: []string{"admin"}})
+			serverID := "srv-install-" + c.code.String()
+			store, _ := blueMapFixtureStore(t, admin, serverID, "default", "actual_world")
+			t.Cleanup(func() { _ = store.Close() })
+			t.Cleanup(func() {
+				waitCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				assert.NoError(t, docker.WaitForServerTransition(waitCtx, serverID))
+			})
+			log := logger.New()
+			svc := &ModuleService{
+				store: store, enforcer: fakeModuleAuthorizer{allowCreate: true, allowStart: true},
+				storageResolver: nodestorage.NewResolver(nil),
+				moduleManager:   module.NewManager(store, nil, nil, &appconfig.Config{}, nil, log), log: log,
+			}
+			install := func(ctx context.Context) (*connect.Response[v1.CreateModuleResponse], error) {
+				return svc.CreateModule(ctx, connect.NewRequest(&v1.CreateModuleRequest{
+					Name: "BlueMap", ServerId: serverID, TemplateId: blueMapTemplateID,
+					Metadata: map[string]string{blueMapManagedSignalKey: "true", blueMapConsentSignalKey: "true"},
+				}))
+			}
+			ctx, cancel := context.WithCancel(admin)
+			defer cancel()
+			reads := atServerRead(t, store, 2, func(tx *gorm.DB) {
+				if c.over {
+					cancel()
+				}
+				_ = tx.AddError(c.err)
+			})
+
+			_, err := install(ctx)
+			var rpcErr *connect.Error
+			require.ErrorAs(t, err, &rpcErr)
+			assert.Equal(t, c.code, rpcErr.Code(), "error: %v", err)
+			assert.Equal(t, c.text, rpcErr.Message())
+			assert.Equal(t, int32(2), reads.Load(), "the install stops at the read that failed")
+			assert.Len(t, failedReadLogLines(log), c.logs, "log: %v", log.GetRecentLogs())
+
+			resp, err := install(admin)
+			require.NoError(t, err, "the failed request holds nothing")
+			require.NotNil(t, resp.Msg.Module)
 		})
 	}
 }

@@ -156,14 +156,24 @@ func (m *Manager) SetSleepWakeHandler(h WakeHandler) {
 	}
 }
 
-// StopDirectKnock stops any active direct knock listener for a server.
 // InitDirectKnocks initializes direct knock listeners for all eligible asleep servers.
 func (m *Manager) InitDirectKnocks() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.initDirectKnocksLocked()
+	if m.store == nil || m.directKnocks == nil {
+		return
+	}
+	servers, err := m.store.ListServersForStartup(context.Background())
+	if err != nil {
+		if m.logger != nil {
+			m.logger.Warn("Failed to load servers for direct knock initialization: %v", err)
+		}
+		return
+	}
+	m.initDirectKnocksLocked(servers)
 }
 
+// StopDirectKnock stops any active direct knock listener for a server.
 func (m *Manager) StopDirectKnock(serverID string) {
 	if m.directKnocks != nil {
 		m.directKnocks.StopKnock(serverID)
@@ -194,15 +204,8 @@ func (m *Manager) isLocalServer(server *db.Server) bool {
 	return isLocalNode(node)
 }
 
-func (m *Manager) initDirectKnocksLocked() {
-	if m.store == nil || m.directKnocks == nil {
-		return
-	}
-	servers, err := m.store.ListServers(context.Background())
-	if err != nil {
-		if m.logger != nil {
-			m.logger.Warn("Failed to list servers for direct knock initialization: %v", err)
-		}
+func (m *Manager) initDirectKnocksLocked(servers []*db.Server) {
+	if m.directKnocks == nil {
 		return
 	}
 	for _, server := range servers {
@@ -220,8 +223,19 @@ func (m *Manager) Start() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// Always scan and initialize direct knocks for deeply-asleep direct-port servers
-	m.initDirectKnocksLocked()
+	// Read one routing snapshot before either type of listener is opened.
+	var servers []*db.Server
+	if m.store != nil {
+		var err error
+		servers, err = m.store.ListServersForStartup(context.Background())
+		if err != nil {
+			if m.config.Enabled {
+				return fmt.Errorf("failed to load servers for proxy startup: %w", err)
+			}
+			m.logger.Warn("Failed to load servers for direct knock initialization: %v", err)
+		}
+	}
+	m.initDirectKnocksLocked(servers)
 
 	if !m.config.Enabled {
 		m.logger.Info("Proxy is disabled in configuration")
@@ -261,12 +275,6 @@ func (m *Manager) Start() error {
 
 		m.proxies[listener.Port] = proxy
 		m.logger.Info("Created Minecraft proxy for listener %s on port %d", listener.Name, listener.Port)
-	}
-
-	// Load existing server routes
-	servers, err := m.store.ListServers(context.Background())
-	if err != nil {
-		return fmt.Errorf("failed to load servers: %w", err)
 	}
 
 	// Map to track which listener each server uses

@@ -7,15 +7,22 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/config"
 	"github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"gorm.io/gorm"
 )
 
 func setupTestStore(t *testing.T) *db.Store {
@@ -379,5 +386,141 @@ func TestIsLocalDockerHost(t *testing.T) {
 		if isLocalDockerHost(host) {
 			t.Errorf("isLocalDockerHost(%q) = true, want false", host)
 		}
+	}
+}
+
+func TestNodeEditsKeepTheirConfirmedTarget(t *testing.T) {
+	afterPreflightRead := func(t *testing.T, store *db.Store, change func() error) {
+		t.Helper()
+		changed := false
+		if err := store.DB().Callback().Query().After("gorm:query").Register("test:change_node_target", func(tx *gorm.DB) {
+			if changed || tx.Statement.Table != "nodes" {
+				return
+			}
+			changed = true
+			if err := change(); err != nil {
+				t.Errorf("change the node after the preflight read: %v", err)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("managed replacement reuses ID", func(t *testing.T) {
+		ctx := t.Context()
+		store := newNodeFileStore(t)
+		svc := NewNodeService(store, nil, logger.New())
+		const id = "managed-edit-target"
+		if err := store.CreateNode(ctx, &db.Node{
+			ID: id, Name: "Original node", Host: db.NodeAgentEndpointPrefix + id, Enabled: true,
+			Transport: db.NodeTransportManagedAgent, EnrollmentState: db.NodeEnrollmentStatePending,
+			CreatedAt: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		afterPreflightRead(t, store, func() error {
+			if err := store.DeleteNode(ctx, id); err != nil {
+				return err
+			}
+			return store.InNodeControlTx(ctx, func(txCtx context.Context) error {
+				return store.ReserveManagedEnrollmentNode(txCtx, id, "Replacement node")
+			})
+		})
+		_, err := svc.UpdateNode(ctx, connect.NewRequest(&v1.UpdateNodeRequest{Id: id, MaxServers: int32Ptr(7)}))
+		if connect.CodeOf(err) != connect.CodeAborted {
+			t.Fatalf("edit of a replacement node = %v, want aborted", err)
+		}
+		node, err := store.GetNode(ctx, id)
+		if err != nil || node.Name != "Replacement node" || node.MaxServers != 0 {
+			t.Fatalf("replacement node settings changed: %v", err)
+		}
+	})
+	t.Run("TLS clear confirmation predates rename", func(t *testing.T) {
+		ctx := t.Context()
+		store := newNodeFileStore(t)
+		svc := NewNodeService(store, nil, logger.New())
+		node := createTLSNodeFixture(t, svc)
+		before, err := store.GetNode(ctx, node.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		afterPreflightRead(t, store, func() error {
+			_, err := store.EditNode(ctx, node.Id, func(current *db.Node) ([]string, error) {
+				current.Name = "Renamed node"
+				return []string{"name"}, nil
+			})
+			return err
+		})
+		err = svc.ClearNodeTLSCredentials(ctx, node.Id, NodeTLSClearAction{
+			OperatorID: "op", OperatorCanUpdateNode: true, TargetNodeName: node.Name,
+			ConfirmationPhrase: NodeTLSClearConfirmationPhrase,
+		})
+		if !errors.Is(err, ErrNodeTLSClearRefused) {
+			t.Fatalf("TLS clear of a renamed node = %v, want refusal", err)
+		}
+		after, err := store.GetNode(ctx, node.Id)
+		if err != nil || after.Name != "Renamed node" || after.EndpointGeneration != before.EndpointGeneration ||
+			after.TLSCACert != before.TLSCACert || after.TLSCert != before.TLSCert || after.TLSKey != before.TLSKey {
+			t.Fatalf("TLS state changed after a refused clear: %v", err)
+		}
+	})
+}
+
+// TestNodeMovedDuringItsCheckIsNotReportedOnline moves a node to another
+// address while its daemon answers a check, once for the ping of an operator
+// and once for the check of a migration's target.
+func TestNodeMovedDuringItsCheckIsNotReportedOnline(t *testing.T) {
+	const wantReason = "the node was removed or changed during the check"
+	f := newMigrationFixture(t)
+	ctx := context.Background()
+	target, err := f.store.GetNode(ctx, "node-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var moves atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/_ping":
+			w.Header().Set("Api-Version", "1.45")
+		case strings.HasSuffix(r.URL.Path, "/info"):
+			if moves.CompareAndSwap(1, 0) {
+				if err := f.store.UpdateNode(ctx, target); err != nil {
+					t.Errorf("move the node: %v", err)
+				}
+			}
+			_, _ = w.Write([]byte(`{"ID":"daemon-a","MemTotal":2147483648}`))
+		default:
+			_, _ = w.Write([]byte("[]"))
+		}
+	}))
+	t.Cleanup(api.Close)
+	// Both forms of the address lead to the same daemon.
+	address := strings.TrimPrefix(api.URL, "http://")
+	target.Host = "tcp://" + address
+	if err := f.store.UpdateNode(ctx, target); err != nil {
+		t.Fatal(err)
+	}
+	pool := docker.NewClientPool(f.store, nil, logger.New())
+	t.Cleanup(func() { _ = pool.Close() })
+
+	target.Host = address
+	moves.Store(1)
+	res, err := NewNodeService(f.store, pool, logger.New()).PingNode(ctx, connect.NewRequest(&v1.PingNodeRequest{Id: target.ID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Msg.Success || res.Msg.Status == v1.NodeStatus_NODE_STATUS_ONLINE || !strings.Contains(res.Msg.Message, wantReason) {
+		t.Fatalf("ping = %+v, want a failure that says %q", res.Msg, wantReason)
+	}
+
+	target.Host = "tcp://" + address
+	moves.Store(1)
+	f.svc.pool = pool
+	_, err = f.svc.MigrateServer(ctx, connect.NewRequest(&v1.MigrateServerRequest{Id: f.server.ID, TargetNodeId: target.ID}))
+	if connect.CodeOf(err) != connect.CodeUnavailable || !strings.Contains(err.Error(), wantReason) {
+		t.Fatalf("migration = %v, want unavailable that says %q", err, wantReason)
+	}
+	if server, err := f.store.GetServer(ctx, f.server.ID); err != nil || server.NodeID != "node-1" {
+		t.Fatalf("server after the refusal = %+v, %v", server, err)
 	}
 }

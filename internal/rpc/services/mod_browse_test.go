@@ -51,7 +51,7 @@ func TestModBrowseServiceSearchUsesSharedOperation(t *testing.T) {
 
 	store := setupTestStore(t)
 	manager := handlers.NewModOnlineManager(store, logger.New(), nil, nil, handlers.ModOnlineOptions{ModrinthBaseURL: provider.URL})
-	svc := NewModBrowseService(store, manager)
+	svc := NewModBrowseService(store, manager, nil)
 
 	resp, err := svc.SearchMods(context.Background(), connect.NewRequest(&v1.SearchModsRequest{
 		ServerId: "none", Query: "sodium", Platform: "modrinth",
@@ -83,7 +83,7 @@ func TestModBrowseServiceInstallMatchesSharedOperation(t *testing.T) {
 	defer download.Close()
 
 	manager := handlers.NewModOnlineManager(store, logger.New(), nil, nil, handlers.ModOnlineOptions{ModrinthBaseURL: download.URL})
-	svc := NewModBrowseService(store, manager)
+	svc := NewModBrowseService(store, manager, nil)
 	items := []handlers.InstallModItem{{Name: "Example", FileName: "example.jar", DownloadURL: download.URL}}
 
 	protoResp, err := svc.InstallMods(context.Background(), connect.NewRequest(&v1.InstallModsRequest{
@@ -121,7 +121,7 @@ func TestModBrowseServiceErrorMapping(t *testing.T) {
 	defer failing.Close()
 
 	manager := handlers.NewModOnlineManager(store, logger.New(), nil, nil)
-	svc := NewModBrowseService(store, manager)
+	svc := NewModBrowseService(store, manager, nil)
 
 	if _, err := svc.InstallMods(context.Background(), connect.NewRequest(&v1.InstallModsRequest{
 		ServerId: "missing", Items: []*v1.InstallModEntry{{FileName: "a.jar", DownloadUrl: failing.URL}},
@@ -190,7 +190,7 @@ func TestModBrowseServiceSearchProviderOutcomes(t *testing.T) {
 	defer empty.Close()
 
 	total := handlers.NewModOnlineManager(store, logger.New(), nil, nil, handlers.ModOnlineOptions{ModrinthBaseURL: down.URL})
-	_, err := NewModBrowseService(store, total).SearchMods(context.Background(), connect.NewRequest(&v1.SearchModsRequest{
+	_, err := NewModBrowseService(store, total, nil).SearchMods(context.Background(), connect.NewRequest(&v1.SearchModsRequest{
 		ServerId: server.ID, Platform: "modrinth", Loader: "fabric", Query: "needle-query",
 	}))
 	if connect.CodeOf(err) != connect.CodeUnavailable {
@@ -214,7 +214,7 @@ func TestModBrowseServiceSearchProviderOutcomes(t *testing.T) {
 	partial := handlers.NewModOnlineManager(store, logger.New(), nil, nil, handlers.ModOnlineOptions{
 		HangarBaseURL: hangarDown.URL, ModrinthBaseURL: modrinthHit.URL,
 	})
-	resp, err := NewModBrowseService(store, partial).SearchMods(context.Background(), connect.NewRequest(&v1.SearchModsRequest{
+	resp, err := NewModBrowseService(store, partial, nil).SearchMods(context.Background(), connect.NewRequest(&v1.SearchModsRequest{
 		ServerId: server.ID, Loader: "paper", Query: "needle-query",
 	}))
 	if err != nil {

@@ -68,12 +68,15 @@ cautions recorded in this ADR.
   remains authoritative for the panel publication boundary.
 - The official distribution is a public OCI image on GHCR plus one official MCP
   Registry listing. The OCI image carries
-  `io.modelcontextprotocol.server.name=io.github.athNdev/carbon-panel` on every
+  `io.modelcontextprotocol.server.name=io.github.carbon-mine/carbon-panel` on every
   platform image; that value is exactly the registry `server.json` `name`.
   `github.com/carbon-mine/carbonpanel` is the canonical repository and its stable
-  repository id (`1369132627`) is recorded in `server.json`. The OCI package
-  identifier contains the registry, version tag and digest in one canonical
-  reference, as required by the official Registry.
+  repository id (`1369132627`) is recorded in `server.json`. The GHCR package is
+  `ghcr.io/carbon-mine/carbonpanel-mcp`. Both public coordinates use the
+  organization that owns the repository and its Actions publishing identity.
+  The GitHub OIDC login grants the repository owner's Registry namespace.
+  The OCI package identifier contains the registry, version tag and digest in
+  one canonical reference, as required by the official Registry.
 - The image is multi-arch `linux/amd64` + `linux/arm64`, built from the pinned
   toolchain in `toolchain-versions.json` with `GOTOOLCHAIN=local` and
   `CGO_ENABLED=0`. The canonical command is `cmd/carbonpanel-mcp`; build
@@ -93,7 +96,7 @@ cautions recorded in this ADR.
   procedure only.
 - Static ownership values are approved constants, not operator inputs: the
   registry `name` and the OCI `io.modelcontextprotocol.server.name` label are
-  both `io.github.athNdev/carbon-panel`, and `repository.id` is `1369132627`.
+  both `io.github.carbon-mine/carbon-panel`, and `repository.id` is `1369132627`.
   Both `linux/amd64` and `linux/arm64` are verified by manifest-list digest and
   each child image's **config** label; index annotations alone are not evidence.
 - Announcement is limited to the root README, the published user guide and the

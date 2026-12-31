@@ -123,6 +123,7 @@ one at https://mozilla.org/MPL/2.0/.
 	// role=alert node. The log stream itself is role=log (polite) so
 	// per-line output stays quiet for screen readers.
 	let alertMessage = $state('');
+	let streamUnavailable = $state(false);
 	function reportError(message: string, error?: unknown) {
 		// Replace the previous announcement on every report, so a suppressed
 		// refusal cannot leave an older, unrelated message in role=alert for
@@ -193,6 +194,7 @@ one at https://mozilla.org/MPL/2.0/.
 	$effect(() => {
 		const s = wsConnectionState;
 		if (s === 'connected' || s === 'authenticated') everConnected = true;
+		if (s !== 'authenticated') streamUnavailable = false;
 		if (s === 'signed-out') {
 			// Terminal credential rejection: say so once, never "reconnecting".
 			alertMessage = 'Session expired. Sign in again.';
@@ -328,6 +330,14 @@ one at https://mozilla.org/MPL/2.0/.
 			logListingSeq.next();
 		});
 
+		const unsubStreamStatus = wsClient.onMessage(({ payload }) => {
+			if (!ownsLogBuffer(owner) || payload.case !== 'log') return;
+			const { serverId, streamUnavailable: unavailable } = payload.value;
+			if (serverId === owner.serverId && unavailable !== undefined) {
+				streamUnavailable = unavailable;
+			}
+		});
+
 		const unsubLogEntry = wsClient.onLogEntry((serverId, logs) => {
 			if (!ownsLogBuffer(owner) || serverId !== owner.serverId || logs.length === 0) return;
 			const combined = [...logEntries, ...logs];
@@ -345,7 +355,7 @@ one at https://mozilla.org/MPL/2.0/.
 			}
 		});
 
-		cleanupHandlers = [unsubLogs, unsubLogEntry, unsubCommandResult];
+		cleanupHandlers = [unsubLogs, unsubStreamStatus, unsubLogEntry, unsubCommandResult];
 		wsClient.subscribe(server.id, tailLines);
 		fetchLogs();
 	}
@@ -355,6 +365,7 @@ one at https://mozilla.org/MPL/2.0/.
 		wsClient.unsubscribe(server.id);
 		cleanupHandlers.forEach((cleanup) => cleanup());
 		cleanupHandlers = [];
+		streamUnavailable = false;
 	}
 
 	$effect(() => {
@@ -513,6 +524,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 	function handleTailChange() {
 		if (wsClient.isReady) {
+			streamUnavailable = false;
 			wsClient.unsubscribe(server.id);
 			wsClient.subscribe(server.id, tailLines);
 		} else {
@@ -695,6 +707,14 @@ one at https://mozilla.org/MPL/2.0/.
 			<ResizablePane defaultSize={78} minSize={30}>
 				<div class="flex h-full min-h-0 flex-col">
 					<div class="sr-only" role="alert">{alertMessage}</div>
+					{#if streamUnavailable}
+						<p
+							role="alert"
+							class="shrink-0 border-b border-border bg-background px-3 py-2 text-xs text-warning-text"
+						>
+							Docker log source unavailable. Viewed logs remain available.
+						</p>
+					{/if}
 					<!-- Terminal Output Stream: role=log is implicitly aria-live=polite -->
 					<div
 						role="log"

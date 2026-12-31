@@ -866,6 +866,10 @@ type ScheduledTask struct {
 	TimeOffsetSecs    int     `json:"time_offset_secs" gorm:"default:0;column:time_offset_secs"`
 	ContinueOnFailure bool    `json:"continue_on_failure" gorm:"default:false;column:continue_on_failure"`
 
+	// RestartOwedSince is when a modpack run of this task ended a copy whose restart
+	// it put off. The restart is owed while the server has not started since.
+	RestartOwedSince *time.Time `json:"restart_owed_since" gorm:"column:restart_owed_since"`
+
 	CreatedAt time.Time `json:"created_at" gorm:"autoCreateTime"`
 	UpdatedAt time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 
@@ -929,7 +933,7 @@ type BackupRecord struct {
 	SizeBytes int64  `json:"size_bytes" gorm:"column:size_bytes"`
 	SHA256    string `json:"sha256"`
 	Locked    bool   `json:"locked" gorm:"default:false"`
-	Status    string `json:"status" gorm:"default:complete"`      // complete, restoring, failed
+	Status    string `json:"status" gorm:"default:complete"`      // complete, restoring, deleting, failed
 	RemoteKey string `json:"remote_key" gorm:"column:remote_key"` // S3 object key when offloaded (MINE-138)
 	// Encrypted marks an authenticated-encrypted artifact (OSS-236);
 	// EncryptionKeyID is the non-secret key label recorded for rotation and
@@ -938,6 +942,20 @@ type BackupRecord struct {
 	EncryptionKeyID string `json:"encryption_key_id" gorm:"column:encryption_key_id"`
 
 	CreatedAt time.Time `json:"created_at" gorm:"autoCreateTime;index"`
+}
+
+// BackupUploadAttempt records an unsettled provider operation. It has no
+// cascading relationship to the backup catalog, so retention can retire a
+// backup without erasing the identity of a possibly published object.
+type BackupUploadAttempt struct {
+	BackupID      string `gorm:"primaryKey"`
+	ServerID      string `gorm:"not null;index:backup_upload_recovery"`
+	Backend       string `gorm:"not null;uniqueIndex:backup_upload_target;index:backup_upload_recovery"`
+	ObjectKey     string `gorm:"not null;uniqueIndex:backup_upload_target;index"`
+	SizeBytes     int64  `gorm:"not null"`
+	SHA256        string `gorm:"not null"`
+	CreatedAt     time.Time
+	LastCheckedAt *time.Time
 }
 
 // ExecutionStatus defines the status of a task execution
@@ -1056,6 +1074,9 @@ type Module struct {
 	// clears it for a stop. ClearModulePendingStart clears it once the start is
 	// finished, and RecordModuleStopped for a stop whose caller has left.
 	PendingStartContainerID string `json:"-" gorm:"column:pending_start_container_id"`
+	// ManagedBlueMapWebapp is server-owned install provenance. An empty value
+	// keeps the original template and renderer behavior for historical rows.
+	ManagedBlueMapWebapp string `json:"-" gorm:"column:managed_bluemap_webapp;not null;default:''"`
 
 	// Instance configuration (JSON - merged with template defaults)
 	Config          string `json:"config" gorm:"type:text"`

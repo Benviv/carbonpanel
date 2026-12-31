@@ -4,7 +4,7 @@ title: Backup and restore
 description: Where panel database snapshot, backup storage, restore and retention are specified.
 status: stable
 owners: [oss-runtime]
-code_refs: [internal/s3, internal/snapshot, internal/scheduler, internal/worldstore, scripts/snapshot-panel-db.sh, scripts/compose-upgrade.sh, scripts/compose-upgrade-rollback.sh, scripts/qualify_packaged_panel_restore.py, .github/workflows/panel-restore-qualification.yml, docker-compose.yml]
+code_refs: [internal/s3, internal/snapshot, internal/scheduler, internal/worldstore, scripts/snapshot-panel-db.sh, scripts/compose-upgrade.sh, scripts/compose-upgrade-rollback.sh, scripts/qualify_packaged_panel_restore.py, .github/workflows/panel-restore-qualification.yml, docker-compose.yml, web/carbon-panel/src/lib/components/server-backups.svelte]
 sources:
   - title: Streaming limits and recovery
     resource: ../../docs/storage-streaming.md
@@ -25,7 +25,7 @@ sources:
 - A backup, snapshot, restore or retention change is being made.
 - Scheduled backup archives, snapshot create/restore, and scheduled modpack
 - Panel database snapshots and the offline restore command are specified in
-- A backup is not complete until it can be restored. Test the restore path.
+- A backup is not complete until it can be restored. Test the restore path. It is recorded as verified stopped only when the server was down; one of a server that is up, or may be, and was not flushed is crash-consistent. `stop_for_backup` reads the container and leaves alone a paused server, one marked as failed that Docker still tries to start, and one in an unknown state.
 - `docs/runbook-panel-db-restore.md`.
 - Dispatch the Packaged Panel database restore workflow with the exact release
   build run and product commit. It uses the staged Linux archive to verify daily
@@ -41,6 +41,7 @@ sources:
 - verify, encrypt, upload, retain). The retired builtin-mc-backup sidecar is
 - S3 credentials and any backup keys come from configuration, never from
 - A restore must not overwrite a live world without an explicit confirmation.
+- The delete confirmation keeps the table mounted behind the loading state so keyboard focus returns to the matching Retry delete button if deletion remains pending.
 - RestoreBackup writes an Activity row for some outcomes, not for every attempt.
   It writes `backup.restore` after a restore completes. It writes
   `backup.restore.refused` with a stable reason when its own authorization check
@@ -52,7 +53,7 @@ sources:
   errors, a lifecycle transition in flight (where a restore that overlaps
   another restore of the server ends), or a restore that fails. An audit write
   that fails does not change the restore result.
-- total limits, plus 500,000 entries and a 1 MiB manifest. Backup refuses a
+- total limits, plus 500,000 entries and a 128 MB manifest. Backup refuses a
 - manifest restore would reject. Existing restore stage/old trees and failed
 - [ADR 0007](../../docs/adr/0007-panel-sqlite-snapshots.md) and
 - Host data directories stay in place. Restore with

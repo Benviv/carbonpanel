@@ -184,6 +184,43 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(edge_policy, meta.group(1) + "; frame-ancestors 'self'")
         self.assertIn('http.host eq "carbonpanel.dev"', rules[0]["expression"])
 
+    def test_docs_csp_pilot_is_disabled_report_only_and_path_scoped(self):
+        root = Path(__file__).resolve().parent.parent
+        pilot = root / "packaging/website/cloudflare-docs-csp-report-only.json"
+        phase = json.loads(pilot.read_text(encoding="utf-8"))
+        self.assertEqual(phase["phase"], "http_response_headers_transform")
+        (rule,) = phase["rules"]
+        self.assertEqual(rule["ref"], "carbonpanel-docs-csp-report-only-pilot")
+        self.assertEqual(rule["action"], "rewrite")
+        self.assertIs(rule["enabled"], False)
+        paths = [
+            prefix + route
+            for prefix in ("/docs/", "/docs/nightly/")
+            for route in ("", "getting-started/docker-compose/", "guides/backups/", "faq/")
+        ]
+        path_match = " ".join(json.dumps(path) for path in paths)
+        self.assertEqual(
+            rule["expression"],
+            f'(http.host eq "carbonpanel.dev" and ssl and http.request.uri.path in {{{path_match}}})',
+        )
+        headers = rule["action_parameters"]["headers"]
+        self.assertEqual(set(headers), {"content-security-policy-report-only"})
+        report_only = headers["content-security-policy-report-only"]
+        self.assertEqual(report_only["operation"], "set")
+        directive_pairs = [
+            directive.strip().split(maxsplit=1) for directive in report_only["value"].split(";")
+        ]
+        directives = dict(directive_pairs)
+        self.assertEqual(len(directives), len(directive_pairs))
+        self.assertEqual(directives["script-src-attr"], "'none'")
+        self.assertEqual(directives["frame-ancestors"], "'self'")
+        script_sources = directives["script-src"].split()
+        self.assertEqual(script_sources[:2], ["'self'", "'wasm-unsafe-eval'"])
+        self.assertTrue(script_sources[2:])
+        self.assertEqual(len(script_sources), len(set(script_sources)))
+        self.assertTrue(all(re.fullmatch(r"'sha256-[A-Za-z0-9+/]{43}='", source)
+                            for source in script_sources[2:]))
+
     def test_narrow_compatibility_label_keeps_word_spacing(self):
         root = Path(__file__).resolve().parent.parent
         page = (root / "landing/index.html").read_text(encoding="utf-8")

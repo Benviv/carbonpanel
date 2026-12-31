@@ -8,7 +8,7 @@ code_refs:
   - scripts/review/devstack.sh
   - scripts/review/journey.mjs
   - scripts/review/plan-showcase.json
-  - scripts/review/fixtures/bluemap-webapp-jit
+  - third_party/bluemapweb
   - scripts/showcase_assets.py
   - scripts/showcase_assets.test.py
 sources:

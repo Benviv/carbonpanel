@@ -9,6 +9,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -108,5 +109,38 @@ func TestExtractArchiveAtomicFreshTarget(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(target, "level.dat"))
 	if err != nil || string(data) != "fresh" {
 		t.Fatalf("restored level.dat = %q, %v", data, err)
+	}
+}
+
+// TestExtractArchiveAtomicLimit: the budget given is the one applied. An
+// archive of exactly that many bytes replaces the tree, and one byte less of
+// budget refuses it and leaves the current tree as it was.
+func TestExtractArchiveAtomicLimit(t *testing.T) {
+	src := t.TempDir()
+	zipPath := makeTestZip(t, src, map[string]string{"world/level.dat": "level", "server.properties": "motd"})
+	const unpacked = int64(len("level") + len("motd"))
+
+	target := filepath.Join(t.TempDir(), "server-data")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "world.txt"), []byte("precious"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := ExtractArchiveAtomicLimit(context.Background(), zipPath, target, unpacked-1)
+	if err == nil || !strings.Contains(err.Error(), "archive exceeds maximum extracted size of 8 bytes") {
+		t.Fatalf("one byte over the budget: err = %v", err)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(target, "world.txt")); rerr != nil || string(data) != "precious" {
+		t.Fatalf("current tree must be untouched after a refused extract, got %q, %v", data, rerr)
+	}
+
+	count, err := ExtractArchiveAtomicLimit(context.Background(), zipPath, target, unpacked)
+	if err != nil || count != 2 {
+		t.Fatalf("at the budget: %d, %v", count, err)
+	}
+	if _, serr := os.Stat(filepath.Join(target, "world.txt")); !os.IsNotExist(serr) {
+		t.Fatalf("the replaced tree survived, stat err = %v", serr)
 	}
 }

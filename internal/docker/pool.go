@@ -27,6 +27,20 @@ import (
 // daemon than the one already accepted for that endpoint.
 var ErrDaemonIdentity = errors.New("docker: daemon identity mismatch")
 
+var errManagedAgentEndpoint = errors.New("node requires managed agent control")
+
+func requiresManagedAgent(node *models.Node) bool {
+	host := strings.TrimSpace(node.Host)
+	if strings.HasPrefix(host, models.NodeAgentEndpointPrefix) {
+		return true
+	}
+	// A fresh pending reservation cannot use stale endpoint metadata. A
+	// configured Docker endpoint remains usable during re-enrollment after a claim.
+	missingEndpoint := host == "" && !node.IsLocal
+	return node.Transport == models.NodeTransportManagedAgent && node.EnrollmentState == models.NodeEnrollmentStatePending &&
+		(missingEndpoint || node.CredentialGeneration <= 0 || strings.TrimSpace(node.KeyFingerprint) == "")
+}
+
 // pingDocker and readDaemonIdentity are the live daemon calls PingNode makes.
 // Tests replace them so identity behavior does not require a running daemon.
 var pingDocker = func(ctx context.Context, cli *Client) error {
@@ -42,7 +56,8 @@ var readDaemonIdentity = func(ctx context.Context, cli *Client) (string, error) 
 type NodeStore interface {
 	GetNode(ctx context.Context, id string) (*models.Node, error)
 	ListNodes(ctx context.Context) ([]*models.Node, error)
-	UpdateNode(ctx context.Context, node *models.Node) error
+	RecordNodeCheck(ctx context.Context, checked *models.Node) error
+	RecordNodeTimeout(ctx context.Context, checked *models.Node) error
 }
 
 // PoolStats tracks telemetry for Docker client pool access (PERF-5).
@@ -246,6 +261,9 @@ func (p *ClientPool) getClientStrictContext(ctx context.Context, nodeID, allocat
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if requiresManagedAgent(node) {
+		return nil, errManagedAgentEndpoint
+	}
 	if allocationHost != "" && nodeDockerHost(node.Host, node.IsLocal) != allocationHost {
 		return nil, errStorageAllocationEndpointChanged
 	}
@@ -314,6 +332,10 @@ func (p *ClientPool) lookupCachedClient(ctx context.Context, nodeID string) (*Cl
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
+	if requiresManagedAgent(node) {
+		p.dropCachedClient(nodeID)
+		return nil, false, errManagedAgentEndpoint
+	}
 	if !endpointChanged(cached, node) {
 		return cli, true, nil
 	}
@@ -326,6 +348,10 @@ func (p *ClientPool) lookupCachedClient(ctx context.Context, nodeID string) (*Cl
 func (p *ClientPool) dropCachedClient(nodeID string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.forgetClientLocked(nodeID)
+}
+
+func (p *ClientPool) forgetClientLocked(nodeID string) {
 	cli := p.clients[nodeID]
 	delete(p.clients, nodeID)
 	delete(p.nodeConfigs, nodeID)
@@ -400,12 +426,14 @@ func (p *ClientPool) RemoveNode(nodeID string) error {
 // secret: health aggregates these into counts.
 type NodeProbe struct {
 	Reachable bool
+	// ManagedOnly observations come from the stored authenticated health report.
+	ManagedOnly bool
+	ObservedAt  time.Time
 }
 
-// ProbeNodes pings every enabled node in parallel. An empty result means the
-// pool has no node inventory to fan out to; callers should fall back to the
-// default client. Listing the inventory is an observation: a list error is
-// returned so health can report unknown rather than inventing an outage.
+// ProbeNodes pings configured Docker endpoints in parallel and reads the
+// persisted observation for each managed-only node. An empty result means no
+// enabled inventory; a list error leaves reachability unknown.
 func (p *ClientPool) ProbeNodes(ctx context.Context) ([]NodeProbe, error) {
 	if p == nil || p.store == nil {
 		return nil, nil
@@ -428,6 +456,15 @@ func (p *ClientPool) ProbeNodes(ctx context.Context) ([]NodeProbe, error) {
 	out := make([]NodeProbe, len(enabled))
 	var wg sync.WaitGroup
 	for i, node := range enabled {
+		if requiresManagedAgent(node) {
+			out[i].ManagedOnly = true
+			if node.Transport == models.NodeTransportManagedAgent && node.EnrollmentState == models.NodeEnrollmentStateActive &&
+				node.LastHeartbeat != nil && (node.Status == models.NodeStatusOnline || node.Status == models.NodeStatusOffline) {
+				out[i].ObservedAt = *node.LastHeartbeat
+				out[i].Reachable = node.Status == models.NodeStatusOnline
+			}
+			continue
+		}
 		wg.Add(1)
 		go func(i int, id string) {
 			defer wg.Done()
@@ -443,6 +480,13 @@ func (p *ClientPool) ProbeNodes(ctx context.Context) ([]NodeProbe, error) {
 
 // PingNode tests connectivity to a specific Docker node and updates its DB status.
 func (p *ClientPool) PingNode(ctx context.Context, nodeID string) (bool, error) {
+	return p.checkNode(ctx, ctx, nodeID)
+}
+
+// checkNode is PingNode for a caller that gives the check less time than it has
+// itself. When the daemon does not answer within ctx, the node is saved as
+// offline with callerCtx.
+func (p *ClientPool) checkNode(ctx, callerCtx context.Context, nodeID string) (bool, error) {
 	if p.store == nil {
 		return false, fmt.Errorf("node store is nil")
 	}
@@ -452,16 +496,21 @@ func (p *ClientPool) PingNode(ctx context.Context, nodeID string) (bool, error) 
 		return false, fmt.Errorf("failed to get node %s: %w", nodeID, err)
 	}
 
-	cli, err := p.GetClientStrict(nodeID)
+	if requiresManagedAgent(node) {
+		// Only the managed health reports own this node's status and daemon pin.
+		return false, errManagedAgentEndpoint
+	}
+	cli, err := p.GetClientStrictContext(ctx, nodeID)
+	if errors.Is(err, errManagedAgentEndpoint) {
+		return false, err
+	}
 	if err != nil {
-		node.Status = models.NodeStatusOffline
-		_ = p.store.UpdateNode(ctx, node)
+		p.saveNoAnswer(ctx, callerCtx, node)
 		return false, fmt.Errorf("failed to get client for node %s: %w", nodeID, err)
 	}
 
 	if err = pingDocker(ctx, cli); err != nil {
-		node.Status = models.NodeStatusOffline
-		_ = p.store.UpdateNode(ctx, node)
+		p.saveNoAnswer(ctx, callerCtx, node)
 		if nodeID != p.defaultNodeID && !node.IsLocal {
 			p.mu.Lock()
 			if cached, ok := p.clients[nodeID]; ok && cached == cli {
@@ -475,33 +524,68 @@ func (p *ClientPool) PingNode(ctx context.Context, nodeID string) (bool, error) 
 
 	daemonID, idErr := readDaemonIdentity(ctx, cli)
 	if idErr != nil {
-		node.Status = models.NodeStatusOffline
-		_ = p.store.UpdateNode(ctx, node)
+		p.saveNoAnswer(ctx, callerCtx, node)
 		return false, fmt.Errorf("daemon identity for node %s could not be read: %w", nodeID, idErr)
 	}
 	if err := applyDaemonIdentity(node, daemonID); err != nil {
 		p.dropCachedClient(nodeID)
 		node.Status = models.NodeStatusOffline
-		_ = p.store.UpdateNode(ctx, node)
+		_ = p.store.RecordNodeCheck(ctx, node)
 		return false, err
 	}
 
-	// Ensure network and cache host memory capacity
 	_ = cli.EnsureNetwork()
-	if mem, memErr := cli.HostMemoryMB(ctx); memErr == nil && mem > 0 {
-		p.mu.Lock()
-		p.hostMemories[nodeID] = mem
-		p.mu.Unlock()
-	}
+	mem, memErr := cli.HostMemoryMB(ctx)
 
 	now := time.Now().UTC()
 	node.LastHeartbeat = &now
 	node.Status = models.NodeStatusOnline
-	if err := p.store.UpdateNode(ctx, node); err != nil && p.log != nil {
-		p.log.Warn("Failed to update status for node %s: %v", nodeID, err)
+	if err := p.store.RecordNodeCheck(ctx, node); err != nil {
+		if errors.Is(err, models.ErrNodeCheckSuperseded) {
+			p.dropCheckedClient(node, cli)
+			return false, fmt.Errorf("the result for node %s was dropped: %w", nodeID, err)
+		}
+		if p.log != nil {
+			p.log.Warn("Failed to update status for node %s: %v", nodeID, err)
+		}
+	}
+
+	// Cache the memory only now, so that a dropped result leaves none behind,
+	// and not over that of another client.
+	if memErr == nil && mem > 0 {
+		p.mu.Lock()
+		if p.clients[nodeID] == cli {
+			p.hostMemories[nodeID] = mem
+		}
+		p.mu.Unlock()
 	}
 
 	return true, nil
+}
+
+// saveNoAnswer saves a node as offline. A save that fails because the time for
+// the check is up is made again, as a timeout, with callerCtx.
+func (p *ClientPool) saveNoAnswer(ctx, callerCtx context.Context, node *models.Node) {
+	node.Status = models.NodeStatusOffline
+	if err := p.store.RecordNodeCheck(ctx, node); err != nil && ctx.Err() != nil {
+		_ = p.store.RecordNodeTimeout(callerCtx, node)
+	}
+}
+
+// dropCheckedClient forgets the client that a check of node used, after the
+// result of that check was dropped. It leaves the shared default client, a
+// client that replaced the checked one, and a client that was already built for
+// a newer endpoint than the one in node.
+func (p *ClientPool) dropCheckedClient(node *models.Node, checked *Client) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if node.ID == p.defaultNodeID || node.IsLocal || checked == p.defaultClient || p.clients[node.ID] != checked {
+		return
+	}
+	if built := p.nodeConfigs[node.ID]; built != nil && built.EndpointGeneration != node.EndpointGeneration {
+		return
+	}
+	p.forgetClientLocked(node.ID)
 }
 
 // GetHostMemoryMB returns the cached host memory capacity in MB for a node,
@@ -596,7 +680,7 @@ func (p *ClientPool) checkAllNodes(ctx context.Context) {
 			defer wg.Done()
 			nodeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			_, _ = p.PingNode(nodeCtx, n.ID)
+			_, _ = p.checkNode(nodeCtx, ctx, n.ID)
 		}()
 	}
 	wg.Wait()
@@ -664,6 +748,9 @@ func nodeDockerHost(endpoint string, local bool) string {
 func NewClientForNodeContext(ctx context.Context, node *models.Node, log *logger.Logger, baseConfig ClientConfig) (*Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if requiresManagedAgent(node) {
+		return nil, errManagedAgentEndpoint
 	}
 	opts := []client.Opt{
 		client.FromEnv,

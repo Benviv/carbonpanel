@@ -139,6 +139,7 @@ type Scheduler struct {
 	// Held while the commit of a legacy modpack clone is kept.
 	legacyModpackLocks sync.Map // clone directory -> *sync.Mutex
 	modpackCloneTurns  sync.Map // clone directory -> chan struct{}, full while a run has its turn
+	copyRestarts       sync.Map // modpack task ID -> server ID, from the end of a run's copy to the end of the run
 
 	// Cron parser
 	cronParser cron.Parser
@@ -1483,6 +1484,13 @@ func (s *Scheduler) refuseActiveOperation(ctx context.Context, serverID string) 
 }
 
 func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Server, _ *storage.ScheduledTask) (string, error) {
+	return s.restartServer(ctx, server, nil)
+}
+
+// restartServer stops and starts a server. With owedSince it goes by the server's
+// row as it is once the restart holds the server, and does nothing when the
+// restart is no longer owed.
+func (s *Scheduler) restartServer(ctx context.Context, server *storage.Server, owedSince *time.Time) (string, error) {
 	transition, err := docker.TryBeginServerTransition(server.ID)
 	if err != nil {
 		return "", err
@@ -1490,6 +1498,14 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	defer transition.Release()
 	if err := s.refuseActiveOperation(ctx, server.ID); err != nil {
 		return "", err
+	}
+	if owedSince != nil {
+		if server, err = s.store.GetServer(ctx, server.ID); err != nil {
+			return "", err
+		}
+		if !restartOwed(server, *owedSince) {
+			return "not made, because the server was stopped or started meanwhile", nil
+		}
 	}
 
 	if server.ContainerID == "" {
@@ -1505,6 +1521,10 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	}
 	dockerCli, err := s.dockerForNode(server.NodeID)
 	if err != nil {
+		return "", err
+	}
+	if err := dockerCli.VerifySharedStorage(); err != nil {
+		transition.ReleaseQuiet()
 		return "", err
 	}
 	if handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, true, true, s.recreateModule, s.checkNodeMemoryCapacity, s.storageResolver); handled {
@@ -2451,6 +2471,10 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 	}
 
 	cacheDir := filepath.Join(worldRoot, ".carbon-panel_modpack_git")
+	// A run whose target_subfolder is wrong ends before it makes or moves the
+	// clone. One that went on left the clone at a commit that it did not
+	// deliver, and the next run found nothing new.
+	_, srcErr := resolveModpackSourceDir(cacheDir, cfg.TargetSubfolder)
 	gitURL := cfg.GitURL
 	if cfg.AuthToken != "" && strings.HasPrefix(gitURL, "https://") {
 		// Embed auth token into clone URL
@@ -2471,8 +2495,12 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 	var currentHash string
 	var remoteHash string
 	var changedFiles []string
+	var copyOwed bool
 
 	if _, err := os.Stat(filepath.Join(cacheDir, ".git")); os.IsNotExist(err) {
+		if srcErr != nil {
+			return "", srcErr
+		}
 		// Initial clone
 		_ = os.MkdirAll(cacheDir, 0755)
 		s.log.Info("ModpackTask %s: Performing initial clone from %s (branch: %s)", task.Name, cfg.GitURL, branch)
@@ -2508,7 +2536,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			}
 		}
 
-		cmdRemote := exec.CommandContext(ctx, "git", "-C", cacheDir, "rev-parse", "FETCH_HEAD")
+		// For an annotated tag FETCH_HEAD names the tag object, and the clone is at
+		// the commit that the tag points to. The two are compared as commits.
+		cmdRemote := exec.CommandContext(ctx, "git", "-C", cacheDir, "rev-parse", "FETCH_HEAD^{commit}")
 		remoteOut, _ := cmdRemote.Output()
 		remoteHash = strings.TrimSpace(string(remoteOut))
 
@@ -2519,10 +2549,27 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 				if delivered, err = deliveredModpackCommit(ctx, cacheDir, task.ID); err != nil {
 					return "", err
 				}
+			} else if refused, readErr := refusedModpackCommit(cacheDir, task.ID); readErr != nil || refused == currentHash {
+				// A run of this task moved the clone here and its copy did not happen,
+				// or the record cannot be read and may say so. Neither counts when a
+				// copy of the commit was recorded since.
+				var err error
+				if delivered, err = deliveredModpackCommit(ctx, cacheDir, task.ID); err != nil {
+					return "", err
+				}
+				if readErr != nil && delivered != currentHash {
+					return "", readErr
+				}
+				copyOwed = true
 			}
 			if delivered == currentHash {
-				return fmt.Sprintf("Modpack is up to date at commit %s (no updates)", currentHash[:min(8, len(currentHash))]), nil
+				restart, err := s.makeOwedModpackRestart(ctx, server, task, cfg)
+				return fmt.Sprintf("Modpack is up to date at commit %s (no updates)%s", currentHash[:min(8, len(currentHash))], restart), err
 			}
+		}
+
+		if srcErr != nil {
+			return "", srcErr
 		}
 
 		// Inspect changed files between current commit and new FETCH_HEAD
@@ -2551,6 +2598,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		if currentHash == remoteHash {
 			updateSummary = fmt.Sprintf("Modpack commit %s was fetched earlier, with no record that this task staged it", remoteHash[:min(8, len(remoteHash))])
 		}
+		if copyOwed {
+			updateSummary = fmt.Sprintf("Modpack commit %s was fetched earlier, and its copy did not happen", remoteHash[:min(8, len(remoteHash))])
+		}
 	}
 
 	if hasUpdates {
@@ -2574,7 +2624,21 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			if err := recordDeliveredModpack(ctx, cacheDir, task.ID, remoteHash); err != nil {
 				s.log.Warn("ModpackTask %s: the next run will stage this commit again: %v", task.Name, err)
 			}
+			// The commit of an earlier copy that did not happen is in the batch now.
+			if err := clearRefusedModpack(cacheDir, task.ID); err != nil {
+				s.log.Warn("ModpackTask %s: %v", task.Name, err)
+			}
 			return updateSummary + "; staged into the open batch", nil
+		}
+
+		// The record of a copy that did not happen ends before the next copy starts,
+		// and a copy that fails writes it again. One that stayed would have every
+		// later run copy the commit again, so a copy that it asks for is not made.
+		if err := clearRefusedModpack(cacheDir, task.ID); err != nil {
+			if copyOwed {
+				return updateSummary, err
+			}
+			s.log.Warn("ModpackTask %s: %v", task.Name, err)
 		}
 
 		var createdSnapshot *storage.ServerSnapshot
@@ -2590,8 +2654,9 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			}
 		}
 
-		// Stage configuration updates if requested
-		if cfg.StageConfigUpdates {
+		// Stage configuration updates if requested. The run that fetched the commit
+		// wrote the manifest, and this one has no commit before it to compare with.
+		if cfg.StageConfigUpdates && !copyOwed {
 			stagedDir := filepath.Join(worldRoot, ".carbon-panel_modpack_staged")
 			_ = os.MkdirAll(stagedDir, 0755)
 			manifest := map[string]any{
@@ -2624,18 +2689,28 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 		// Sync files into the world on the node's storage (excluding internal
 		// directories). The copy holds the lifecycle transition and releases it
 		// before a restart, which claims that transition itself.
-		if out, syncErr := s.syncModpackFiles(ctx, server, srcDir, worldRoot); syncErr != nil {
+		out, copied, syncErr := s.syncModpackFiles(ctx, server, srcDir, worldRoot)
+		if syncErr != nil {
 			if cfg.AutoRollbackOnFailure && createdSnapshot != nil && s.snapshotEngine != nil {
 				_ = s.snapshotEngine.Rollback(ctx, server, createdSnapshot.ID)
 			}
+			// The clone is at the commit that was not copied, which the next run
+			// would take for up to date. After a rollback there is no clone.
+			if err := writeRefusedModpack(cacheDir, task.ID, remoteHash); err != nil && !errors.Is(err, os.ErrNotExist) {
+				s.log.Warn("ModpackTask %s: the commit that was not copied may read as up to date: %v", task.Name, err)
+			}
 			return out, syncErr
 		}
-		// Only a run that stages reads this, after the task is switched to that.
+		// A run that stages reads this, after the task is switched to that, and a
+		// run that finds an old record of a copy that did not happen.
 		if err := recordDeliveredModpack(ctx, cacheDir, task.ID, remoteHash); err != nil {
 			s.log.Warn("ModpackTask %s: this commit will be staged again if the task is switched to staging: %v", task.Name, err)
 		}
 		// A restart does not use the clone, and its countdown can be long. A rollback
 		// after it still replaces the data folder, clone included, outside any turn.
+		// A run of another task that owes a restart leaves it to this run from here on.
+		s.copyRestarts.Store(task.ID, server.ID)
+		defer s.copyRestarts.Delete(task.ID)
 		endTurn()
 
 		// Check if maintenance window or immediate restart is triggered
@@ -2687,11 +2762,77 @@ func (s *Scheduler) executeModpackUpdateTask(ctx context.Context, server *storag
 			}
 			return fmt.Sprintf("%s\n%s", updateSummary, restartOut), nil
 		} else {
+			// A later run of the task makes this restart, inside its maintenance window.
+			if err := s.store.SetTaskRestartOwedSince(ctx, task.ID, copied); err != nil {
+				s.log.Warn("ModpackTask %s: no later run will make the restart that was put off: %v", task.Name, err)
+			}
 			return fmt.Sprintf("%s\nModpack synced successfully (server restart deferred to scheduled maintenance)", updateSummary), nil
 		}
 	}
 
 	return "No updates found", nil
+}
+
+// makeOwedModpackRestart makes the restart that an earlier run of the task put
+// off: inside the task's maintenance window, for a server that runs and has not
+// started since. A server that has an enabled restart task with a run to come is
+// left to that task, and so is one that a run of another modpack task is about to
+// restart. The run keeps its turn on the clone, so no other modpack task of the
+// server copies or makes the same restart meanwhile. It returns what to add to
+// the run's output.
+func (s *Scheduler) makeOwedModpackRestart(ctx context.Context, server *storage.Server, task *storage.ScheduledTask, cfg ModpackUpdateTaskConfig) (string, error) {
+	if task.RestartOwedSince == nil || cfg.StageIntoBatch || cfg.RestartImmediately || cfg.MaintenanceWindowCron == "" ||
+		!s.isWithinMaintenanceWindow(cfg.MaintenanceWindowCron, time.Now()) {
+		return "", nil
+	}
+	leave := false
+	s.copyRestarts.Range(func(_, serverID any) bool {
+		leave = leave || serverID == server.ID
+		return true
+	})
+	current, err := s.store.GetServer(ctx, server.ID)
+	if leave || err == nil && !restartOwed(current, *task.RestartOwedSince) {
+		return "", nil
+	}
+	var tasks []*storage.ScheduledTask
+	if err == nil {
+		tasks, err = s.store.ListScheduledTasks(ctx, server.ID)
+	}
+	if err != nil {
+		s.log.Warn("ModpackTask %s: the restart that was put off is not made in this run: %v", task.Name, err)
+		return "", nil
+	}
+	for _, other := range tasks {
+		// A task that runs once stays enabled after it. One that ran before the copy
+		// restarts nothing more.
+		over := other.Schedule == storage.ScheduleTypeOnce && other.NextRun == nil && other.LastRun != nil && other.LastRun.Before(*task.RestartOwedSince)
+		if other.TaskType == storage.TaskTypeRestart && other.Status == storage.TaskStatusEnabled && !over {
+			return "", nil
+		}
+	}
+	countdown := cfg.GracefulCountdownSeconds
+	if countdown <= 0 && cfg.GracefulRestart {
+		countdown = 10
+	}
+	if countdown > 0 {
+		if err := s.warnBeforeRestart(ctx, current, countdown); err != nil {
+			return "", fmt.Errorf("the restart that an earlier run put off: %w", err)
+		}
+	}
+	out, err := s.restartServer(ctx, current, task.RestartOwedSince)
+	switch {
+	case errors.Is(err, docker.ErrTransitionInFlight), errors.Is(err, storage.ErrServerOperationActive):
+		return "\nThe restart that was put off stays owed: " + err.Error(), nil
+	case err != nil:
+		return "", fmt.Errorf("the restart that an earlier run put off: %w", err)
+	}
+	return "\nThe restart that was put off: " + out, nil
+}
+
+// restartOwed reports whether a server runs and has not started since the end of
+// a copy whose restart was put off.
+func restartOwed(server *storage.Server, since time.Time) bool {
+	return server.Status == storage.StatusRunning && (server.LastStarted == nil || !server.LastStarted.After(since))
 }
 
 // serverWorldRoot is the controller-side directory for a server's files.
@@ -2717,10 +2858,11 @@ func (s *Scheduler) serverWorldRoot(ctx context.Context, server *storage.Server)
 // syncModpackFiles copies a modpack tree into the world root on the node's
 // storage. It holds the lifecycle transition for the copy and releases it
 // before returning, so a following restart can claim that transition itself.
-func (s *Scheduler) syncModpackFiles(ctx context.Context, server *storage.Server, srcDir, destRoot string) (string, error) {
+// It returns when the copy ended, taken while no start of the server can begin.
+func (s *Scheduler) syncModpackFiles(ctx context.Context, server *storage.Server, srcDir, destRoot string) (string, time.Time, error) {
 	transition, err := docker.TryBeginServerTransition(server.ID)
 	if err != nil {
-		return "", fmt.Errorf("modpack sync refused while another lifecycle operation owns the server: %w", err)
+		return "", time.Time{}, fmt.Errorf("modpack sync refused while another lifecycle operation owns the server: %w", err)
 	}
 	defer transition.Release()
 
@@ -2738,11 +2880,11 @@ func (s *Scheduler) syncModpackFiles(ctx context.Context, server *storage.Server
 		if cpOut, cpErr := cmdCp.CombinedOutput(); cpErr != nil {
 			excludes := []string{".git", ".carbon-panel_modpack_git", ".carbon-panel_modpack_staged", ".carbon-panel_snapshots"}
 			if goErr := copyDirExcluding(srcDir, destRoot, excludes); goErr != nil {
-				return string(out) + "\n" + string(cpOut), fmt.Errorf("failed to copy modpack files: %w", goErr)
+				return string(out) + "\n" + string(cpOut), time.Time{}, fmt.Errorf("failed to copy modpack files: %w", goErr)
 			}
 		}
 	}
-	return "", nil
+	return "", time.Now(), nil
 }
 
 // isWithinMaintenanceWindow checks if the given time falls within a 30-minute window of the cron schedule
@@ -2758,6 +2900,15 @@ func (s *Scheduler) isWithinMaintenanceWindow(cronExpr string, now time.Time) bo
 
 // executeGracefulRestart notifies in-game players, saves world data, and restarts the server
 func (s *Scheduler) executeGracefulRestart(ctx context.Context, server *storage.Server, task *storage.ScheduledTask, countdownSeconds int) (string, error) {
+	if err := s.warnBeforeRestart(ctx, server, countdownSeconds); err != nil {
+		return "", err
+	}
+	return s.executeRestartTask(ctx, server, task)
+}
+
+// warnBeforeRestart counts down to a restart for the players and saves the world.
+// It holds nothing, so the server can be stopped or started meanwhile.
+func (s *Scheduler) warnBeforeRestart(ctx context.Context, server *storage.Server, countdownSeconds int) error {
 	if countdownSeconds < 1 {
 		countdownSeconds = 1
 	}
@@ -2775,14 +2926,13 @@ func (s *Scheduler) executeGracefulRestart(ctx context.Context, server *storage.
 			}
 			select {
 			case <-ctx.Done():
-				return "", ctx.Err()
+				return ctx.Err()
 			case <-time.After(1 * time.Second):
 				remaining--
 			}
 		}
 	}
-
-	return s.executeRestartTask(ctx, server, task)
+	return nil
 }
 
 // ChunkyPregenTaskConfig represents configuration for Chunky radius pre-generation tasks

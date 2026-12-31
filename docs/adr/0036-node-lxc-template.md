@@ -61,14 +61,18 @@ assumed from a template alone.
    identity key; they are distinct from provisioning artifacts. Upgrade uses two
    staged slots and activates only a fully verified candidate; rollback switches
    only to a verified previous slot.
-6. **No live host provisioning, global host configuration change, registry push
-   or release** is part of this decision. Runtime behavior is qualified only by
-   disposable offline fixtures. Upstream pins and the full signed archive bytes
-   are independently verified, but neither is boot evidence. Real guest boot is
-   externally blocked on this host (no `/dev/kvm`, no LXC tooling; the owned WSL
-   2 distribution has neither and installing would require elevation and host
-   configuration). Live clean import/boot evidence is a
-   later milestone and is required before any format is advertised.
+6. Build and verification run offline. Live qualification requires a separately
+   authorized disposable fixture. A verified input or output archive is artifact
+   evidence. A native import, boot, managed enrollment and private nested runtime
+   each require their own evidence before support is advertised.
+7. Native AMD64 Proxmox imports use a separate **v2 archive format**. The builder
+   preserves upstream tar records byte-for-byte, removes the exact eight static
+   character device entries refused during unprivileged `pct` import, and appends
+   only the current managed agent and installer executables. The signed manifest
+   binds the upstream and derived archives, SBOM, tool digests and recorded source
+   revision. The original v1 directory format remains available to its readers.
+   The v2 template ships without a preconfigured daemon, enabled Carbon service
+   or guest identity. Operators use the shared installer after first boot.
 
 ## Consequences
 

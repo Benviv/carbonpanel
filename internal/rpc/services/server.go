@@ -42,6 +42,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/internal/scheduler"
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
+	"github.com/athNdev/carbon-panel/internal/snapshot"
 	"github.com/athNdev/carbon-panel/internal/staging"
 	"github.com/athNdev/carbon-panel/pkg/download"
 	"github.com/athNdev/carbon-panel/pkg/files"
@@ -3251,17 +3252,9 @@ func (s *ServerService) removeServerSnapshots(ctx context.Context, serverID stri
 		return
 	}
 	for _, snap := range snaps {
-		// An empty path names no archive, and its checksum path would be a
-		// file in the working directory.
-		if snap.FilePath != "" {
-			rmErr := os.Remove(snap.FilePath)
-			if rmErr == nil || errors.Is(rmErr, os.ErrNotExist) {
-				rmErr = os.Remove(snap.FilePath + ".sha256")
-			}
-			if rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				s.log.Error("Failed to remove the files of snapshot %s of deleted server %s; its record is kept: %v", snap.ID, serverID, rmErr)
-				continue
-			}
+		if rmErr := snapshot.RemoveFiles(snap.FilePath); rmErr != nil {
+			s.log.Error("Failed to remove the files of snapshot %s of deleted server %s; its record is kept: %v", snap.ID, serverID, rmErr)
+			continue
 		}
 		if err := s.store.DeleteSnapshot(ctx, snap.ID); err != nil {
 			s.log.Error("Failed to remove the record of snapshot %s of deleted server %s: %v", snap.ID, serverID, err)
@@ -4249,6 +4242,13 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 	defer release()
 	if err := s.checkServerStartCapacity(ctx, server); err != nil {
 		return nil, err
+	}
+
+	// This RPC stops and starts the container separately for its interactive
+	// stop window. Check the mount before publishing or stopping anything.
+	if err := dockerCli.VerifySharedStorage(); err != nil {
+		transition.ReleaseQuiet()
+		return nil, connect.NewError(connect.CodeUnavailable, err)
 	}
 
 	// Apply any staged config changes marked for restart. A future time or idle
@@ -5276,6 +5276,9 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 	// Verify target node connectivity
 	if s.pool != nil {
 		online, pingErr := s.pool.PingNode(ctx, targetNodeID)
+		if errors.Is(pingErr, docker.ErrDaemonIdentity) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("target Docker daemon identity changed; reconcile the node before retrying migration"))
+		}
 		if (!online || pingErr != nil) && !force {
 			return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("target node daemon is unreachable: %v", pingErr))
 		}
@@ -5307,15 +5310,6 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 		}
 	}
 
-	// Check if server is currently running
-	var isRunning bool
-	if server.ContainerID != "" && sourceDockerCli != nil {
-		status, err := sourceDockerCli.GetContainerStatus(ctx, server.ContainerID)
-		if err == nil && (status == storage.StatusRunning || status == storage.StatusStarting) {
-			isRunning = true
-		}
-	}
-
 	// One durable operation per server (OSS-229): the journal's active lock
 	// refuses concurrent lifecycle mutations of the same world, and the
 	// transition lease serializes in-process callers (OSS-230).
@@ -5325,19 +5319,66 @@ func (s *ServerService) MigrateServer(ctx context.Context, req *connect.Request[
 	}
 	defer transition.Release()
 
+	// The checks above can take a while. Now that no other lifecycle operation
+	// can change the server, read it again and work with that.
+	checkedMemory := server.Memory
+	if server, err = s.store.GetServer(ctx, serverID); err != nil {
+		return nil, rowReadError(ctx, s.log, err, "server", fmt.Sprintf("server %s not found", serverID))
+	}
+	if server.NodeID != sourceNodeID || server.Memory != checkedMemory {
+		return nil, connect.NewError(connect.CodeAborted, errors.New("the server's node or memory changed while the migration was being checked; try again"))
+	}
+
+	// The world may be copied only after its source runtime is known. A
+	// container confirmed missing has no writer and needs no later cleanup.
+	oldContainerID := server.ContainerID
+	var isRunning bool
+	if oldContainerID != "" && sourceDockerCli != nil {
+		status, err := sourceDockerCli.GetContainerStatus(ctx, oldContainerID)
+		switch {
+		case errdefs.IsNotFound(err):
+			oldContainerID = ""
+		case ctx.Err() != nil:
+			return nil, migrationResponseError(ctx.Err())
+		case err != nil || status == storage.StatusError:
+			s.log.Warn("Cannot determine migration source state for server %s: status=%s err=%v", serverID, status, err)
+			return nil, connect.NewError(connect.CodeUnavailable, errors.New("cannot verify the source container state; retry when the source node responds"))
+		case status == storage.StatusPaused:
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("resume or stop the paused source server before migrating"))
+		default:
+			isRunning = status == storage.StatusRunning || status == storage.StatusStarting || status == storage.StatusUnhealthy
+		}
+	}
+
+	// A stopped or stale recorded ID does not rule out a different source
+	// container, including a retained container that can still write.
+	if sourceDockerCli != nil {
+		verifyErr := sourceDockerCli.VerifyMigrationSourceContainer(ctx, serverID, oldContainerID)
+		switch {
+		case ctx.Err() != nil:
+			return nil, migrationResponseError(ctx.Err())
+		case errors.Is(verifyErr, docker.ErrMigrationSourceIdentity):
+			return nil, connect.NewError(connect.CodeAborted, errors.New("a source container was found outside the recorded identity; retry after the server is reconciled"))
+		case verifyErr != nil:
+			s.log.Warn("Cannot verify the migration source container for server %s: %v", serverID, verifyErr)
+			return nil, connect.NewError(connect.CodeUnavailable, errors.New("cannot verify the source container state; retry when the source node responds"))
+		}
+	}
+
 	// Resolve the world transfer paths before touching anything, so a world
 	// that cannot be transferred aborts with the source fully intact.
-	srcRoot, dstRoot, rootErr := s.migrationWorldRoots(ctx, server, targetNode)
+	srcRoot, _, rootErr := s.migrationWorldRoots(ctx, server, targetNode)
 	if rootErr != nil {
 		return nil, migrationResponseError(rootErr)
 	}
 
-	oldContainerID := server.ContainerID
+	// The durable journal claims the world before transfer or container changes.
 	var migrateResp *v1.MigrateServerResponse
-	migrateErr := s.runJournaledMutation(ctx, server, "migrate", requestID, func() error {
-		var mErr error
-		migrateResp, mErr = s.migrateServerNow(ctx, server, targetNode, sourceDockerCli, targetDockerCli, srcRoot, dstRoot, isRunning, oldContainerID, startTime)
-		return mErr
+	payload := migrationPayloadDigest(targetNodeID, force)
+	_, migrateErr := operation.RunJournaledOutcome(ctx, s.store, s.log, server, "migrate", requestID, payload, func(opCtx context.Context) (bool, error) {
+		var err error
+		migrateResp, err = s.migrateServerNow(opCtx, server, targetNode, sourceDockerCli, targetDockerCli, srcRoot, isRunning, oldContainerID, startTime)
+		return errors.Is(err, errMigrationNeedsReconciliation), err
 	})
 	if migrateErr != nil {
 		return nil, migrationResponseError(migrateErr)

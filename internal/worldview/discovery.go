@@ -56,6 +56,9 @@ type InstalledRenderer struct {
 	// installs are always pinned.
 	LegacyTag          bool
 	ProvenanceVerified bool
+	// ManagedMapEvents requires the seeded, pinned standalone CLI and its
+	// verified runtime command. External and adopted renderers keep polling.
+	ManagedMapEvents bool
 
 	// BaseURL is the private renderer location on the owned node-local network,
 	// e.g. http://carbon-panel-module-<module-id>:8100. It is constructed from

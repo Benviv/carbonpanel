@@ -18,9 +18,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athNdev/carbon-panel/internal/docker"
 	storage "github.com/athNdev/carbon-panel/internal/db"
-	"github.com/athNdev/carbon-panel/internal/hostmount"
+	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 )
 
@@ -30,14 +29,14 @@ import (
 func fixtureWorld(t *testing.T, root, level string) {
 	t.Helper()
 	files := map[string]string{
-		level + "/level.dat":                                  "level-binary-sentinel",
-		level + "/region/r.0.0.mca":                           "overworld-region-sentinel",
-		level + "/DIM-1/region/r.0.0.mca":                     "nether-region-sentinel",
-		level + "/DIM1/region/r.0.0.mca":                      "end-region-sentinel",
-		level + "/dimensions/custom/space/region/r.0.0.mca":   "custom-dimension-sentinel",
-		level + "/datapacks/my-pack.zip":                      "datapack-sentinel",
-		"server.properties":                                   "level-name=" + level + "\n",
-		"world_db/carbonpanel.db":                             "sqlite-sentinel",
+		level + "/level.dat":                                "level-binary-sentinel",
+		level + "/region/r.0.0.mca":                         "overworld-region-sentinel",
+		level + "/DIM-1/region/r.0.0.mca":                   "nether-region-sentinel",
+		level + "/DIM1/region/r.0.0.mca":                    "end-region-sentinel",
+		level + "/dimensions/custom/space/region/r.0.0.mca": "custom-dimension-sentinel",
+		level + "/datapacks/my-pack.zip":                    "datapack-sentinel",
+		"server.properties":                                 "level-name=" + level + "\n",
+		"world_db/carbonpanel.db":                           "sqlite-sentinel",
 	}
 	for rel, content := range files {
 		full := filepath.Join(root, filepath.FromSlash(rel))
@@ -107,8 +106,8 @@ func assertSameSnapshot(t *testing.T, before, after map[string]string) {
 
 func managedFactsFixture() ManagedWorldFacts {
 	return ManagedWorldFacts{Level: "actual_world", Dimensions: []ManagedDimension{
-		{MapID: "actual_world", WorldPath: "/app/world", Dimension: "minecraft:overworld"},
-		{MapID: "actual_world_nether", WorldPath: "/app/world/DIM-1", Dimension: "minecraft:the_nether"},
+		{MapID: "actual_world", Dimension: "minecraft:overworld"},
+		{MapID: "actual_world_nether", Dimension: "minecraft:the_nether"},
 	}}
 }
 
@@ -128,7 +127,7 @@ func TestManagedVolumesIncludesWritableBlueMapResourceCache(t *testing.T) {
 	if err := json.Unmarshal([]byte(rawVols), &vols); err != nil {
 		t.Fatal(err)
 	}
-	data := strings.TrimRight(strings.ReplaceAll(hostmount.Translate(dataRoot), `\`, "/"), "/")
+	data := strings.TrimRight(strings.ReplaceAll(dataRoot, `\`, "/"), "/")
 
 	var world, resources *docker.ModuleVolumeMount
 	for i := range vols {
@@ -191,7 +190,7 @@ func TestManagedRendererInstallPreservesWorldDataFixture(t *testing.T) {
 	for _, v := range vols {
 		if v.Target == "/app/world" {
 			worldReadOnly = v.ReadOnly
-			wantSource := strings.TrimRight(strings.ReplaceAll(hostmount.Translate(filepath.Join(dataRoot, level)), `\`, "/"), "/")
+			wantSource := strings.TrimRight(strings.ReplaceAll(filepath.Join(dataRoot, level), `\`, "/"), "/")
 			if filepath.ToSlash(v.Source) != wantSource {
 				t.Fatalf("world bind source = %q, want %q", v.Source, wantSource)
 			}
@@ -205,7 +204,7 @@ func TestManagedRendererInstallPreservesWorldDataFixture(t *testing.T) {
 	// relative to its working directory. The module root is read-only, so the
 	// managed volume set must provide that writable directory from the panel
 	// module tree.
-	data := strings.TrimRight(strings.ReplaceAll(hostmount.Translate(dataRoot), `\`, "/"), "/")
+	data := strings.TrimRight(strings.ReplaceAll(dataRoot, `\`, "/"), "/")
 	wantResources := data + "/modules/bluemap/resources"
 	var resourcesFound bool
 	for _, v := range vols {
@@ -237,11 +236,60 @@ func TestManagedRendererInstallPreservesWorldDataFixture(t *testing.T) {
 	_ = stager.Close()
 	assertSameSnapshot(t, before, fixtureSnapshot(t, dataRoot))
 
+	for mapID, dimension := range map[string]string{
+		level:             "minecraft:overworld",
+		level + "_nether": "minecraft:the_nether",
+		level + "_end":    "minecraft:the_end",
+		"custom_space":    "custom:space",
+	} {
+		file := filepath.Join(dataRoot, "modules", "bluemap", "config", "maps", mapID+".conf")
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "world: \"/app/world\"\ndimension: \"" + dimension + "\"\n"; !strings.Contains(string(raw), want) {
+			t.Errorf("%s does not pair the save root with %s: %s", mapID, dimension, raw)
+		}
+	}
+
 	core := filepath.Join(dataRoot, "modules", "bluemap", "config", "core.conf")
 	if raw, err := os.ReadFile(core); err != nil || !strings.Contains(string(raw), managedConfigMarker) {
 		t.Fatalf("managed config was not committed: %q %v", raw, err)
 	}
 	t.Logf("MEASURED adapter-install fixture: %d persistent files byte-identical, world bind read-only, config committed", len(before))
+}
+
+func TestManagedConfigPreservesLegacyDimensionConfig(t *testing.T) {
+	dataRoot := t.TempDir()
+	const level = "actual_world"
+	fixtureWorld(t, dataRoot, level)
+	server := &storage.Server{ID: "srv-a", DataPath: dataRoot}
+	resolver := nodestorage.NewResolver(nil)
+	node := nodestorage.LocalNode()
+	ctx := context.Background()
+
+	legacy := managedConfigMarker + "\n# Level actual_world.\n" +
+		"id: \"actual_world_nether\"\nname: \"actual_world_nether\"\n" +
+		"world: \"/app/world/DIM-1\"\ndimension: \"minecraft:the_nether\"\nstorage: file\n"
+	file := filepath.Join(dataRoot, "modules", "bluemap", "config", "maps", level+"_nether.conf")
+	writeFixture(t, file, legacy)
+	facts, err := InspectManagedWorld(ctx, resolver, node, server, level)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stager, err := StageManagedConfig(ctx, resolver, node, server, facts)
+	if stager != nil {
+		if err := stager.Cleanup(); err != nil {
+			t.Fatal(err)
+		}
+		_ = stager.Close()
+	}
+	if !errors.Is(err, ErrManagedConfigExists) {
+		t.Fatalf("existing managed config should require explicit reuse or repair: %v", err)
+	}
+	if raw, err := os.ReadFile(file); err != nil || string(raw) != legacy {
+		t.Fatalf("existing managed config was changed: %q, %v", raw, err)
+	}
 }
 
 // TestManagedRendererAbortAndRemovePreserveWorldDataFixture covers both an

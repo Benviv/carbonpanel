@@ -871,6 +871,157 @@ def cmd_verify_signed_archive(args: argparse.Namespace) -> int:
     return rc
 
 
+def proxmox_source(prov: dict[str, Any]) -> dict[str, str]:
+    pin = next(image for image in prov["images"] if image.get("arch") == "amd64")
+    return {"image_url": pin["image_url"], "sha256": pin["expected_sha256"],
+            "lxd_metadata_url": pin["lxd_metadata_url"], "lxd_metadata_sha256": pin["lxd_metadata_sha256"],
+            "signing_key_fingerprint": pin["signing_key_fingerprint"].upper()}
+
+
+def managed_binary_revision(path: Path, tool: str) -> str:
+    proc = subprocess.run(["go", "version", "-m", "-json", str(path)],
+                          capture_output=True, text=True, check=True)
+    info = json.loads(proc.stdout)
+    settings = {item["Key"]: item["Value"] for item in info["Settings"]}
+    revision = settings.get("vcs.revision", "")
+    if (info["Path"] != f"github.com/athNdev/carbon-panel/cmd/{tool}"
+            or settings.get("GOOS") != "linux" or settings.get("GOARCH") != "amd64"
+            or settings.get("CGO_ENABLED") != "0" or settings.get("vcs.modified") != "false"
+            or not re.fullmatch(r"[0-9a-f]{40}", revision)):
+        raise ValueError(f"{tool} must be an unchanged Linux/AMD64 Carbon build with VCS metadata and CGO disabled")
+    return revision
+
+
+def verify_proxmox_template(root: Path, key: Path, source: dict[str, str], version: str) -> dict[str, Any]:
+    import proxmox_template as pve
+
+    manifest_path = root / "manifest.json"
+    if not openssl_verify(key, manifest_path, root / "manifest.sig"):
+        raise ValueError("the Proxmox manifest operator signature did not verify")
+    manifest = read_json(manifest_path)
+    if (not isinstance(manifest, dict) or not VERSION_RE.fullmatch(version)
+            or manifest.get("schema") != pve.SCHEMA or manifest.get("artifact_version") != version
+            or manifest.get("platform") != "amd64" or manifest.get("upstream") != source
+            or manifest.get("omitted_static_devices") != pve.OMITTED_DEVICES
+            or not re.fullmatch(r"[0-9a-f]{40}", manifest.get("managed_source_commit", ""))):
+        raise ValueError("unexpected Proxmox template version, platform or provenance")
+    archive = root / pve.ARCHIVE
+    if sha256_file(archive) != manifest.get("archive_sha256"):
+        raise ValueError("the Proxmox archive SHA-256 does not match the signed manifest")
+    if sha256_file(root / "sbom.cdx.json") != manifest.get("sbom_sha256"):
+        raise ValueError("the Proxmox SBOM SHA-256 does not match the signed manifest")
+    layout = pve.inspect_archive(archive, upstream=False)
+    if (layout.tool_digests != manifest.get("managed_executables")
+            or len(layout.kinds) != manifest.get("retained_upstream_entries", 0) + len(pve.TOOLS)):
+        raise ValueError("archive entries or managed tool digests differ from the signed manifest")
+    return manifest
+
+
+def cmd_build_proxmox_template(args: argparse.Namespace) -> int:
+    # The runtime artifact gate loads the v1 inspector by file path, without
+    # loading sibling modules. Native archive assembly is a separate command.
+    import proxmox_template as pve
+
+    if not VERSION_RE.fullmatch(args.version):
+        return refuse("INVALID_VERSION", "version must be runtime-vMAJOR.MINOR.PATCH")
+    out = Path(args.out_dir)
+    if out.exists() or out.is_symlink():
+        return refuse("OUTPUT_EXISTS", "choose a fresh directory for the Proxmox template")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # Keep GPG's Unix socket path short, including on Windows, while staging
+    # the output alongside its destination for the final rename.
+    with (tempfile.TemporaryDirectory(prefix="cp-pve-") as upstream,
+          tempfile.TemporaryDirectory(prefix=".cp-proxmox-", dir=out.parent) as directory):
+        work = Path(directory)
+        bundle = work / "bundle"
+        bundle.mkdir()
+        prov = work / "provenance.json"
+        shutil.copyfile(args.provenance, prov)
+        try:
+            source = proxmox_source(read_json(prov))
+            root_name = _url_basename(source["image_url"])
+            meta_name = _url_basename(source["lxd_metadata_url"])
+            inputs = Path(upstream)
+            for name in (root_name, meta_name, "SHA256SUMS", "SHA256SUMS.gpg", "signing-key.asc"):
+                if name in ("", ".", "..") or Path(name).name != name:
+                    raise ValueError("invalid staged Canonical archive name")
+                shutil.copyfile(Path(args.signed_archive_dir) / name, inputs / name)
+            rc, evidence = _verify_signed_archive_result(prov, "amd64", inputs, False)
+            if rc:
+                emit(evidence)
+                return rc
+
+            binaries = {}
+            revisions = set()
+            for tool in pve.TOOLS:
+                binary = work / tool
+                shutil.copyfile(Path(args.node_bin_dir) / tool, binary)
+                revisions.add(managed_binary_revision(binary, tool))
+                binaries[tool] = binary
+            if len(revisions) != 1:
+                raise ValueError("the Carbon binaries must come from the same clean source revision")
+            revision = revisions.pop()
+            base_tar = inputs / root_name
+            base_layout = pve.inspect_archive(base_tar, upstream=True)
+            archive = bundle / pve.ARCHIVE
+            pve.write_archive(base_tar, archive, base_layout, binaries)
+            digests = {path: sha256_file(binaries[tool]) for tool, path in pve.TOOLS.items()}
+            archive_digest = sha256_file(archive)
+            sbom = bundle / "sbom.cdx.json"
+            write_json(sbom, {
+                "bomFormat": "CycloneDX", "specVersion": SBOM_SPEC, "version": 1,
+                "metadata": {"component": {"type": "operating-system", "name": "Carbon Proxmox template",
+                                          "version": args.version,
+                                          "hashes": [{"alg": "SHA-256", "content": archive_digest}]}},
+                "components": [
+                    {"type": "operating-system", "name": "Ubuntu 24.04 cloud rootfs",
+                     "version": "24.04",
+                     "purl": "pkg:generic/ubuntu-cloud-rootfs@24.04?arch=amd64",
+                     "licenses": [{"license": {"name": "NOASSERTION"}}],
+                     "hashes": [{"alg": "SHA-256", "content": source["sha256"]}]},
+                    *[{"type": "application", "name": tool, "purl": f"pkg:generic/{tool}@{revision}",
+                       "version": revision, "licenses": [{"license": {"id": "MPL-2.0"}}],
+                       "hashes": [{"alg": "SHA-256", "content": digests[path]}]}
+                      for tool, path in pve.TOOLS.items()],
+                ],
+            })
+            manifest = bundle / "manifest.json"
+            write_json(manifest, {
+                "schema": pve.SCHEMA, "artifact_version": args.version, "platform": "amd64", "upstream": source,
+                "archive_sha256": archive_digest, "sbom_sha256": sha256_file(sbom),
+                "omitted_static_devices": pve.OMITTED_DEVICES,
+                "retained_upstream_entries": len(base_layout.kinds) - len(pve.DEVICES),
+                "managed_source_commit": revision, "managed_executables": digests,
+            })
+            sig = bundle / "manifest.sig"
+            problem = openssl_sign(Path(args.sign_key), manifest, sig)
+            if problem:
+                return refuse("SIGNING_FAILED", problem)
+            verify_proxmox_template(bundle, Path(args.public_key), source, args.version)
+            write_text(bundle / "SHA256SUMS", "".join(
+                f"{sha256_file(bundle / name)}  {name}\n"
+                for name in (pve.ARCHIVE, "manifest.json", "manifest.sig", "sbom.cdx.json")
+            ))
+            bundle.rename(out)
+        except (ValueError, OSError, tarfile.TarError, TypeError, KeyError, StopIteration, subprocess.CalledProcessError) as exc:
+            return refuse("PROXMOX_TEMPLATE_REFUSED", str(exc))
+    return ok(schema=pve.SCHEMA, platform="amd64", version=args.version,
+              archive_sha256=archive_digest, managed_source_commit=revision,
+              archive=str(out / pve.ARCHIVE))
+
+
+def cmd_verify_proxmox_template(args: argparse.Namespace) -> int:
+    import proxmox_template as pve
+
+    try:
+        pin = proxmox_source(read_json(Path(args.provenance)))
+        manifest = verify_proxmox_template(Path(args.artifact_dir), Path(args.public_key), pin, args.expect_version)
+    except (ValueError, OSError, tarfile.TarError, TypeError, KeyError, StopIteration) as exc:
+        return refuse("PROXMOX_TEMPLATE_REFUSED", str(exc))
+    return ok(schema=pve.SCHEMA, platform="amd64", version=manifest["artifact_version"],
+              archive_sha256=manifest["archive_sha256"], archive=str(Path(args.artifact_dir) / pve.ARCHIVE))
+
+
 # --------------------------------------------------------------------------- #
 # build
 # --------------------------------------------------------------------------- #
@@ -1531,6 +1682,23 @@ def build_parser() -> argparse.ArgumentParser:
     sa.add_argument("--fetch", action="store_true",
                     help="direct-GET the pinned artifacts into --work-dir; otherwise verify files already staged there")
     sa.set_defaults(func=cmd_verify_signed_archive)
+
+    pb = sub.add_parser("build-proxmox-template", help="assemble a signed native AMD64 Proxmox template offline")
+    pb.add_argument("--provenance", default=str(Path(__file__).parent / "config" / "provenance.json"))
+    pb.add_argument("--signed-archive-dir", required=True)
+    pb.add_argument("--node-bin-dir", required=True)
+    pb.add_argument("--out-dir", required=True)
+    pb.add_argument("--version", required=True)
+    pb.add_argument("--sign-key", required=True)
+    pb.add_argument("--public-key", required=True)
+    pb.set_defaults(func=cmd_build_proxmox_template)
+
+    pv = sub.add_parser("verify-proxmox-template", help="verify the signed native archive before import")
+    pv.add_argument("--provenance", default=str(Path(__file__).parent / "config" / "provenance.json"))
+    pv.add_argument("--artifact-dir", required=True)
+    pv.add_argument("--public-key", required=True)
+    pv.add_argument("--expect-version", required=True)
+    pv.set_defaults(func=cmd_verify_proxmox_template)
 
     bq = sub.add_parser("boot-qualify", help="verify signed archive and report Proxmox readiness (read-only)")
     bq.add_argument("--provenance", default=str(Path(__file__).parent / "config" / "provenance.json"))

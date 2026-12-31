@@ -14,6 +14,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 )
@@ -31,6 +32,7 @@ func TestFileServiceListFilesUsesMappedNodeStorage(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(mapped, "world"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	testmount.Mark(t, mount, "remote-1")
 	if err := os.WriteFile(filepath.Join(mapped, "server.properties"), []byte("motd=hi"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -123,6 +125,7 @@ func TestGetFileReadsTheMappedRootWhenTheControllerCopyIsASymlink(t *testing.T) 
 	if err := store.CreateNode(ctx, &db.Node{ID: "remote-1", Name: "remote-1", Host: "tcp://10.0.0.5:2375", Enabled: true, StorageRoot: mount}); err != nil {
 		t.Fatal(err)
 	}
+	testmount.Mark(t, mount, "remote-1")
 	server := &db.Server{ID: "srv-get", Name: "srv-get", DataPath: controller, NodeID: "remote-1"}
 	if err := store.CreateServer(ctx, server); err != nil {
 		t.Fatal(err)
@@ -199,6 +202,7 @@ func TestServerLatestLogReadsTheMappedRoot(t *testing.T) {
 	if err := os.MkdirAll(mount, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	testmount.Mark(t, filepath.Join(dir, "mount"), "remote-log")
 	if err := os.WriteFile(filepath.Join(mount, "latest.log"), []byte("from-mount"), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -36,11 +36,14 @@ already had a hand-written guard against exactly this
   keep the path unchanged. Remote nodes without a storage root keep the typed
   refusal — a controller-local path is never silently mistaken for the node's
   data.
-- `EnsureDataRoot` additionally creates the mapped server directory when
-  missing (so restore can target a fresh directory) but requires the
-  controller-side storage root itself to pre-exist: creating it could hide a
-  missing mount and silently store server data on the controller's local
-  disk.
+- Before mapping or opening shared storage, the controller verifies that the
+  export lists the configured node ID in the regular
+  `.carbonpanel-shared-storage` file. A pre-existing controller directory on
+  its own cannot distinguish a mounted export from an unmounted fallback.
+  `EnsureDataRoot` creates a missing server directory using the same open
+  storage root that passed the identity check. The operator places the
+  marker on the verified export, as described in the
+  [server lifecycle runbook](../runbook-server-operations.md#verify-a-remote-shared-storage-mount).
 - `NodePath` provides the node-side view for the compute plane: Docker bind
   sources under a server data root map to the node-side storage root, so
   containers on that node bind its own layout.

@@ -497,6 +497,40 @@ explains how to verify the original durable intent and recover separate
 readback evidence. The first legacy migration still requires separate
 qualification and an operator-provided seed.
 
+### Retain an acknowledged checkpoint as evidence
+
+Use **Retain acknowledged public demo checkpoint** on `main` when the original
+acknowledged Workers promotion record still exists and that exact version is
+serving the public demo. This legacy seed procedure requires completed,
+first-attempt producers whose GitHub event heads and verified artifact sources
+both match the served SHA.
+
+A maintainer must separately authorize provisioning
+`PUBLIC_DEMO_WORKERS_READ_TOKEN` with Workers Scripts Read for the configured
+Cloudflare account and putting the byte-preserving base64 of the original
+`promotion-record.json` in the `PUBLIC_DEMO_ACKNOWLEDGED_RECOVERY_RECORD` secret
+in the protected `public-demo` environment. Hash the raw record bytes before
+encoding. Keep both values in the protected environment.
+
+Review the first-attempt dispatch in `public-demo` against these inputs:
+
+| Input | Evidence |
+| --- | --- |
+| `source_sha` | Full commit of the currently served demo |
+| `package_run_id` and `package_artifact_id` | First-attempt packaging run at the served SHA, with a successful packaging job and its exact, unexpired archive |
+| `channel_run_id` and `channel_artifact_id` | Successful first-attempt historical Nightly CD at the served SHA and its exact, unexpired channel receipt |
+| `promotion_record_sha256` | `sha256:<hex>` of the original acknowledged record |
+
+The workflow checks main CI and artifact provenance, validates the original
+archive and acknowledgement, and reads the active Worker deployment and public
+identity and bytes. Only a passing run uploads the four unchanged checkpoint
+files as `public-demo-last-good-<sha>` and logs the observed deployment and
+digests. Its Cloudflare calls use GET. The workflow changes no traffic or
+rollout configuration. Routine discovery continues to use approved rollout
+runs. Review the recovery run and its immutable artifact ID before separately
+approving a pin in `PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID`. The pin supplies the
+rollback checkpoint to a later preflight.
+
 ```sh
 CARBONPANEL_BUILD_PROFILE=demo CARBONPANEL_DEMO_SOURCE=<full-sha> \
   APP_VERSION=public-demo-local bash scripts/web-demo-build.sh

@@ -18,6 +18,7 @@ import (
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 	"github.com/athNdev/carbon-panel/internal/operation"
 	"github.com/athNdev/carbon-panel/internal/staging"
 	"github.com/athNdev/carbon-panel/pkg/logger"
@@ -70,6 +71,7 @@ func TestRecoverInterruptedPublicationsUsesServerNodeObserver(t *testing.T) {
 	require.NoError(t, store.CreateServer(ctx, server))
 
 	// Shared storage keeps the data tree reachable while the daemon is remote.
+	testmount.Mark(t, filepath.Dir(server.DataPath), "remote-node")
 	require.NoError(t, store.CreateNode(ctx, &storage.Node{
 		ID: "remote-node", Name: "remote", IsLocal: false, Enabled: true,
 		Host: "tcp://remote.invalid:2375", StorageRoot: filepath.Dir(server.DataPath),

@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import release  # noqa: E402
+from validate_mcp_server_json import EXPECTED_NAME  # noqa: E402
 
 MCP_LABEL = "io.modelcontextprotocol.server.name"
 
@@ -74,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--digest", required=True)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--version", required=True)
-    parser.add_argument("--expected-name", default="io.github.athNdev/carbon-panel")
+    parser.add_argument("--expected-name", default=EXPECTED_NAME)
     args = parser.parse_args(argv)
     ok, reason, evidence = verify(
         args.image, args.digest, args.revision, args.version, args.expected_name

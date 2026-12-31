@@ -67,11 +67,13 @@
 - [Named egress classes](egress-class-policy.md) — Provider, webhook and archive outbound requests use class-specific policy objects; loopback is a test-only opt-in and remote saves are staged.
 - [Named egress classes — Choice + Alternatives](egress-class-policy-choice.md) — pkg/utils exposes three immutable EgressPolicy values, one per outbound
 - [Named egress classes — Consequence](egress-class-policy-consequence.md) — New outbound families must construct a named policy rather than pass a bare
+- [Native AMD64 Proxmox managed template format](proxmox-managed-template-format.md) — A signed archive preserves Canonical rootfs records and stages the two managed node tools for native unprivileged Proxmox import.
 - [Native map assets use scoped World View sessions](native-worldview-transport.md) — Native terrain uses the existing authenticated World View session with a server-validated world binding.
 - [Native terrain reads saved Java surfaces](native-terrain-core.md) — A module-free reader renders bounded Java Overworld, Nether and End tiles from saved heightmaps and block palettes.
 - [Nightly prior docs baseline after artifact expiry](nightly-prior-docs-baseline.md) — When the artifact of the last successful Pages deployment is no longer retained, the Nightly transaction rebuilds its prior docs from that deployment's commit and compares them with the live site.
 - [Node enrollment state](node-enrollment-state.md) — Preserve enrollment and revocation across controller restart with a signer-bound SQLite compare-and-swap.
 - [Node host numeric spellings](node-host-numeric-spellings.md) — validateNodeHost refuses non-canonical numeric hosts (hex, integer, shorthand, octal) before DNS, so the Docker node host policy gives the same answer on every platform resolver.
+- [Offsite upload attempts survive backup retention](offsite-upload-attempts.md) — A private upload attempt preserves uncertain S3 object identity outside the backup catalog.
 - [Overview server-edit field intent](server-edit-field-intent.md) — Overview classifies changed fields as immediately safe, schedulable runtime or stopped-only; footer and bar share one plan.
 - [Packwiz batch mutations report per-entry outcomes](packwiz-batch-entry-results.md) — BatchMods returns one result per requested slug; count is the number of successes, and per-entry failures stay visible on both transports.
 - [Per-instance routing joins the shared staged batch as a typed patch](routing-staging-adapter.md) — Routing hostname and listener changes use a presence-aware patch, a global hostname claim and proxy-domain authorization instead of a second schedule queue.

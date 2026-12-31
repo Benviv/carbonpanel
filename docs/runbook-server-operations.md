@@ -30,6 +30,30 @@ An **unknown** outcome with reason code `executing_stale` or
 blindly. Check the container and world on the node first, then use **Release
 lock** (or `-operations resolve`) if the lock still needs releasing.
 
+## Verify a remote shared storage mount
+
+Before upgrading a controller that uses remote shared storage, create a
+plain-text file named `.carbonpanel-shared-storage` at the source of each
+shared export. Put the immutable Panel node IDs for that export on separate
+lines. Use the ID values from the authenticated node inventory. If several
+nodes use an export, keep all of their IDs in the file.
+
+Set the controller storage root explicitly for a shared export, even if it
+uses the same path on the node and the controller. Create the file on the
+verified remote export and confirm the controller can read it through that
+root. A local folder left behind when a mount is absent must never receive
+an identity file.
+Keep the file readable by the controller and writable only by administrators
+who manage the export. The panel reads at most 64 KiB and expects a regular
+file. Local storage and nodes that use the dedicated remote storage worker
+do not require this file. For a read-only controller mount, create the file
+on the writable source export and confirm it is readable on the controller.
+
+If Panel reports that it cannot verify the mount, restore the correct export,
+then recheck the node ID and file permissions before retrying. Do not create
+a replacement server world or copy the identity file into the fallback
+directory. Schedule remounts with shared-storage operations paused.
+
 ## When a server stays locked
 
 If the panel restarts while a mutation is in progress, startup reads the

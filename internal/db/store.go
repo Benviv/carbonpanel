@@ -14,11 +14,13 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/athNdev/carbon-panel/internal/config"
+	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/athNdev/carbon-panel/pkg/utils"
 	"github.com/glebarez/sqlite"
@@ -258,7 +260,7 @@ func (s *Store) GetServerByContainerID(ctx context.Context, containerID string) 
 	err := s.db.WithContext(ctx).First(&server, "container_id = ?", containerID).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			return nil, fmt.Errorf("server not found")
+			return nil, ErrServerNotFound
 		}
 		return nil, err
 	}
@@ -318,6 +320,39 @@ func (s *Store) UpdateServerStatusReason(ctx context.Context, id string, reason 
 // possibly stale by the time the write happens).
 func (s *Store) UpdateServerFields(ctx context.Context, id string, fields map[string]interface{}) error {
 	return s.db.WithContext(ctx).Model(&Server{}).Where("id = ?", id).Updates(fields).Error
+}
+
+// MoveServerToNode puts a server and its port leases on moved.NodeID and saves
+// the container, status and start time of moved with it. It returns the row as
+// it is then: every other column keeps what was saved since the caller read it.
+//
+// A node that was deleted meanwhile is refused with ErrNodeNotFound. The update
+// holds that condition and the delete in DeleteNode holds the opposite one, so
+// they cannot both succeed. A local alias needs no node row.
+func (s *Store) MoveServerToNode(ctx context.Context, moved *Server) (*Server, error) {
+	var current *Server
+	err := s.Transaction(ctx, func(tx *Store) error {
+		row := tx.db.Model(&Server{}).Where("id = ?", moved.ID)
+		if !nodestorage.IsLegacyLocalNodeID(moved.NodeID) {
+			row = row.Where("EXISTS (SELECT 1 FROM nodes WHERE id = ?)", moved.NodeID)
+		}
+		res := row.Select("node_id", "container_id", "status", "status_reason", "last_started").Updates(moved)
+		if res.Error != nil {
+			return res.Error
+		}
+		var err error
+		if current, err = tx.GetServer(ctx, moved.ID); err != nil {
+			return err
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("%w: %s was deleted", ErrNodeNotFound, moved.NodeID)
+		}
+		if err := tx.MovePortLeases(ctx, moved.ID, moved.NodeID); err != nil {
+			return err
+		}
+		return tx.SyncServerConfigWithServer(ctx, current)
+	})
+	return current, err
 }
 
 func (s *Store) DeleteServer(ctx context.Context, id string) error {
@@ -1652,8 +1687,10 @@ func (s *Store) ListDueScheduledTasks(ctx context.Context, before time.Time) ([]
 	return tasks, err
 }
 
+// UpdateScheduledTask saves an edit of a task. It leaves restart_owed_since as it
+// is: a run writes that by itself, maybe after the caller read the task.
 func (s *Store) UpdateScheduledTask(ctx context.Context, task *ScheduledTask) error {
-	return s.db.WithContext(ctx).Save(task).Error
+	return s.db.WithContext(ctx).Omit("RestartOwedSince").Save(task).Error
 }
 
 // ErrModUpdateScheduleChanged indicates the scheduling state observed by a
@@ -1691,7 +1728,7 @@ func matchingTaskDefinition(tx *gorm.DB, task *ScheduledTask) *gorm.DB {
 // including non-config fields such as retry_delay. Policy-only changes preserve
 // scheduler deadlines.
 func (s *Store) UpdateModUpdatePolicy(ctx context.Context, previous, task *ScheduledTask, scheduleChanged bool) (bool, error) {
-	omit := []string{"ID", "Status", "CreatedAt", "LastRun"}
+	omit := []string{"ID", "Status", "CreatedAt", "LastRun", "RestartOwedSince"}
 	if !scheduleChanged {
 		omit = append(omit, "NextRun")
 	}
@@ -1769,6 +1806,12 @@ func (s *Store) UpdateTaskNextRun(ctx context.Context, taskID string, nextRun *t
 		updates["last_run"] = lastRun
 	}
 	return s.db.WithContext(ctx).Model(&ScheduledTask{}).Where("id = ?", taskID).Updates(updates).Error
+}
+
+// SetTaskRestartOwedSince records when the copy ended whose restart a modpack run of
+// the task put off.
+func (s *Store) SetTaskRestartOwedSince(ctx context.Context, taskID string, at time.Time) error {
+	return s.db.WithContext(ctx).Model(&ScheduledTask{}).Where("id = ?", taskID).Update("restart_owed_since", at).Error
 }
 
 // TaskExecution operations
@@ -1930,6 +1973,9 @@ func (s *Store) CreateNode(ctx context.Context, node *Node) error {
 // ErrNodeNotFound indicates that no node exists with the requested ID.
 var ErrNodeNotFound = errors.New("node not found")
 
+// ErrNodeUpdateConflict means a concurrent change replaced the node binding.
+var ErrNodeUpdateConflict = errors.New("node changed during update")
+
 func (s *Store) GetNode(ctx context.Context, id string) (*Node, error) {
 	var node Node
 	err := s.db.WithContext(ctx).First(&node, "id = ?", id).Error
@@ -1948,30 +1994,150 @@ func (s *Store) ListNodes(ctx context.Context) ([]*Node, error) {
 	return nodes, err
 }
 
+// lockNode reads a node for a change, inside a transaction of the caller. The
+// UPDATE changes nothing but takes SQLite's writer lock, as
+// takeServerConfigWriterLock does, so the row stays as it was read until the
+// transaction ends.
+func (s *Store) lockNode(ctx context.Context, id string) (*Node, error) {
+	err := s.db.WithContext(ctx).Model(&Node{}).Where("id = ?", id).UpdateColumn("id", gorm.Expr("id")).Error
+	if err != nil {
+		return nil, err
+	}
+	return s.GetNode(ctx, id)
+}
+
+// UpdateNode saves an existing node. Managed-only nodes keep control-plane
+// state under the claim, revocation and heartbeat writers.
 func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 	if node == nil || node.ID == "" {
 		return errors.New("node id is required")
 	}
-	var current Node
-	err := s.db.WithContext(ctx).Where("id = ?", node.ID).First(&current).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		if node.EndpointGeneration == 0 {
-			node.EndpointGeneration = 1
+	return s.Transaction(ctx, func(tx *Store) error {
+		current, err := tx.lockNode(ctx, node.ID)
+		if err != nil {
+			return err
 		}
-		return s.db.WithContext(ctx).Save(node).Error
-	}
-	if err != nil {
-		return err
+		return tx.saveNodeUpdate(ctx, current, node, nil)
+	})
+}
+
+// EditNode applies the columns changed by an operator settings edit to the
+// locked row. The callback must not call Docker or the network.
+func (s *Store) EditNode(ctx context.Context, id string, edit func(*Node) ([]string, error)) (*Node, error) {
+	var node *Node
+	err := s.Transaction(ctx, func(tx *Store) error {
+		var err error
+		if node, err = tx.lockNode(ctx, id); err != nil {
+			return err
+		}
+		current := *node
+		fields, err := edit(node)
+		if err != nil {
+			return err
+		}
+		if len(fields) == 0 {
+			return nil
+		}
+		return tx.saveNodeUpdate(ctx, &current, node, fields)
+	})
+	return node, err
+}
+
+// saveNodeUpdate uses the current node read under the transaction's writer lock.
+func (s *Store) saveNodeUpdate(ctx context.Context, current, node *Node, fields []string) error {
+	managedOnly := strings.HasPrefix(current.Host, NodeAgentEndpointPrefix)
+	if managedOnly {
+		if !node.CreatedAt.Equal(current.CreatedAt) {
+			return ErrNodeUpdateConflict
+		}
+		if !current.SameEndpoint(node) {
+			return ErrManagedNodeEndpointReadOnly
+		}
+	} else if strings.HasPrefix(node.Host, NodeAgentEndpointPrefix) {
+		return ErrManagedNodeEndpointReadOnly
 	}
 	if !current.SameEndpoint(node) {
 		node.EndpointGeneration = current.EndpointGeneration + 1
+		if fields != nil {
+			fields = append(slices.Clone(fields), "endpoint_generation")
+		}
 	} else {
 		node.EndpointGeneration = current.EndpointGeneration
 	}
-	return s.db.WithContext(ctx).Save(node).Error
+	row := s.db.WithContext(ctx).Where("id = ?", current.ID)
+	if managedOnly {
+		settings := []string{"name", "advertised_ip", "max_memory_mb", "max_servers", "enabled", "storage_root", "controller_storage_root"}
+		if fields == nil {
+			fields = settings
+		}
+		for _, field := range fields {
+			if !slices.Contains(settings, field) {
+				return fmt.Errorf("managed node setting is read-only: %s", field)
+			}
+		}
+	}
+	var res *gorm.DB
+	if fields == nil {
+		res = row.Model(&Node{}).Select("*").Updates(node)
+	} else {
+		// Return the current control-plane state along with the edited settings.
+		res = row.Model(node).Clauses(clause.Returning{}).Select(fields).Updates(node)
+	}
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNodeNotFound
+	}
+	return nil
+}
+
+// ErrNodeCheckSuperseded is returned when a node was removed, or got another
+// endpoint or daemon, after a check of it had read its row.
+var ErrNodeCheckSuperseded = errors.New("the node was removed or changed during the check")
+
+// RecordNodeCheck saves what a check of a node found: its status and, for a
+// node that is online, its daemon ID and heartbeat. checked is the row that the
+// check read, with the findings filled in. No other column is written, because
+// an operator may have changed the node since. The findings are dropped unless
+// the row is still there with the endpoint that was checked.
+func (s *Store) RecordNodeCheck(ctx context.Context, checked *Node) error {
+	row := s.db.WithContext(ctx).Model(&Node{}).
+		Where("id = ? AND host = ? AND COALESCE(endpoint_generation, 0) = ?", checked.ID, checked.Host, checked.EndpointGeneration)
+	found := map[string]any{"status": checked.Status}
+	if checked.Status == NodeStatusOnline {
+		// Another check may have accepted a daemon in the meantime.
+		row = row.Where("COALESCE(daemon_id, '') IN ('', ?)", checked.DaemonID)
+		found["daemon_id"], found["last_heartbeat"] = checked.DaemonID, checked.LastHeartbeat
+	}
+	res := row.Updates(found)
+	if res.Error == nil && res.RowsAffected == 0 {
+		return ErrNodeCheckSuperseded
+	}
+	return res.Error
+}
+
+// RecordNodeTimeout saves a node as offline because its daemon did not answer a
+// check in time. That is weaker than an answer, so it changes nothing when the
+// node got a heartbeat or another endpoint since the check read checked. It also
+// leaves a managed node to its agent: the panel may not reach that daemon.
+func (s *Store) RecordNodeTimeout(ctx context.Context, checked *Node) error {
+	return s.db.WithContext(ctx).Model(&Node{}).
+		Where("id = ? AND COALESCE(endpoint_generation, 0) = ? AND last_heartbeat IS ? AND COALESCE(transport, '') <> ?",
+			checked.ID, checked.EndpointGeneration, checked.LastHeartbeat, NodeTransportManagedAgent).
+		Update("status", NodeStatusOffline).Error
 }
 
 func (s *Store) DeleteNode(ctx context.Context, id string) error {
+	// One statement decides, so that no server or module can arrive between the
+	// check and the delete. The reads below only say why it was refused.
+	res := s.db.WithContext(ctx).Where(`id = ? AND COALESCE(is_local, 0) = 0
+		AND NOT EXISTS (SELECT 1 FROM servers WHERE node_id = nodes.id)
+		AND NOT EXISTS (SELECT 1 FROM modules WHERE node_id = nodes.id)`, id).Delete(&Node{})
+	if res.Error != nil || res.RowsAffected > 0 {
+		return res.Error
+	}
+
 	var node Node
 	if err := s.db.WithContext(ctx).First(&node, "id = ?", id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
@@ -1999,7 +2165,7 @@ func (s *Store) DeleteNode(ctx context.Context, id string) error {
 		return fmt.Errorf("cannot delete node with %d active modules", moduleCount)
 	}
 
-	return s.db.WithContext(ctx).Delete(&node).Error
+	return errors.New("cannot delete node: it was in use a moment ago, try again")
 }
 
 // EnsureDefaultNode is retained for backwards compatibility but no longer
@@ -2231,11 +2397,58 @@ func (s *Store) ListModulesByTemplate(ctx context.Context, templateID string) ([
 	return modules, err
 }
 
-// UpdateModule saves every column except PendingStartContainerID. Callers
-// outside the module lifecycle gate save rows they read earlier, which could
-// otherwise undo what a start recorded in between.
+// UpdateModule preserves the lifecycle fields that have dedicated writers.
+// A settings edit may save a row read before a start or seeded install completed.
 func (s *Store) UpdateModule(ctx context.Context, module *Module) error {
-	return s.db.WithContext(ctx).Omit("PendingStartContainerID").Save(module).Error
+	return s.db.WithContext(ctx).Omit("PendingStartContainerID", "ManagedBlueMapWebapp").Save(module).Error
+}
+
+const (
+	BlueMapWebappPending           = "pending-v5.29-jit"
+	BlueMapWebappAwaitingContainer = "ready-v5.29-jit"
+	BlueMapWebappAwaitingStart     = "start-pending-v5.29-jit"
+	BlueMapWebappReady             = "v5.29-jit"
+)
+
+func (m *Module) HasSeededBlueMapWebapp() bool {
+	switch m.ManagedBlueMapWebapp {
+	case BlueMapWebappAwaitingContainer, BlueMapWebappAwaitingStart, BlueMapWebappReady:
+		return true
+	default:
+		return false
+	}
+}
+
+func BlueMapWebappConfiguredPhase(startImmediately bool) string {
+	if startImmediately {
+		return BlueMapWebappAwaitingStart
+	}
+	return BlueMapWebappAwaitingContainer
+}
+
+// CompleteManagedBlueMapWebapp advances only the empty-container row for the
+// exact server assignment held by the managed installer.
+func (s *Store) CompleteManagedBlueMapWebapp(ctx context.Context, id, serverID, nodeID string, startImmediately bool) error {
+	result := s.db.WithContext(ctx).Model(&Module{}).
+		Where("id = ? AND server_id = ? AND node_id = ? AND template_id = ? AND container_id = ? AND managed_bluemap_webapp = ?",
+			id, serverID, nodeID, "builtin-bluemap", "", BlueMapWebappPending).
+		Update("managed_bluemap_webapp", BlueMapWebappConfiguredPhase(startImmediately))
+	if result.Error == nil && result.RowsAffected != 1 {
+		return fmt.Errorf("managed BlueMap install changed before webapp completion")
+	}
+	return result.Error
+}
+
+// RequestManagedBlueMapFirstStart records a newly confirmed start request
+// before the stopped-by-request install has acquired any container.
+func (s *Store) RequestManagedBlueMapFirstStart(ctx context.Context, id string) error {
+	result := s.db.WithContext(ctx).Model(&Module{}).
+		Where("id = ? AND container_id = ? AND managed_bluemap_webapp = ?", id, "", BlueMapWebappAwaitingContainer).
+		Update("managed_bluemap_webapp", BlueMapWebappAwaitingStart)
+	if result.Error == nil && result.RowsAffected != 1 {
+		return fmt.Errorf("managed BlueMap install changed before starting")
+	}
+	return result.Error
 }
 
 // UpdateModuleStartState saves only what a lifecycle action decides, so it keeps
@@ -2243,13 +2456,15 @@ func (s *Store) UpdateModule(ctx context.Context, module *Module) error {
 // an UpdateModule with an older row may have undone, and the node it is on. The
 // caller must hold the server's module lifecycle gate.
 func (s *Store) UpdateModuleStartState(ctx context.Context, module *Module) error {
-	result := s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", module.ID).Updates(map[string]any{
+	fields := map[string]any{
 		"node_id":                    module.NodeID,
 		"container_id":               module.ContainerID,
 		"status":                     module.Status,
 		"last_started":               module.LastStarted,
 		"pending_start_container_id": module.PendingStartContainerID,
-	})
+	}
+	recordManagedBlueMapFirstContainer(fields, module.ContainerID)
+	result := s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", module.ID).Updates(fields)
 	if result.Error == nil && result.RowsAffected == 0 {
 		return gorm.ErrRecordNotFound
 	}
@@ -2257,18 +2472,51 @@ func (s *Store) UpdateModuleStartState(ctx context.Context, module *Module) erro
 }
 
 // ClearModulePendingStart records that the start of this container is finished.
-// It writes no other column, because settings may be saved while an init
-// command runs.
+// It also consumes a seeded BlueMap install's first-start request for this
+// running container. Concurrent edits to ordinary settings stay intact.
 func (s *Store) ClearModulePendingStart(ctx context.Context, id, containerID string) error {
 	return s.db.WithContext(ctx).Model(&Module{}).
 		Where("id = ? AND pending_start_container_id = ?", id, containerID).
-		Update("pending_start_container_id", "").Error
+		Updates(map[string]any{
+			"pending_start_container_id": "",
+			"managed_bluemap_webapp": gorm.Expr("CASE WHEN managed_bluemap_webapp = ? AND container_id = ? AND status = ? THEN ? ELSE managed_bluemap_webapp END",
+				BlueMapWebappAwaitingStart, containerID, ModuleStatusRunning, BlueMapWebappReady),
+		}).Error
 }
 
-// UpdateModuleContainerID updates only the container_id column for a module,
-// avoiding the full-row clobber that UpdateModule's Save performs.
+// UpdateModuleContainerID records a discovered container without changing user
+// configuration, including advancing seeded BlueMap past its first container.
 func (s *Store) UpdateModuleContainerID(ctx context.Context, id string, containerID string) error {
-	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Update("container_id", containerID).Error
+	fields := map[string]any{"container_id": containerID}
+	recordManagedBlueMapFirstContainer(fields, containerID)
+	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Updates(fields).Error
+}
+
+// RecordManagedBlueMapFirstContainer records a verified daemon observation as
+// one field-only update. A retry cannot overwrite another container or settle
+// a changed first-provision request.
+func (s *Store) RecordManagedBlueMapFirstContainer(ctx context.Context, id, phase, containerID string, status ModuleStatus) error {
+	if containerID == "" || (phase != BlueMapWebappAwaitingContainer && phase != BlueMapWebappAwaitingStart) {
+		return fmt.Errorf("managed BlueMap first container requires a matching unfinished install")
+	}
+	fields := map[string]any{"container_id": containerID, "status": status}
+	recordManagedBlueMapFirstContainer(fields, containerID)
+	result := s.db.WithContext(ctx).Model(&Module{}).
+		Where("id = ? AND COALESCE(container_id, '') = '' AND managed_bluemap_webapp = ? AND template_id = ?",
+			id, phase, "builtin-bluemap").Updates(fields)
+	if result.Error == nil && result.RowsAffected != 1 {
+		return fmt.Errorf("managed BlueMap first container changed during adoption")
+	}
+	return result.Error
+}
+
+// For a stopped-by-request install, its first container settles the install in
+// the same write. A pending start instead waits for its start to finish.
+func recordManagedBlueMapFirstContainer(fields map[string]any, containerID string) {
+	if containerID != "" {
+		fields["managed_bluemap_webapp"] = gorm.Expr("CASE WHEN managed_bluemap_webapp = ? THEN ? ELSE managed_bluemap_webapp END",
+			BlueMapWebappAwaitingContainer, BlueMapWebappReady)
+	}
 }
 
 // ClearModuleContainerID records that a container is gone and reports whether it
@@ -2354,9 +2602,11 @@ func (s *Store) UpdateModuleHostExtensionApproval(ctx context.Context, id, appro
 // canceled write. Record the ID and stopped state together, and leave a row
 // that has already moved beyond creation alone.
 func (s *Store) RecordCreatedModuleContainer(ctx context.Context, id, containerID string) error {
+	fields := map[string]any{"container_id": containerID, "status": ModuleStatusStopped}
+	recordManagedBlueMapFirstContainer(fields, containerID)
 	return s.db.WithContext(ctx).Model(&Module{}).
 		Where("id = ? AND status = ?", id, ModuleStatusCreating).
-		Updates(map[string]any{"container_id": containerID, "status": ModuleStatusStopped}).Error
+		Updates(fields).Error
 }
 
 // MoveServerModulesToNode retargets every module on a server after the parent

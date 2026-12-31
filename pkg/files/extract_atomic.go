@@ -20,11 +20,17 @@ import (
 // swap and removed only after the new tree is in place; an interrupted swap
 // leaves both trees on disk for recovery.
 func ExtractArchiveAtomic(ctx context.Context, archivePath, targetRoot string) (int, error) {
+	return ExtractArchiveAtomicLimit(ctx, archivePath, targetRoot, DefaultMaxExtractedBytes)
+}
+
+// ExtractArchiveAtomicLimit is ExtractArchiveAtomic with an explicit aggregate
+// uncompressed budget, as ExtractArchiveLimit is to ExtractArchive.
+func ExtractArchiveAtomicLimit(ctx context.Context, archivePath, targetRoot string, maxBytes int64) (int, error) {
 	suffix := fmt.Sprintf("-%d", time.Now().UnixNano())
 	staging := targetRoot + ".restore-stage" + suffix
 	previous := targetRoot + ".restore-old" + suffix
 
-	count, err := ExtractArchive(ctx, archivePath, staging, nil)
+	count, err := ExtractArchiveLimit(ctx, archivePath, staging, nil, maxBytes)
 	if err != nil {
 		_ = os.RemoveAll(staging)
 		return 0, err

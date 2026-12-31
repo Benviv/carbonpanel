@@ -3,7 +3,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package ws
 
 import (
@@ -18,10 +17,11 @@ import (
 // unregister branches.
 func newUnregisterTestHub() *Hub {
 	return &Hub{
-		clients:    make(map[*Client]bool),
-		register:   make(chan *Client),
-		unregister: make(chan *Client),
-		log:        logger.New(),
+		clients:     make(map[*Client]bool),
+		register:    make(chan *Client),
+		unregister:  make(chan *Client),
+		log:         logger.New(),
+		logStreamer: logger.NewLogStreamer(nil, nil, 100),
 	}
 }
 
@@ -129,6 +129,9 @@ func TestUnregisterUnderConcurrentForwardingDoesNotPanic(t *testing.T) {
 	h.register <- c
 
 	logCh := make(chan *v1.LogEntry, 256)
+	c.subscriptionsMu.Lock()
+	c.subscriptions["s1"] = &subscription{ch: logCh, containerID: "container-1"}
+	c.subscriptionsMu.Unlock()
 	forwarderDone := make(chan struct{})
 	go func() {
 		defer close(forwarderDone)

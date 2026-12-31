@@ -24,6 +24,18 @@ feed. **Map ready** means the renderer can serve a map.
 Map sessions renew automatically. During a temporary connection failure the
 page keeps an authorized map available until its session expires, then retries.
 
+The authenticated World View proxy can refresh 3D tiles and renderer markers
+from the verified managed BlueMap v5.29 standalone renderer. The short-lived
+stream sends tile coordinates and validated marker sets and rechecks the map
+session on reconnect. Oversized or unsupported marker snapshots fall back to
+ordinary marker polling. Configured, customized and older BlueMap renderers use polling for
+markers. Panel overlays continue through their scoped RPCs.
+
+BlueMap player JSON and player head assets require an explicitly configured
+player bridge and scoped player-observation permission, including when the
+endpoint sets custom data roots. Managed BlueMap has no player bridge. The
+separately authorized Panel visibility flag is unchanged.
+
 The native saved-terrain map shows saved markers, waypoints and points of
 interest for the selected map dimension. Select a pin for its coordinates.
 Open **Map markers** to center the map on a point or toggle pin visibility.
@@ -97,6 +109,17 @@ its logs and current volume settings:
   Overworld map config) points to the mounted world at `/app/world`. Apply
   volume changes through the module's existing save/recreate flow, then start
   or restart the module. World View will pick it up after its first render.
+
+If an older Carbon Panel-generated Nether, End or custom map lists its
+dimension but produces no tiles, an administrator can repair its file under
+`modules/bluemap/config/maps/` from the server's **Files** tab. If a map has
+an explicit `dimension` and its `world` points to a subdirectory of the
+mounted save, set `world: "/app/world"` in that map. Keep the explicit
+`dimension` and the map's other settings. BlueMap resolves the dimension
+inside the save directory containing `level.dat`. Keep the existing read-only
+`/app/world` mount and the acknowledgement in `core.conf` as configured.
+Restart the BlueMap module from **Modules** to load the repaired maps and
+watch its logs for a completed render.
 
 The in-context **Install BlueMap** action uses the existing
 ModuleService create/start RPCs; it is a server-side singleton per server,
@@ -173,17 +196,47 @@ exact `.gz` sibling — with a bounded JSON textures document for every
 configured map. A visible iframe or canvas is never used as evidence that a
 map loaded.
 
-The panel CSP is unchanged: no `unsafe-eval`, no new `unsafe-inline` and no
-capture-only bypass. Compatibility comes from a pinned rebuild of upstream
+The panel CSP stays the same for the console and map. Compatibility comes from a pinned rebuild of upstream
 BlueMap `v5.29` source commit `a61e143fe1e069c536159e0bc79410d5b6da3885` with
 `__INTLIFY_JIT_COMPILATION__: true` added to `common/webapp/vite.config.js`
 `define`. The verified JIT bundle `index-BA9KJ4pi.js` has SHA-256
 `ba940f930de0642acfd2ca8b0eda6aa0914ce02fcf673cee18262b3dd5217da3` and no
 `new Function` / `compileToFunction` occurrences; the pristine bundle contains
 both. See [ADR 0048](adr/0048-bluemap-asset-routing-and-csp.md) for provenance
-and evidence limits. The review stack applies this rebuild before opening the
-map. Managed install currently starts the upstream image with its stock webapp,
-which can fail to render under the panel CSP.
+and evidence limits.
+
+For fresh managed installs, Carbon Panel verifies and seeds the bundled webapp
+into `modules/bluemap/web` before creating the renderer. The seed writes the
+entry page last using same-filesystem links from the verified staging files.
+The install checks hard-link support in staging and any existing target
+directories before reserving the module. Repeat Install BlueMap from World
+View to complete an interrupted seed, first container creation or requested
+first start. The installer verifies files that survived and fills missing files.
+Cleanup moves interrupted link probes and seeded files being rolled back into
+private staging before checking their inode and bytes. If a file is replaced
+during that operation, Panel preserves the replacement and reports its recovery
+path. A retry rechecks the recorded target of an interrupted move before
+publishing files. Unresolved replacements stay in staging for administrator
+recovery. Rollback leaves directories in place. The
+renderer is pinned to the v5.29 multiarchitecture image
+index `sha256:bb49bfdef996c6fd9cf68c8c6a2b79189e6711fa90ae4d43cf22d81a6811301e`.
+The normal BlueMap command preserves those web files while generating the map
+settings and terrain. The same seed persists across module restarts and container
+recreation. If the webapp is incomplete or edited, the Panel refuses to start
+or recreate the seeded renderer. Restore the exact bundled files from that Panel
+release before retrying. The installed `THIRD-PARTY-NOTICES.txt` names the source
+and licenses.
+
+If an incompatible container blocked the first creation, use Recreate on the
+module after restoring the managed settings. Panel verifies module and
+installation ownership before removing an unrecorded conflict and retains its
+volumes. Resolve a foreign name conflict with the owner of that container.
+
+Existing modules, retained configs and retained webroots keep their installation
+behavior. An existing upstream stock webapp can still encounter the CSP issue in
+ADR 0048. On Panel downgrade, a controller that predates digest-pinned managed
+BlueMap discovery can refuse an already-created seeded container. Keep its
+configuration and webroot when returning to a controller that supports it.
 
 For disposable review stacks, prefer BlueMap's own webserver and verify with
 `curl -H 'Accept-Encoding: gzip' .../maps/world/textures.json` from the panel's

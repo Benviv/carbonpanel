@@ -15,6 +15,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 )
 
@@ -34,6 +35,7 @@ func registerRemoteCreateNode(t *testing.T, svc *ServerService, id, storageRoot 
 func TestCreateServerWritesTheWorldOnSharedStorage(t *testing.T) {
 	svc, _ := newDockerPrivilegeTestService(t)
 	mount := t.TempDir()
+	testmount.Mark(t, mount, "remote-create")
 	registerRemoteCreateNode(t, svc, "remote-create", mount)
 
 	srcDir := t.TempDir()
@@ -81,6 +83,7 @@ func TestDeleteServerRemovesTheMappedWorldOnly(t *testing.T) {
 	svc, _ := newDockerPrivilegeTestService(t)
 	ctx := context.Background()
 	mount := t.TempDir()
+	testmount.Mark(t, mount, "remote-delete")
 	registerRemoteCreateNode(t, svc, "remote-delete", mount)
 
 	logical := filepath.Join(t.TempDir(), "servers", "world-a")

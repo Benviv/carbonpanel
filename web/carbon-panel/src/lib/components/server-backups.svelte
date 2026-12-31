@@ -93,6 +93,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	async function deleteBackup(id: string) {
+		const serverId = server.id;
 		acting = `delete:${id}`;
 		try {
 			await rpcClient.backup.deleteBackup(create(DeleteBackupRequestSchema, { id }));
@@ -104,6 +105,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					'Failed to delete backup: ' + (error instanceof Error ? error.message : 'Unknown error')
 				);
 			}
+			if (server.id === serverId) await loadBackups();
 		} finally {
 			acting = null;
 		}
@@ -242,9 +244,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					No backups yet. Back up now or create a scheduled backup task.
 				{/if}
 			</p>
-		{:else}
+		{/if}
+		<!-- Keep the confirmation's focus target alive while its refresh hides the table. -->
+		{#if backups.length > 0 && (!loading || deleteConfirmOpen)}
 			<div
 				class="overflow-x-auto"
+				hidden={loading}
 				tabindex={readOnly ? 0 : undefined}
 				role={readOnly ? 'region' : undefined}
 				aria-label={readOnly ? 'Seeded backups; scroll horizontally for every column' : undefined}
@@ -279,7 +284,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										<button
 											type="button"
 											class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
-											disabled={acting !== null}
+											disabled={acting !== null || backup.status === 'deleting'}
 											onclick={() => promptRestore(backup)}
 										>
 											{acting === `restore:${backup.id}` ? '…' : 'Restore'}
@@ -287,18 +292,22 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										<button
 											type="button"
 											class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
-											disabled={acting !== null}
+											disabled={acting !== null || backup.status === 'deleting'}
 											onclick={() => toggleLock(backup.id, !backup.locked)}
 										>
 											{acting === `lock:${backup.id}` ? '…' : backup.locked ? 'Unlock' : 'Lock'}
 										</button>
 										<button
 											type="button"
-											class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
+											class="h-7 rounded-none bg-secondary px-3 whitespace-nowrap text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
 											disabled={acting !== null || backup.locked}
 											onclick={() => promptDelete(backup)}
 										>
-											{acting === `delete:${backup.id}` ? '…' : 'Delete'}
+											{acting === `delete:${backup.id}`
+												? '…'
+												: backup.status === 'deleting'
+													? 'Retry delete'
+													: 'Delete'}
 										</button>
 									{/if}
 								</td>

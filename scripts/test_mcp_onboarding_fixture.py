@@ -134,7 +134,7 @@ class CopyablePromptTests(unittest.TestCase):
         self.assertTrue(prompts, "README must contain a copyable text prompt")
         prompt = " ".join(prompts[0].split())
         required = [
-            "io.github.athNdev/carbon-panel",
+            "io.github.carbon-mine/carbon-panel",
             "Stop if the listing or anonymous pull is unavailable",
             "Windows, macOS or Linux",
             "Preserve all existing services, worlds and databases",

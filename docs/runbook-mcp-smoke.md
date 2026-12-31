@@ -15,10 +15,10 @@ this runbook.
 
 | Value | Required |
 | --- | --- |
-| Registry `server.json` `name` | `io.github.athNdev/carbon-panel` |
-| OCI label on **every** platform image | `io.modelcontextprotocol.server.name=io.github.athNdev/carbon-panel` |
+| Registry `server.json` `name` | `io.github.carbon-mine/carbon-panel` |
+| OCI label on **every** platform image | `io.modelcontextprotocol.server.name=io.github.carbon-mine/carbon-panel` |
 | `repository.id` | `1369132627` (`gh api repos/carbon-mine/carbonpanel --jq .id`) |
-| GHCR image | `ghcr.io/athndev/carbonpanel-mcp` |
+| GHCR image | `ghcr.io/carbon-mine/carbonpanel-mcp` |
 | Platforms | `linux/amd64` and `linux/arm64` |
 
 Check locally before any remote step:
@@ -37,9 +37,9 @@ placeholder digest that is refused by `--require-real-digest`.
 ## 1. Resolve and pin the immutable artifact
 
 ```bash
-docker buildx imagetools inspect ghcr.io/athndev/carbonpanel-mcp:<PINNED_STABLE_VERSION>
+docker buildx imagetools inspect ghcr.io/carbon-mine/carbonpanel-mcp:<PINNED_STABLE_VERSION>
 docker buildx imagetools inspect --raw \
-  ghcr.io/athndev/carbonpanel-mcp@sha256:<MANIFEST_DIGEST> > manifest.json
+  ghcr.io/carbon-mine/carbonpanel-mcp@sha256:<MANIFEST_DIGEST> > manifest.json
 ```
 
 Retain the manifest-list digest and full platform list. Reject anything that is
@@ -56,13 +56,13 @@ for platform in amd64 arm64; do
   child=$(jq -r --arg p "$platform" \
     '.manifests[] | select(.platform.os=="linux" and .platform.architecture==$p) | .digest' \
     manifest.json | head -n 1)
-  docker pull -q --platform "linux/$platform" "ghcr.io/athndev/carbonpanel-mcp@$child"
+  docker pull -q --platform "linux/$platform" "ghcr.io/carbon-mine/carbonpanel-mcp@$child"
   docker inspect --format '{{index .Config.Labels "io.modelcontextprotocol.server.name"}}' \
-    "ghcr.io/athndev/carbonpanel-mcp@$child"
+    "ghcr.io/carbon-mine/carbonpanel-mcp@$child"
 done
 ```
 
-Both lines must print `io.github.athNdev/carbon-panel`.
+Both lines must print `io.github.carbon-mine/carbon-panel`.
 
 The build-only workflow exports both final root filesystems and checks each
 entrypoint's ELF header. It runs the native amd64 image against the isolated
@@ -72,19 +72,22 @@ artifacts. The publication dispatch requires that check before any package push.
 ### First-tag observation: authoritative read is required
 
 A registry manifest lookup alone cannot prove that an uncreated GHCR package
-is absent. Read-only probes on 2026-11-18 observed these response shapes for
-`ghcr.io/athndev/carbonpanel-mcp:v0.1.0` (no package was created):
+is absent. The original personal-namespace probes recorded the registry
+response shapes below. The canonical organization Packages endpoint was
+separately verified to return the scoped `Package not found.` response for
+the uncreated Carbon Mine package.
 
 | Read | Response | Classification |
 | --- | --- | --- |
 | Anonymous `GET /v2/.../manifests/v0.1.0` | `401 UNAUTHORIZED` (`{"errors":[{"code":"UNAUTHORIZED","message":"authentication required"}]}`) | ambiguous — refuse |
 | Authenticated (GitHub token) manifest GET | `403`, empty body | ambiguous — refuse |
 | Anonymous GHCR pull-token manifest GET | `403`, empty body | ambiguous — refuse |
-| Authenticated `GET /users/athNdev/packages/container/carbonpanel-mcp/versions` | `404 {"message":"Package not found.","status":"404"}` | **definitive absence** |
+| Authenticated `GET /orgs/carbon-mine/packages/container/carbonpanel-mcp/versions` | `404 {"message":"Package not found.","status":"404"}` | **definitive absence** |
 
 `scripts/mcp_ghcr_preflight.py` therefore first calls the authenticated GitHub
-Packages API: a definitive `404 Package not found.` is the only accepted proof
-of first-tag absence; `200` means the package exists and the strict
+Packages API. A definitive `404 Package not found.` for the canonical
+organization package is the only accepted proof of first-tag absence.
+A `200` means the package exists and the strict
 `release.py` `observe_reference(strict=True)` classification is used for the
 tag/digest. Any 401/403/5xx, empty or unrecognised response is `unknown` and
 refuses. A requested resume digest against an absent package refuses; it never
@@ -99,7 +102,7 @@ pullable. Use a clean Docker config directory so the pull is anonymous:
 ```bash
 mkdir -p "$RUNNER_TEMP/mcp-anon-docker"
 docker --config "$RUNNER_TEMP/mcp-anon-docker" pull \
-  ghcr.io/athndev/carbonpanel-mcp@sha256:<MANIFEST_DIGEST>
+  ghcr.io/carbon-mine/carbonpanel-mcp@sha256:<MANIFEST_DIGEST>
 ```
 
 If this fails with `unauthorized`, the GHCR package needs its visibility set
@@ -143,7 +146,7 @@ python3 scripts/mcp_stdio_smoke.py --expect-tool list_servers \
   docker run -i --rm --network "$network" \
   -e CARBONPANEL_URL -e CARBONPANEL_TOKEN -e CARBONPANEL_API_TOKEN \
   -e CARBONPANEL_MCP_TRANSPORT \
-  ghcr.io/athndev/carbonpanel-mcp@sha256:<MANIFEST_DIGEST>
+  ghcr.io/carbon-mine/carbonpanel-mcp@sha256:<MANIFEST_DIGEST>
 docker logs "$fixture" > mcp-container-fixture.log 2>&1
 # assert the log names GetAuthStatus, GetCurrentUser and ListServers
 docker rm -f "$fixture"; docker network rm "$network"
@@ -233,7 +236,7 @@ authorized registry dispatch, verify the listing with a read-only GET:
 ```bash
 curl --fail --silent --show-error \
   --output mcp-registry-verification.json \
-  "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.athNdev%2Fcarbon-panel/versions/<PINNED_MCP_VERSION>"
+  "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.carbon-mine%2Fcarbon-panel/versions/<PINNED_MCP_VERSION>"
 python3 scripts/validate_mcp_server_json.py --file <SUBMITTED_SERVER_JSON> \
   --listing mcp-registry-verification.json
 ```

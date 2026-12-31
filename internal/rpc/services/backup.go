@@ -69,8 +69,7 @@ type BackupService struct {
 }
 
 // deleteRemoteBackup removes the offsite object before the local archive and
-// the database row. With no remote key, or with S3 disabled and no test
-// override, it is a no-op.
+// the database row. A recorded object key requires a configured backend.
 func (s *BackupService) deleteRemoteBackup(ctx context.Context, key string) error {
 	if key == "" {
 		return nil
@@ -79,7 +78,7 @@ func (s *BackupService) deleteRemoteBackup(ctx context.Context, key string) erro
 		return s.remoteDelete(ctx, key)
 	}
 	if !s3uploader.Enabled(s.s3cfg) {
-		return nil
+		return errors.New("offsite storage is not configured")
 	}
 	up, err := s3uploader.NewUploader(s.s3cfg)
 	if err != nil {
@@ -218,34 +217,68 @@ func (s *BackupService) ListBackups(ctx context.Context, req *connect.Request[v1
 }
 
 func (s *BackupService) DeleteBackup(ctx context.Context, req *connect.Request[v1.DeleteBackupRequest]) (*connect.Response[v1.DeleteBackupResponse], error) {
-	rec, err := s.store.GetBackupRecord(ctx, req.Msg.Id)
+	id := req.Msg.GetId()
+	rec, err := s.store.GetBackupRecord(ctx, id)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("backup not found"))
+		return nil, rowReadError(ctx, s.log, err, "backup", "backup not found")
 	}
-	// Resolve the owning server BEFORE touching the archive, so a caller with
-	// no rights on that server cannot delete its backup.
+	serverID := rec.ServerID
+	if err := s.authorizeServerBackup(ctx, serverID, rbac.ActionDelete); err != nil {
+		return nil, err
+	}
+	// The retention pass holds the same server transition from backup through
+	// pruning. Keep its view of the remaining copies stable.
+	transition, err := beginServerLifecycleTransition(serverID)
+	if err != nil {
+		return nil, err
+	}
+	defer transition.Release()
+	rec, err = s.store.GetBackupRecord(ctx, id)
+	if err != nil {
+		return nil, rowReadError(ctx, s.log, err, "backup", "backup not found")
+	}
+	if rec.ServerID != serverID {
+		return nil, connect.NewError(connect.CodeAborted, errors.New("backup ownership changed; retry deletion"))
+	}
 	if err := s.authorizeServerBackup(ctx, rec.ServerID, rbac.ActionDelete); err != nil {
 		return nil, err
 	}
 	if rec.Locked {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("backup is locked"))
 	}
-	if rec.Status == "restoring" {
+	if rec.Status == storage.BackupStatusRestoring {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("backup is currently being restored"))
+	}
+	if rec.RemoteKey != "" && s.remoteDelete == nil && !s3uploader.Enabled(s.s3cfg) {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("offsite storage is not configured"))
+	}
+	started, err := s.store.BeginBackupDeletion(ctx, rec.ID, serverID)
+	if err != nil {
+		if errors.Is(err, storage.ErrBackupSharesArtifact) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
+		s.log.Warn("Could not mark backup %s for deletion: %v", rec.ID, err)
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to start backup deletion"))
+	}
+	if !started {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("backup changed before deletion; reload and retry"))
 	}
 	// Remote delete first. A transport or permission error must keep the row
 	// and the local archive so the operator can retry (MINE-183). A missing
 	// object is success: S3 DeleteObject is idempotent.
 	if err := s.deleteRemoteBackup(ctx, rec.RemoteKey); err != nil {
-		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("remote backup was kept: %w", err))
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("remote deletion incomplete; retry backup deletion: %w", err))
 	}
 	if rec.Path != "" {
-		if err := os.Remove(rec.Path); err != nil && !os.IsNotExist(err) {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete archive: %w", err))
+		for _, file := range []string{rec.Path, rec.Path + ".sha256"} {
+			if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete archive: %w", err))
+			}
 		}
-		_ = os.Remove(rec.Path + ".sha256")
 	}
-	if err := s.store.DeleteBackupRecord(ctx, rec.ID); err != nil {
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.store.DeleteBackupRecord(finishCtx, rec.ID); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete backup record"))
 	}
 	return connect.NewResponse(&v1.DeleteBackupResponse{Success: true}), nil
@@ -260,6 +293,9 @@ func (s *BackupService) SetBackupLocked(ctx context.Context, req *connect.Reques
 		return nil, err
 	}
 	if err := s.store.SetBackupLocked(ctx, req.Msg.Id, req.Msg.Locked); err != nil {
+		if errors.Is(err, storage.ErrBackupDeletionInProgress) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update lock"))
 	}
 	rec, err = s.store.GetBackupRecord(ctx, req.Msg.Id)
@@ -409,6 +445,9 @@ func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[
 		s.auditRestore(ctx, req, activity.EventBackupRestoreRefused, rec.ServerID, rec.ID, "authorization_denied")
 		return nil, err
 	}
+	if rec.Status == storage.BackupStatusDeleting {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, storage.ErrBackupDeletionInProgress)
+	}
 	defer s.liftWriteDeadline(ctx)()
 	server, err := s.store.GetServer(ctx, rec.ServerID)
 	if err != nil {
@@ -460,6 +499,17 @@ func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[
 		return nil, connect.NewError(connect.CodeAborted, err)
 	}
 	defer transition.Release()
+
+	rec, err = s.store.GetBackupRecord(ctx, req.Msg.GetId())
+	if err != nil {
+		return nil, rowReadError(ctx, s.log, err, "backup", "backup not found")
+	}
+	if rec.ServerID != server.ID {
+		return nil, connect.NewError(connect.CodeAborted, errors.New("backup ownership changed; retry restore"))
+	}
+	if rec.Status == storage.BackupStatusDeleting {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, storage.ErrBackupDeletionInProgress)
+	}
 
 	s.restoringMu.Lock()
 	if s.restoringServers == nil {
@@ -683,6 +733,14 @@ func (s *BackupService) restoreBackupNow(ctx context.Context, server *storage.Se
 	}
 	defer endDataPath()
 	if wasRunning {
+		// The restore refuses an archive for its manifest only after the
+		// server is stopped. The same check, made first, costs it no stop.
+		if worldstore.HasWorldstoreManifest(archivePath) {
+			if err := worldstore.CheckArchive(archivePath); err != nil {
+				done("failed")
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to restore backup: %w", err))
+			}
+		}
 		if _, err := dockerCli.StopContainer(ctx, server.ContainerID); err != nil {
 			done("failed")
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to stop server: %w", err))

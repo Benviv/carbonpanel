@@ -28,3 +28,8 @@ sources:
   not publish the host ports recorded by the lease. Bridge and named networks
   still publish that address, protocol, and port. A failed create keeps the
   requested port.
+- The periodic check includes cold client negotiation in its child timeout.
+  It uses the live scheduler context to record Offline only when the endpoint
+  generation and heartbeat still match and the node uses a non-managed transport.
+  A canceled caller cannot record a timeout.
+  Managed-only node status remains owned by authenticated agent reports.

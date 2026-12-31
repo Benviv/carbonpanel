@@ -12,12 +12,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/alias"
 	"github.com/athNdev/carbon-panel/internal/auth"
+	"github.com/athNdev/carbon-panel/internal/bluemapsetup"
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
@@ -380,6 +382,16 @@ func dbModuleToProto(m *storage.Module, serverName, templateName, serverProxyHos
 
 	if m.LastStarted != nil {
 		protoModule.LastStarted = timestamppb.New(*m.LastStarted)
+	}
+	if _, reserved := m.Metadata[bluemapsetup.ManagedWebappMetadataKey]; reserved || m.ManagedBlueMapWebapp != "" {
+		protoModule.Metadata = maps.Clone(m.Metadata)
+		delete(protoModule.Metadata, bluemapsetup.ManagedWebappMetadataKey)
+		if m.ManagedBlueMapWebapp != "" {
+			if protoModule.Metadata == nil {
+				protoModule.Metadata = make(map[string]string)
+			}
+			protoModule.Metadata[bluemapsetup.ManagedWebappMetadataKey] = m.ManagedBlueMapWebapp
+		}
 	}
 
 	return protoModule
@@ -747,7 +759,7 @@ func (s *ModuleService) CreateModule(ctx context.Context, req *connect.Request[v
 	// Verify server exists
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		return nil, serverReadError(ctx, s.log, err)
 	}
 
 	// Verify template exists
@@ -923,14 +935,20 @@ func (s *ModuleService) CreateModule(ctx context.Context, req *connect.Request[v
 		module.RestartAfterInit = template.DefaultRestartAfterInit
 	}
 
+	if finalizeBlueMap != nil && msg.Metadata[bluemapsetup.ManagedWebappMetadataKey] == storage.BlueMapWebappReady {
+		module.ManagedBlueMapWebapp = storage.BlueMapWebappPending
+	}
 	if err := s.store.CreateModule(ctx, module); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create module: %w", err))
 	}
 	if finalizeBlueMap != nil {
 		if commitErr := finalizeBlueMap(true, module.ID); commitErr != nil {
-			// finalize performed staged-file cleanup AND deleted the module row
-			// while still holding the singleton lock with a bounded context.
+			// A seeded install stays pending for a guarded retry. The previous
+			// managed path rolls back the just-created row.
 			return nil, blueMapConfigPrecondition(commitErr)
+		}
+		if module.ManagedBlueMapWebapp == storage.BlueMapWebappPending {
+			module.ManagedBlueMapWebapp = storage.BlueMapWebappConfiguredPhase(msg.StartImmediately)
 		}
 	} else {
 		reservation := moduleReservation
@@ -964,6 +982,8 @@ func moduleLifecycleError(err error) error {
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("a staged update is applying to this server, or a backup restore is replacing its data; retry after it finishes"))
 	case errors.Is(err, module.ErrModuleLifecycleInFlight):
 		return connect.NewError(connect.CodeAborted, errors.New("another module lifecycle operation is in progress; retry"))
+	case errors.Is(err, docker.ErrManagedBlueMapWebMount), errors.Is(err, docker.ErrManagedBlueMapImage), errors.Is(err, docker.ErrManagedBlueMapContainerOwnership):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
 	default:
 		return connect.NewError(connect.CodeInternal, err)
 	}
@@ -1036,6 +1056,15 @@ func (s *ModuleService) UpdateModule(ctx context.Context, req *connect.Request[v
 		}
 	}
 	if msg.VolumeOverrides != nil {
+		if bluemapsetup.UsesManagedWebapp(module) {
+			server, err := s.store.GetServer(ctx, module.ServerID)
+			if err != nil {
+				return nil, rowReadError(ctx, s.log, err, "server", "renderer server not found")
+			}
+			if err := docker.ValidateManagedBlueMapWebOverride(*msg.VolumeOverrides, server.DataPath); err != nil {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+			}
+		}
 		if *msg.VolumeOverrides != module.VolumeOverrides {
 			module.VolumeOverrides = *msg.VolumeOverrides
 			needsRecreate = true
@@ -1063,7 +1092,7 @@ func (s *ModuleService) UpdateModule(ctx context.Context, req *connect.Request[v
 		// Get server for hostname context
 		server, err := s.store.GetServer(ctx, module.ServerID)
 		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get server: %w", err))
+			return nil, serverReadError(ctx, s.log, err)
 		}
 
 		// Validate new ports are available (excluding current module)
@@ -1152,7 +1181,7 @@ func (s *ModuleService) UpdateModule(ctx context.Context, req *connect.Request[v
 		}
 		server, err := s.store.GetServer(ctx, module.ServerID)
 		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get server: %w", err))
+			return nil, serverReadError(ctx, s.log, err)
 		}
 		if _, err := staging.StageModuleChange(ctx, s.store, server, module.ID, "module "+module.Name, needsRecreate, fields, s.storageResolver); err != nil {
 			if nodestorage.IsUnavailable(err) {

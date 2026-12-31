@@ -109,13 +109,18 @@ type Store interface {
 }
 
 // OperationJournal is the optional lifecycle-operation surface of the store;
-// *db.Store implements it. When available, the reconciler consults the
-// journal before suppressing a stopping→stopped transition, so a stop whose
-// RPC died before announcing is not swallowed.
+// *db.Store implements it. The reconciler checks ownership before self-heal
+// recreation and when deciding whether to announce a completed stop.
 type OperationJournal interface {
-	// AssertNoServerOperation returns nil when no lifecycle operation still
-	// owns the server, and an error when one does.
+	// AssertNoServerOperation returns nil when the server is unowned. An
+	// error means an operation owns the server or ownership could not be read.
 	AssertNoServerOperation(ctx context.Context, serverID string) error
+}
+
+// ServerRemovalStore exposes durable removals whose server row remains.
+// *db.Store implements it.
+type ServerRemovalStore interface {
+	HasDataSettledServerRemoval(ctx context.Context, serverID string) (bool, error)
 }
 
 // Client is the slice of *docker.Client the Reconciler drives.
@@ -843,6 +848,21 @@ func (r *Reconciler) ReconcileServer(ctx context.Context, serverID string) error
 		return nil
 	}
 
+	// A delete can already have removed the container and route even when
+	// deleting the server row failed. Leave that disposition to delete recovery.
+	if removals, ok := r.store.(ServerRemovalStore); ok {
+		removed, err := removals.HasDataSettledServerRemoval(ctx, serverID)
+		if err != nil {
+			retry = true
+			return fmt.Errorf("check server removal: %w", err)
+		}
+		if removed {
+			r.loops.reset(serverID)
+			r.clearPendingStop(serverID)
+			return nil
+		}
+	}
+
 	cli, err := r.clients.GetClientStrict(server.NodeID)
 	if err != nil || cli == nil {
 		if r.log != nil {
@@ -922,6 +942,17 @@ func (r *Reconciler) ReconcileServer(ctx context.Context, serverID string) error
 		}
 	}
 	if dec.action == actRecreate {
+		// A retained journal can outlive the in-process transition. Leave
+		// status and container identity intact until ownership is clear.
+		if journal, ok := r.store.(OperationJournal); ok {
+			if err := journal.AssertNoServerOperation(ctx, server.ID); err != nil {
+				if errors.Is(err, db.ErrServerOperationActive) {
+					return nil
+				}
+				retry = true
+				return fmt.Errorf("check server operation before self-heal: %w", err)
+			}
+		}
 		if err := r.selfHealRecreate(ctx, cli, server); err != nil {
 			if r.log != nil {
 				r.log.Error("reconciler: self-heal recreate failed for server %s: %v", server.Name, err)

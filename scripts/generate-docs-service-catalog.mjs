@@ -39,7 +39,7 @@ export const SERVICE_BLURBS = Object.freeze({
 	ModService: 'Server mod install, versions',
 	ModpackService: 'Index, import, versions',
 	ModuleService: 'Sidecars, lifecycle hooks',
-	NodeControlService: 'Node enrollment and control',
+	NodeControlService: 'Node registration, enrollment and control',
 	NodeService: 'Docker nodes, placement',
 	OperationService: 'Tracked multi-step operations',
 	PackwizService: 'Packwiz pack authoring and export',
