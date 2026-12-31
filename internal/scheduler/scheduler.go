@@ -1523,6 +1523,10 @@ func (s *Scheduler) restartServer(ctx context.Context, server *storage.Server, o
 	if err != nil {
 		return "", err
 	}
+	if err := dockerCli.VerifySharedStorage(); err != nil {
+		transition.ReleaseQuiet()
+		return "", err
+	}
 	if handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, true, true, s.recreateModule, s.checkNodeMemoryCapacity, s.storageResolver); handled {
 		if err != nil {
 			return "", err

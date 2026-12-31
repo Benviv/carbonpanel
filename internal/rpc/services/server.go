@@ -4244,6 +4244,13 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		return nil, err
 	}
 
+	// This RPC stops and starts the container separately for its interactive
+	// stop window. Check the mount before publishing or stopping anything.
+	if err := dockerCli.VerifySharedStorage(); err != nil {
+		transition.ReleaseQuiet()
+		return nil, connect.NewError(connect.CodeUnavailable, err)
+	}
+
 	// Apply any staged config changes marked for restart. A future time or idle
 	// window is not published by this restart. Re-authorize every staged
 	// container recreate before the commit writes live files or module rows;

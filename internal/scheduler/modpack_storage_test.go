@@ -14,6 +14,7 @@ import (
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	"github.com/google/uuid"
 )
@@ -29,6 +30,7 @@ func TestModpackSyncWritesTheMappedWorld(t *testing.T) {
 	if err := os.MkdirAll(mount, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	testmount.Mark(t, mount, "remote-pack")
 	if err := os.MkdirAll(filepath.Join(controller, "config"), 0o755); err != nil {
 		t.Fatal(err)
 	}

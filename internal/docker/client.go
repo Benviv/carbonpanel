@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	models "github.com/athNdev/carbon-panel/internal/db"
@@ -244,7 +245,7 @@ func relativeBindSource(serverDataPath, source string) (string, bool) {
 // only on the node has no controller-visible path; the container mount creates
 // the tree there, and creation is skipped rather than guessed.
 func (c *Client) prepareServerDataDirs(serverDataPath string) error {
-	if c.nodeStorage.IsLocal || c.nodeStorage.StorageRoot == "" {
+	if c.nodeStorage.IsLocal || (c.nodeStorage.StorageRoot == "" && c.nodeStorage.ControllerStorageRoot == "") {
 		// A remote daemon does not share this process's filesystem. Creating
 		// the panel-side path would only make an unrelated directory and
 		// would also make a data root look measurable when the controller
@@ -262,20 +263,21 @@ func (c *Client) prepareServerDataDirs(serverDataPath string) error {
 		return nil
 	}
 
+	if nodestorage.RequiresRemoteTransport(c.nodeStorage) {
+		// Docker creates the bind source and work temp on the remote node.
+		return nil
+	}
 	visiblePath, err := nodestorage.EnsureDataRoot(c.nodeStorage, serverDataPath)
-	if err != nil {
-		// The storage is reachable only from the node (or the controller mount
-		// is absent). Docker creates the bind source and work temp when the
-		// container is created.
-		return nil
+	if err == nil {
+		err = ensureServerWorkTemp(visiblePath)
 	}
-	if err := ensureServerWorkTemp(visiblePath); err != nil {
-		// The mount is visible but not writable by this process (for example a
-		// read-only controller mount). Leave creation to the container mount
-		// rather than failing the create for a directory the daemon can make.
-		return nil
+	if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EROFS) {
+		// A verified controller view may be read-only. The owning daemon can
+		// prepare the directory on its writable view of the same export.
+		_, verifyErr := nodestorage.MapDataPath(c.nodeStorage, serverDataPath)
+		return verifyErr
 	}
-	return nil
+	return err
 }
 
 // worldQuotaRoot returns the controller-visible directory whose measured bytes
@@ -293,7 +295,7 @@ func (c *Client) worldQuotaRoot(server *models.Server) (string, bool) {
 		return "", false
 	}
 	root := server.DataPath
-	if node := c.nodeStorage; node.Name != "" && !node.IsLocal && node.StorageRoot != "" {
+	if node := c.nodeStorage; !node.IsLocal && (node.StorageRoot != "" || node.ControllerStorageRoot != "") {
 		mapped, err := nodestorage.MapDataPath(node, server.DataPath)
 		if err != nil {
 			return "", false
@@ -1773,7 +1775,16 @@ func inspectToSummary(inspect container.InspectResponse) *container.Summary {
 	return summary
 }
 
+// VerifySharedStorage checks the controller mount for this client's node.
+// Restart callers can use it before stopping the running container.
+func (c *Client) VerifySharedStorage() error {
+	return nodestorage.VerifySharedStorage(c.nodeStorage)
+}
+
 func (c *Client) StartContainer(ctx context.Context, containerID string) error {
+	if err := c.VerifySharedStorage(); err != nil {
+		return err
+	}
 	if _, err := c.docker.ContainerStart(ctx, containerID, client.ContainerStartOptions{}); err != nil {
 		if isMissingNetworkError(err, c.config.NetworkName) {
 			if netErr := c.EnsureNetworkContext(ctx); netErr == nil {
@@ -1910,6 +1921,9 @@ func (c *Client) UnpauseContainer(ctx context.Context, containerID string) error
 
 // Stops and starts a container with an optional delay between operations
 func (c *Client) RestartContainer(ctx context.Context, containerID string, delay time.Duration) error {
+	if err := c.VerifySharedStorage(); err != nil {
+		return err
+	}
 	found, err := c.StopContainer(ctx, containerID)
 	if err != nil {
 		return fmt.Errorf("failed to stop container: %w", err)
@@ -1989,6 +2003,9 @@ func isRetainedContainerName(names []string) bool {
 // old identity instead of leaving the server without an executable container.
 func (c *Client) RecreateContainer(ctx context.Context, oldContainerID string, server *models.Server, serverConfig *models.ServerConfig) (*RecreateContainerResult, error) {
 	result := &RecreateContainerResult{NewContainerID: oldContainerID}
+	if err := c.VerifySharedStorage(); err != nil {
+		return result, recreatePreflightError("verify shared storage", err)
+	}
 
 	// Preflight the replacement before touching the known-good container:
 	// configuration and image failures leave the old container running.

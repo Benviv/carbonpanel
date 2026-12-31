@@ -17,6 +17,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 )
 
@@ -400,6 +401,7 @@ func TestCreateServer_AutoPlacementSkipsNodeWithoutPhysicalMemoryCapacity(t *tes
 			t.Fatalf("failed to seed node %s: %v", node.ID, err)
 		}
 	}
+	testmount.Mark(t, mount, "a-small-node", "z-large-node")
 	if err := svc.store.CreateServer(context.Background(), &db.Server{
 		ID: "large-node-reservation", Name: "large-node-reservation", NodeID: "z-large-node",
 		Port: 25607, Memory: 1024, Status: db.StatusStopped,

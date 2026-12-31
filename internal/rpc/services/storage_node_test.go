@@ -13,6 +13,7 @@ import (
 
 	"github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 )
 
 func TestDataRootForLocalPassthrough(t *testing.T) {
@@ -46,6 +47,7 @@ func TestDataRootForRemoteSharedStorage(t *testing.T) {
 	if err := os.MkdirAll(mount, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	testmount.Mark(t, mount, "remote-1")
 	if err := store.CreateNode(ctx, &db.Node{ID: "remote-1", Name: "remote-1", Host: "tcp://10.0.0.5:2375", Enabled: true, StorageRoot: mount}); err != nil {
 		t.Fatal(err)
 	}

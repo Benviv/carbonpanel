@@ -16,6 +16,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/activity"
 	"github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 )
 
@@ -362,6 +363,7 @@ func TestDeleteServerRemovesOnlyTheSharedStorageCopy(t *testing.T) {
 	svc, _ := newDockerPrivilegeTestService(t)
 	ctx := context.Background()
 	mount := t.TempDir()
+	testmount.Mark(t, mount, "remote-shared")
 	lookalike := filepath.Join(t.TempDir(), "world")
 	kept := writeServerMarker(t, lookalike)
 	mapped := filepath.Join(mount, "world")

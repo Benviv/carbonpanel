@@ -19,6 +19,7 @@ import (
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/internal/rpc/services"
 	"github.com/athNdev/carbon-panel/internal/serverarchive"
@@ -65,6 +66,7 @@ func TestCreateOnlyPrincipalCanChooseArchiveDestinationWithoutListNodes(t *testi
 		ID: "archive-dest", Name: "Archive Destination", Host: dockerHost,
 		Enabled: true, Status: storage.NodeStatusOnline, StorageRoot: sharedRoot,
 	}))
+	testmount.Mark(t, sharedRoot, "archive-dest")
 
 	cfg := &config.Config{Storage: config.StorageConfig{DataDir: t.TempDir()}}
 	cfg.Docker.Host = dockerHost

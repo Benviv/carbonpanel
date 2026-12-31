@@ -61,6 +61,7 @@ EXCLUDED_PATH = "archive-rehearsal/.env"
 FIXTURE_SCHEMA = "server-archive-rehearsal-fixture-v1"
 RUN_SCHEMA = "server-archive-rehearsal-run-v1"
 LOCAL_DOCKER = "unix:///var/run/docker.sock"
+SHARED_STORAGE_MARKER = ".carbonpanel-shared-storage"
 RUNNING_EXPORT_REFUSAL = "stop the managed server before exporting it"
 CLEANUP_BUDGET_SECONDS = 240
 FIXTURE_BYTES = (
@@ -700,10 +701,10 @@ def verify_fixture(fixture_path, workspace, runner_temp, commit, version, base,
         raise RehearsalError("destination probe host is not the dedicated nested engine")
     if remote_storage_root != fixture.get("remote_storage_root"):
         raise RehearsalError("remote storage root does not match the fixture")
+    shared_storage = workspace / "remote-storage"
     recorded_storage = fixture.get("remote_controller_storage")
-    if not recorded_storage or str(Path(controller_storage).resolve()) != \
-            str(Path(recorded_storage).resolve()):
-        raise RehearsalError("controller-side remote storage does not match the fixture")
+    if recorded_storage != str(shared_storage) or Path(controller_storage).resolve() != shared_storage:
+        raise RehearsalError("controller-side remote storage must be the fixture's shared export")
 
     config_path = fixture.get("controller_config")
     if not config_path or Path(config_path) != workspace / "config.yaml":
@@ -1602,6 +1603,18 @@ def ensure_node(controller, name, host, storage_root, controller_storage_root, l
     return node
 
 
+def mark_fixture_storage(controller_storage, node_id):
+    """Identify the already verified fixture bind for the registered node."""
+    if not isinstance(node_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", node_id):
+        raise RehearsalError("fixture storage marker requires one valid node ID")
+    marker = Path(controller_storage) / SHARED_STORAGE_MARKER
+    try:
+        with marker.open("x", encoding="utf-8", newline="\n") as output:
+            output.write(node_id + "\n")
+    except FileExistsError as error:
+        raise RehearsalError("fixture storage marker already exists") from error
+
+
 def wait_status(controller, server_id, wanted, seconds, label):
     def current():
         server = server_record(controller, server_id)
@@ -1847,6 +1860,10 @@ def execute(args):
         if ping.get("success") is not True:
             raise RehearsalError("remote Docker node is not reachable: %s" % ping.get("message"))
         ok("remote_docker_reachable")
+
+        # The fixture check proved this bind is shared with the remote engine.
+        mark_fixture_storage(controller_storage, remote["id"])
+        ok("remote_shared_storage_marker_written")
 
         base_port = controller.call("ServerService", "GetNextAvailablePort").get("port")
         if not isinstance(base_port, int) or base_port < 1:

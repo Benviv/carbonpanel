@@ -14,6 +14,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/alias"
 	models "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/nodestorage/testmount"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	"github.com/moby/moby/api/types/container"
 )
@@ -93,13 +94,14 @@ func TestReadOnlyModuleBindOnRemoteSharedStorage(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			share := t.TempDir()
+			testmount.Mark(t, share, "remote-fixture")
 			nodeRoot, controllerRoot := share, ""
 			data := filepath.Join(share, "alpha")
 			if !samePath {
 				nodeRoot, controllerRoot = filepath.Join(t.TempDir(), "node"), share
 				data = filepath.Join(t.TempDir(), "alpha")
 			}
-			c := &Client{nodeStorage: nodestorage.NodeInfo{StorageRoot: nodeRoot, ControllerStorageRoot: controllerRoot}, log: logger.New()}
+			c := &Client{nodeStorage: nodestorage.NodeInfo{ID: "remote-fixture", StorageRoot: nodeRoot, ControllerStorageRoot: controllerRoot}, log: logger.New()}
 			vol := ModuleVolumeMount{Source: filepath.Join(data, "packs"), Target: "/packs", ReadOnly: true, CreateDir: true}
 			backup := t.TempDir()
 			roots := ModuleSafeRoots(data, backup)
