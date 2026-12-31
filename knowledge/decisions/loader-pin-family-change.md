@@ -54,7 +54,7 @@ or a deliberate replacement.
 
 # Scope and follow-up
 
-This covers both edit paths and a packwiz deploy, which clears the pin and does not
-apply the pack's. [A failed bake](packwiz-incomplete-bake.md) puts loader and pin back
-only if it changed no file and nothing else changed them. Modpack attachment
-(`UpdateServer`) still assigns `ModLoader` and can leave a stale pin: OSS-524 follow-up.
+This covers both edit paths and a packwiz deploy, which clears the pin when changing the
+loader and does not apply the pack's. [A failed bake](packwiz-incomplete-bake.md) puts the
+loader and pin back only if it changed no file and the version and loader still match. Modpack
+attachment (`UpdateServer`) still assigns `ModLoader` and can leave a stale pin: OSS-524 follow-up.
