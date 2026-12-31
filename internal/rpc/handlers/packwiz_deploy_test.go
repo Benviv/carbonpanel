@@ -48,6 +48,7 @@ type deployFixture struct {
 
 	dataRoot   string // the server's data directory for a mapped bake
 	onDownload func() // runs when the bake downloads the pack's mod
+	onMissing  func() // runs when it asks for one that packWith does not have
 	noDownload bool   // every download ends in a 404
 }
 
@@ -454,19 +455,25 @@ func TestPackwizBakeComparesTheRuntimeWhenItWrites(t *testing.T) {
 }
 
 // A bake that replaced no version and loader has none to put back, so its
-// answer does not say that they could not be.
+// answer does not say that they could not be. A server that cannot be read then
+// is not reported as deleted.
 func TestPackwizBakeThatFailsOnAServerThatMatches(t *testing.T) {
 	for _, transport := range []bool{false, true} {
 		t.Run(fmt.Sprintf("transport %v", transport), func(t *testing.T) {
 			f := newDeployFixture(t, transport)
 			f.server.MCVersion, f.server.ModLoader = "1.21.1", storage.ModLoaderNeoForge
 			require.NoError(t, f.store.UpdateServer(context.Background(), f.server))
-			locked, _ := f.refuseWrites(t)
+			locked, unreadable := f.refuseWrites(t)
 			// The comparison takes the write lock. After that the pack is gone,
-			// so the bake fails, and so would every later write.
+			// so the bake fails, and so would every later write and read.
 			require.NoError(t, f.store.DB().Callback().Update().After("gorm:update").Register("test:fail_later", func(tx *gorm.DB) {
 				if tx.Statement.Table == "servers" && !locked.Swap(true) {
 					require.NoError(t, f.mgr.DeletePack(f.pack.ID))
+				}
+			}))
+			require.NoError(t, f.store.DB().Callback().Query().After("gorm:query").Register("test:unreadable_later", func(tx *gorm.DB) {
+				if tx.Statement.Table == "servers" && locked.Load() {
+					unreadable.Store(true)
 				}
 			}))
 
@@ -474,6 +481,8 @@ func TestPackwizBakeThatFailsOnAServerThatMatches(t *testing.T) {
 			require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 			require.Contains(t, rec.Body.String(), "failed to bake to server")
 			require.NotContains(t, rec.Body.String(), "put back")
+			require.True(t, unreadable.Load())
+			require.Contains(t, strings.Join(f.handler.log.GetRecentLogs(), "\n"), "packwiz bake: failed to read server srv-deploy after bake error: ")
 		})
 	}
 }
@@ -547,7 +556,12 @@ func TestPackwizBakeReadsTheServerAgainAfterTheClientLeaves(t *testing.T) {
 // found one runs onDownload.
 func (f *deployFixture) packWith(t *testing.T, found, gone []string, optional ...string) *packwiz.Pack {
 	t.Helper()
-	none := httptest.NewServer(http.NotFoundHandler())
+	none := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.onMissing != nil {
+			f.onMissing()
+		}
+		http.NotFound(w, r)
+	}))
 	t.Cleanup(none.Close)
 	var mods []packwiz.ModItem
 	for _, name := range found {
@@ -634,6 +648,14 @@ func TestPackwizBakeThatMissesAMod(t *testing.T) {
 			during: func(t *testing.T, f *deployFixture) { require.NoError(t, f.store.DeleteServer(ctx, f.server.ID)) },
 		},
 		{
+			name: "none installed, server deleted meanwhile", gone: []string{"C"}, code: http.StatusNotFound, body: "server not found\n",
+			during: func(t *testing.T, f *deployFixture) { require.NoError(t, f.store.DeleteServer(ctx, f.server.ID)) },
+		},
+		{
+			name: "none installed, server that matches deleted meanwhile", gone: []string{"C"}, matches: true, code: http.StatusNotFound, body: "server not found\n",
+			during: func(t *testing.T, f *deployFixture) { require.NoError(t, f.store.DeleteServer(ctx, f.server.ID)) },
+		},
+		{
 			name: "only an optional one missing", found: []string{"A"}, gone: []string{"C"}, optional: []string{"C"}, code: http.StatusOK,
 			body:    "; 1 optional item(s) were not installed: C (the download answered 404)\"",
 			version: "1.21.1", loader: storage.ModLoaderNeoForge,
@@ -651,6 +673,9 @@ func TestPackwizBakeThatMissesAMod(t *testing.T) {
 					if tc.during != nil {
 						tc.during(t, f)
 					}
+				}
+				if len(tc.found) == 0 {
+					f.onMissing = f.onDownload
 				}
 				locked, _ := f.refuseWrites(t)
 				if tc.locked {
@@ -995,7 +1020,8 @@ func (f *deployFixture) refuseWrites(t *testing.T) (locked, unreadable *atomic.B
 
 // A bake fails after it wrote the version and loader, and its rollback then
 // fails or is skipped. The answer is the bake error, and after it notPutBack
-// unless the server is gone or has another version and loader by then.
+// unless the server has another version and loader by then. If the server is
+// gone, the answer is that.
 func TestPackwizBakeReportsARollbackThatFailed(t *testing.T) {
 	const failed = "ERROR: packwiz bake rollback failed after bake error: "
 	const values = `); server srv-deploy, from "1.21.1" "neoforge" back to "1.20.1" "fabric"`
@@ -1099,9 +1125,13 @@ func TestPackwizBakeReportsARollbackThatFailed(t *testing.T) {
 				_, bakeErr := f.mgr.GetPack(f.pack.ID)
 				require.Error(t, bakeErr, "the bake did not fail on its missing pack")
 
-				require.Equal(t, http.StatusInternalServerError, rec.Code)
+				code, body := http.StatusInternalServerError, "failed to bake to server: "+bakeErr.Error()+tc.note+"\n"
+				if tc.version == "" {
+					code, body = http.StatusNotFound, "server not found\n"
+				}
+				require.Equal(t, code, rec.Code)
 				require.Equal(t, "text/plain; charset=utf-8", rec.Header().Get("Content-Type"))
-				require.Equal(t, "failed to bake to server: "+bakeErr.Error()+tc.note+"\n", rec.Body.String())
+				require.Equal(t, body, rec.Body.String())
 
 				logs := strings.Join(f.handler.log.GetRecentLogs(), "\n")
 				if len(tc.logged) == 0 {

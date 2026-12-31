@@ -1293,11 +1293,11 @@ func (o *PackwizOperations) Deploy(ctx context.Context, packID, serverID, mode s
 			nodeArchiveSink{accessor: accessor, dir: minecraft.GetDatapacksPath("", levelName)},
 		)
 		if err != nil {
-			reason := fmt.Sprintf("failed to bake to server: %v", err)
-			if !previous.SameAs(deployed) {
-				reason += o.restoreRuntime(ctx, server.ID, deployed, previous, err)
+			note, gone := o.restoreRuntime(ctx, server.ID, deployed, previous, err)
+			if gone {
+				return DeployPackResult{}, packwizError(http.StatusNotFound, "server not found")
 			}
-			return DeployPackResult{}, packwizError(http.StatusInternalServerError, "%s", reason)
+			return DeployPackResult{}, packwizError(http.StatusInternalServerError, "failed to bake to server: %v%s", err, note)
 		}
 		dataRoot = accessor.Root()
 	} else {
@@ -1331,11 +1331,11 @@ func (o *PackwizOperations) Deploy(ctx context.Context, packID, serverID, mode s
 
 		result, err = o.manager.BakeToServerContent(packID, modsDir, minecraft.GetDatapacksPath(dataRoot, levelName))
 		if err != nil {
-			reason := fmt.Sprintf("failed to bake to server: %v", err)
-			if !previous.SameAs(deployed) {
-				reason += o.restoreRuntime(ctx, server.ID, deployed, previous, err)
+			note, gone := o.restoreRuntime(ctx, server.ID, deployed, previous, err)
+			if gone {
+				return DeployPackResult{}, packwizError(http.StatusNotFound, "server not found")
 			}
-			return DeployPackResult{}, packwizError(http.StatusInternalServerError, "%s", reason)
+			return DeployPackResult{}, packwizError(http.StatusInternalServerError, "failed to bake to server: %v%s", err, note)
 		}
 	}
 
@@ -1425,10 +1425,11 @@ func (o *PackwizOperations) incompleteBake(ctx context.Context, serverID string,
 			reason += fmt.Sprintf("; %d were, and the server stays on Minecraft %s and the %s loader%s", installed, deployed.MCVersion, deployed.ModLoader, note)
 		}
 	} else {
-		reason += "; no file on the server was changed"
-		if !previous.SameAs(deployed) {
-			reason += o.restoreRuntime(ctx, serverID, deployed, previous, errors.New("no item was installed"))
+		note, gone := o.restoreRuntime(ctx, serverID, deployed, previous, errors.New("no item was installed"))
+		if gone {
+			return packwizError(http.StatusNotFound, "server not found")
 		}
+		reason += "; no file on the server was changed" + note
 	}
 	return packwizError(http.StatusInternalServerError, "failed to bake to server: %s. Deploy again, or in Modpack Studio replace or remove "+
 		"what is missing, or set its side to client if the server does not need it", reason)
@@ -1471,9 +1472,19 @@ func (o *PackwizOperations) checkBakedRuntime(ctx context.Context, serverID stri
 		"and the pack is for Minecraft %s and %s; deploy again to use the pack's", now.MCVersion, now.ModLoader, deployed.MCVersion, deployed.ModLoader)
 }
 
-func (o *PackwizOperations) restoreRuntime(ctx context.Context, serverID string, deployed, previous storage.ServerRuntime, bakeErr error) (note string) {
+// restoreRuntime puts back what a failed bake replaced, if it replaced anything.
+// gone reports a server that was deleted meanwhile. One that cannot be read is
+// not taken for deleted.
+func (o *PackwizOperations) restoreRuntime(ctx context.Context, serverID string, deployed, previous storage.ServerRuntime, bakeErr error) (note string, gone bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
+	if previous.SameAs(deployed) {
+		_, err := o.store.GetServer(ctx, serverID)
+		if err != nil && o.log != nil {
+			o.log.Error("packwiz bake: failed to read server %s after bake error: %v (original: %v)", serverID, err, bakeErr)
+		}
+		return "", errors.Is(err, storage.ErrServerNotFound)
+	}
 	restored, err := o.store.RestoreServerRuntime(ctx, serverID, deployed, previous)
 	if err != nil {
 		if o.log != nil {
@@ -1481,7 +1492,7 @@ func (o *PackwizOperations) restoreRuntime(ctx context.Context, serverID string,
 				err, bakeErr, serverID, deployed.MCVersion, deployed.ModLoader, previous.MCVersion, previous.ModLoader, previous.LoaderVersion)
 		}
 		now, readErr := o.store.GetServer(ctx, serverID)
-		gone := errors.Is(err, storage.ErrServerNotFound) || errors.Is(readErr, storage.ErrServerNotFound)
+		gone = errors.Is(err, storage.ErrServerNotFound) || errors.Is(readErr, storage.ErrServerNotFound)
 		changed := readErr == nil && (now.MCVersion != deployed.MCVersion || now.ModLoader != deployed.ModLoader)
 		if !gone && !changed {
 			note = fmt.Sprintf("; the server's Minecraft version and mod loader could not be put back: "+
@@ -1493,5 +1504,5 @@ func (o *PackwizOperations) restoreRuntime(ctx context.Context, serverID string,
 	} else if !restored && o.log != nil {
 		o.log.Warn("packwiz bake rollback skipped: server %s has a newer version or loader (original: %v)", serverID, bakeErr)
 	}
-	return note
+	return note, gone
 }
