@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type nodeControlTxKey struct{}
@@ -83,6 +84,53 @@ var (
 	ErrDuplicateNodeEnrollmentID = errors.New("duplicate node enrollment id")
 )
 
+// NodeAgentEndpointPrefix identifies a logical node-control endpoint with no
+// legacy Docker address. Node control discovers the daemon from agent reports.
+const NodeAgentEndpointPrefix = "agent://"
+
+// ErrManagedNodeRegistrationConflict means a node already owns the requested
+// ID or display label.
+var ErrManagedNodeRegistrationConflict = errors.New("managed node ID or label is already registered")
+
+// ErrManagedNodeEndpointReadOnly means an update attempted to replace the
+// endpoint of a managed-only node.
+var ErrManagedNodeEndpointReadOnly = errors.New("the endpoint is fixed for managed-only nodes")
+
+// ReserveManagedEnrollmentNode inserts the managed-only row inside an active
+// node-control transaction. Enrollment proof and pending metadata must commit
+// in that same transaction before this row is visible.
+func (s *Store) ReserveManagedEnrollmentNode(ctx context.Context, id, label string) error {
+	if nodeControlTxFor(ctx, s.db) == nil {
+		return errors.New("managed node registration requires a node-control transaction")
+	}
+	node := Node{
+		ID: id, Name: label, Host: NodeAgentEndpointPrefix + id, Enabled: true,
+		Status: NodeStatusOffline, EndpointGeneration: 1,
+		Transport: NodeTransportManagedAgent, EnrollmentState: NodeEnrollmentStatePending,
+	}
+	db := s.conn(ctx)
+	res := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&node)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return ErrManagedNodeRegistrationConflict
+	}
+	// Write first to acquire the SQLite writer before looking for differently
+	// cased aliases. A discovered conflict rolls back the inserted row.
+	var collisions int64
+	err := db.Model(&Node{}).
+		Where("id <> ? AND (id = ? COLLATE NOCASE OR name = ? COLLATE NOCASE)", id, id, label).
+		Count(&collisions).Error
+	if err != nil {
+		return err
+	}
+	if collisions != 0 {
+		return ErrManagedNodeRegistrationConflict
+	}
+	return nil
+}
+
 // GetNodeByEnrollmentID returns the node record associated with enrollmentID,
 // returning ErrNodeNotFound when enrollmentID is blank or no node matches, and
 // ErrDuplicateNodeEnrollmentID when multiple rows match.
@@ -119,6 +167,10 @@ func (s *Store) RecordNodeEnrollmentPending(ctx context.Context, nodeID, enrollm
 			"enrollment_state":      "pending",
 			"enrollment_id":         enrollmentID,
 			"enrollment_expires_at": expiresAt,
+			// Managed-only reports belong to the previous enrollment. A
+			// configured Docker endpoint keeps its existing observation.
+			"last_heartbeat": gorm.Expr("CASE WHEN substr(host, 1, ?) = ? THEN NULL ELSE last_heartbeat END",
+				len(NodeAgentEndpointPrefix), NodeAgentEndpointPrefix),
 		})
 	if res.Error != nil {
 		if isNodeEnrollmentIDUniqueViolation(res.Error) {
@@ -218,8 +270,12 @@ func (s *Store) RecordNodePreflight(ctx context.Context, nodeID string, protocol
 }
 
 // RecordNodeHealth updates only heartbeat, status, and optional capabilities
-// for an active enabled managed node matching the pinned daemon_id.
-func (s *Store) RecordNodeHealth(ctx context.Context, nodeID, daemonID string, reachable bool, at time.Time, protocolVersion int32, capabilitiesJSON, owner string) error {
+// for an active enabled managed node matching the authenticated enrollment
+// and pinned daemon. A changed binding is refused with ErrNodeDaemonMismatch.
+func (s *Store) RecordNodeHealth(ctx context.Context, nodeID, enrollmentID, daemonID string, credentialGeneration int64, reachable bool, at time.Time, protocolVersion int32, capabilitiesJSON, owner string) error {
+	if enrollmentID == "" || credentialGeneration <= 0 {
+		return ErrNodeDaemonMismatch
+	}
 	status := NodeStatusOffline
 	if reachable {
 		status = NodeStatusOnline
@@ -234,8 +290,8 @@ func (s *Store) RecordNodeHealth(ctx context.Context, nodeID, daemonID string, r
 		updates["capability_owner"] = owner
 	}
 	res := s.db.WithContext(ctx).Model(&Node{}).
-		Where("id = ? AND enabled = ? AND transport = ? AND enrollment_state = ? AND daemon_id = ?",
-			nodeID, true, managedNodeTransport, "active", daemonID).
+		Where("id = ? AND enabled = ? AND transport = ? AND enrollment_state = ? AND daemon_id = ? AND enrollment_id = ? AND credential_generation = ?",
+			nodeID, true, managedNodeTransport, "active", daemonID, enrollmentID, credentialGeneration).
 		Updates(updates)
 	if res.Error != nil {
 		return res.Error

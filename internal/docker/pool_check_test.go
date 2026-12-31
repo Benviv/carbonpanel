@@ -184,6 +184,92 @@ func fakeDaemon(t *testing.T, memoryMB int64) (host string, closed *atomic.Int32
 	return fakeDockerHost(t, api), closed
 }
 
+func TestClientPoolUsesConfiguredEndpointDuringReenrollment(t *testing.T) {
+	ctx := t.Context()
+	store := newNodeDB(t)
+	host, _ := fakeDaemon(t, 2048)
+	node := &models.Node{ID: "existing-node", Name: "Existing node", Host: host, Enabled: true}
+	require.NoError(t, store.CreateNode(ctx, node))
+	require.NoError(t, store.RecordNodeEnrollmentPending(ctx, node.ID, "initial-enrollment", node.EndpointGeneration, nil))
+	_, err := store.ActivateNodeEnrollment(ctx, node.ID, "initial-enrollment", node.EndpointGeneration, 1, "fixture-key")
+	require.NoError(t, err)
+	pool := NewClientPool(store, nil, logger.New())
+	t.Cleanup(func() { _ = pool.Close() })
+	previous, err := pool.GetClientStrictContext(ctx, node.ID)
+	require.NoError(t, err)
+	wasOnline, err := pool.PingNode(ctx, node.ID)
+	require.NoError(t, err)
+	require.True(t, wasOnline)
+	previousHealth, err := store.GetNode(ctx, node.ID)
+	require.NoError(t, err)
+	require.NotNil(t, previousHealth.LastHeartbeat)
+
+	require.NoError(t, store.RevokeNodeEnrollment(ctx, node.ID))
+	require.NoError(t, store.RecordNodeEnrollmentPending(ctx, node.ID, "renewed-enrollment", node.EndpointGeneration, nil))
+	pending, err := store.GetNode(ctx, node.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.NodeTransportManagedAgent, pending.Transport)
+	require.Equal(t, models.NodeEnrollmentStatePending, pending.EnrollmentState)
+	require.Equal(t, host, pending.Host)
+	require.EqualValues(t, 1, pending.CredentialGeneration)
+	require.Equal(t, "fixture-key", pending.KeyFingerprint)
+	require.NotNil(t, pending.LastHeartbeat)
+	require.True(t, previousHealth.LastHeartbeat.Equal(*pending.LastHeartbeat))
+	t.Run("blank Docker endpoint", func(t *testing.T) {
+		withoutEndpoint := *pending
+		withoutEndpoint.Host = ""
+		require.True(t, requiresManagedAgent(&withoutEndpoint))
+		withoutEndpoint.IsLocal = true
+		require.False(t, requiresManagedAgent(&withoutEndpoint))
+	})
+
+	cached, err := pool.GetClientStrictContext(ctx, node.ID)
+	require.NoError(t, err)
+	require.Same(t, previous, cached)
+	require.NoError(t, pool.RemoveNode(node.ID))
+	online, err := pool.PingNode(ctx, node.ID)
+	require.NoError(t, err)
+	require.True(t, online)
+	saved, err := store.GetNode(ctx, node.ID)
+	require.NoError(t, err)
+	require.Equal(t, pending.EnrollmentID, saved.EnrollmentID)
+	require.Equal(t, pending.EnrollmentState, saved.EnrollmentState)
+}
+
+func TestClientPoolRefusesManagedOnlyEndpointAcrossEnrollmentStates(t *testing.T) {
+	ctx := t.Context()
+	store := newNodeDB(t)
+	const id, enrollment = "managed-node", "fresh-enrollment"
+	require.NoError(t, store.InNodeControlTx(ctx, func(txCtx context.Context) error {
+		if err := store.ReserveManagedEnrollmentNode(txCtx, id, "Managed node"); err != nil {
+			return err
+		}
+		return store.RecordNodeEnrollmentPending(txCtx, id, enrollment, 1, nil)
+	}))
+	log := logger.New()
+	pool := NewClientPool(store, &Client{log: log}, log)
+	t.Cleanup(func() { _ = pool.Close() })
+	assertRefusal := func(state string) {
+		t.Helper()
+		cli, err := pool.GetClientStrictContext(ctx, id)
+		require.ErrorIs(t, err, errManagedAgentEndpoint)
+		require.Nil(t, cli)
+		online, err := pool.PingNode(ctx, id)
+		require.ErrorIs(t, err, errManagedAgentEndpoint)
+		require.False(t, online)
+		node, err := store.GetNode(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, state, node.EnrollmentState)
+		require.Equal(t, models.NodeAgentEndpointPrefix+id, node.Host)
+	}
+	assertRefusal(models.NodeEnrollmentStatePending)
+	_, err := store.ActivateNodeEnrollment(ctx, id, enrollment, 1, 1, "fixture-key")
+	require.NoError(t, err)
+	assertRefusal(models.NodeEnrollmentStateActive)
+	require.NoError(t, store.RevokeNodeEnrollment(ctx, id))
+	assertRefusal(models.NodeEnrollmentStateRevoked)
+}
+
 // TestPingNodeDropsOnlyTheClientItUsed: a check whose result is dropped forgets
 // the client that it used, and nothing that belongs to another one.
 func TestPingNodeDropsOnlyTheClientItUsed(t *testing.T) {

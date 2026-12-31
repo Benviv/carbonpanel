@@ -8,12 +8,18 @@ package rpc
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/health"
 	"github.com/athNdev/carbon-panel/internal/metrics"
+	"github.com/athNdev/carbon-panel/pkg/logger"
+	"github.com/stretchr/testify/require"
 )
 
 func TestHealthSnapshotDoesNotTreatStoredRunningAsPlayable(t *testing.T) {
@@ -104,6 +110,135 @@ func TestReadinessSnapshotKeepsRuntimeAndGameSeparate(t *testing.T) {
 	if ready.RuntimeReady {
 		t.Error("runtimeReady = true without a Docker observation")
 	}
+}
+
+func TestRuntimeHealthUsesManagedNodeReports(t *testing.T) {
+	ctx := t.Context()
+	store := newTestStore(t)
+	const id, enrollment, daemon = "fresh-managed", "first-enrollment", "private-daemon"
+	require.NoError(t, store.InNodeControlTx(ctx, func(txCtx context.Context) error {
+		if err := store.ReserveManagedEnrollmentNode(txCtx, id, "Managed node"); err != nil {
+			return err
+		}
+		return store.RecordNodeEnrollmentPending(txCtx, id, enrollment, 1, nil)
+	}))
+	var defaultCalls, configuredPings atomic.Int32
+	controllerAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		defaultCalls.Add(1)
+		w.Header().Set("Api-Version", "1.45")
+	}))
+	t.Cleanup(controllerAPI.Close)
+	log := logger.New()
+	controller, err := docker.NewClient("tcp://"+strings.TrimPrefix(controllerAPI.URL, "http://"), log)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = controller.Close() })
+	defaultCalls.Store(0) // Construction negotiates the version before probing health.
+	pool := docker.NewClientPool(store, controller, log)
+	t.Cleanup(func() { _ = pool.Close() })
+	server := &Server{store: store, clientPool: pool, docker: controller}
+	checkedAt := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	assertRuntime := func(state health.State, observedAt time.Time, fresh bool) {
+		t.Helper()
+		input := health.Input{CheckedAt: checkedAt,
+			Database: health.Observation{State: health.StateOK, ObservedAt: checkedAt}}
+		server.observeRuntime(ctx, &input)
+		snapshot := health.Compute(input)
+		component, ok := snapshot.Component(health.LayerRuntime)
+		require.True(t, ok)
+		require.Equal(t, state, component.State)
+		require.Equal(t, health.SourceManagedNodeReport, component.Source)
+		require.True(t, observedAt.Equal(component.ObservedAt), "observed at %s, want %s", component.ObservedAt, observedAt)
+		readiness := health.ComputeReadiness(input)
+		require.True(t, readiness.Ready)
+		require.Equal(t, http.StatusOK, readiness.HTTPStatus())
+		require.Equal(t, state == health.StateOK, readiness.RuntimeReady)
+		for _, check := range readiness.Checks {
+			if check.Name == "docker" {
+				require.Equal(t, state, check.Status)
+				require.Equal(t, component.Source, check.Source)
+				require.Equal(t, fresh, check.Fresh)
+				require.True(t, observedAt.Equal(check.ObservedAt))
+				if !observedAt.IsZero() {
+					require.Equal(t, int64(checkedAt.Sub(observedAt)/time.Second), check.AgeSeconds)
+				}
+				return
+			}
+		}
+		t.Fatal("readiness is missing its runtime check")
+	}
+	assertRuntime(health.StateUnknown, time.Time{}, false)
+	_, err = store.ActivateNodeEnrollment(ctx, id, enrollment, 1, 1, "fixture-key")
+	require.NoError(t, err)
+	require.NoError(t, store.PinNodeDaemon(ctx, id, daemon))
+	assertRuntime(health.StateUnknown, time.Time{}, false)
+
+	stale := checkedAt.Add(-health.DefaultStaleAfter - time.Second)
+	require.NoError(t, store.RecordNodeHealth(ctx, id, enrollment, daemon, 1, false, stale, 0, "", ""))
+	assertRuntime(health.StateUnknown, stale, false)
+	fresh := checkedAt.Add(-time.Minute)
+	require.NoError(t, store.RecordNodeHealth(ctx, id, enrollment, daemon, 1, false, fresh, 0, "", ""))
+	assertRuntime(health.StateUnavailable, fresh, true)
+	require.NoError(t, store.RecordNodeHealth(ctx, id, enrollment, daemon, 1, true, fresh, 0, "", ""))
+	assertRuntime(health.StateOK, fresh, true)
+	staleEnrollment := store.RecordNodeEnrollmentPending(ctx, id, enrollment, 1, nil)
+	require.ErrorIs(t, staleEnrollment, storage.ErrNodeEnrollmentConflict)
+	assertRuntime(health.StateOK, fresh, true)
+
+	require.NoError(t, store.RevokeNodeEnrollment(ctx, id))
+	assertRuntime(health.StateUnknown, time.Time{}, false)
+	const renewed = "renewed-enrollment"
+	require.NoError(t, store.RecordNodeEnrollmentPending(ctx, id, renewed, 1, nil))
+	_, err = store.ActivateNodeEnrollment(ctx, id, renewed, 1, 2, "renewed-fixture-key")
+	require.NoError(t, err)
+	require.ErrorIs(t, store.RecordNodeHealth(ctx, id, enrollment, daemon, 1, true, fresh, 0, "", ""), storage.ErrNodeDaemonMismatch)
+	assertRuntime(health.StateUnknown, time.Time{}, false)
+	require.Zero(t, defaultCalls.Load())
+
+	configuredAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/_ping":
+			configuredPings.Add(1)
+			w.Header().Set("Api-Version", "1.45")
+		case strings.HasSuffix(r.URL.Path, "/info"):
+			_, _ = w.Write([]byte(`{"ID":"configured-daemon","MemTotal":2147483648}`))
+		default:
+			_, _ = w.Write([]byte("[]"))
+		}
+	}))
+	t.Cleanup(configuredAPI.Close)
+	require.NoError(t, store.CreateNode(ctx, &storage.Node{ID: "configured-node", Name: "Configured node", Enabled: true,
+		Host: "tcp://" + strings.TrimPrefix(configuredAPI.URL, "http://")}))
+	input := health.Input{CheckedAt: checkedAt}
+	server.observeRuntime(ctx, &input)
+	mixed, _ := health.Compute(input).Component(health.LayerRuntime)
+	require.Equal(t, health.StateUnknown, mixed.State)
+	require.Equal(t, health.SourceDockerNodes, mixed.Source)
+	require.Positive(t, configuredPings.Load())
+	require.Zero(t, defaultCalls.Load())
+	configured, err := store.GetNode(ctx, "configured-node")
+	require.NoError(t, err)
+	require.Equal(t, storage.NodeStatusOnline, configured.Status)
+	require.Equal(t, "configured-daemon", configured.DaemonID)
+
+	require.NoError(t, store.RecordNodeHealth(ctx, id, renewed, daemon, 2, true, fresh, 0, "", ""))
+	input = health.Input{CheckedAt: checkedAt}
+	server.observeRuntime(ctx, &input)
+	mixed, _ = health.Compute(input).Component(health.LayerRuntime)
+	require.Equal(t, health.StateOK, mixed.State)
+	require.Equal(t, health.SourceDockerNodes, mixed.Source)
+
+	_, err = store.EditNode(ctx, id, func(node *storage.Node) ([]string, error) {
+		node.Enabled = false
+		return []string{"enabled"}, nil
+	})
+	require.NoError(t, err)
+	input = health.Input{CheckedAt: checkedAt}
+	server.observeRuntime(ctx, &input)
+	legacy, _ := health.Compute(input).Component(health.LayerRuntime)
+	require.Equal(t, health.StateOK, legacy.State)
+	require.Equal(t, health.SourceDockerPing, legacy.Source)
+	require.Zero(t, defaultCalls.Load())
 }
 
 func TestHealthSnapshotStartingPastDeadlineIsNotStopped(t *testing.T) {

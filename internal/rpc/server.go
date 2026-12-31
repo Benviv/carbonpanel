@@ -952,9 +952,8 @@ func (s *Server) healthReadiness(ctx context.Context) health.Readiness {
 	return health.ComputeReadiness(s.healthInput(ctx))
 }
 
-// observeRuntime fans out Docker pings across enabled nodes. One down node is
-// a degraded/unavailable node in the aggregate; the default client is only
-// probed when there is no node inventory.
+// observeRuntime collects Docker pings or stored managed health reports for
+// enabled nodes. The default client is only probed without node inventory.
 func (s *Server) observeRuntime(ctx context.Context, in *health.Input) {
 	checkedAt := in.CheckedAt
 	if s.clientPool != nil {
@@ -975,7 +974,12 @@ func (s *Server) observeRuntime(ctx context.Context, in *health.Input) {
 				if !probe.Reachable {
 					state = health.StateUnavailable
 				}
-				in.Nodes = append(in.Nodes, health.NodeObservation{State: state})
+				observation := health.NodeObservation{State: state}
+				if probe.ManagedOnly {
+					observation.Source = health.SourceManagedNodeReport
+					observation.ObservedAt = probe.ObservedAt
+				}
+				in.Nodes = append(in.Nodes, observation)
 			}
 			return
 		}

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1964,6 +1965,9 @@ func (s *Store) CreateNode(ctx context.Context, node *Node) error {
 // ErrNodeNotFound indicates that no node exists with the requested ID.
 var ErrNodeNotFound = errors.New("node not found")
 
+// ErrNodeUpdateConflict means a concurrent change replaced the node binding.
+var ErrNodeUpdateConflict = errors.New("node changed during update")
+
 func (s *Store) GetNode(ctx context.Context, id string) (*Node, error) {
 	var node Node
 	err := s.db.WithContext(ctx).First(&node, "id = ?", id).Error
@@ -1994,8 +1998,8 @@ func (s *Store) lockNode(ctx context.Context, id string) (*Node, error) {
 	return s.GetNode(ctx, id)
 }
 
-// UpdateNode saves every column of a node that exists. It does not create one:
-// a node that was deleted since the caller read it stays deleted.
+// UpdateNode saves an existing node. Managed-only nodes keep control-plane
+// state under the claim, revocation and heartbeat writers.
 func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 	if node == nil || node.ID == "" {
 		return errors.New("node id is required")
@@ -2005,28 +2009,79 @@ func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 		if err != nil {
 			return err
 		}
-		node.EndpointGeneration = current.EndpointGeneration
-		if !current.SameEndpoint(node) {
-			node.EndpointGeneration++
-		}
-		return tx.db.WithContext(ctx).Save(node).Error
+		return tx.saveNodeUpdate(ctx, current, node, nil)
 	})
 }
 
-// EditNode applies edit to the current row of a node and saves it, and returns
-// the saved row. No other write of the node comes between the two, so edit must
-// not call Docker or the network.
-func (s *Store) EditNode(ctx context.Context, id string, edit func(*Node)) (*Node, error) {
+// EditNode applies the columns changed by an operator settings edit to the
+// locked row. The callback must not call Docker or the network.
+func (s *Store) EditNode(ctx context.Context, id string, edit func(*Node) ([]string, error)) (*Node, error) {
 	var node *Node
 	err := s.Transaction(ctx, func(tx *Store) error {
 		var err error
 		if node, err = tx.lockNode(ctx, id); err != nil {
 			return err
 		}
-		edit(node)
-		return tx.UpdateNode(ctx, node)
+		current := *node
+		fields, err := edit(node)
+		if err != nil {
+			return err
+		}
+		if len(fields) == 0 {
+			return nil
+		}
+		return tx.saveNodeUpdate(ctx, &current, node, fields)
 	})
 	return node, err
+}
+
+// saveNodeUpdate uses the current node read under the transaction's writer lock.
+func (s *Store) saveNodeUpdate(ctx context.Context, current, node *Node, fields []string) error {
+	managedOnly := strings.HasPrefix(current.Host, NodeAgentEndpointPrefix)
+	if managedOnly {
+		if !node.CreatedAt.Equal(current.CreatedAt) {
+			return ErrNodeUpdateConflict
+		}
+		if !current.SameEndpoint(node) {
+			return ErrManagedNodeEndpointReadOnly
+		}
+	} else if strings.HasPrefix(node.Host, NodeAgentEndpointPrefix) {
+		return ErrManagedNodeEndpointReadOnly
+	}
+	if !current.SameEndpoint(node) {
+		node.EndpointGeneration = current.EndpointGeneration + 1
+		if fields != nil {
+			fields = append(slices.Clone(fields), "endpoint_generation")
+		}
+	} else {
+		node.EndpointGeneration = current.EndpointGeneration
+	}
+	row := s.db.WithContext(ctx).Where("id = ?", current.ID)
+	if managedOnly {
+		settings := []string{"name", "advertised_ip", "max_memory_mb", "max_servers", "enabled", "storage_root", "controller_storage_root"}
+		if fields == nil {
+			fields = settings
+		}
+		for _, field := range fields {
+			if !slices.Contains(settings, field) {
+				return fmt.Errorf("managed node setting is read-only: %s", field)
+			}
+		}
+	}
+	var res *gorm.DB
+	if fields == nil {
+		res = row.Model(&Node{}).Select("*").Updates(node)
+	} else {
+		// Return the current control-plane state along with the edited settings.
+		res = row.Model(node).Clauses(clause.Returning{}).Select(fields).Updates(node)
+	}
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNodeNotFound
+	}
+	return nil
 }
 
 // ErrNodeCheckSuperseded is returned when a node was removed, or got another
@@ -2040,7 +2095,7 @@ var ErrNodeCheckSuperseded = errors.New("the node was removed or changed during 
 // the row is still there with the endpoint that was checked.
 func (s *Store) RecordNodeCheck(ctx context.Context, checked *Node) error {
 	row := s.db.WithContext(ctx).Model(&Node{}).
-		Where("id = ? AND COALESCE(endpoint_generation, 0) = ?", checked.ID, checked.EndpointGeneration)
+		Where("id = ? AND host = ? AND COALESCE(endpoint_generation, 0) = ?", checked.ID, checked.Host, checked.EndpointGeneration)
 	found := map[string]any{"status": checked.Status}
 	if checked.Status == NodeStatusOnline {
 		// Another check may have accepted a daemon in the meantime.

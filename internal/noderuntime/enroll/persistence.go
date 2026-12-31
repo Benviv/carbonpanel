@@ -259,7 +259,7 @@ func (a *EnrollmentAuthority) NodeCredentialForCertificateContext(ctx context.Co
 			return Credential{}, ErrRevoked
 		}
 		return Credential{
-			Kind: CredentialNode, NodeID: e.NodeID, ObjectID: e.NodeID, Serial: serial,
+			Kind: CredentialNode, NodeID: e.NodeID, ObjectID: e.NodeID, EnrollmentID: e.ID, Serial: serial,
 			CredentialGeneration: e.CredentialGeneration, Scopes: enrolledNodeScopes(),
 		}, nil
 	}

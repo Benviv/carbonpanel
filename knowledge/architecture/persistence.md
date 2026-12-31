@@ -43,8 +43,8 @@ itself.
   Save only the columns that the step changed, as `UpdateServerFields` and
   `MoveServerToNode` do.
 - A change that depends on the current row reads and saves it in one
-  transaction that takes the writer lock first. `EditNode` does this for a node,
-  so an edit, a TLS clear and a revoked enrollment that overlap all stay.
+  transaction that takes the writer lock first. `EditNode` writes the changed
+  settings and endpoint generation while leaving enrollment state to its owner.
 - A server moves to a node only while the node's row is there, and a node is
   deleted only while no server and no module is on it. Each holds its condition
   in the statement that writes, so one of two that overlap is refused.

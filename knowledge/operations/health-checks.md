@@ -25,7 +25,7 @@ sources:
 - can collect last-good evidence without a Docker socket. Player samples, MOTD
 - the remaining nodes down with it. The layered endpoint reports the node as
 - | Layer | Meaning | Fails the endpoint |
-- | `runtime` | each enabled Docker node answered within 2s | no |
+- Runtime reads a direct Docker ping or a fresh managed-only node report.
 - `degraded` (or `unavailable` when every enabled node fails). The JSON stays an
 - classification for live SLP fields: last-good join is never copied into
 - stale node, partial restore/migration and disk exhaustion are in

@@ -54,6 +54,10 @@ const (
 	SourceSQLite = "sqlite"
 	// SourceDockerPing is a Docker node probe.
 	SourceDockerPing = "docker-ping"
+	// SourceManagedNodeReport is an authenticated managed-node health report.
+	SourceManagedNodeReport = "managed-node-report"
+	// SourceDockerNodes combines configured Docker pings and managed reports.
+	SourceDockerNodes = "docker-nodes"
 	// SourceSLP is a Minecraft server-list ping.
 	SourceSLP = "slp"
 	// SourceRCON is an RCON command that already returned.
@@ -89,7 +93,9 @@ type Probe struct {
 
 // NodeObservation is one Docker node's probe result. It carries no hostname.
 type NodeObservation struct {
-	State State
+	State      State
+	Source     string
+	ObservedAt time.Time
 }
 
 // ServerObservation is one server's stored status, optional join evidence, and
@@ -388,50 +394,68 @@ func summariseRuntime(in Input) Observation {
 
 	n := len(in.Nodes)
 	ok, unavail, unknown := 0, 0, 0
+	checkedAt, staleAfter, _, _ := observationWindow(in)
+	var source string
+	var oldestKnown, oldestUnknown time.Time
 	for _, node := range in.Nodes {
-		switch node.State {
+		state, nodeSource, observedAt := node.State, node.Source, node.ObservedAt
+		if nodeSource == "" {
+			nodeSource, observedAt = in.Runtime.Source, in.Runtime.ObservedAt
+			if nodeSource == "" {
+				nodeSource = SourceDockerPing
+			}
+		}
+		if source == "" {
+			source = nodeSource
+		} else if source != nodeSource {
+			source = SourceDockerNodes
+		}
+		if nodeSource == SourceManagedNodeReport && (observedAt.IsZero() || checkedAt.Sub(observedAt) > staleAfter) {
+			state = StateUnknown
+		}
+		oldest := &oldestKnown
+		switch state {
 		case StateOK:
 			ok++
 		case StateUnavailable:
 			unavail++
 		default:
 			unknown++
+			oldest = &oldestUnknown
+		}
+		if !observedAt.IsZero() && (oldest.IsZero() || observedAt.Before(*oldest)) {
+			*oldest = observedAt
 		}
 	}
 
-	src := in.Runtime.Source
-	if src == "" {
-		src = SourceDockerPing
-	}
-	at := in.Runtime.ObservedAt
 	switch {
 	case unavail == n:
 		return Observation{
 			State:      StateUnavailable,
 			Detail:     fmt.Sprintf("all %d docker nodes did not answer", n),
-			Source:     src,
-			ObservedAt: at,
+			Source:     source,
+			ObservedAt: oldestKnown,
 		}
 	case ok == n:
 		return Observation{
 			State:      StateOK,
 			Detail:     fmt.Sprintf("all %d docker nodes answered", n),
-			Source:     src,
-			ObservedAt: at,
+			Source:     source,
+			ObservedAt: oldestKnown,
 		}
 	case unavail > 0:
 		return Observation{
 			State:      StateDegraded,
 			Detail:     fmt.Sprintf("%d of %d docker nodes did not answer", unavail, n),
-			Source:     src,
-			ObservedAt: at,
+			Source:     source,
+			ObservedAt: oldestKnown,
 		}
 	default:
 		return Observation{
 			State:      StateUnknown,
 			Detail:     fmt.Sprintf("%d of %d docker nodes were not observed", unknown, n),
-			Source:     src,
-			ObservedAt: at,
+			Source:     source,
+			ObservedAt: oldestUnknown,
 		}
 	}
 }
